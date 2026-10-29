@@ -177,6 +177,64 @@ class _ImeWatch:
         return bool(self._value)
 
 
+PASTE_GAP = 0.15  # 秒；人打字的中位间隔是 0.12 秒，只是偶尔快的几下慢一点
+
+
+class _Clipboard:
+    """打字借用剪贴板：第一次借时把原来的内容（文字、图片、文件……每一种格式）存下来，
+    打完停一会儿（RESTORE_AFTER）再放回去。不能每个字打完就还：目标程序收到 ⌘V 后才去读剪贴板，
+    还早了它读到的就是你原来的内容。"""
+
+    RESTORE_AFTER = 0.8
+
+    def __init__(self, pasteboard=None) -> None:
+        self._pb = pasteboard
+        self._saved: list[dict] | None = None
+        self._timer: threading.Timer | None = None
+        self._lock = threading.Lock()
+
+    def _board(self):
+        if self._pb is None:
+            from AppKit import NSPasteboard
+
+            self._pb = NSPasteboard.generalPasteboard()
+        return self._pb
+
+    def put(self, text: str) -> None:
+        from AppKit import NSPasteboardTypeString
+
+        with self._lock:
+            pb = self._board()
+            if self._saved is None:
+                self._saved = [{t: item.dataForType_(t) for t in item.types()} for item in (pb.pasteboardItems() or [])]
+            if self._timer:
+                self._timer.cancel()
+            pb.clearContents()
+            pb.setString_forType_(text, NSPasteboardTypeString)
+            self._timer = threading.Timer(self.RESTORE_AFTER, self.restore)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def restore(self) -> None:
+        from AppKit import NSPasteboardItem
+
+        with self._lock:
+            if self._saved is None:
+                return
+            pb = self._board()
+            pb.clearContents()
+            items = []
+            for kinds in self._saved:
+                item = NSPasteboardItem.alloc().init()
+                for t, data in kinds.items():
+                    if data is not None:
+                        item.setData_forType_(data, t)
+                items.append(item)
+            if items:
+                pb.writeObjects_(items)
+            self._saved, self._timer = None, None
+
+
 class MacScreenIO(PynputInput):
     input_factor = 1.0  # macOS 上 pynput 坐标就是点
 
@@ -184,6 +242,8 @@ class MacScreenIO(PynputInput):
         super().__init__()
         self._settle = settle
         self._ime = _ImeWatch()
+        self._clipboard = _Clipboard()
+        self._pasted_at = 0.0
 
     def list_windows(self) -> list[WindowInfo]:
         out = _osascript(
@@ -314,6 +374,22 @@ class MacScreenIO(PynputInput):
         time.sleep(self._settle)
         shot = self.capture(WindowGeometry(x, y, w, h, scale=1.0))
         return WindowGeometry(x, y, w, h, scale=shot.shape[1] / w)
+
+    def type_char(self, ch: str) -> None:
+        """一个字一个字粘贴（⌘V），绕过输入法。Mac 上模拟按键会先进输入法：开着豆包时实测
+        「hello 你好, OK!」打成了「hello，」，退格成了字符、回车被拿去上屏，而每一步都报成功；
+        直接发 Unicode 字符的按键事件也全被输入法吞了。换行、Tab 还是真按键（在 QQ 里回车就是发送）。"""
+        if ch in "\n\r\t":
+            super().type_char(ch)
+            return
+        # 目标程序处理 ⌘V 时才去读剪贴板：上一个字还没读走就换成下一个，会把下一个字粘两遍
+        # （实测打错再改时「hello」成了「heloo」）。两次粘贴之间至少隔 PASTE_GAP
+        wait = PASTE_GAP - (time.monotonic() - self._pasted_at)
+        if wait > 0:
+            time.sleep(wait)
+        self._clipboard.put(ch)
+        self.press_combo("cmd+v")
+        self._pasted_at = time.monotonic()
 
     def scroll(self, dy: int, dx: int = 0) -> None:
         # 直接发「行」单位的滚轮事件，和录制时监听到的单位一致；

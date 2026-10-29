@@ -86,3 +86,67 @@ def test_held_modifiers_from_event_flags():
     assert held_from_flags(Quartz.kCGEventFlagMaskAlternate | 0x100) == {"alt"}
     assert held_from_flags(Quartz.kCGEventFlagMaskCommand | Quartz.kCGEventFlagMaskControl
                            | Quartz.kCGEventFlagMaskShift) == {"cmd", "ctrl", "shift"}
+
+
+# ---- 打字：逐字粘贴绕过输入法，剪贴板原样还回去 ----
+
+class FakeBoard:
+    """假的 NSPasteboard：一个格式一份数据。"""
+
+    def __init__(self, kinds):
+        self.kinds = dict(kinds)
+
+    def pasteboardItems(self):
+        board = self
+
+        class Item:
+            def types(self):
+                return list(board.kinds)
+
+            def dataForType_(self, t):
+                return board.kinds[t]
+        return [Item()] if self.kinds else []
+
+    def clearContents(self):
+        self.kinds = {}
+
+    def setString_forType_(self, s, t):
+        self.kinds[t] = s
+
+    def writeObjects_(self, items):
+        for item in items:
+            for t in item.types():
+                self.kinds[t] = item.dataForType_(t)
+
+
+def test_clipboard_is_restored_with_every_format_after_typing():
+    from AppKit import NSPasteboardTypeString
+
+    from cyber_worker.flow.io.macos import _Clipboard
+
+    image = b"\x89PNG..."
+    board = FakeBoard({"public.png": image, NSPasteboardTypeString: b"you copied this"})
+    clip = _Clipboard(board)
+    clip.RESTORE_AFTER = 60  # 不让定时器抢先，手动还
+    clip.put("你")
+    clip.put("好")
+    assert board.kinds == {NSPasteboardTypeString: "好"}
+    clip.restore()
+    assert board.kinds["public.png"] == image and bytes(board.kinds[NSPasteboardTypeString]) == b"you copied this"
+    clip._timer.cancel() if clip._timer else None
+
+
+def test_typing_pastes_letters_but_presses_enter(monkeypatch):
+    """字母、汉字都粘贴（不进输入法）；回车、Tab 还是真按键（在 QQ 里回车就是发送）。"""
+    from cyber_worker.flow.io import macos
+
+    io = macos.MacScreenIO.__new__(macos.MacScreenIO)
+    io._pasted_at = 0.0
+    put, combos, keys = [], [], []
+    io._clipboard = type("C", (), {"put": lambda self, ch: put.append(ch)})()
+    io.press_combo = combos.append
+    monkeypatch.setattr(macos.PynputInput, "type_char", lambda self, ch: keys.append(ch))
+    monkeypatch.setattr(macos, "PASTE_GAP", 0)
+    for ch in "a你\n":
+        io.type_char(ch)
+    assert put == ["a", "你"] and combos == ["cmd+v", "cmd+v"] and keys == ["\n"]
