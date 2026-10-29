@@ -14,8 +14,8 @@ close_friends = []          # 优先互动
 never_comment = []          # 永不评论，内容也不会被提取或发送给 LLM
 
 [executor]
-pause_on_user_input = true      # 你在用电脑时暂停
-resume_after_idle_sec = 120     # 空闲多久后继续
+pause_on_user_input = true      # 你在用电脑时让开：先等你停手再开始，跑起来以后你一动就停下
+resume_after_idle_sec = 120     # 无人值守执行：键鼠停下多久才开始
 # panic_hotkey = "ctrl+alt+cmd+." # 急停：中止当前动作并清空队列（默认 macOS ⌃⌥⌘. / Windows Ctrl+Alt+Shift+.；被占用时自动换一个）
 dry_run = false                 # 空跑：完整执行但跳过最后的「发送」
 # play_sounds = true            # 执行时给操作配上音效（鼠标点击声、青轴打字声、回车；目前只有 Windows）

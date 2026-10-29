@@ -72,7 +72,7 @@ The value of a digital twin isn't how much it does — it's how much **what it d
 | 💬 **Commenting** | Watches for new posts and replies, drafts in your voice, and **puts every draft in the pending queue** — nothing is sent until you confirm |
 | 📝 **Posting** | Drafts posts following your active hours and posting frequency, **also through the pending queue** — irregular but consistent |
 | 🌙 **Rhythm simulation** | Has active and quiet hours. No late-night posts. Weekend behavior shifts |
-| 🙋 **Yields the computer** | Pauses automatically while you're using the machine and resumes when you leave; a panic hotkey stops it at any time |
+| 🙋 **Yields the computer** | Waits until you stop using the machine before starting, and stops as soon as you touch the keyboard or mouse mid-run; a panic hotkey stops it at any time |
 
 > Actions that speak for you — comments and posts — always go through the **pending queue** first. **Approve, edit and reject are all learning signals.** Once approvals and edits become rare and the drafts match how you write, you can enable "send without confirmation" per action in `config.toml`.
 
@@ -172,7 +172,7 @@ Who owns each step:
 ## 🖱️ Execution rules
 
 - **All platforms use screen-level flow operations**, including the web versions of Bilibili and Douyin. From the flow's perspective, a browser window and a client window are indistinguishable — both are just pixel regions on screen. Operating a browser via flows means the browser sees real CGEvent input, which is safer than CDP.
-- **One mouse, one keyboard**: studio recording, manual runs and engine-scheduled actions all go through `flow/executor.py`, queued and mutually exclusive. When it detects you using the computer, the executor pauses and resumes once you're idle.
+- **One mouse, one keyboard**: studio recording, manual runs and engine-scheduled actions all go through `flow/executor.py`, queued and mutually exclusive. While you're using the computer, a job waits for you to stop before it starts; once running, any keyboard or mouse input stops it, and it doesn't resume on its own.
 - **Window-relative coordinates**: flows record coordinates inside the window, plus the window size and screen scale factor (macOS Retina / Windows display scaling) at recording time. Before running, the window is calibrated to the same size so a resolution change doesn't make clicks miss.
 - **Verify the page before acting**: each step can declare which page it expects to be on (`expected_page`). Before typing or sending, the runner must match the page fingerprint; on mismatch it aborts and flags the action as suspicious in the audit log. Not sending is better than typing a comment into the wrong chat window.
 - **Clear before typing**: text steps first select-all and delete the input field (⌘A on macOS / Ctrl+A on Windows), so text left over from a dry run or an interrupted run is never sent along with the next one.
@@ -278,8 +278,8 @@ close_friends = ["Alice", "Bob"]     # engage first
 never_comment = ["Work group"]       # never comment
 
 [executor]
-pause_on_user_input = true    # pause while you use the computer
-resume_after_idle_sec = 120   # idle time before resuming
+pause_on_user_input = true    # yield to you: wait until you stop before starting, stop when you touch input mid-run
+resume_after_idle_sec = 120   # unattended runs: how long input must be idle before starting
 panic_hotkey = "ctrl+alt+cmd+." # panic stop: abort current action and clear queue
 dry_run = false               # dry run: execute fully but skip the final "send"
 
@@ -340,7 +340,7 @@ cyber-worker/
 │   │   ├── recorder.py             # Recording engine (pynput listener; gaps become delay rows)
 │   │   ├── anchors.py              # Region of a frame → page anchor (shared by studio and CLI)
 │   │   ├── runner.py               # Runs one flow: calibrate window → steps (verify page before type/send) → screenshot; supports dry run
-│   │   ├── executor.py             # Global executor: queues all actions, pauses on user input, panic hotkey clears queue
+│   │   ├── executor.py             # Global executor: queues all actions, waits for you to stop, stops on user input, panic hotkey clears queue
 │   │   ├── locator/                # Targeting (decides where to click; recognition is delegated to vision/)
 │   │   │   ├── coord.py            # Coordinate targeting (baseline)
 │   │   │   ├── text.py             # Text buttons (uses vision/ocr)
@@ -442,7 +442,7 @@ cyber-worker/
 │   │   └── test_feedback.py        # Feedback routing (three actions → their models)
 │   ├── flow/
 │   │   ├── test_humanize.py        # Bezier trajectory, lognormal typing
-│   │   ├── test_executor.py        # Mutual exclusion, pause on user input, panic stop clears queue
+│   │   ├── test_executor.py        # Mutual exclusion, wait for idle, stop on user input, panic stop clears queue
 │   │   ├── test_runner.py          # Execution, window calibration, abort on page mismatch, dry run never sends
 │   │   ├── test_detect.py          # Region change detection (TP/FP/TN/FN)
 │   │   ├── test_anomaly.py         # Single-frame coarse filter FP/FN
@@ -497,7 +497,7 @@ cyber-worker/
 | Status | Item |
 | :---: | :--- |
 | 🚧 | `flow/` minimal loop (record + window calibration + page verification + execute + post-action screenshot + dry run): verified on Windows, pending on macOS |
-| 🚧 | Global executor (mutual exclusion, pause while you use the computer, panic stop): verified on Windows, pending on macOS |
+| 🚧 | Global executor (mutual exclusion, yields while you use the computer, panic stop): verified on Windows, pending on macOS |
 | ✅ | Audit page (suspicion ranking, spot checks, daily report; failed steps come with a "how to fix" note and a button straight to the fix) |
 | ✅ | `studio/` app pages (app overview, each app's flow cards: description, last run) + flow editor (create + record + edit + anchors + find-by-image clicks + wait-for-page + dry run / run + dark / light appearance + settings center + onboarding tour; every problem comes with a one-click fix) |
 | ✅ | Platform pack export / import (one-click `.cwpack` export, drop onto the page to import, easy to share with others) |
@@ -548,7 +548,7 @@ A digital twin should never say things you didn't know it would say — you teac
 <details>
 <summary><b>Will it fight me for the mouse?</b></summary>
 
-No. Every action goes through one executor queue; it pauses as soon as it detects your keyboard or mouse input and resumes after an idle period (configurable in `config.toml`). The panic hotkey aborts the current action and clears the queue at any time.
+No. Every action goes through one executor queue; it doesn't start while you're using the keyboard or mouse (it waits for an idle period, configurable in `config.toml`), and once running it stops as soon as you touch either. The panic hotkey aborts the current action and clears the queue at any time.
 
 </details>
 

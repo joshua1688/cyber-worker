@@ -681,17 +681,17 @@ function tickCountdown() {
   if (!WAIT.known) {
     // 还没收到第一次倒计时（或者根本不用等）
     $("#run-busy-title").textContent = "准备开始…";
-    $("#run-busy-sub").textContent = `为了不跟你抢鼠标，键鼠停下 ${S.idleSec} 秒才会开始`;
+    $("#run-busy-sub").textContent = `等你停手 ${S.idleSec} 秒再开始，免得跟你抢着操作`;
     fill.style.width = "0%";
     return;
   }
   const now = performance.now();
   const rem = Math.max(0, (WAIT.until - now) / 1000);
   const reset = WAIT.resetAt && now - WAIT.resetAt < RESET_HINT_MS;
-  $("#run-busy-title").textContent = rem > 0 ? `鼠标别动，${rem.toFixed(1)} 秒后自动开始` : "马上开始…";
+  $("#run-busy-title").textContent = rem > 0 ? `别动鼠标或键盘，${rem.toFixed(1)} 秒后开始` : "马上开始…";
   $("#run-busy-sub").textContent = reset
     ? "检测到你在动，重新计时"
-    : `为了不跟你抢鼠标，键鼠停下 ${fmtSec(WAIT.total)} 秒才会开始`;
+    : `等你停手 ${fmtSec(WAIT.total)} 秒再开始，免得跟你抢着操作`;
   $("#run-busy").classList.toggle("reset", !!reset);
   fill.style.width = `${WAIT.total ? Math.min(100, (1 - rem / WAIT.total) * 100) : 100}%`;
 }
@@ -2219,7 +2219,7 @@ function startTour() {
       body: "输入和发送步骤执行前会核对「所在页面」，对不上就停下，宁可不发也不发错。说明藏在 ⓘ 里，不常用的选项在「更多」里。空跑 / 执行的进度和每一步截图在「运行」里。",
       before: () => { if (S.flow?.steps.length && S.selected < 0) select(0); setTab("step"); } },
     { el: "#btn-panic", title: "随时可以停",
-      body: `点「急停」或在任何窗口里按 <kbd>${escapeHtml(prettyKey(S.hotkey) || "急停热键")}</kbd> 立刻中止。执行时你一动键鼠，它也会自己停下来。` },
+      body: `点「急停」或在任何窗口里按 <kbd>${escapeHtml(prettyKey(S.hotkey) || "急停热键")}</kbd> 立刻中止。执行时你一动鼠标或键盘，它也会自己停下来。` },
     { el: "#btn-settings", title: "设置都在齿轮里",
       body: `深色 / 浅色外观、快捷键、录制与执行的细节都在这里。录制开关现在是 ${rec}，想换就在「快捷键」里直接按下新的组合键；跟其他软件或系统冲突会当场提示。` },
     { el: "#nav-audit", title: "事后回看",

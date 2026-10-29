@@ -132,17 +132,6 @@ def test_calibration_failure(env):
     assert r.status is RunStatus.FAILED and audit.entries[-1].action == "calibrate"
 
 
-def test_recalibrates_after_pause(env):
-    io, _, runner, book = env
-
-    class PausingGate(Gate):
-        def wait(self):
-            return True
-
-    runner.run(flow(), pages=book, variables={"comment_draft": "x"}, gate=PausingGate())
-    assert io.calibrations == 1 + 3
-
-
 def test_panic_is_audited_and_propagates(env):
     io, audit, runner, book = env
 
@@ -156,7 +145,7 @@ def test_panic_is_audited_and_propagates(env):
 
 
 def test_panic_stops_a_long_delay_right_away(tmp_path):
-    """延迟 30 秒：中途按急停马上停，不用等完；你动一下鼠标不会让延迟中止（下一步之前自然会暂停等你）。"""
+    """延迟 30 秒：中途按急停马上停，不用等完。"""
     io = FakeIO(lambda: screen_with(pattern()))
     slept = []
     runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=random.Random(0),
@@ -165,15 +154,32 @@ def test_panic_stops_a_long_delay_right_away(tmp_path):
 
     class PanicAfter(Gate):
         def check(self):
-            raise UserInterrupted()  # 延迟期间不看这个
-
-        def check_cancel(self):
             if sum(slept) >= 1.0:
                 raise Cancelled()
 
     with pytest.raises(Cancelled):
         runner.run(s, gate=PanicAfter())
     assert 1.0 <= sum(slept) < 1.2
+
+
+def test_user_input_during_a_delay_stops_the_run(tmp_path):
+    """延迟里你动了键鼠：和动作中一样停下（记成你在用电脑），后面的步骤不做，也不会过一会儿自己接着跑。"""
+    io = FakeIO(lambda: screen_with(pattern()))
+    slept, audit = [], MemoryAudit()
+    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=random.Random(0), sleep=slept.append)
+    s = flow(variables=[], steps=[{"id": "d01", "action": "wait", "seconds": 30},
+                                  {"id": "s01", "action": "click", "x": 20, "y": 20}])
+
+    class ActiveAfter(Gate):
+        def check(self):
+            if sum(slept) >= 1.0:
+                raise UserInterrupted()
+
+    r = runner.run(s, gate=ActiveAfter())
+    assert r.status is RunStatus.ABORTED and "检测到你在用电脑" in r.reason
+    assert 1.0 <= sum(slept) < 1.2
+    assert audit.entries[-1].step_id == "d01"
+    assert not [c for c in io.calls if c[0] in ("click", "move")]  # 第 1 步没做
 
 
 def test_user_input_mid_step_aborts_without_sending(env):

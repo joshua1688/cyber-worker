@@ -294,9 +294,9 @@ const Settings = (() => {
       <div class="set-group">
         <div class="set-group-head"><b>执行</b></div>
         ${row("显示操作效果", "执行和空跑时，在屏幕上画出每一下点击（双击两圈、右键橙色）、长按、拖动轨迹、滚动和按键 / 输入的内容，看得清它在做什么。只是画出来，点不到也截不进截图，不影响执行", sw("show_effects"))}
-        ${row("开始前等你停手", "在 studio 里点空跑 / 执行后，等键盘鼠标停下这么久才开始，免得跟你抢鼠标", secs("run_idle_sec", 0, 60, 0.5))}
-        ${row("你在用电脑时暂停", "无人值守执行时，检测到你在用键盘鼠标就先停下，等你离开再继续", sw("pause_on_user_input"))}
-        ${row("空闲多久后继续", "暂停后，键盘鼠标停下这么久才继续执行", secs("resume_after_idle_sec", 0, 3600, 5),
+        ${row("开始前等你停手", "点空跑 / 执行后，等你停手才开始，免得跟你抢着操作", secs("run_idle_sec", 0, 60, 0.5))}
+        ${row("你在用电脑时让开", "先等你停手再开始；跑起来以后你一动鼠标或键盘就停下。关掉就完全不管你在不在用", sw("pause_on_user_input"))}
+        ${row("无人值守时等你停手多久", "无人值守执行开始前，要等你停手才开始（在页面上点的空跑 / 执行，看上面的「开始前等你停手」）", secs("resume_after_idle_sec", 0, 3600, 5),
           data.pause_on_user_input ? "" : "disabled")}
       </div>
       <div class="set-group">
@@ -307,7 +307,7 @@ const Settings = (() => {
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>审计</b></div>
-        ${row("审计记录保留", "超过这么多天的审计记录和截图，下次启动 studio 时自动删掉。想马上删某一天，在审计页右上角点垃圾桶「清空这一天」", days("audit_keep_days", 1, 3650))}
+        ${row("审计记录保留", "更早的审计记录和截图，下次启动程序时自动删掉。想马上删某一天，在审计页右上角点垃圾桶「清空这一天」", days("audit_keep_days", 1, 3650))}
       </div>`;
   }
 

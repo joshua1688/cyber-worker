@@ -1,7 +1,7 @@
 """全局执行器：所有操作鼠标键盘的任务都从这里排队，同一时刻只有一个在跑。
 
-- 你在用电脑时（距上次真实输入不足 resume_after_idle_sec 秒），任务开始前和每步之间都会暂停等待；
-  步骤进行到一半你开始用电脑，该步骤立即中止（UserInterrupted）。
+- 你在用电脑时（距上次真实输入不足 resume_after_idle_sec 秒），任务先等你停手再开始；
+  跑起来以后你一动键鼠（动作中、延迟里都算），这次运行就停下（UserInterrupted），不会自己接着跑。
 - panic() 急停：正在跑的任务在下一个检查点抛 Cancelled，排队中的任务全部取消。
 """
 
@@ -31,16 +31,13 @@ class _JobGate(Gate):
         if self._ex._generation != self._gen:
             raise Cancelled()
 
-    def check_cancel(self) -> None:
-        self._check_cancel()
-
     def check(self) -> None:
         self._check_cancel()
         if self._ex._user_active(self._idle_sec):
             raise UserInterrupted()
 
     def wait(self, on_wait: Callable[[float], None] | None = None) -> bool:
-        """on_wait(还要等几秒)：等待期间每次检查都报一次，界面拿去显示倒计时（你一动就回到满值）。"""
+        """开始之前等你停手。on_wait(还要等几秒)：等待期间每次检查都报一次，界面拿去显示倒计时（你一动就回到满值）。"""
         paused = False
         while True:
             self._check_cancel()

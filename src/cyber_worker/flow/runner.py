@@ -52,21 +52,14 @@ class Cancelled(Exception):
 
 
 class UserInterrupted(Exception):
-    """动作进行到一半时你开始用电脑了。步骤之间会暂停等待，步骤中途只能中止，避免和你的输入混在一起。"""
+    """跑起来以后你动了键鼠（动作中、延迟里都算）：停下这次运行，不和你抢鼠标，也不会过一会儿自己接着跑。"""
 
 
 class Gate:
     """执行器交给 runner 的闸门。默认实现什么都不拦。"""
 
-    def wait(self) -> bool:
-        """每步之前调用：你在用电脑时阻塞；返回 True 表示刚暂停过（窗口可能被动过，需重新校准）。"""
-        return False
-
     def check(self) -> None:
-        """动作内部频繁调用：急停抛 Cancelled，你开始用电脑抛 UserInterrupted。"""
-
-    def check_cancel(self) -> None:
-        """只查急停（延迟期间用：你动一下鼠标不该让整次运行中止，下一步之前自然会暂停等你）。"""
+        """每步之前、动作和延迟里频繁调用：急停抛 Cancelled，你动了键鼠抛 UserInterrupted。"""
 
 
 class RunStatus(str, Enum):
@@ -145,10 +138,10 @@ class Runner:
         targets: dict[str, object] = {}  # 目标图缓存
         for step in flow.steps:
             try:
-                paused = gate.wait()
+                gate.check()  # 开跑前执行器已经等你停过手；跑起来以后你一动就停下，不再暂停等你
                 key = step.win or MAIN
-                if not isinstance(step, Wait) and (key != current or paused):
-                    # 换窗口（或者你刚用过电脑，窗口可能被挪了）：把这一步的窗口调到前台、校准尺寸。
+                if not isinstance(step, Wait) and key != current:
+                    # 换窗口：把这一步的窗口调到前台、校准尺寸。
                     # 主窗口以外的窗口常常是上一步才打开的（比如双击会话弹出的聊天窗口），给它一点时间出现
                     geo = self._calibrate(flow.window_for(key), gate, wait=0 if key == MAIN else WINDOW_WAIT,
                                           avoid=flow.other_titles(key))
@@ -382,7 +375,7 @@ class Runner:
                 mouse.move(self.io, geo.to_screen(step.x, step.y), self.rng, self.sleep, check=gate.check)
             scroll_act.scroll(self.io, step.dy, self.rng, self.sleep, dx=step.dx, check=gate.check)
         elif isinstance(step, Wait):
-            self._pause(step.seconds, gate.check_cancel)
+            self._pause(step.seconds, gate.check)  # 延迟里你动了键鼠也停下，和动作中一样
         else:  # pragma: no cover
             raise TypeError(f"未知步骤：{step!r}")
 
