@@ -2020,6 +2020,13 @@ document.addEventListener("keydown", (e) => {
     closeStepMenus();
     return;
   }
+  // 「＋」「录制 ▾」「截图 ▾」下拉开着：Esc 先关它（和右键菜单、流程选择器一样），不去动选中的步骤
+  const drops = ["#add-menu", "#record-menu", "#capture-menu"].filter((m) => !$(m).hidden);
+  if (e.key === "Escape" && drops.length) {
+    drops.forEach((m) => { $(m).hidden = true; });
+    $("#btn-add").setAttribute("aria-expanded", false);
+    return;
+  }
   const typing = e.target.matches("input, textarea, select");
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "s") {

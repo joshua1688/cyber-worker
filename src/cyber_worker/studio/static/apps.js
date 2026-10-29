@@ -41,7 +41,10 @@ function failHtml(m) {
   const r = m.last;
   if (!r?.bad) return "";
   const no = /^s(\d+)$/.exec(r.step_id || "");
-  const why = (r.detail || "").replace(/^[A-Za-z_][\w.]*(Error|Exception)?:\s*/, "").replace(/^s\d+ /, "").split(/[（(]/)[0];
+  // 和审计页、运行面板一样说人话；human 认不出、原样返回的，才去掉括号里的细节
+  const raw = (r.detail || "").replace(/^s\d+ /, "");
+  const said = human(raw);
+  const why = said === raw ? said.split(/[（(]/)[0] : said;
   return `<a class="flow-fail" href="${editUrl(m.id, r.step_id ? `&step=${encodeURIComponent(r.step_id)}` : "")}">
     ${no ? `第 ${+no[1]} 步：` : ""}${escapeHtml(why || "没做成")} · 去看看 →</a>`;
 }
