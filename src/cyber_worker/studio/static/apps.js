@@ -129,7 +129,7 @@ function appHtml(a) {
       </div>
       ${failHtml(m)}
       <span class="flow-actions">
-        <a class="btn sm" href="${editUrl(m.id)}">${icon("sliders")}编辑</a>
+        <a class="btn sm" href="${editUrl(m.id)}">${icon("edit")}编辑</a>
         <a class="btn sm" href="${editUrl(m.id, "&dry=1")}" title="打开这个流程，完整走一遍但不发送">${icon("flask")}空跑</a>
       </span>
     </article>`).join("");

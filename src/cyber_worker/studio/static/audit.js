@@ -424,7 +424,7 @@ function renderViewer() {
           e.detail && reason !== e.detail ? ` · 详细：${escapeHtml(e.detail)}` : ""}</small>
       </div>
       ${advice ? `<div class="advice">${icon("info")}<div><b>怎么修</b><p>${escapeHtml(advice.text)}</p>
-        ${advice.edit && id ? `<a class="btn sm primary" href="/?flow=${encodeURIComponent(id)}&step=${encodeURIComponent(e.step_id)}">${icon("sliders")}去修改</a>` : ""}</div></div>` : ""}
+        ${advice.edit && id ? `<a class="btn sm primary" href="/?flow=${encodeURIComponent(id)}&step=${encodeURIComponent(e.step_id)}">${icon("edit")}去修改</a>` : ""}</div></div>` : ""}
       ${e.screenshot_url ? `<div class="viewer-shot"><img src="${e.screenshot_url}" alt="操作后截图"></div>`
         : `<p class="no-shot">${icon("image")}这一步没有截图${isBad(e) ? "：没做成，所以没有操作后的画面" : ""}</p>`}
     </div>
@@ -433,7 +433,7 @@ function renderViewer() {
         title="${seen(g) ? "再点一下撤销" : "这次运行看过了，没问题；自动跳到下一次"}">${icon("check")}${seen(g) ? "已看过" : "看过了"} <kbd>1</kbd></button>
       ${noFix(g) ? "" : `<button class="btn ${flagged(g) ? "danger" : "danger-ghost"}" data-act="fix"
         title="${flagged(g) ? "再点一下撤销" : "这次运行做错了：留在「要修」里，回头去改流程"}">${icon("alert")}${flagged(g) ? "已标为要修" : "有问题，要修"} <kbd>2</kbd></button>`}
-      ${flagged(g) && !noFix(g) && !(advice?.edit && id) ? (id ? `<a class="btn" href="/?flow=${encodeURIComponent(id)}&step=${encodeURIComponent(fixStep.step_id)}">${icon("sliders")}去修改</a>`
+      ${flagged(g) && !noFix(g) && !(advice?.edit && id) ? (id ? `<a class="btn" href="/?flow=${encodeURIComponent(id)}&step=${encodeURIComponent(fixStep.step_id)}">${icon("edit")}去修改</a>`
         : `<button class="btn" disabled title="这个流程已经删了，没法再改">${icon("trash")}流程已删除</button>`) : ""}
       <span class="grow"></span>
       <span class="muted" style="font-size:12px"><kbd>↑</kbd> <kbd>↓</kbd> 切换运行 · <kbd>←</kbd> <kbd>→</kbd> 切换步骤</span>
