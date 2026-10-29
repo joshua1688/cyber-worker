@@ -6,7 +6,7 @@
 - cues()：一个操作事件（和屏幕特效同一套：click / double / press / release / scroll / key / type / hover）
   该放哪几个声音、各晚多少秒。
 - Mixer：把同时在响的几个声音叠在一起（打字很快，一个声音还没完下一个就来了；不能像系统 PlaySound 那样互相切断）。
-- 真正出声的是平台的 Sound（Windows 见 win_sound）；其他平台暂时不出声（NullSound）。
+- 真正出声的是平台的 Sound：Windows 见 win_sound，macOS 见 mac_sound。
 """
 
 from __future__ import annotations

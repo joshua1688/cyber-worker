@@ -4,7 +4,7 @@
 - EffectsIO 包在 ScreenIO 外面，只给 runner 用（录制、截图不经过它）：每个键鼠动作照常交给里面的 io，
   再告诉 Overlay 画什么、告诉 Sound 放什么音效（sounds.py）。特效、音效出了错都不影响执行。
 - EffectBoard 把这些事件变成一个个特效，按时间算出每一帧的图（预乘 alpha 的 BGRA），和平台无关，可以单测。
-- Overlay 是平台的画法：Windows 见 win_overlay（点不到、截不到的置顶透明小窗口）；其他平台暂时不画。
+- Overlay 是平台的画法：Windows 见 win_overlay，macOS 见 mac_overlay（点不到、置顶的透明小窗口）。
 
 坐标一律是屏幕物理像素，由 Overlay 自己取「此刻鼠标在哪」，这里不换算。
 """
@@ -42,7 +42,7 @@ class Overlay(Protocol):
 
 
 class NullOverlay:
-    """不画（macOS 暂未实现；测试用）。"""
+    """不画（测试用）。"""
 
     def show(self, kind: str, **kw) -> None:
         pass

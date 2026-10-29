@@ -73,7 +73,11 @@ def _platform_overlay() -> Overlay:
         from cyber_worker.flow.io.win_overlay import WinOverlay
 
         return WinOverlay()
-    return NullOverlay()  # TODO: macOS（NSWindow ignoresMouseEvents + sharingType none）
+    if sys.platform == "darwin":
+        from cyber_worker.flow.io.mac_overlay import MacOverlay
+
+        return MacOverlay()
+    return NullOverlay()
 
 
 def _platform_sound() -> Sound:
@@ -81,7 +85,11 @@ def _platform_sound() -> Sound:
         from cyber_worker.flow.io.win_sound import WinSound
 
         return WinSound()
-    return NullSound()  # TODO: macOS（AVAudioEngine 或 afplay 混好的片段）
+    if sys.platform == "darwin":
+        from cyber_worker.flow.io.mac_sound import MacSound
+
+        return MacSound()
+    return NullSound()
 
 
 def build(config_path: str | Path = "config.toml") -> App:
