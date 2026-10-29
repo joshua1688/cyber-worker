@@ -100,6 +100,25 @@ def held_from_flags(flags: int) -> set[str]:
     return {name for name, bit in _FLAG_BITS.items() if flags & bit}
 
 
+_names: dict[int, str] = {}
+
+
+def _process_name(pid: int | None, shown: str) -> str:
+    """屏幕窗口列表给的是本地化的程序名（中文系统上 TextEdit 叫「文本编辑」、Finder 叫「访达」），
+    而新建流程、找窗口用的是 System Events 的进程名（TextEdit）。对不上的话录制时每个事件都被当成
+    「别的程序」丢掉，一步都录不到。按进程号换成可执行文件名，和 System Events 的一致（实测 TextEdit、
+    Finder、Terminal、预览、系统设置都对得上）。"""
+    if pid is None:
+        return shown
+    if pid not in _names:
+        from AppKit import NSRunningApplication
+
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        url = app.executableURL() if app is not None else None
+        _names[pid] = str(url.lastPathComponent()) if url is not None else shown
+    return _names[pid]
+
+
 def _check_names(window: Window) -> None:
     if not _APP_NAME.match(window.app):
         raise CalibrationError(f"程序名「{window.app}」里有特殊字符，没法控制它的窗口")
@@ -219,7 +238,7 @@ class MacScreenIO(PynputInput):
             if w.get("kCGWindowLayer", 1) != 0:  # 只要普通窗口（菜单栏、Dock 等层级不为 0）
                 continue
             b = w.get("kCGWindowBounds") or {}
-            app = w.get("kCGWindowOwnerName") or ""
+            app = _process_name(w.get("kCGWindowOwnerPID"), w.get("kCGWindowOwnerName") or "")
             if not _APP_NAME.match(app) or b.get("Width", 0) < 200 or b.get("Height", 0) < 150:
                 continue
             yield app, w.get("kCGWindowName") or "", b
