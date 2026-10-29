@@ -21,8 +21,10 @@ class Hit:
     score: float
 
 
-def find_all(shot: np.ndarray, ref: np.ndarray, threshold: float, *, limit: int = 20) -> tuple[list[Hit], float]:
-    """ref 在 shot 里所有得分 ≥ threshold 的位置（互不重叠，按得分从高到低），以及全图最高分。"""
+def find_all(shot: np.ndarray, ref: np.ndarray, threshold: float, *, limit: int = 20,
+             apart: float = 0.5) -> tuple[list[Hit], float]:
+    """ref 在 shot 里所有得分 ≥ threshold 的位置（按得分从高到低），以及全图最高分。
+    apart：两处至少相隔 ref 宽、高的这么多倍才算两处，近了算同一处。"""
     s, r = gray(shot), gray(ref)
     if r.shape[0] > s.shape[0] or r.shape[1] > s.shape[1] or r.std() < 1:
         return [], 0.0
@@ -30,14 +32,14 @@ def find_all(shot: np.ndarray, ref: np.ndarray, threshold: float, *, limit: int 
     res = np.nan_to_num(res, nan=0.0)
     best = float(res.max())
     hits: list[Hit] = []
-    rh, rw = r.shape
+    dy, dx = int(r.shape[0] * apart), int(r.shape[1] * apart)
     for _ in range(limit):
         _, score, _, (x, y) = cv2.minMaxLoc(res)
         if score < threshold:
             break
         hits.append(Hit(x, y, float(score)))
         # 抹掉这一处附近，找下一处（同一个目标挪一两个像素的高分不算第二处）
-        res[max(0, y - rh // 2):y + rh // 2 + 1, max(0, x - rw // 2):x + rw // 2 + 1] = -1
+        res[max(0, y - dy):y + dy + 1, max(0, x - dx):x + dx + 1] = -1
     return hits, best
 
 
@@ -70,7 +72,9 @@ def pick_target(frame: np.ndarray, x: float, y: float, scale: float, *, min_text
         crop = g[y0:y0 + ph, x0:x0 + pw]
         if _texture(crop) < min_texture:
             continue
-        hits, _ = find_all(g, crop, max_similar, limit=3)
+        # 抹掉的范围要和下面「算不算别处」一样小：按默认的半个宽度抹，框比相同按钮的间距宽时，
+        # 旁边那个一模一样的按钮会被当成「同一处」抹掉，大框就被误判成独一无二
+        hits, _ = find_all(g, crop, max_similar, limit=3, apart=0.25)
         others = [t for t in hits if abs(t.x - x0) > pw / 4 or abs(t.y - y0) > ph / 4]
         if not others:
             return x0 / scale, y0 / scale, pw / scale, ph / scale
