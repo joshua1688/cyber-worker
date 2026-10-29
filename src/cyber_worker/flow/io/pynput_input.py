@@ -11,12 +11,40 @@ import threading
 import time
 from collections.abc import Callable
 
-if sys.platform == "darwin":
-    # pynput 每个监听线程启动时都会取 AXIsProcessTrusted；pyobjc 第一次取时的懒加载没加锁，
-    # 几个线程同时取会有一个 KeyError 退出（那个监听就没了）。在这里（主线程）先取一次
-    import HIServices
 
-    HIServices.AXIsProcessTrusted  # noqa: B018
+def _lock_objc_lazy_imports() -> None:
+    """pyobjc 的系统函数是第一次用到时才加载的，这一步没加锁：几个监听线程同时第一次用同一个函数
+    （AXIsProcessTrusted、CGEventGetLocation……），有一个会 KeyError，那个监听就死了
+    （启动时丢了热键 / 输入监听，录制时丢了鼠标，一步都录不到）。给每个懒加载模块的取属性包一把锁；
+    加载完的会缓存在模块里，以后不再经过这里，不影响速度。"""
+    import objc
+    import objc._lazyimport as lazy
+
+    lock = threading.RLock()  # 可重入：取 Quartz.X 时会再去它依赖的模块里取
+    lazy_getattr = "createFrameworkDirAndGetattr.<locals>.__getattr__"
+
+    def locked(getattr_):
+        def inner(name):
+            with lock:
+                return getattr_(name)
+        inner.locked = True
+        return inner
+
+    for module in list(sys.modules.values()):  # 已经导入了的（Quartz、HIServices……）
+        getattr_ = getattr(module, "__dict__", {}).get("__getattr__")
+        if getattr(getattr_, "__qualname__", "") == lazy_getattr:
+            module.__getattr__ = locked(getattr_)
+    create = lazy.createFrameworkDirAndGetattr  # 以后才导入的：框架的 __init__ 用 objc.createFrameworkDirAndGetattr 生成
+    if not getattr(create, "locked", False):
+        def locked_create(*args, **kwargs):
+            dir_, getattr_ = create(*args, **kwargs)
+            return dir_, locked(getattr_)
+        locked_create.locked = True
+        lazy.createFrameworkDirAndGetattr = objc.createFrameworkDirAndGetattr = locked_create
+
+
+if sys.platform == "darwin":
+    _lock_objc_lazy_imports()
 
 _SPECIAL_KEYS = {
     "enter": "enter", "return": "enter", "tab": "tab", "space": "space",
