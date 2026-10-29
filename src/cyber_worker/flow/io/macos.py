@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cyber_worker.flow.io.base import CalibrationError, WindowGeometry, WindowInfo
+from cyber_worker.flow.io.base import CalibrationError, WindowGeometry, WindowInfo, pick_window
 from cyber_worker.flow.io.pynput_input import PynputInput
 from cyber_worker.flow.schema import Window
 from cyber_worker.flow.screenshot.storage import read_image
@@ -48,6 +48,46 @@ def _osascript(flow: str, what: str | None = None) -> str:
 
 def _what(window: Window) -> str:
     return f"{window.app}（标题含「{window.title}」）" if window.title else window.app
+
+
+def _windows_of(window: Window) -> list[tuple[int, str, float, float]]:
+    """这个程序的窗口：(序号, 标题, 宽, 高)，最前面的在前（AppleScript 里 window 1 就是最前面的）。"""
+    out = _osascript(
+        f'tell application "System Events" to tell process "{window.app}"\n'
+        '  set out to ""\n'
+        '  set i to 0\n'
+        '  repeat with w in windows\n'
+        '    set i to i + 1\n'
+        '    try\n'
+        '      set {ww, hh} to size of w\n'
+        '      set out to out & i & tab & (name of w) & tab & ww & tab & hh & linefeed\n'
+        '    end try\n'
+        '  end repeat\n'
+        '  return out\n'
+        'end tell',
+        _what(window),
+    )
+    return parse_windows(out)
+
+
+def parse_windows(out: str) -> list[tuple[int, str, float, float]]:
+    found = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 4:
+            title = parts[1] if parts[1] != "missing value" else ""
+            found.append((int(parts[0]), title, float(parts[2]), float(parts[3])))
+    return found
+
+
+def _target(window: Window, avoid: Iterable[str]) -> str:
+    """AppleScript 里指这个窗口的写法。记了标题按标题找（最前面那个）；没记标题时同一个程序可能开着好几个窗口，
+    只拿最前面的会拿错（聊天窗口在最前时，主窗口被当成聊天窗口、还被缩成主窗口的尺寸）：
+    和 Windows 一样避开流程里其他窗口的标题，挑尺寸最接近录制时的（pick_window）。"""
+    if window.title:
+        return f'(first window whose name contains "{window.title}")'
+    index = pick_window(_windows_of(window), (window.width, window.height), avoid)
+    return f"window {index or 1}"
 
 
 def _check_names(window: Window) -> None:
@@ -210,8 +250,7 @@ class MacScreenIO(PynputInput):
 
     def locate_window(self, window: Window, avoid: Iterable[str] = ()) -> WindowGeometry:
         _check_names(window)
-        target = (f'(first window whose name contains "{window.title}")'
-                  if window.title else "window 1")
+        target = _target(window, avoid)
         out = _osascript(  # 不 activate、不 AXRaise、不改尺寸；找不到时 _osascript 抛 CalibrationError
             f'tell application "System Events" to tell process "{window.app}"\n'
             f"  get (position of {target}) & (size of {target})\n"
@@ -223,12 +262,10 @@ class MacScreenIO(PynputInput):
         return WindowGeometry(x, y, w, h, scale=shot.shape[1] / w)
 
     def calibrate(self, window: Window, avoid: Iterable[str] = ()) -> WindowGeometry:
-        # TODO(macOS)：没记标题、同一个程序开着好几个窗口时，照 pick_window 避开 avoid、挑尺寸最接近的
         _check_names(window)
         _osascript(f'tell application "{window.app}" to activate', _what(window))
         time.sleep(self._settle)
-        target = (f'(first window whose name contains "{window.title}")'
-                  if window.title else "window 1")
+        target = _target(window, avoid)
         out = _osascript(
             f'tell application "System Events" to tell process "{window.app}"\n'
             f"  set w to {target}\n"
