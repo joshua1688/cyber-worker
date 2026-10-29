@@ -212,7 +212,7 @@ def _start(st, flow_id: str, record_delays: bool, append: bool) -> None:
     rec: Recording | None = None
 
     def on_press(seq, key, win_geo, x, y):
-        # 在键鼠钩子的回调里不能耽搁（太慢系统会把钩子摘掉）：截图和挑目标放到后台线程
+        # 在鼠标键盘钩子的回调里不能耽搁（太慢系统会把钩子摘掉）：截图和挑目标放到后台线程
         t = threading.Thread(target=_grab_target, args=(st, rec, seq, key, win_geo, x, y), daemon=True)
         rec.press_threads.append(t)
         t.start()

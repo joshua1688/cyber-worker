@@ -46,7 +46,7 @@ def build_id(static: Path = STATIC) -> str:
 
 
 def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
-    """run_idle_sec：点执行后等键鼠停几秒才开始；不给就用配置里的（测试传 0）。"""
+    """run_idle_sec：点执行后等鼠标和键盘停几秒才开始；不给就用配置里的（测试传 0）。"""
 
     @asynccontextmanager
     async def lifespan(_):

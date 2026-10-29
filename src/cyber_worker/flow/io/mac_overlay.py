@@ -12,7 +12,7 @@ active，MacOverlay 就每帧把 cursor() 发过去，直到它说 idle；小进
 小进程是 Accessory，不进 Dock）、所有桌面空间和全屏程序上都显示，sharingType = None 尽量不进截图。
 图按 Retina 的像素画（EffectBoard 的 scale = backingScaleFactor），窗口位置换回点、左下角原点。
 
-    uv run python -m cyber_worker.flow.io.mac_overlay    # 演示：屏幕中间依次播放各种特效和音效，不碰键鼠
+    uv run python -m cyber_worker.flow.io.mac_overlay    # 演示：屏幕中间依次播放各种特效和音效，不碰鼠标键盘
 """
 
 from __future__ import annotations

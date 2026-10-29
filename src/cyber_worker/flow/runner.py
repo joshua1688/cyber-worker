@@ -52,14 +52,14 @@ class Cancelled(Exception):
 
 
 class UserInterrupted(Exception):
-    """跑起来以后你动了键鼠（动作中、延迟里都算）：停下这次运行，不和你抢鼠标，也不会过一会儿自己接着跑。"""
+    """跑起来以后你动了鼠标或键盘（动作中、延迟里都算）：停下这次运行，不和你抢鼠标，也不会过一会儿自己接着跑。"""
 
 
 class Gate:
     """执行器交给 runner 的闸门。默认实现什么都不拦。"""
 
     def check(self) -> None:
-        """每步之前、动作和延迟里频繁调用：急停抛 Cancelled，你动了键鼠抛 UserInterrupted。"""
+        """每步之前、动作和延迟里频繁调用：急停抛 Cancelled，你动了鼠标或键盘抛 UserInterrupted。"""
 
 
 class RunStatus(str, Enum):
@@ -349,7 +349,7 @@ class Runner:
         elif isinstance(step, Hover):
             x, y = (where.x, where.y) if where else (step.x, step.y)
             mouse.move(self.io, geo.to_screen(x, y), self.rng, self.sleep, check=gate.check)
-            effect = getattr(self.io, "effect", None)  # 执行特效（EffectsIO）：悬停没有键鼠事件，单独告诉它
+            effect = getattr(self.io, "effect", None)  # 执行特效（EffectsIO）：悬停没有鼠标键盘事件，单独告诉它
             if effect is not None:
                 effect("hover", seconds=step.seconds)
             self._pause(step.seconds, gate.check)  # 停住，等资料卡、菜单出来；这时你一动鼠标它就没了，只能中止
@@ -375,7 +375,7 @@ class Runner:
                 mouse.move(self.io, geo.to_screen(step.x, step.y), self.rng, self.sleep, check=gate.check)
             scroll_act.scroll(self.io, step.dy, self.rng, self.sleep, dx=step.dx, check=gate.check)
         elif isinstance(step, Wait):
-            self._pause(step.seconds, gate.check)  # 延迟里你动了键鼠也停下，和动作中一样
+            self._pause(step.seconds, gate.check)  # 延迟里你动了鼠标或键盘也停下，和动作中一样
         else:  # pragma: no cover
             raise TypeError(f"未知步骤：{step!r}")
 

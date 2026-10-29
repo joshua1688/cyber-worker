@@ -1,4 +1,4 @@
-"""录制引擎：把你在目标窗口里的键鼠操作转成 Flow。
+"""录制引擎：把你在目标窗口里的鼠标键盘操作转成 Flow。
 
 RecordingBuilder 是纯逻辑（可测试）；listen() 用 pynput 监听真实输入，阻塞到 stop 被置位。
 规则：
@@ -158,7 +158,7 @@ class RecordingBuilder:
         self.times: dict[str, tuple[float, float]] = {}  # 步骤编号 → (开始, 结束)，插悬停用
         self.hovers: list[_HoverMark] = []
         self.hover_marks: dict[str, _HoverMark] = {}  # finish() 之后：悬停步骤编号 → 它是怎么来的
-        self._lock = threading.Lock()  # _resolve 会登记新窗口：键鼠钩子线程和盯悬停的线程都会调
+        self._lock = threading.Lock()  # _resolve 会登记新窗口：鼠标键盘钩子线程和盯悬停的线程都会调
         self.press_of: dict[str, int] = {}
         self._press_seq = 0
         self._focused = True
@@ -516,7 +516,7 @@ def listen(
     locate(x, y)：系统输入坐标处是哪个窗口；foreground()：前台是哪个窗口。不传就只认主窗口。
     held()：此刻按着的修饰键。用快捷键开始录制时 Alt 还按着，监听没看到它按下，要问一下。
 
-    include_injected=True 时程序自己发出的键鼠也会录进去——只用于「录制 → 回放」的自测，正常录制不要打开。
+    include_injected=True 时程序自己发出的鼠标键盘事件也会录进去——只用于「录制 → 回放」的自测，正常录制不要打开。
     """
     from pynput import keyboard, mouse
 

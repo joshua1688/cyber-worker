@@ -8,7 +8,7 @@
 所有窗口都在一个专门的线程里创建、更新、销毁（Win32 窗口只能由创建它的线程操作）。
 没有特效时这个线程只是等事件，不占 CPU。
 
-    uv run python -m cyber_worker.flow.io.win_overlay    # 演示：屏幕中间依次播放各种特效和音效，不碰键鼠
+    uv run python -m cyber_worker.flow.io.win_overlay    # 演示：屏幕中间依次播放各种特效和音效，不碰鼠标键盘
 """
 
 from __future__ import annotations

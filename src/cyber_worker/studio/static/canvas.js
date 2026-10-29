@@ -4,7 +4,7 @@
 
 // 连线流动：系统设了「减少动态效果」就不动
 const FLOW = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-// 流动动画每秒最多重画这么多次；一分钟没动键鼠、或者浏览器不在前台就停（停着就是一条静止的虚线），一动就接着走
+// 流动动画每秒最多重画这么多次；一分钟没动鼠标或键盘、或者浏览器不在前台就停（停着就是一条静止的虚线），一动就接着走
 const FLOW_FPS = 30;
 const FLOW_IDLE_MS = 60_000;
 let lastInput = performance.now();

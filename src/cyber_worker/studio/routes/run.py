@@ -77,7 +77,7 @@ def start_run(st, flow_id: str, *, dry_run: bool, variables: dict[str, str]) -> 
     platform = st.flow_path(flow_id).parent.parent.name  # <平台>/flows/<流程>.yaml
 
     def job(gate):
-        # 执行器在调用 job 之前会先等用户松开键鼠；能走到这里就是真正开始了
+        # 执行器在调用 job 之前会先等用户松开鼠标和键盘；能走到这里就是真正开始了
         st.hub.publish({"type": "run_state", "flow_id": flow_id, "state": "running",
                         "dry_run": body.dry_run})
         return st.app.runner.run(

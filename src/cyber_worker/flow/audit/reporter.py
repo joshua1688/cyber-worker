@@ -9,7 +9,7 @@ USER_INTERRUPT = "检测到你在用电脑"  # runner 里 UserInterrupted 的中
 
 
 def outcome(entry: Mapping) -> str:
-    """算成功率时这一步算什么：执行时你动了键鼠、程序让给你（记成 aborted）和急停一样是人为打断，
+    """算成功率时这一步算什么：执行时你动了鼠标或键盘、程序让给你（记成 aborted）和急停一样是人为打断，
     不是流程失败，按 cancelled 算（不进成功率的分母，也不进失败排行）。"""
     if entry["status"] == "aborted" and USER_INTERRUPT in (entry.get("detail") or ""):
         return "cancelled"

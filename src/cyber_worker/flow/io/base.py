@@ -119,7 +119,7 @@ class ScreenIO(Protocol):
         ...
 
     def input_to_points(self, x: float, y: float) -> tuple[float, float]:
-        """键鼠监听拿到的系统坐标 → 点（录制时用）。"""
+        """鼠标键盘监听拿到的系统坐标 → 点（录制时用）。"""
         ...
 
     def mouse_position(self) -> tuple[float, float]: ...
@@ -159,5 +159,5 @@ class ScreenIO(Protocol):
 
 class ActivityMonitor(Protocol):
     def seconds_since_user_input(self) -> float:
-        """距离你上一次真实键鼠输入过了多久（忽略程序注入的事件）。"""
+        """距离你上一次真实鼠标键盘输入过了多久（忽略程序注入的事件）。"""
         ...

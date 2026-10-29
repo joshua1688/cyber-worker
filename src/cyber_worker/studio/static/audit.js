@@ -24,7 +24,7 @@ const pending = (e) => !e.reviewed && e.suspicion >= 0.3;
 const stepName = (e) => (stepNo(e) ? `第 ${stepNo(e)} 步 · ` : "") + (TYPE_TEXT[e.action] || e.action);
 const flagged = (g) => g.es.some((e) => e.reviewed === 2);   // 标了「有问题，要修」
 const seen = (g) => !flagged(g) && g.es.every((e) => e.reviewed === 1);  // 标了「看过了」
-// 停下来是正常保护、不用改流程（你动了键鼠、窗口没开）：只留「看过了」，不给「要修」「去修改」
+// 停下来是正常保护、不用改流程（你动了鼠标或键盘、窗口没开）：只留「看过了」，不给「要修」「去修改」
 const noFix = (g) => (!!g.bad && advise(g.bad)?.edit === false) || (!g.bad && !!stopped(g));
 
 // 成功了、但按图找的得分离门槛很近（规则同 reviewer.TARGET_WEAK）：提前提醒，免得哪天突然找不到

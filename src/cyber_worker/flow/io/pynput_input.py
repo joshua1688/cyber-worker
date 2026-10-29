@@ -1,4 +1,4 @@
-"""基于 pynput 的键鼠操作、真实输入监听和全局热键，macOS 和 Windows 共用。
+"""基于 pynput 的鼠标键盘操作、真实输入监听和全局热键，macOS 和 Windows 共用。
 
 坐标约定：对外一律是「点」。pynput 用的是系统输入坐标——macOS 上就是点，
 Windows（进程开启 DPI 感知后）是物理像素，两者之间差一个 input_factor。
@@ -47,7 +47,7 @@ def _button(name: str):
 
 
 class PynputInput:
-    """ScreenIO 中与键鼠相关的那一半。子类负责窗口与截图，并维护 input_factor。"""
+    """ScreenIO 中与鼠标键盘相关的那一半。子类负责窗口与截图，并维护 input_factor。"""
 
     input_factor: float = 1.0  # 输入坐标 = 点 × input_factor
 
@@ -107,7 +107,7 @@ class PynputInput:
 
 
 class InputActivityMonitor:
-    """监听真实键鼠输入，忽略程序自己注入的事件（pynput ≥ 1.8 的 injected 参数）。"""
+    """监听真实鼠标键盘输入，忽略程序自己注入的事件（pynput ≥ 1.8 的 injected 参数）。"""
 
     def __init__(self) -> None:
         from pynput import keyboard, mouse

@@ -304,7 +304,7 @@ const STATUS_TEXT = {
 // ---------------- 运行结果说人话（审计页用；编辑器的运行面板只用 human 那一句） ----------------
 
 const stepNo = (e) => { const m = /^s(\d+)$/.exec(e.step_id); return m ? +m[1] : null; };
-// 执行时你动了键鼠、程序让给你（runner 记成「中止」）：和急停一样是人为打断，流程没毛病，不算失败
+// 执行时你动了鼠标或键盘、程序让给你（runner 记成「中止」）：和急停一样是人为打断，流程没毛病，不算失败
 const userStop = (e) => e.status === "aborted" && /检测到你在用电脑/.test(e.detail || "");
 
 // 程序写的原因 → 一句人话。细节（得分、等了几秒）放在审计页右边的「详细」里。
@@ -332,7 +332,7 @@ function human(detail) {
 }
 
 // 出了问题的那一步怎么修：{ text, edit }。edit = 要改流程（审计页显示「去修改」）；
-// 不用改流程的（你动了键鼠、窗口没开）只给一句说明。认不出的原因返回 null
+// 不用改流程的（你动了鼠标或键盘、窗口没开）只给一句说明。认不出的原因返回 null
 function advise(e) {
   const t = e.detail || "";
   const no = stepNo(e) ? `第 ${stepNo(e)} 步` : "这一步";

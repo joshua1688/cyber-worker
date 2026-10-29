@@ -163,7 +163,7 @@ def test_panic_stops_a_long_delay_right_away(tmp_path):
 
 
 def test_user_input_during_a_delay_stops_the_run(tmp_path):
-    """延迟里你动了键鼠：和动作中一样停下（记成你在用电脑），后面的步骤不做，也不会过一会儿自己接着跑。"""
+    """延迟里你动了鼠标或键盘：和动作中一样停下（记成你在用电脑），后面的步骤不做，也不会过一会儿自己接着跑。"""
     io = FakeIO(lambda: screen_with(pattern()))
     slept, audit = [], MemoryAudit()
     runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=random.Random(0), sleep=slept.append)

@@ -1,4 +1,4 @@
-"""macOS：screencapture 截图、osascript 定位窗口，键鼠走 pynput。
+"""macOS：screencapture 截图、osascript 定位窗口，鼠标键盘走 pynput。
 
 需要在「系统设置 → 隐私与安全性」中给终端（或 Python）授予：屏幕录制、辅助功能、输入监控。
 """

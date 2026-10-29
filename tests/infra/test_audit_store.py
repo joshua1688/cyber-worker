@@ -113,7 +113,7 @@ def test_day_summary_counts_runs_and_failures(tmp_path):
 
 
 def test_user_stops_and_panic_are_not_failures(tmp_path):
-    """你动了键鼠被打断（记成 aborted）、急停：都是人为停下，不算失败（应用页「N 次失败」、日历红点），
+    """你动了鼠标或键盘被打断（记成 aborted）、急停：都是人为停下，不算失败（应用页「N 次失败」、日历红点），
     卡片上显示「已停下」；真没找到目标的才算。"""
     store = SqliteAuditStore(connect(tmp_path / "state.db"))
     at = datetime(2026, 10, 29, 20)

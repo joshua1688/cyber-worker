@@ -1,4 +1,4 @@
-"""Windows：Win32 定位窗口（按进程名，可选按标题）、Pillow 截图、SendInput 打字，其余键鼠走 pynput。
+"""Windows：Win32 定位窗口（按进程名，可选按标题）、Pillow 截图、SendInput 打字，其余鼠标键盘走 pynput。
 
 进程开启 Per-Monitor DPI 感知后，Win32 / pynput 用的都是物理像素；
 对外的「点」= 物理像素 / 窗口所在屏幕的缩放倍率（DPI / 96）。

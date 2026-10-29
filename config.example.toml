@@ -15,7 +15,7 @@ never_comment = []          # 永不评论，内容也不会被提取或发送�
 
 [executor]
 pause_on_user_input = true      # 你在用电脑时让开：先等你停手再开始，跑起来以后你一动就停下
-resume_after_idle_sec = 120     # 无人值守执行：键鼠停下多久才开始
+resume_after_idle_sec = 120     # 无人值守执行：鼠标和键盘停下多久才开始
 # panic_hotkey = "ctrl+alt+cmd+." # 急停：中止当前动作并清空队列（默认 macOS ⌃⌥⌘. / Windows Ctrl+Alt+Shift+.；被占用时自动换一个）
 dry_run = false                 # 空跑：完整执行但跳过最后的「发送」
 # play_sounds = true            # 执行时给操作配上音效（鼠标点击声、青轴打字声、回车；目前只有 Windows）
@@ -27,7 +27,7 @@ dry_run = false                 # 空跑：完整执行但跳过最后的「发�
 # theme = "dark"                # 外观：dark 深色 / light 浅色 / system 跟随系统
 # record_delays = true          # 录制时把操作之间的间隔录成延迟行
 # record_append = false         # 重新录制时接在已有步骤后面；默认替换旧步骤
-# run_idle_sec = 2.0            # 在 studio 里点空跑 / 执行后，等键鼠停下几秒才开始
+# run_idle_sec = 2.0            # 在 studio 里点空跑 / 执行后，等鼠标和键盘停下几秒才开始
 # pack_screenshots = true       # 导出平台包时带上录制时的窗口截图（导入的人能看到每一步在哪操作；可能含聊天内容）
 # record_chime = true           # 开始 / 停止录制时响一声提示音
 # run_chime = true              # 点空跑 / 执行时响一声提示音

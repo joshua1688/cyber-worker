@@ -32,7 +32,7 @@ function when(at) {
 function lastHtml(m) {
   const r = m.last;
   if (!r) return `<span class="run-state none">还没跑过</span>`;
-  // 急停、你动了键鼠：人为停下，流程没毛病，灰色（和审计页一样），不算成功也不算失败
+  // 急停、你动了鼠标或键盘：人为停下，流程没毛病，灰色（和审计页一样），不算成功也不算失败
   const what = r.bad ? "失败" : r.stopped ? "已停下" : r.dry_run ? "空跑通过" : "成功";
   return `<span class="run-state ${r.bad ? "bad" : r.stopped ? "stop" : "ok"}">● ${when(r.at)} ${what}</span>`;
 }

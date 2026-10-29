@@ -1,7 +1,7 @@
 """执行时的操作特效：单击、双击、长按、拖动、滚动、按键、输入、悬停，在屏幕上画一个短暂的动画，
 看得清程序正在做什么（光标本身只会移动，按下去那一下是看不到的）。
 
-- EffectsIO 包在 ScreenIO 外面，只给 runner 用（录制、截图不经过它）：每个键鼠动作照常交给里面的 io，
+- EffectsIO 包在 ScreenIO 外面，只给 runner 用（录制、截图不经过它）：每个鼠标键盘动作照常交给里面的 io，
   再告诉 Overlay 画什么、告诉 Sound 放什么音效（sounds.py）。特效、音效出了错都不影响执行。
 - EffectBoard 把这些事件变成一个个特效，按时间算出每一帧的图（预乘 alpha 的 BGRA），和平台无关，可以单测。
 - Overlay 是平台的画法：Windows 见 win_overlay，macOS 见 mac_overlay（点不到、置顶的透明小窗口）。
@@ -77,7 +77,7 @@ class EffectsIO:
         return getattr(self._io, name)
 
     def effect(self, kind: str, **kw) -> None:
-        """画一个特效、放对应的音效（runner 也用它标悬停这种没有键鼠事件的动作）。"""
+        """画一个特效、放对应的音效（runner 也用它标悬停这种没有鼠标键盘事件的动作）。"""
         for on, show in ((self.enabled, self.overlay.show), (self.sound_enabled, self.sound.play)):
             if on:
                 try:

@@ -10,7 +10,7 @@ from cyber_worker.flow.audit.reporter import USER_INTERRUPT
 # reviewed 列的取值
 UNREVIEWED, LOOKS_RIGHT, HAS_PROBLEM = 0, 1, 2
 
-# 这一步出了问题（流程要修）。执行时你动了键鼠、程序让给你，也记成 aborted，但流程没毛病，
+# 这一步出了问题（流程要修）。执行时你动了鼠标或键盘、程序让给你，也记成 aborted，但流程没毛病，
 # 和急停一样算「停下」不算失败（同 reporter.outcome）：不然应用页会把你自己打断的几十次都算成失败
 _USER_STOP = f"(status = 'aborted' AND COALESCE(detail, '') LIKE '%{USER_INTERRUPT}%')"
 _BAD = f"(status IN ('failed', 'aborted') AND NOT {_USER_STOP})"
@@ -78,7 +78,7 @@ class SqliteAuditStore:
 
     def runs(self) -> list[dict]:
         """每次运行一行，按先后：流程名、开始时间、是不是空跑、有没有出问题（中止 / 出错）、
-        是不是被停下（急停、你动了键鼠，不算出问题）；出了问题的，带上第一处出问题的步骤和原因（应用首页的卡片上显示）。"""
+        是不是被停下（急停、你动了鼠标或键盘，不算出问题）；出了问题的，带上第一处出问题的步骤和原因（应用首页的卡片上显示）。"""
         with self._lock:
             rows = self._conn.execute(
                 f"""SELECT run_id, flow, MAX(platform) AS platform, MIN(at) AS at, MAX(dry_run) AS dry,

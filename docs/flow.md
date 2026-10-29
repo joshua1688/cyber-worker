@@ -8,7 +8,7 @@
 
 - macOS 或 Windows，已执行 `uv sync`
 - macOS：「系统设置 → 隐私与安全性」里，给运行命令的终端授予**屏幕录制**、**辅助功能**、**输入监控**
-- Windows：目标程序如果以管理员身份运行，终端也要以管理员身份运行，否则系统不允许向它发送键鼠
+- Windows：目标程序如果以管理员身份运行，终端也要以管理员身份运行，否则系统不允许向它发送鼠标键盘事件
 - 目标应用已登录（建议小号），窗口可以调整到你想要的尺寸
 - 同一个程序开了多个窗口时，用 `--title` / 流程里的 `window.title` 指定标题里的一段文字
 
@@ -103,7 +103,7 @@ uv run cyber-worker run user_data/platforms/wechat/flows/moments_comment.yaml \
 ```
 
 - 急停：`⌃⌥⌘.`（`config.toml` 的 `executor.panic_hotkey`）
-- 你在用电脑时：任务开始前和步骤之间会等你空闲 `resume_after_idle_sec` 秒；步骤进行到一半你动了键鼠，该步骤立即中止
+- 你在用电脑时：任务开始前会等你空闲 `resume_after_idle_sec` 秒；跑起来以后你动了鼠标或键盘（动作中、延迟里都算），这次运行立即停下，不会自己接着跑
 - 结果：截图在 `user_data/screenshots/<日期>/`，审计在 `user_data/state.db` 的 `audit_log` 表（`suspicious = 1` 的是页面不符或出错的）
 
 ```bash

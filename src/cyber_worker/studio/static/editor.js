@@ -19,7 +19,7 @@ const S = {
   tab: "step",
   recording: false,
   recSteps: [],
-  running: false, // false | "waiting"（等用户松开键鼠）| "running"
+  running: false, // false | "waiting"（等用户松开鼠标和键盘）| "running"
   recHotkey: "", // 开始 / 停止录制的全局快捷键
   dryHotkey: "", // 空跑当前流程的全局快捷键
   seenRecIds: new Set(), // 处理过的录制结果：按钮的响应和推送事件可能各来一次
@@ -2128,7 +2128,7 @@ connectEvents((ev) => {
     render();
   } else if (ev.type === "run_entry" && ev.flow_id === S.id) {
     const en = ev.entry;
-    // 你动了键鼠被打断：记成「中止」，但流程没毛病，和急停一样显示成灰色的「已停下」
+    // 你动了鼠标或键盘被打断：记成「中止」，但流程没毛病，和急停一样显示成灰色的「已停下」
     const st = userStop(en) ? "stop" : en.status;
     S.runMarks[en.step_id] = st;
     if (en.status === "failed" || en.status === "aborted") S.runBad = en;
