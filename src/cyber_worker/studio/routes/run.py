@@ -63,7 +63,7 @@ def hotkey_dry_run(st) -> None:
         start_run(st, st.current_id, dry_run=True, variables=st.current_vars)
     except HTTPException as e:
         tell(str(e.detail))
-    except Exception as e:  # noqa: BLE001 —— 快捷键线程里不能抛出去
+    except Exception as e:
         log.exception("快捷键空跑出错")
         tell(f"空跑时出了意外的错误（{e}）：再按一次试试；还不行就把终端里的报错发给开发者看看")
 

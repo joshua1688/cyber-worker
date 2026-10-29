@@ -161,7 +161,7 @@ def test_runner_through_effects_layer_shows_every_action(tmp_path):
     })
     assert runner.run(flow).status is RunStatus.OK
     kinds = [k for k, _ in overlay.shown]
-    assert kinds[0] == "hover" and ["click", "double"] == kinds[1:3] and "scroll" in kinds
+    assert kinds[0] == "hover" and kinds[1:3] == ["click", "double"] and "scroll" in kinds
 
 
 def test_overlay_loop_never_handles_an_event_twice():

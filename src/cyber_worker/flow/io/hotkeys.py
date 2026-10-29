@@ -70,7 +70,7 @@ class PynputBackend:
     def bind(self, bindings: dict[str, Callable[[], None]]) -> dict[str, str | None]:
         self.stop()
         self._listener = listen_hotkeys(bindings)
-        return {c: None for c in bindings}
+        return dict.fromkeys(bindings)
 
     def stop(self) -> None:
         if self._listener is not None:
@@ -85,7 +85,7 @@ class NullBackend:
         return None
 
     def bind(self, bindings: dict[str, Callable[[], None]]) -> dict[str, str | None]:
-        return {c: None for c in bindings}
+        return dict.fromkeys(bindings)
 
     def stop(self) -> None:
         pass

@@ -92,7 +92,8 @@ class SqliteAuditStore:
         out = []
         for r in rows:
             b = first_bad.get(r["run_id"])
-            out.append({"run_id": r["run_id"], "flow": r["flow"], "platform": r["platform"], "at": r["at"], "dry_run": bool(r["dry"]),
+            out.append({"run_id": r["run_id"], "flow": r["flow"], "platform": r["platform"], "at": r["at"],
+                        "dry_run": bool(r["dry"]),
                         "bad": bool(r["bad"]), "stopped": bool(r["stopped"]) and not r["bad"],
                         "step_id": b["step_id"] if b else None,
                         "detail": b["detail"] if b else ""})

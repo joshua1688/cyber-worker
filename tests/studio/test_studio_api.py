@@ -20,7 +20,6 @@ from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
 
-
 # 这里的快捷键都按 Windows 的规则检查（HotkeyManager(platform="win32")），默认急停键也要用 Windows 的：
 # 默认值是按运行测试的机器取的，在 Mac 上是 ctrl+alt+cmd+.，按 Windows 的规则会被当成 Win 键组合拒绝
 WIN_PANIC = "ctrl+alt+shift+."
@@ -1212,9 +1211,8 @@ def test_only_local_pages_can_talk_to_studio(client):
     assert client.post("/api/panic", headers={"Origin": "https://evil.example"}).status_code == 403
     assert client.post("/api/panic", headers={"Origin": "null"}).status_code == 403
     assert client.get("/api/flows", headers={"Host": "evil.example:9999"}).status_code == 403
-    with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect(WS, headers={"Origin": "https://evil.example"}):
-            pass
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(WS, headers={"Origin": "https://evil.example"}):
+        pass
     with client.websocket_connect(WS, headers={"Origin": "http://127.0.0.1:9999"}):
         pass
 

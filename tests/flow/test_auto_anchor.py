@@ -25,7 +25,7 @@ def test_picks_stable_unique_title_region():
     assert region is not None
     x, y, w, h = region
     # 落在聊天对象名字那块里
-    assert 40 - 8 <= x and x + w <= 200 + 8 and 20 - 8 <= y and y + h <= 52 + 8
+    assert x >= 40 - 8 and x + w <= 200 + 8 and y >= 20 - 8 and y + h <= 52 + 8
 
 
 def test_avoids_clicked_places():

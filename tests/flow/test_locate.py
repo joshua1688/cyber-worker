@@ -230,7 +230,7 @@ def test_run_remembers_a_changed_look_by_itself(env, tmp_path):
     录制时的目标图不动。不用用户手动去更新。"""
     changed = ICON.copy()
     changed[:, :5] = 200
-    io, audit, runner, _ = env(lambda: screen_with(changed, at=(50, 40)))
+    _io, audit, runner, _ = env(lambda: screen_with(changed, at=(50, 40)))
     s = click_flow(tmp_path)
     s.dump(tmp_path / "m.yaml")
     assert runner.run(s).status is RunStatus.OK
@@ -249,7 +249,7 @@ def test_run_does_not_learn_when_several_places_look_alike(env, tmp_path):
     changed[:, :5] = 200
     screen = screen_with(changed, at=(50, 40))
     screen[200:230, 250:290] = changed
-    io, audit, runner, _ = env(lambda: screen)
+    _io, _audit, runner, _ = env(lambda: screen)
     s = click_flow(tmp_path)
     s.dump(tmp_path / "m.yaml")
     runner.run(s)

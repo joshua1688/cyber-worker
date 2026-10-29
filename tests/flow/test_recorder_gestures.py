@@ -123,7 +123,7 @@ def test_fractional_touchpad_scroll_accumulates():
 
 
 def test_horizontal_scroll():
-    b, c = make()
+    b, _c = make()
     b.on_scroll(200, 150, 0, 3)
     assert (b.steps[0].dx, b.steps[0].dy) == (3, 0)
 

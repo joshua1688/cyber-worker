@@ -72,7 +72,7 @@ def _grab(st, rec: Recording) -> None:
     key, geo = rec.builder.focus_geometry()
     try:
         rec.frames.append((key, geo.scale, st.app.io.capture(geo)))
-    except Exception:  # noqa: BLE001 —— 截图失败不影响录制本身
+    except Exception:  # noqa: BLE001, S110 —— 截图失败不影响录制本身
         pass
 
 
@@ -97,7 +97,7 @@ def _grab_target(st, rec: Recording, seq: int, key: str, geo, x: float, y: float
             bx, by, bw, bh = box
             crop = img[int(by * s):int((by + bh) * s), int(bx * s):int((bx + bw) * s)].copy()
             rec.press_targets[seq] = (s, box, crop)
-    except Exception:  # noqa: BLE001 —— 截不到就按固定坐标，不影响录制
+    except Exception:  # noqa: BLE001, S110 —— 截不到就按固定坐标，不影响录制
         pass
 
 
@@ -105,7 +105,7 @@ def _grab_step(st, rec: Recording, step_id: str, key: str, geo) -> None:
     """输入、按键、滚动开始时截这一步所在的窗口（窗口刚关掉、最小化截不到就算了）。"""
     try:
         rec.step_frames[step_id] = (key, geo.scale, st.app.io.capture(geo))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 —— 窗口刚关掉、最小化截不到就算了
         pass
 
 
@@ -152,7 +152,7 @@ def _watch_hover(st, rec: Recording) -> None:
                 seconds = min(HOVER_MAX, elapsed)
                 rec.hover_info[p.t] = (key, geo.scale, before, {(app, title) for app, title, _, _ in popped})
                 b.add_hover(p.t, key, x, y, seconds)
-        except Exception:  # noqa: BLE001 —— 截不到就不记，不影响录制
+        except Exception:  # noqa: BLE001, S110 —— 截不到就不记，不影响录制
             pass
 
 
@@ -390,7 +390,7 @@ def toggle_recording(st) -> None:
             st.hub.publish({"type": "toast", "error": True, "text": "先在页面上打开一个流程，再按快捷键录制"})
     except RecordError as e:
         st.hub.publish({"type": "toast", "error": True, "text": str(e)})
-    except Exception as e:  # noqa: BLE001 —— 快捷键线程里不能抛出去
+    except Exception as e:
         log.exception("快捷键录制出错")
         st.hub.publish({"type": "toast", "error": True,
                         "text": f"录制时出了意外的错误（{e}）：再按一次试试；还不行就把终端里的报错发给开发者看看"})

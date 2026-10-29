@@ -389,7 +389,7 @@ class Studio:
                 if not p.name.endswith(".pages.yaml"):
                     try:
                         removed += collect_garbage(p, now=now)
-                    except Exception:  # noqa: BLE001 —— 一个流程读不出来不影响启动和别的流程
+                    except Exception:  # noqa: BLE001, S112 —— 一个流程读不出来不影响启动和别的流程
                         continue
         if not self.latest:
             for f in (self.user_data / "frames").glob("*.png"):

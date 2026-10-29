@@ -6,7 +6,9 @@ from fakes import FakeIO
 
 from cyber_worker.flow.act import keyboard, mouse, scroll
 
-no_sleep = lambda s: None
+
+def no_sleep(s):
+    return None
 
 
 def test_bezier_ends_exactly_on_target():

@@ -39,7 +39,7 @@ def test_unknown_error_keeps_the_original_and_says_what_to_do(osascript):
     from cyber_worker.flow.io.base import CalibrationError
 
     run = osascript("execution error: something odd (-1)")
-    with pytest.raises(CalibrationError, match="something odd.*再试一次"):
+    with pytest.raises(CalibrationError, match=r"something odd.*再试一次"):
         run("...", "QQ")
 
 

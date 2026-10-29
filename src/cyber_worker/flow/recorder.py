@@ -544,7 +544,7 @@ def listen(
                 return None
             try:
                 fn(*args)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.exception("录制时处理输入事件出错")
             return None
 
@@ -613,6 +613,6 @@ def listen(
         if held is not None:
             try:
                 modifiers.update(m for m in held() if m in _MODIFIERS)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.exception("读取修饰键状态失败")
         stop.wait()

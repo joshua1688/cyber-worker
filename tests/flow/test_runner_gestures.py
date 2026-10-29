@@ -37,7 +37,7 @@ def actions(io):
 
 
 def test_long_press_holds_for_the_duration(env):
-    io, runner, slept = env
+    io, runner, _slept = env
     assert run(runner, [{"id": "s1", "action": "click", "x": 10, "y": 10, "hold": 1.5}]).status is RunStatus.OK
     assert kinds(io) == ["down", "up"]
     down, up = actions(io)

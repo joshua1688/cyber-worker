@@ -178,7 +178,7 @@ def normalize_combo(combo: str) -> str:
     parts = [p.strip().lower() for p in combo.split("+") if p.strip()]
     alias = {"control": "ctrl", "option": "alt", "command": "cmd", "win": "cmd"}
     parts = [alias.get(p, p) for p in parts]
-    mods = set(p for p in parts if p in MODIFIERS)
+    mods = {p for p in parts if p in MODIFIERS}
     return "+".join([*(m for m in MODIFIERS if m in mods), *(p for p in parts if p not in MODIFIERS)])
 
 

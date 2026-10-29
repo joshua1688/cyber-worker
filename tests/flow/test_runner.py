@@ -69,7 +69,7 @@ def test_wrong_page_aborts_before_typing(env):
 
 
 def test_type_without_expected_page_is_refused(env):
-    io, audit, runner, book = env
+    io, _audit, runner, book = env
     s = flow(variables=[], steps=[{"id": "s01", "action": "type", "text": "hi"}])
     r = runner.run(s, pages=book)
     assert r.status is RunStatus.ABORTED and "expected_page" in r.reason
@@ -77,7 +77,7 @@ def test_type_without_expected_page_is_refused(env):
 
 
 def test_send_without_pages_file_is_refused(env):
-    io, audit, runner, _ = env
+    io, _audit, runner, _ = env
     r = runner.run(flow(), pages=None, variables={"comment_draft": "x"})
     assert r.status is RunStatus.ABORTED
     assert io.typed() == ""
@@ -93,7 +93,7 @@ def test_dry_run_types_but_never_sends(env):
 
 
 def test_missing_variable_fails_before_touching_anything(env):
-    io, audit, runner, book = env
+    io, _audit, runner, book = env
     r = runner.run(flow(), pages=book)
     assert r.status is RunStatus.FAILED and "comment_draft" in r.reason
     assert io.calls == [] and io.calibrations == 0
@@ -133,7 +133,7 @@ def test_calibration_failure(env):
 
 
 def test_panic_is_audited_and_propagates(env):
-    io, audit, runner, book = env
+    _io, audit, runner, book = env
 
     class PanicGate(Gate):
         def check(self):
