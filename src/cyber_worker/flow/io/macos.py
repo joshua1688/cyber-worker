@@ -90,6 +90,16 @@ def _target(window: Window, avoid: Iterable[str]) -> str:
     return f"window {index or 1}"
 
 
+# 修饰键的标志位（CGEventFlags）。系统里对调了 Ctrl / Command 时，这里读到的是对调后的键，和监听到的一致
+_FLAG_BITS = {"ctrl": 1 << 18, "shift": 1 << 17, "alt": 1 << 19, "cmd": 1 << 20}
+
+
+def held_from_flags(flags: int) -> set[str]:
+    """此刻按着的修饰键。用快捷键（⌥R）开始录制时 Option 还按着，监听没看到它按下：
+    不问一下，自动重复的 R 会被录成「输入 ®」。"""
+    return {name for name, bit in _FLAG_BITS.items() if flags & bit}
+
+
 def _check_names(window: Window) -> None:
     if not _APP_NAME.match(window.app):
         raise CalibrationError(f"程序名「{window.app}」里有特殊字符，没法控制它的窗口")
@@ -238,8 +248,9 @@ class MacScreenIO(PynputInput):
         return self._ime.active()
 
     def held_modifiers(self) -> set[str]:
-        # TODO(macOS 实机)：用 CGEventSourceFlagsState 读修饰键
-        return set()
+        import Quartz
+
+        return held_from_flags(Quartz.CGEventSourceFlagsState(Quartz.kCGEventSourceStateHIDSystemState))
 
     def chime(self, kind: str) -> None:
         from cyber_worker.flow.io.chime import NOTES, chime_file

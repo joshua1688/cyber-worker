@@ -74,3 +74,15 @@ def test_titled_window_is_found_by_title(monkeypatch):
     monkeypatch.setattr(macos, "_osascript", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不用列窗口")))
     assert macos._target(Window(app="QQ", title="AIGC研究社", width=580, height=740), ()) == \
         '(first window whose name contains "AIGC研究社")'
+
+
+def test_held_modifiers_from_event_flags():
+    """开始录制时还按着的修饰键（⌥R 的 Option）：从系统的修饰键标志读出来。"""
+    import Quartz
+
+    from cyber_worker.flow.io.macos import held_from_flags
+
+    assert held_from_flags(0x100) == set()  # 实机没按时读到的
+    assert held_from_flags(Quartz.kCGEventFlagMaskAlternate | 0x100) == {"alt"}
+    assert held_from_flags(Quartz.kCGEventFlagMaskCommand | Quartz.kCGEventFlagMaskControl
+                           | Quartz.kCGEventFlagMaskShift) == {"cmd", "ctrl", "shift"}
