@@ -657,6 +657,25 @@ def test_rerecording_replaces_old_steps_by_default(client, tmp_path):
     assert (tpl / "comment.targets/s01.png").exists() and (tpl / "comment.targets/s01-2.png").exists()
 
 
+def test_record_counts_steps_without_delays(client):
+    """「录入 N 步 · 替换了原来的 N 步」：延迟不算步，和界面上的「N 步 · 秒数」一样。"""
+    def listen(builder, stop):
+        clock = [0.0]
+        builder.now = lambda: clock[0]
+        for x, y in ((170, 105), (250, 150), (330, 200)):
+            builder.on_click(x, y, "left")
+            clock[0] += 1.5  # 每两下点击之间停了一会儿：录成延迟
+        stop.wait()
+
+    client.app.state.studio.app.listen = listen
+    sid = new_flow(client)["id"]
+    for _ in range(2):
+        client.post("/api/record/start", json={"flow_id": sid, "record_delays": True})
+        r = client.post("/api/record/stop").json()
+    assert [s["action"] for s in r["flow"]["steps"]] == ["click", "wait", "click", "wait", "click"]
+    assert r["added"] == 3 and r["replaced"] == 3
+
+
 def test_record_append_setting_keeps_old_steps(client, tmp_path):
     sid = new_flow(client)["id"]
     assert client.patch("/api/settings", json={"record_append": True}).json()["record_append"] is True

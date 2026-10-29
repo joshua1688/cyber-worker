@@ -177,6 +177,11 @@ def _save_shots(path, steps, rec: Recording, keep_existing: bool) -> None:
         last[key] = (img, s.shot)
 
 
+def _actions(steps) -> int:
+    """几步：延迟不算（和界面上的「4 步 · 6.3 秒」、步骤编号一样）。"""
+    return sum(not isinstance(s, Wait) for s in steps)
+
+
 class RecordError(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
@@ -291,7 +296,7 @@ def _stop(st) -> dict:
     new = rec.builder.steps
     # 默认替换：重新录一遍就是要这一遍，旧步骤不能留在前面看着像重复（界面上 Ctrl+Z 能恢复）
     kept = flow.steps if rec.append else []
-    replaced = len(flow.steps) - len(kept)
+    replaced = _actions(flow.steps) - _actions(kept)
 
     # 1. 猜「发送」：只在流程里还没有发送步骤时才猜，免得覆盖用户自己的标记
     send_id = None
@@ -363,7 +368,7 @@ def _stop(st) -> dict:
 
     # 每次录制唯一的编号：界面靠它去重（按钮的响应和推送事件各来一次）。不能用计数器：
     # studio 重启后计数从头来，没刷新的页面会把新结果当成处理过的丢掉，屏幕上一直是旧步骤
-    result = {"rec_id": uuid.uuid4().hex, "added": len(new), "replaced": replaced,
+    result = {"rec_id": uuid.uuid4().hex, "added": _actions(new), "replaced": replaced,
               "auto_send": send_id, "auto_anchor": auto, "dropped_pages": dropped,
               "auto_targets": targets,
               # 录制结束时在哪个窗口：画面先显示它

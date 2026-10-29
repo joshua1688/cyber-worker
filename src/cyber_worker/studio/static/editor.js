@@ -307,11 +307,13 @@ function deleteSteps() {
   const idx = S.checked.size ? [...S.checked] : S.selected >= 0 ? [S.selected] : [];
   if (!idx.length) return;
   const drop = new Set(idx);
+  // 延迟不算步（和「4 步 · 6.3 秒」一样）：勾上的延迟跟着删，提示里只数步骤；只删了延迟才说延迟
+  const steps = idx.filter((i) => S.flow.steps[i].action !== "wait").length;
   mutate((sc) => (sc.steps = sc.steps.filter((_, i) => !drop.has(i))));
   S.checked.clear();
   S.selected = -1;
   render();
-  toast(`删除了 ${idx.length} 步，可以撤销`);
+  toast(steps ? `删除了 ${steps} 步，可以撤销` : `删除了 ${idx.length} 个延迟，可以撤销`);
 }
 
 function moveStep(from, to) {
