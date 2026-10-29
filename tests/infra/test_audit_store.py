@@ -110,3 +110,19 @@ def test_day_summary_counts_runs_and_failures(tmp_path):
                              ("c", 25, StepStatus.FAILED)):
         store.write(AuditEntry(run, datetime(2026, 10, day, 9), "chat", "s01", "click", status))
     assert store.day_summary() == [{"day": "2026-10-25", "runs": 1, "bad": 1}, {"day": "2026-10-24", "runs": 2, "bad": 1}]
+
+
+def test_user_stops_and_panic_are_not_failures(tmp_path):
+    """你动了键鼠被打断（记成 aborted）、急停：都是人为停下，不算失败（应用页「N 次失败」、日历红点），
+    卡片上显示「已停下」；真没找到目标的才算。"""
+    store = SqliteAuditStore(connect(tmp_path / "state.db"))
+    at = datetime(2026, 10, 29, 20)
+    store.write(AuditEntry("you", at, "QQ", "s01", "scroll", StepStatus.ABORTED, detail="检测到你在用电脑，已中止当前步骤"))
+    store.write(AuditEntry("panic", at, "QQ", "s01", "click", StepStatus.CANCELLED, detail="急停"))
+    store.write(AuditEntry("miss", at, "QQ", "s03", "click", StepStatus.ABORTED,
+                           detail="s03 没找到要点的目标（等了 5 秒，最像的地方得分 0.33）"))
+    you, panic, miss = store.runs()
+    assert not you["bad"] and you["stopped"] and you["step_id"] is None
+    assert not panic["bad"] and panic["stopped"]
+    assert miss["bad"] and not miss["stopped"] and miss["step_id"] == "s03"
+    assert store.day_summary() == [{"day": "2026-10-29", "runs": 3, "bad": 1}]

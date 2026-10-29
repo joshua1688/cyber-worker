@@ -5,9 +5,16 @@ import threading
 from datetime import date
 
 from cyber_worker.flow.audit.logger import AuditEntry
+from cyber_worker.flow.audit.reporter import USER_INTERRUPT
 
 # reviewed 列的取值
 UNREVIEWED, LOOKS_RIGHT, HAS_PROBLEM = 0, 1, 2
+
+# 这一步出了问题（流程要修）。执行时你动了键鼠、程序让给你，也记成 aborted，但流程没毛病，
+# 和急停一样算「停下」不算失败（同 reporter.outcome）：不然应用页会把你自己打断的几十次都算成失败
+_USER_STOP = f"(status = 'aborted' AND COALESCE(detail, '') LIKE '%{USER_INTERRUPT}%')"
+_BAD = f"(status IN ('failed', 'aborted') AND NOT {_USER_STOP})"
+_STOPPED = f"(status = 'cancelled' OR {_USER_STOP})"
 
 
 class SqliteAuditStore:
@@ -70,23 +77,24 @@ class SqliteAuditStore:
             return [dict(r) for r in self._conn.execute(sql, args).fetchall()]
 
     def runs(self) -> list[dict]:
-        """每次运行一行，按先后：流程名、开始时间、是不是空跑、有没有出问题（中止 / 出错）；
-        出了问题的，带上第一处出问题的步骤和原因（应用首页的卡片上显示）。"""
+        """每次运行一行，按先后：流程名、开始时间、是不是空跑、有没有出问题（中止 / 出错）、
+        是不是被停下（急停、你动了键鼠，不算出问题）；出了问题的，带上第一处出问题的步骤和原因（应用首页的卡片上显示）。"""
         with self._lock:
             rows = self._conn.execute(
-                """SELECT run_id, flow, MAX(platform) AS platform, MIN(at) AS at, MAX(dry_run) AS dry,
-                          MAX(status IN ('failed', 'aborted')) AS bad
+                f"""SELECT run_id, flow, MAX(platform) AS platform, MIN(at) AS at, MAX(dry_run) AS dry,
+                          MAX({_BAD}) AS bad, MAX({_STOPPED}) AS stopped
                    FROM audit_log GROUP BY run_id ORDER BY MIN(id)"""
             ).fetchall()
             first_bad = {r["run_id"]: r for r in self._conn.execute(
-                """SELECT run_id, step_id, detail FROM audit_log WHERE id IN
-                   (SELECT MIN(id) FROM audit_log WHERE status IN ('failed', 'aborted') GROUP BY run_id)"""
+                f"""SELECT run_id, step_id, detail FROM audit_log WHERE id IN
+                   (SELECT MIN(id) FROM audit_log WHERE {_BAD} GROUP BY run_id)"""
             ).fetchall()}
         out = []
         for r in rows:
             b = first_bad.get(r["run_id"])
             out.append({"run_id": r["run_id"], "flow": r["flow"], "platform": r["platform"], "at": r["at"], "dry_run": bool(r["dry"]),
-                        "bad": bool(r["bad"]), "step_id": b["step_id"] if b else None,
+                        "bad": bool(r["bad"]), "stopped": bool(r["stopped"]) and not r["bad"],
+                        "step_id": b["step_id"] if b else None,
                         "detail": b["detail"] if b else ""})
         return out
 
@@ -110,11 +118,11 @@ class SqliteAuditStore:
         return [r["d"] for r in rows]
 
     def day_summary(self, limit: int = 30) -> list[dict]:
-        """最近有记录的几天，新的在前：每天跑了几次、几次出了问题（中止 / 出错）。审计页的日期下拉用。"""
+        """最近有记录的几天，新的在前：每天跑了几次、几次出了问题（中止 / 出错；你自己停下的不算）。审计页的日期下拉用。"""
         with self._lock:
             rows = self._conn.execute(
-                """SELECT d, COUNT(*) AS runs, SUM(bad) AS bad FROM
-                     (SELECT substr(MIN(at), 1, 10) AS d, MAX(status IN ('failed', 'aborted')) AS bad
+                f"""SELECT d, COUNT(*) AS runs, SUM(bad) AS bad FROM
+                     (SELECT substr(MIN(at), 1, 10) AS d, MAX({_BAD}) AS bad
                       FROM audit_log GROUP BY run_id)
                    GROUP BY d ORDER BY d DESC LIMIT ?""",
                 (limit,),
