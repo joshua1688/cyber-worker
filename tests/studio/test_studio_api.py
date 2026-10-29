@@ -10,14 +10,30 @@ from fastapi.testclient import TestClient
 from helpers import pattern, screen_with
 
 from cyber_worker.bootstrap import App
-from cyber_worker.config import Config, PathsConfig
+from cyber_worker.config import Config, ExecutorConfig, PathsConfig
 from cyber_worker.flow.executor import Executor
+from cyber_worker.flow.io import hotkeys
 from cyber_worker.flow.io.hotkeys import HotkeyManager
 from cyber_worker.flow.runner import Runner
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
+
+
+# 这里的快捷键都按 Windows 的规则检查（HotkeyManager(platform="win32")），默认急停键也要用 Windows 的：
+# 默认值是按运行测试的机器取的，在 Mac 上是 ctrl+alt+cmd+.，按 Windows 的规则会被当成 Win 键组合拒绝
+WIN_PANIC = "ctrl+alt+shift+."
+
+
+@pytest.fixture(autouse=True)
+def windows_hotkey_defaults(monkeypatch):
+    monkeypatch.setitem(hotkeys.DEFAULTS, "panic", WIN_PANIC)
+    monkeypatch.setitem(hotkeys.CANDIDATES, "panic", [WIN_PANIC, *hotkeys.CANDIDATES["panic"][1:]])
+
+
+def win_config(data) -> Config:
+    return Config(paths=PathsConfig(user_data=data), executor=ExecutorConfig(panic_hotkey=WIN_PANIC))
 
 
 def fake_listen(builder, stop: threading.Event):
@@ -47,7 +63,7 @@ def client(tmp_path):
     audit = SqliteAuditStore(connect(data / "state.db"))
     executor = Executor(FakeActivity(), poll_interval=0.01)
     app = App(
-        config=Config(paths=PathsConfig(user_data=data)), io=io, activity=executor.activity,
+        config=win_config(data), io=io, activity=executor.activity,
         storage=storage, audit=audit,
         runner=Runner(io, storage, audit, rng=random.Random(0), sleep=lambda s: None),
         executor=executor, listen=fake_listen, wait_click=fake_clicks(),
@@ -457,7 +473,7 @@ def test_taken_hotkey_falls_back_and_tells_ui(tmp_path):
     storage = ScreenshotStorage(data / "screenshots")
     audit = SqliteAuditStore(connect(data / "state.db"))
     executor = Executor(FakeActivity(), poll_interval=0.01)
-    app = App(config=Config(paths=PathsConfig(user_data=data)), io=io, activity=executor.activity,
+    app = App(config=win_config(data), io=io, activity=executor.activity,
               storage=storage, audit=audit, runner=Runner(io, storage, audit), executor=executor,
               listen=fake_listen, wait_click=fake_clicks(),
               hotkeys=HotkeyManager(FakeHotkeys(taken={"alt+r"}), platform="win32"))
