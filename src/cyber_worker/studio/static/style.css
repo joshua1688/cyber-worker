@@ -640,6 +640,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .run-mark.ok { color: var(--accent); }
 .run-mark.bad { color: var(--danger); }
 .run-mark.skip { color: var(--warn); }
+.run-mark.stop { color: var(--text-3); }
 
 .empty {
   margin: auto;
@@ -865,11 +866,15 @@ details.more > .fields { margin-top: 10px; }
 .log li[data-url] { cursor: pointer; }
 .log li[data-url]:hover { background: var(--hover); }
 .log li.summary-row { display: block; font-weight: 600; padding-top: 10px; }
+.log li.summary-row .link { margin-left: 8px; font-weight: 400; color: var(--accent); text-decoration: none; }
+.log li.summary-row .link:hover { text-decoration: underline; }
 .log .detail { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st { font-weight: 500; }
 .st.ok { color: var(--accent); }
 .st.aborted, .st.failed { color: var(--danger); }
-.st.skipped, .st.cancelled { color: var(--warn); }
+.st.skipped { color: var(--warn); }
+/* 急停、你动了鼠标或键盘被打断：人为停下，流程没毛病，灰色（和审计页一样） */
+.st.cancelled, .st.stop { color: var(--text-3); }
 .callout {
   display: flex;
   gap: 10px;
@@ -1160,6 +1165,8 @@ code.path {
   animation: toast-in .18s ease-out;
 }
 .toast .icon { margin-top: 1px; color: var(--accent); }
+.toast.info .icon { color: var(--text-2); }
+.toast span { white-space: pre-line; }
 .toast.error .icon { color: var(--danger); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
 

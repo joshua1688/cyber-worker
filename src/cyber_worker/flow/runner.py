@@ -138,7 +138,7 @@ class Runner:
             geo = self.io.calibrate(flow.window, avoid=flow.other_titles(MAIN))
         except CalibrationError as e:
             log("-", "calibrate", StepStatus.FAILED, detail=str(e))
-            return RunResult(run_id, RunStatus.FAILED, 0, f"窗口校准失败：{e}")
+            return RunResult(run_id, RunStatus.FAILED, 0, str(e))
 
         current = MAIN  # 当前操作的是哪个窗口
         done = 0

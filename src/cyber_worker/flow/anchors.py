@@ -112,7 +112,7 @@ def auto_page(flow_path: Path, step_id: str, latest: np.ndarray | None = None) -
     if latest is not None:
         frames.append(latest)
     if not frames:
-        raise ValueError("这个窗口还没有画面：先点画布上的「截取当前窗口」，再点「自动选一个」")
+        raise ValueError("这个窗口还没有画面：先把它打开，点画面上方的「截图」截一张，再点「自动选一个」")
     book = PageBook.load(flow.pages_path) if flow.pages_path and flow.pages_path.exists() else PageBook()
     page = next((name for name, fp in book.pages.items()
                  if fp.anchors and all((a.win or None) == key for a in fp.anchors)

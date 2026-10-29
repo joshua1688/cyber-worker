@@ -193,7 +193,7 @@ async function showFrame() {
   $("#canvas").hidden = !f;
   if (f?.url !== S.shownUrl) {  // 同一张图不重新加载（连着几步共用一张画面时）
     S.shownUrl = f?.url;
-    await stage.setFrame(f?.url, scale).catch(() => toast("画面加载失败", true));
+    await stage.setFrame(f?.url, scale).catch(() => toast("画面加载失败：图片可能被删了，点「截图」重新截一张", true));
   }
   syncStage();
 }
@@ -515,7 +515,23 @@ function summary(s) {
 
 // 运行日志里的步骤和原因写成人话：「第 2 步」，去掉「CalibrationError: 」这类程序异常名
 // 「第 N 步 · 点击」；延迟（d01…）不算步，只写「延迟」
-const stepLabel = (id, action) => { const m = /^s(\d+)$/.exec(id); const name = TYPE[action]?.name || action; return m ? `第 ${+m[1]} 步 · ${name}` : name; };
+// 「开始」「找窗口」是运行开头的检查，不是步骤（和审计页一样的叫法）
+const stepLabel = (id, action) => { const m = /^s(\d+)$/.exec(id); const name = TYPE[action]?.name || { start: "开始", calibrate: "找窗口" }[action] || action; return m ? `第 ${+m[1]} 步 · ${name}` : name; };
+// 一次运行结束时给人看的一句话：{ text, kind }。bad 是这次出问题的那一步（运行面板收到的审计记录）
+function runOutcome(ev, bad) {
+  if (ev.status === "cancelled") {
+    return { text: /排队/.test(ev.reason || "") ? "已取消：还没开始做" : "急停", kind: "info" };
+  }
+  if (bad && userStop(bad)) return { text: "已停下：你动了鼠标或键盘", kind: "info" };
+  if (ev.status === "ok") return { text: "成功", kind: "ok" };
+  if (ev.status === "dry_run_stopped") return { text: "空跑完成：到「发送」前停下了，没有真的发出去", kind: "ok" };
+  if (bad) {
+    const where = stepNo(bad) ? `第 ${stepNo(bad)} 步` : "";
+    return { text: `${STATUS_TEXT[ev.status] || "失败"}：${where}${human(bad.detail)}`, kind: "error" };
+  }
+  // 没走到任何一步就出错了（程序自己的错误）：原文照给，方便查
+  return { text: `出了意外的错误：${human(ev.reason) || "没有说明"}（终端里有完整报错）`, kind: "error" };
+}
 const cleanDetail = (t) => (t || "").replace(/^[A-Za-z_][\w.]*(Error|Exception|Interrupted|Cancelled)?:\s*/, "");
 
 // 步骤的标签（窗口、按图、发送、页面）放在摘要下面一行，不跟摘要抢宽度
@@ -534,7 +550,8 @@ function renderSteps() {
   const empty = $("#steps-empty");
   const steps = S.flow?.steps || [];
   const problems = localProblems();
-  const marks = { ok: ["check", "ok"], skipped: ["skip", "skip"], aborted: ["x", "bad"], failed: ["x", "bad"], cancelled: ["stop", "skip"] };
+  const marks = { ok: ["check", "ok"], skipped: ["skip", "skip"], aborted: ["x", "bad"], failed: ["x", "bad"],
+                  cancelled: ["stop", "stop"], stop: ["stop", "stop"] };
   const all = [...steps, ...S.recSteps];
   const row = (s, i, rec) => {
     const probs = problems[s.id] || [];
@@ -551,7 +568,7 @@ function renderSteps() {
         ${tags(s)}
       </span>
       ${probs.length ? `<span class="badge warn" title="${escapeHtml(probs.map((p) => p.text).join("\n") + "\n点开这一步看怎么修")}">${icon("alert")}${probs.length}</span>` : ""}
-      ${mark ? `<span class="run-mark ${mark[1]}" title="${STATUS_TEXT[S.runMarks[s.id]]}">${icon(mark[0])}</span>` : ""}
+      ${mark ? `<span class="run-mark ${mark[1]}" title="${S.runMarks[s.id] === "stop" ? "已停下" : STATUS_TEXT[S.runMarks[s.id]]}">${icon(mark[0])}</span>` : ""}
       ${rec ? "" : `<button type="button" class="step-more" data-more="${i}" title="添加、换成、复制、删除（也可以右键这一行）" aria-label="${n ? `第 ${n} 步的更多操作` : "这个延迟的更多操作"}">${icon("more")}</button>`}
       ${rec ? "" : `<span class="grip" title="拖动排序">${icon("grip")}</span>`}
     </li>`;
@@ -1036,7 +1053,7 @@ async function importPack(file) {
   if (S.dirty && !(await ensureSaved())) return;
   const r = await attempt(() => api("POST", "/api/packs", file));
   if (!r) return;
-  toast(`已导入 ${r.platform}：${r.ids.length} 个流程`);
+  toast(`已导入「${r.title || r.platform}」：${r.ids.length} 个流程`);
   await attempt(() => loadList(r.ids[0]));
 }
 
@@ -1283,7 +1300,7 @@ async function fixProblem(act, btn) {
     S.anchorFor = s.id;
     setAnchorMode(true);
     $("#anchor-page").value = nextPageName();
-    toast("在画面上拖一个框，框住一块不会变的地方（比如窗口顶部的名字、标题），再点确定");
+    toast("在画面上拖一个框，框住一块不会变的地方（比如窗口顶部的名字、标题），再点确定", "info");
   } else if (act === "pick-page") {
     $("#pane-step [data-f=page]")?.focus();
   } else if (act === "edit-text") {
@@ -1704,7 +1721,7 @@ async function startRecording() {
   if (ok && !S.recording) {
     S.recording = true;
     render();
-    toast(recStartHint());
+    toast(recStartHint(), "info");
   }
 }
 
@@ -1796,7 +1813,7 @@ async function run(dryRun) {
     const missing = S.flow.variables.filter((v) => !variables[v]);
     if (missing.length) {
       setTab("run");
-      return toast(`先填变量：${missing.join(", ")}`, true);
+      return toast(`先在右边「运行」里填变量：${missing.join("、")}`, true);
     }
     await attempt(() => api("POST", `/api/flows/${S.id}/run`, { dry_run: dryRun, variables }));
   } finally {
@@ -1806,7 +1823,7 @@ async function run(dryRun) {
 
 $("#btn-panic").addEventListener("click", async () => {
   const r = await attempt(() => api("POST", "/api/panic"));
-  if (r) toast(`已急停，取消了 ${r.cancelled_queued} 个排队任务`);
+  if (r) toast(r.cancelled_queued ? `已急停，另外取消了 ${r.cancelled_queued} 个排队中的任务` : "已急停", "info");
 });
 
 $("#run-log").addEventListener("click", (e) => {
@@ -2053,7 +2070,7 @@ async function syncStatus() {
 
 $("#btn-cancel-run").addEventListener("click", async () => {
   const r = await attempt(() => api("POST", "/api/panic"));
-  if (r) toast("已取消");
+  if (r) toast("已取消", "info");
   syncStatus();
 });
 
@@ -2069,13 +2086,13 @@ connectEvents((ev) => {
     S.stopping = !!ev.stopping;  // 按了快捷键停止：在保存录到的步骤
     if (started) {
       S.recSteps = [];
-      if (ev.flow_id === S.id) toast(recStartHint());
+      if (ev.flow_id === S.id) toast(recStartHint(), "info");
     }
     render();
   } else if (ev.type === "record_done") {
     handleRecordDone(ev);
   } else if (ev.type === "toast") {
-    toast(ev.text, !!ev.error);
+    toast(ev.text, ev.kind || !!ev.error);
   } else if (ev.type === "hotkeys") {
     applyHotkeys(ev.items);
   } else if (ev.type === "settings") {
@@ -2090,6 +2107,7 @@ connectEvents((ev) => {
       S.idleSec = ev.idle_sec ?? 2;
       stopCountdown();
       S.runMarks = {};
+      S.runBad = null;
       S.tab = "run";
       $("#run-log").innerHTML = "";
       watchRun();
@@ -2097,24 +2115,30 @@ connectEvents((ev) => {
       S.running = "running";
     } else {
       S.running = false;
-      const good = ["ok", "dry_run_stopped"].includes(ev.status);
-      const text = `${STATUS_TEXT[ev.status] || ev.status}${ev.reason ? "：" + ev.reason : ""}`;
-      toast(text, !good);
+      const { text, kind } = runOutcome(ev, S.runBad);
+      // 提示只说一句发生了什么；怎么修、截图在审计页（「看详情」直接打开这次运行）。
+      // 急停：按下急停时已经提示过「已急停」，这里不再弹一条
+      if (ev.status !== "cancelled") toast(text, kind);
+      const bad = S.runBad;
+      const more = bad ? `<a class="link" href="/audit?day=${bad.at.slice(0, 10)}&run=${encodeURIComponent(bad.run_id)}">看详情 ›</a>` : "";
       $("#run-log").insertAdjacentHTML("beforeend",
-        `<li class="summary-row"><span class="st ${good ? "ok" : "failed"}">${escapeHtml(text)}</span></li>`);
+        `<li class="summary-row"><span class="st ${{ error: "failed", info: "stop" }[kind] || "ok"}">${escapeHtml(text)}</span>${more}</li>`);
       pickUpLearnedLooks();
     }
     render();
   } else if (ev.type === "run_entry" && ev.flow_id === S.id) {
     const en = ev.entry;
-    S.runMarks[en.step_id] = en.status;
+    // 你动了键鼠被打断：记成「中止」，但流程没毛病，和急停一样显示成灰色的「已停下」
+    const st = userStop(en) ? "stop" : en.status;
+    S.runMarks[en.step_id] = st;
+    if (en.status === "failed" || en.status === "aborted") S.runBad = en;
     $("#run-log .summary-row.muted")?.remove();
-    const ico = { ok: "check", skipped: "skip", aborted: "x", failed: "x", cancelled: "stop" }[en.status] || "info";
+    const ico = { ok: "check", skipped: "skip", aborted: "x", failed: "x", cancelled: "stop", stop: "stop" }[st] || "info";
     $("#run-log").insertAdjacentHTML("beforeend",
       `<li ${en.screenshot_url ? `data-url="${en.screenshot_url}"` : ""} data-step="${escapeHtml(en.step_id)}" title="${en.screenshot_url ? "点击查看截图" : ""}">
-        <span class="st ${en.status}">${icon(ico)}</span>
-        <span class="st ${en.status}">${STATUS_TEXT[en.status] || en.status}</span>
-        <span class="detail" title="${escapeHtml(cleanDetail(en.detail))}">${escapeHtml(stepLabel(en.step_id, en.action))}${en.detail ? " · " + escapeHtml(cleanDetail(en.detail)) : ""}</span>
+        <span class="st ${st}">${icon(ico)}</span>
+        <span class="st ${st}">${st === "stop" ? "已停下" : STATUS_TEXT[st] || st}</span>
+        <span class="detail" title="${escapeHtml(cleanDetail(en.detail))}">${escapeHtml(stepLabel(en.step_id, en.action))}${en.detail && st !== "cancelled" ? " · " + escapeHtml(human(en.detail)) : ""}</span>
         <span class="muted">${en.page_score != null ? `页面 ${en.page_score.toFixed(2)}` : ""}</span>
       </li>`);
     renderSteps();
@@ -2218,7 +2242,7 @@ $("#btn-tour").addEventListener("click", startTour);
     S.recording = !!st.recording;
     S.stopping = !!st.stopping;
     // 配置的快捷键被别的软件占了、自动换成了备选：告诉用户
-    (st.hotkey_notes || []).forEach((n) => toast(n));
+    (st.hotkey_notes || []).forEach((n) => toast(n, "info"));
   }
   // 审计页「去修改」带过来的：直接打开那个流程、选中出问题的那一步
   const q = new URLSearchParams(location.search);

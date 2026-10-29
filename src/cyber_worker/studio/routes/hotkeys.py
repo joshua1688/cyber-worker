@@ -30,7 +30,9 @@ def bind(st) -> None:
 
     def panic():
         n = st.app.executor.panic()
-        st.hub.publish({"type": "toast", "error": True, "text": f"已急停（取消了 {n} 个排队任务）"})
+        # 只在这里提示一次：跑到一半的那次运行结束时不再弹「急停」
+        st.hub.publish({"type": "toast", "kind": "info",
+                        "text": f"已急停，另外取消了 {n} 个排队中的任务" if n else "已急停"})
 
     st.app.hotkeys.apply(configured(st.app.config), {
         # 开始录制要校准窗口、截图，耗时约 1 秒：放到单独线程，别卡住快捷键监听

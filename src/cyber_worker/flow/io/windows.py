@@ -443,7 +443,7 @@ class WinScreenIO(PynputInput):
     def locate_window(self, window: Window, avoid: Iterable[str] = ()) -> WindowGeometry:
         hwnd = find_window(window.app, window.title, size=(window.width, window.height), avoid=avoid)
         if hwnd is None or user32.IsIconic(hwnd):
-            raise CalibrationError(f"找不到 {window.title or window.app} 的窗口")
+            raise CalibrationError(f"找不到 {window.title or window.app} 的窗口，请先打开它，别最小化")
         scale = user32.GetDpiForWindow(hwnd) / 96 or 1.0
         frame = _frame(hwnd)
         self.input_factor = scale
@@ -476,14 +476,14 @@ class WinScreenIO(PynputInput):
         got_w, got_h = frame.right - frame.left, frame.bottom - frame.top
         if abs(got_w - want_w) > 1 or abs(got_h - want_h) > 1:
             raise CalibrationError(
-                f"窗口尺寸校准失败：期望 {window.width}x{window.height}，"
-                f"实际 {got_w / scale:.0f}x{got_h / scale:.0f}（窗口可能有最小尺寸限制）"
+                f"窗口大小调不到录制时的 {window.width}×{window.height}（现在是 {got_w / scale:.0f}×{got_h / scale:.0f}，"
+                "这个程序的窗口可能不能缩到这么小）：把窗口拉到差不多大，或者重新录一遍"
             )
         if user32.GetForegroundWindow() != hwnd:
             _bring_to_front(hwnd)
             time.sleep(self._settle)
             if user32.GetForegroundWindow() != hwnd:
-                raise CalibrationError(f"无法把 {window.app} 切到前台")
+                raise CalibrationError(f"没能把 {window.app} 的窗口切到最前面：点一下这个窗口，再试一次")
 
         self.input_factor = scale
         return WindowGeometry(frame.left / scale, frame.top / scale,
@@ -495,7 +495,7 @@ class WinScreenIO(PynputInput):
         会被当成这个窗口的画面（参考图、步骤画面）。"""
         if geo.handle:
             if _window_gone(geo.handle):
-                raise CalibrationError("窗口已经关了或最小化了，截不到它")
+                raise CalibrationError("窗口已经关了或最小化了，截不到它：把窗口打开、别最小化，再试一次")
             img = _print_window(geo.handle)
             want = (round(geo.height * geo.scale), round(geo.width * geo.scale))
             if img is not None and abs(img.shape[0] - want[0]) <= 2 and abs(img.shape[1] - want[1]) <= 2:

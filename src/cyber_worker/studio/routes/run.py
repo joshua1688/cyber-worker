@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from cyber_worker.flow.runner import Cancelled
 from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.studio.routes.edit import studio
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
 
@@ -45,7 +47,7 @@ def hotkey_dry_run(st) -> None:
 
     try:
         if not st.current_id:
-            return tell("先在 studio 里选一个流程，再按快捷键空跑")
+            return tell("先在页面上打开一个流程，再按快捷键空跑")
         if st.recording or st.stopping:
             return tell("正在录制，先停止录制再空跑")
         if st.app.executor.busy:
@@ -57,12 +59,13 @@ def hotkey_dry_run(st) -> None:
         flow = st.load(st.current_id)
         missing = flow.missing_variables(st.current_vars)
         if missing:
-            return tell(f"先在 studio 里填变量：{', '.join(missing)}")
+            return tell(f"先在页面右边「运行」里填变量：{'、'.join(missing)}")
         start_run(st, st.current_id, dry_run=True, variables=st.current_vars)
     except HTTPException as e:
         tell(str(e.detail))
     except Exception as e:  # noqa: BLE001 —— 快捷键线程里不能抛出去
-        tell(f"空跑出错：{e}")
+        log.exception("快捷键空跑出错")
+        tell(f"空跑时出了意外的错误（{e}）：再按一次试试；还不行就把终端里的报错发给开发者看看")
 
 
 def start_run(st, flow_id: str, *, dry_run: bool, variables: dict[str, str]) -> None:

@@ -130,7 +130,7 @@ def create_flow(body: NewFlow, request: Request):
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "给流程起个名字")
-    platform = check_name(body.platform.strip(), "平台名") if body.platform else platform_slug(body.app)
+    platform = check_name(body.platform.strip(), "应用名") if body.platform else platform_slug(body.app)
     # 先建成草稿：用户点「保存」才进流程库
     folder = st.drafts / platform / "flows"
     base = safe_stem(name)
@@ -143,7 +143,7 @@ def create_flow(body: NewFlow, request: Request):
     try:
         geo = st.app.io.calibrate(window)
     except CalibrationError as e:
-        raise HTTPException(400, f"窗口校准失败：{e}") from e
+        raise HTTPException(400, str(e)) from e
     path.parent.mkdir(parents=True, exist_ok=True)
     write_image(path.with_suffix(".png"), st.app.io.capture(geo))
     window.scale = geo.scale
@@ -211,7 +211,7 @@ def capture(flow_id: str, request: Request, win: str | None = None, replace: boo
     try:
         geo = st.app.io.calibrate(flow.window_for(win), avoid=flow.other_titles(win))
     except (CalibrationError, ValueError) as e:
-        raise HTTPException(400, f"窗口校准失败：{e}") from e
+        raise HTTPException(400, str(e)) from e
     img = st.app.io.capture(geo)
     st.set_latest(flow_id, win, img, geo.scale)
     replaced = None
@@ -237,7 +237,7 @@ def _frame(st, flow_id: str, flow: Flow, which: str, win: str | None, step_id: s
     if which == "step":
         step = next((s for s in flow.steps if s.id == step_id), None)
         if step is None or not step.shot or not (flow.base_dir / step.shot).exists():
-            raise HTTPException(400, "这一步没有录制时的画面")
+            raise HTTPException(400, "这一步没有录制时的画面：切到「当前画面」，点「截图」截一张再框")
         return read_image(flow.base_dir / step.shot), flow.window_for(step.win).scale, step.win
     win = None if win in (None, MAIN) else win
     try:
@@ -247,11 +247,11 @@ def _frame(st, flow_id: str, flow: Flow, which: str, win: str | None, step_id: s
     if which == "reference":
         ref = flow.shown_reference(win)
         if ref is None or not ref.exists():
-            raise HTTPException(400, "这个窗口还没有参考图：打开它后点「截取当前窗口」")
+            raise HTTPException(400, "这个窗口还没有画面：把它打开，点画面上方的「截图」截一张")
         return read_image(ref), window.scale, win
     frame = st.latest.get(flow_id, {}).get(win or MAIN)
     if frame is None:
-        raise HTTPException(400, "先「截取当前窗口」，再在画面上框选")
+        raise HTTPException(400, "还没有当前画面：先点画面上方的「截图」截一张，再在画面上框选")
     return read_image(frame.path), frame.scale, win
 
 
@@ -312,5 +312,5 @@ def delete_anchor(flow_id: str, page: str, index: int, request: Request):
     try:
         remove_anchor(st.flow_path(flow_id), page, index)
     except (KeyError, IndexError, ValueError) as e:
-        raise HTTPException(404, "锚点不存在") from e
+        raise HTTPException(404, "这个锚点已经不在了：刷新一下页面") from e
     return st.describe(flow_id)

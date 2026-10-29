@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -46,6 +47,7 @@ from cyber_worker.flow.vision.template import look_of, pick_target
 from cyber_worker.studio.routes.edit import studio
 from cyber_worker.studio.state import Recording, next_step_number
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/record")
 
 SAMPLE_EVERY = 0.8  # 秒
@@ -200,7 +202,7 @@ def _start(st, flow_id: str, record_delays: bool, append: bool) -> None:
     try:
         geo = st.app.io.calibrate(flow.window, avoid=flow.other_titles(MAIN))
     except CalibrationError as e:
-        raise RecordError(400, f"窗口校准失败：{e}") from e
+        raise RecordError(400, str(e)) from e
     st.record_delays = record_delays
     hotkeys = [st.app.hotkeys.effective(n) for n in ("record", "dry_run", "panic")]
 
@@ -385,11 +387,13 @@ def toggle_recording(st) -> None:
         elif st.current_id:
             start_recording(st, st.current_id, st.record_delays, st.record_append)
         else:
-            st.hub.publish({"type": "toast", "error": True, "text": "先在 studio 里选一个流程，再按快捷键录制"})
+            st.hub.publish({"type": "toast", "error": True, "text": "先在页面上打开一个流程，再按快捷键录制"})
     except RecordError as e:
         st.hub.publish({"type": "toast", "error": True, "text": str(e)})
     except Exception as e:  # noqa: BLE001 —— 快捷键线程里不能抛出去
-        st.hub.publish({"type": "toast", "error": True, "text": f"录制出错：{e}"})
+        log.exception("快捷键录制出错")
+        st.hub.publish({"type": "toast", "error": True,
+                        "text": f"录制时出了意外的错误（{e}）：再按一次试试；还不行就把终端里的报错发给开发者看看"})
 
 
 @router.post("/start")

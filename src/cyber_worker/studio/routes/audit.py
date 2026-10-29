@@ -74,5 +74,5 @@ def mark(entry_id: int, body: Mark, request: Request):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     if not ok:
-        raise HTTPException(404, "记录不存在")
+        raise HTTPException(404, "这条记录已经不在了（可能被清掉了）：刷新一下页面")
     return {"ok": True}

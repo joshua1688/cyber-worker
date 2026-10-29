@@ -187,7 +187,7 @@ uv run cyber-worker studio          # http://127.0.0.1:9999
 | GET | `/api/packs/{platform}` | 导出平台包：下载 `<平台>.cwpack`（只含流程库里已保存的流程；`[studio] pack_screenshots` 决定带不带录制截图，响应头 `X-Pack-Screenshots`） |
 | POST | `/api/packs` | 导入平台包：请求体就是 `.cwpack` 文件本身；坏包返回 400 和原因，成功返回 `{platform, ids}` |
 | GET / PUT / DELETE | `/api/flows/{id}/detail` | 读取 / 保存 / 删除 |
-| POST | `/api/flows/{id}/capture` | 截取当前窗口（`?win=w2` 截流程里的其他窗口；这个窗口还没有参考图就顺便存成参考图；`&replace=true[&step_id=s03]` 用它换掉录制画面，返回里带 `replaced_steps`） |
+| POST | `/api/flows/{id}/capture` | 截一张当前窗口（「截图」按钮；`?win=w2` 截流程里的其他窗口；这个窗口还没有参考图就顺便存成参考图；`&replace=true[&step_id=s03]` 用它换掉录制画面，返回里带 `replaced_steps`） |
 | POST / DELETE | `/api/flows/{id}/anchors[/{page}/{index}]` | 添加 / 删除页面锚点 |
 | POST | `/api/flows/{id}/targets` | 在画面上框一块，作为某个点击步骤「按图找」的目标图 |
 | POST | `/api/record/start`、`/api/record/stop` | 录制（默认替换已有步骤，`record_append` 为真时追加到末尾）；结果里 `replaced` 是被替换的步数，`rec_id` 每次唯一 |

@@ -165,9 +165,9 @@ class Studio:
         root, rel = (self.drafts, flow_id[len(DRAFT):]) if flow_id.startswith(DRAFT) else (self.root, flow_id)
         path = (root / rel).resolve()
         if not path.is_relative_to(root.resolve()) or path.suffix != ".yaml":
-            raise HTTPException(400, "非法的流程路径")
+            raise HTTPException(400, "流程地址不对：回到应用页重新选一个流程")
         if not path.exists():
-            raise HTTPException(404, f"流程不存在：{flow_id}")
+            raise HTTPException(404, f"流程「{path.stem}」已经不在了（可能删掉或改了名）：回到应用页重新选一个")
         return path
 
     def flow_id(self, path: Path) -> str:
@@ -416,9 +416,9 @@ class Studio:
         """流程库里的一个平台 → .cwpack（草稿不算）。"""
         path = (self.root / platform).resolve()
         if not path.is_relative_to(self.root.resolve()) or path == self.root.resolve():
-            raise HTTPException(400, "非法的平台名")
+            raise HTTPException(400, "应用地址不对：回到应用页重新选一个")
         if not any(pack.is_flow(p.relative_to(path).as_posix()) for p in path.glob("flows/*.yaml")):
-            raise HTTPException(404, f"平台 {platform} 里还没有保存的流程")
+            raise HTTPException(404, f"「{self.app_title(platform)}」里还没有流程，先录一个再导出")
         return pack.export_pack(path, screenshots=screenshots)
 
     def import_pack(self, data: bytes) -> dict:
@@ -429,7 +429,8 @@ class Studio:
             try:
                 manifest = pack.unpack(data, staging)
             except pack.PackError as e:
-                raise HTTPException(400, str(e)) from None
+                tail = "" if "升级" in str(e) else "：这个包可能不完整或被改过，请导出它的人重新导出一份"
+                raise HTTPException(400, f"导入失败，{e}{tail}") from None
             platform = manifest.platform
             dst = self.root / platform
             ids = []
@@ -446,7 +447,11 @@ class Studio:
                     shutil.copy2(p, target)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        return {"platform": platform, "ids": ids}
+        return {"platform": platform, "title": self.app_title(platform), "ids": ids}
+
+    def app_title(self, platform: str) -> str:
+        """应用的显示名（QQ 而不是目录名 qq），和应用页一样。"""
+        return next((title for p, title, _ in self._library() if p == platform), platform)
 
     def file_url(self, path: Path | None) -> str | None:
         if path is None or not path.exists():

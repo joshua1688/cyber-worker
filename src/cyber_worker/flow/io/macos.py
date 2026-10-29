@@ -24,11 +24,37 @@ _APP_NAME = re.compile(r"^[\w .\-]+$")
 _TITLE = re.compile(r'^[^"\\]+$')
 
 
-def _osascript(flow: str) -> str:
+# osascript 的错误码（提示文字随系统语言变，只能认码）
+_NO_PERMISSION = {"-1743", "-25211"}  # 没给「辅助功能」/「自动化」权限
+_NOT_FOUND = {"-600", "-1719", "-1728", "-10810"}  # 程序没开、没有这个窗口
+
+
+def _osascript(flow: str, what: str | None = None) -> str:
+    """跑一段 AppleScript。失败时抛 CalibrationError，说清楚怎么办；what 是要找的窗口（给人看的说法）。"""
     result = subprocess.run(["osascript", "-e", flow], capture_output=True, text=True, timeout=10)
     if result.returncode != 0:
-        raise CalibrationError(result.stderr.strip() or "osascript 执行失败")
+        err = result.stderr.strip()
+        m = re.search(r"\((-?\d+)\)\s*$", err)
+        code = m.group(1) if m else None
+        if code in _NO_PERMISSION:
+            raise CalibrationError("没有控制窗口的权限：到 系统设置 › 隐私与安全性 › 辅助功能 里，"
+                                   "打开你启动本程序用的终端，再试一次")
+        if code in _NOT_FOUND and what:
+            raise CalibrationError(f"找不到 {what} 的窗口，请先打开它")
+        raise CalibrationError(f"操作窗口时出错（{err or '没有输出'}）：把要操作的程序打开，再试一次")
     return result.stdout.strip()
+
+
+def _what(window: Window) -> str:
+    return f"{window.app}（标题含「{window.title}」）" if window.title else window.app
+
+
+def _check_names(window: Window) -> None:
+    if not _APP_NAME.match(window.app):
+        raise CalibrationError(f"程序名「{window.app}」里有特殊字符，没法控制它的窗口")
+    if window.title and not _TITLE.match(window.title):
+        raise CalibrationError(f"窗口标题「{window.title}」里有引号或反斜杠，没法按标题找它："
+                               "在「流程设置」里把窗口标题里的这些字符删掉")
 
 
 class MacScreenIO(PynputInput):
@@ -132,14 +158,14 @@ class MacScreenIO(PynputInput):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def locate_window(self, window: Window, avoid: Iterable[str] = ()) -> WindowGeometry:
-        if not _APP_NAME.match(window.app) or (window.title and not _TITLE.match(window.title)):
-            raise CalibrationError(f"窗口名不合法：{window.app!r} / {window.title!r}")
+        _check_names(window)
         target = (f'(first window whose name contains "{window.title}")'
                   if window.title else "window 1")
         out = _osascript(  # 不 activate、不 AXRaise、不改尺寸；找不到时 _osascript 抛 CalibrationError
             f'tell application "System Events" to tell process "{window.app}"\n'
             f"  get (position of {target}) & (size of {target})\n"
-            f"end tell"
+            f"end tell",
+            _what(window),
         )
         x, y, w, h = (float(v) for v in out.split(","))
         shot = self.capture(WindowGeometry(x, y, w, h, scale=1.0))
@@ -147,11 +173,8 @@ class MacScreenIO(PynputInput):
 
     def calibrate(self, window: Window, avoid: Iterable[str] = ()) -> WindowGeometry:
         # TODO(macOS)：没记标题、同一个程序开着好几个窗口时，照 pick_window 避开 avoid、挑尺寸最接近的
-        if not _APP_NAME.match(window.app):
-            raise CalibrationError(f"进程名不合法：{window.app!r}")
-        if window.title and not _TITLE.match(window.title):
-            raise CalibrationError(f"窗口标题不能包含引号或反斜杠：{window.title!r}")
-        _osascript(f'tell application "{window.app}" to activate')
+        _check_names(window)
+        _osascript(f'tell application "{window.app}" to activate', _what(window))
         time.sleep(self._settle)
         target = (f'(first window whose name contains "{window.title}")'
                   if window.title else "window 1")
@@ -161,12 +184,14 @@ class MacScreenIO(PynputInput):
             f'  perform action "AXRaise" of w\n'
             f"  set size of w to {{{window.width}, {window.height}}}\n"
             f"  get (position of w) & (size of w)\n"
-            f"end tell"
+            f"end tell",
+            _what(window),
         )
         x, y, w, h = (float(v) for v in out.split(","))
         if (w, h) != (window.width, window.height):
             raise CalibrationError(
-                f"窗口尺寸校准失败：期望 {window.width}x{window.height}，实际 {w:.0f}x{h:.0f}"
+                f"窗口大小调不到录制时的 {window.width}×{window.height}（现在是 {w:.0f}×{h:.0f}）："
+                "把窗口从全屏 / 最大化还原成普通窗口，再试一次"
             )
         time.sleep(self._settle)
         shot = self.capture(WindowGeometry(x, y, w, h, scale=1.0))

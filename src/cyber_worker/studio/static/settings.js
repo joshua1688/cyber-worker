@@ -14,7 +14,7 @@ const Settings = (() => {
     ["run", "play", "录制与执行"],
     ["about", "info", "关于"],
   ];
-  const OLD_SERVER = "studio 后台是旧版本，请关掉终端里的 studio 重新运行";
+  const OLD_SERVER = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";
 
   let data = null; // 服务端的设置
   let dlg = null;

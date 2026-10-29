@@ -292,7 +292,7 @@ function undoNotice(trash, name) {
 async function importPack(file) {
   const r = await attempt(() => api("POST", "/api/packs", file));
   if (!r) return;
-  toast(`已导入 ${r.platform}：${r.ids.length} 个流程`);
+  toast(`已导入「${r.title || r.platform}」：${r.ids.length} 个流程`);
   history.replaceState(null, "", `/apps?app=${encodeURIComponent(r.platform)}`);
   await attempt(load);
 }

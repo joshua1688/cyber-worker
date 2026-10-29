@@ -95,19 +95,21 @@ const Theme = {
 // ---------------- 请求 / 提示 ----------------
 
 // body 是 File / Blob 时原样上传（导入平台包），否则按 JSON 发
+// 连不上后台（终端里的程序关了）：fetch 只给一句 Failed to fetch
+const OFFLINE = "连不上程序后台：确认终端里的 uv run cyber-worker studio 还开着，再刷新页面";
 async function api(method, url, body) {
   const raw = body instanceof Blob;
   const res = await fetch(url, {
     method,
     headers: body === undefined ? {} : { "Content-Type": raw ? "application/octet-stream" : "application/json" },
     body: body === undefined || raw ? body : JSON.stringify(body),
-  });
+  }).catch(() => { throw new Error(OFFLINE); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     let msg = data.detail ?? res.statusText;
     if (Array.isArray(msg)) msg = msg.map((e) => `${(e.loc || []).join(".")}: ${e.msg}`).join("；");
     // 前端是新的、后台还是升级前的旧进程（没重启）：说人话
-    if (res.status === 404 && msg === "Not Found") msg = "studio 后台是旧版本，请关掉终端里的 studio 重新运行";
+    if (res.status === 404 && msg === "Not Found") msg = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";
     throw new Error(msg);
   }
   return data;
@@ -124,14 +126,20 @@ function toastBox() {
   return box;
 }
 
-function toast(msg, isError = false) {
+// kind：true / "error" = 出错了（红色 ⚠）；"info" = 告诉你接下来怎么做（ⓘ）；其他 = 做完了（✓）。
+// 停留时间按字数算，长的也读得完（中文大约每秒 6 个字）；鼠标放上去不消失
+function toast(msg, kind = false) {
+  const error = kind === true || kind === "error";
   const box = toastBox();
   const el = document.createElement("div");
-  el.className = "toast" + (isError ? " error" : "");
-  el.innerHTML = icon(isError ? "alert" : "check") + `<span>${escapeHtml(msg)}</span>`;
+  el.className = "toast" + (error ? " error" : kind === "info" ? " info" : "");
+  el.innerHTML = icon(error ? "alert" : kind === "info" ? "info" : "check") + `<span>${escapeHtml(msg)}</span>`;
   box.append(el);
   while (box.children.length > 4) box.firstChild.remove();
-  setTimeout(() => el.remove(), isError ? 6000 : 2600);
+  const ms = Math.min(15000, Math.max(error ? 6000 : 2600, String(msg).length * 170));
+  let timer = setTimeout(() => el.remove(), ms);
+  el.addEventListener("mouseenter", () => clearTimeout(timer));
+  el.addEventListener("mouseleave", () => { timer = setTimeout(() => el.remove(), 2000); });
 }
 
 // 出错统一弹提示，返回 undefined
@@ -170,7 +178,7 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 function reloadNotice() {
   const el = document.createElement("div");
   el.className = "toast";
-  el.innerHTML = `${icon("info")}<span>studio 更新了，这个页面还是旧版本。点「刷新」换成新的（修改会先保存，撤销记录会清空）</span>
+  el.innerHTML = `${icon("info")}<span>程序更新了，这个页面还是旧版本。点「刷新」换成新的（修改会先保存，撤销记录会清空）</span>
     <button type="button" class="btn sm primary">刷新</button>`;
   el.querySelector("button").addEventListener("click", async () => {
     if (await Build.beforeReload()) location.reload();
@@ -253,9 +261,9 @@ async function exportPack(platform) {
   a.download = `${platform}.cwpack`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast(`已导出 ${platform}.cwpack`);
+  toast(`已导出「${decodeURIComponent(res.headers.get("X-Pack-Title") || platform)}」的应用包 ${platform}.cwpack`);
   if (res.headers.get("X-Pack-Screenshots") === "1") {
-    toast("包里含有录制时的窗口截图（可能有聊天内容），分享前请确认；不想带可以在设置 › 录制与执行里关掉");
+    toast("包里含有录制时的窗口截图（可能有聊天内容），分享前请确认；不想带可以在设置 › 录制与执行里关掉", "info");
   }
 }
 
@@ -292,6 +300,75 @@ const STATUS_TEXT = {
   ok: "成功", aborted: "中止", failed: "失败", skipped: "空跑跳过", cancelled: "急停",
   dry_run_stopped: "空跑完成",
 };
+
+// ---------------- 运行结果说人话（审计页用；编辑器的运行面板只用 human 那一句） ----------------
+
+const stepNo = (e) => { const m = /^s(\d+)$/.exec(e.step_id); return m ? +m[1] : null; };
+// 执行时你动了键鼠、程序让给你（runner 记成「中止」）：和急停一样是人为打断，流程没毛病，不算失败
+const userStop = (e) => e.status === "aborted" && /检测到你在用电脑/.test(e.detail || "");
+
+// 程序写的原因 → 一句人话。细节（得分、等了几秒）放在审计页右边的「详细」里。
+// 审计里存的是当时的原文，旧写法也要认得
+function human(detail) {
+  const t = (detail || "")
+    .replace(/^[A-Za-z_][\w.]*(Error|Exception|Interrupted|Cancelled)?:\s*/, "")
+    .replace(/^窗口校准失败：/, "");
+  let m;
+  if ((m = /^窗口尺寸校准失败：期望 (\d+)x(\d+)，实际 (\d+)x(\d+)/.exec(t))
+    || (m = /^窗口大小调不到录制时的 (\d+)×(\d+)（现在是 (\d+)×(\d+)/.exec(t))) return `窗口尺寸不对（要 ${m[1]}×${m[2]}，实际 ${m[3]}×${m[4]}）`;
+  if ((m = /找不到 \S+（标题含「(.+?)」）\s*的窗口/.exec(t))) return `找不到「${m[1]}」窗口`;
+  if ((m = /找不到 (\S+?)\s*的窗口/.exec(t))) return `找不到 ${m[1]} 的窗口`;
+  if (/没有控制窗口的权限/.test(t)) return "没有控制窗口的权限";
+  if ((m = /没能把 (\S+?) 的窗口切到最前面/.exec(t))) return `没能把 ${m[1]} 的窗口切到最前面`;
+  if (/没找到要点的目标/.test(t)) return "没找到要点的东西（按钮、头像…）";
+  if ((m = /^页面不符：期望 (.+?)，/.exec(t))) return `页面对不上：不在「${m[1]}」`;
+  if (/没有声明 expected_page|没有 pages\.yaml/.test(t)) return "还没设「在哪个画面执行」";
+  if ((m = /^缺少变量：(.+?)(，|$)/.exec(t))) return `缺少变量：${m[1].split(/,\s*|、/).join("、")}`;
+  if (/检测到你在用电脑/.test(t)) return "你在用电脑，已停下";
+  if (/中文输入法/.test(t)) return "录到的是输入法按键，要改成实际文字";
+  if (/窗口已经关了或最小化了/.test(t)) return "窗口已经关了或最小化了";
+  if (/^空跑：跳过发送/.test(t)) return "空跑：到「发送」前停下";
+  return t;
+}
+
+// 出了问题的那一步怎么修：{ text, edit }。edit = 要改流程（审计页显示「去修改」）；
+// 不用改流程的（你动了键鼠、窗口没开）只给一句说明。认不出的原因返回 null
+function advise(e) {
+  const t = e.detail || "";
+  const no = stepNo(e) ? `第 ${stepNo(e)} 步` : "这一步";
+  if (/没有声明 expected_page|没有 pages\.yaml/.test(t)) {
+    return { edit: true, text: `${no}还没设「在哪个画面执行」。打字、发送之前，程序要先认出窗口里一块不会变的区域（锚点，`
+      + `比如聊天窗口顶部的名字），确认画面对了才动手，所以停下了。点「去修改」打开${no}，点「自动选一个」，`
+      + "或者点「我自己框」在画面上框一块。" };
+  }
+  if (/^页面不符/.test(t)) {
+    return { edit: true, text: "窗口里没认出该有的画面：可能窗口没打开、被别的窗口挡住，或者界面变了。"
+      + "先看下面的截图；如果界面确实变了，点「去修改」，点「截图」截一张当前画面，重新框一下这个页面的锚点。" };
+  }
+  if (/没找到要点的目标/.test(t)) {
+    return { edit: true, text: "要点的按钮 / 头像在窗口里没找到：可能换了位置、换了样式，或者还没出现。"
+      + `点「去修改」，点「截图」截一张当前画面，给${no}点「重新框选」框住要点的东西；如果它只是出现得慢，把「最多等」调长一点。` };
+  }
+  if (/中文输入法/.test(t)) {
+    return { edit: true, text: `录制时开着中文输入法，${no}只录到了按键。点「去修改」，把这一步的文字改成实际要输入的内容。` };
+  }
+  if (/^缺少变量/.test(t)) {
+    return { edit: true, text: "执行前要填的变量没填。点「去修改」，在右边「运行」里把变量填上再执行。" };
+  }
+  if (/窗口尺寸|窗口大小/.test(t)) {
+    return { edit: false, text: "窗口大小和录制时不一样，又没能自动调整。把窗口从全屏 / 最大化还原成普通窗口再执行。" };
+  }
+  if (/没有控制窗口的权限/.test(t)) {
+    return { edit: false, text: "程序没有控制窗口的权限：到 系统设置 › 隐私与安全性 › 辅助功能 里，打开你启动本程序用的终端，再执行。" };
+  }
+  if (/找不到 .*窗口|窗口已经关了或最小化了|窗口校准失败|切到最前面/.test(t)) {
+    return { edit: false, text: "要操作的窗口没找到，或者没能切到最前面：先把这个程序打开，窗口别最小化，再执行。" };
+  }
+  if (/检测到你在用电脑/.test(t)) {
+    return { edit: false, text: "不用修：执行时你动了鼠标或键盘，程序为了不和你抢，先停下了。执行时别碰鼠标和键盘就行。" };
+  }
+  return null;
+}
 
 document.addEventListener("DOMContentLoaded", () => {
   hydrateIcons();

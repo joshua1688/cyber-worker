@@ -307,6 +307,16 @@ def test_run_waits_while_user_is_moving_and_can_be_cancelled(client):
     assert [c for c in client.io.calls if c[0] != "chime"] == []  # 一下都没动（只响了一声「开始」）
 
 
+def test_panic_hotkey_tells_once_without_zero_count(client):
+    """按急停只提示一句「已急停」：没有排队任务就不提「取消了 0 个」，用的是提示样式，不是报错。"""
+    with client.websocket_connect(WS) as ws:
+        client.hotkeys.press("ctrl+shift+alt+.")
+        ev = ws.receive_json()
+        while ev["type"] != "toast":
+            ev = ws.receive_json()
+    assert ev["text"] == "已急停" and ev["kind"] == "info" and "error" not in ev
+
+
 def test_run_reports_running_once_user_is_idle(client):
     d = new_flow(client)
     with client.websocket_connect(WS) as ws:
@@ -596,7 +606,7 @@ def test_pack_export_then_import_renames_same_name_flows(client, tmp_path):
 
     # 本机已经有同名流程：导入的自动加 -2，原来的不动
     imported = client.post("/api/packs", content=r.content).json()
-    assert imported == {"platform": "demo", "ids": ["demo/flows/comment-2.yaml"]}
+    assert imported == {"platform": "demo", "title": "Demo", "ids": ["demo/flows/comment-2.yaml"]}
     lib = tmp_path / "user_data/platforms/demo/flows"
     assert sorted(p.name for p in lib.iterdir()) == [
         "comment-2.anchors", "comment-2.pages.yaml", "comment-2.png", "comment-2.yaml",  # 参考截图跟着导出、改名
@@ -672,7 +682,7 @@ def test_dry_run_hotkey_runs_current_flow(client):
     assert client.get("/api/status").json()["dry_run_hotkey"] == "alt+t"
     with client.websocket_connect(WS) as ws:
         hotkey_dry_run(st)  # 还没选流程
-        assert "先在 studio 里选一个流程" in ws.receive_json()["text"]
+        assert "先在页面上打开一个流程" in ws.receive_json()["text"]
 
         d = new_flow(client)
         sc = d["flow"]
@@ -681,7 +691,7 @@ def test_dry_run_hotkey_runs_current_flow(client):
         client.put(f"/api/flows/{d['id']}/detail", json=sc)
         client.post("/api/current", json={"flow_id": d["id"]})
         hotkey_dry_run(st)  # 变量没填
-        assert "先在 studio 里填变量：评论" in ws.receive_json()["text"]
+        assert "填变量：评论" in ws.receive_json()["text"]
 
         client.post("/api/current", json={"flow_id": d["id"], "variables": {"评论": "好看"}})
         hotkey_dry_run(st)

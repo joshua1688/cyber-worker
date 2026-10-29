@@ -19,70 +19,13 @@ const A = {
 const TYPE_TEXT = { click: "点击", type: "输入", key: "按键", scroll: "滚动", wait: "延迟", drag: "拖动",
   hover: "悬停", wait_page: "等待页面", start: "开始", calibrate: "找窗口" };
 
-// 执行时你动了键鼠、程序让给你（runner 记成「中止」）：和急停一样是人为打断，流程没毛病，不算失败
-const userStop = (e) => e.status === "aborted" && /检测到你在用电脑/.test(e.detail || "");
 const isBad = (e) => (e.status === "failed" || e.status === "aborted") && !userStop(e);
 const pending = (e) => !e.reviewed && e.suspicion >= 0.3;
-const stepNo = (e) => { const m = /^s(\d+)$/.exec(e.step_id); return m ? +m[1] : null; };
 const stepName = (e) => (stepNo(e) ? `第 ${stepNo(e)} 步 · ` : "") + (TYPE_TEXT[e.action] || e.action);
 const flagged = (g) => g.es.some((e) => e.reviewed === 2);   // 标了「有问题，要修」
 const seen = (g) => !flagged(g) && g.es.every((e) => e.reviewed === 1);  // 标了「看过了」
 // 停下来是正常保护、不用改流程（你动了键鼠、窗口没开）：只留「看过了」，不给「要修」「去修改」
 const noFix = (g) => (!!g.bad && advise(g.bad)?.edit === false) || (!g.bad && !!stopped(g));
-
-// 程序写的原因 → 一句人话。细节（得分、等了几秒）放在右边的「详细」里
-function human(detail) {
-  const t = (detail || "")
-    .replace(/^[A-Za-z_][\w.]*(Error|Exception|Interrupted|Cancelled)?:\s*/, "")
-    .replace(/^窗口校准失败：/, "");
-  let m;
-  if ((m = /^窗口尺寸校准失败：期望 (\d+)x(\d+)，实际 (\d+)x(\d+)/.exec(t))) return `窗口尺寸不对（要 ${m[1]}×${m[2]}，实际 ${m[3]}×${m[4]}）`;
-  if ((m = /找不到 \S+（标题含「(.+?)」）\s*的窗口/.exec(t))) return `找不到「${m[1]}」窗口`;
-  if ((m = /找不到 (\S+?)\s*的窗口/.exec(t))) return `找不到 ${m[1]} 的窗口`;
-  if (/没找到要点的目标/.test(t)) return "没找到要点的东西（按钮、头像…）";
-  if ((m = /^页面不符：期望 (.+?)，/.exec(t))) return `页面对不上：不在「${m[1]}」`;
-  if (/检测到你在用电脑/.test(t)) return "你在用电脑，已停下";
-  if (/中文输入法/.test(t)) return "录到的是输入法按键，要改成实际文字";
-  if (/窗口已经关了或最小化了/.test(t)) return "窗口已经关了或最小化了";
-  if (/^空跑：跳过发送/.test(t)) return "空跑：到「发送」前停下";
-  return t;
-}
-
-// 出了问题的那一步怎么修：{ text, edit }。edit = 要到编辑器里改（显示「去修改」）；
-// 不用改流程的（你动了键鼠、窗口没开）只给一句说明。认不出的原因返回 null
-function advise(e) {
-  const t = e.detail || "";
-  const no = stepNo(e) ? `第 ${stepNo(e)} 步` : "这一步";
-  if (/没有声明 expected_page|没有 pages\.yaml/.test(t)) {
-    return { edit: true, text: `${no}还没设「在哪个画面执行」。打字、发送之前，程序要先认出窗口里一块不会变的区域（锚点，`
-      + `比如聊天窗口顶部的名字），确认画面对了才动手，所以停下了。点「去修改」打开${no}，点「自动选一个」，`
-      + "或者点「我自己框」在画面上框一块。" };
-  }
-  if (/^页面不符/.test(t)) {
-    return { edit: true, text: "窗口里没认出该有的画面：可能窗口没打开、被别的窗口挡住，或者界面变了。"
-      + "先看下面的截图；如果界面确实变了，点「去修改」，在当前画面上重新框一下这个页面的锚点。" };
-  }
-  if (/没找到要点的目标/.test(t)) {
-    return { edit: true, text: "要点的按钮 / 头像在窗口里没找到：可能换了位置、换了样式，或者还没出现。"
-      + `点「去修改」，截一张当前画面，给${no}点「重新框选」框住要点的东西；如果它只是出现得慢，把「最多等」调长一点。` };
-  }
-  if (/中文输入法/.test(t)) {
-    return { edit: true, text: `录制时开着中文输入法，${no}只录到了按键。点「去修改」，把这一步的文字改成实际要输入的内容。` };
-  }
-  if (/^缺少变量/.test(t)) {
-    return { edit: true, text: "执行前要填的变量没填。点「去修改」，在右边「运行」里把变量填上再执行。" };
-  }
-  if (/窗口尺寸/.test(t)) {
-    return { edit: false, text: "窗口大小和录制时不一样，又没能自动调整。把窗口从最大化还原成普通窗口再执行。" };
-  }
-  if (/找不到 .*窗口|窗口已经关了或最小化了|窗口校准失败/.test(t)) {
-    return { edit: false, text: "要操作的窗口没找到：先把这个程序打开，窗口别最小化，再执行。" };
-  }
-  if (/检测到你在用电脑/.test(t)) {
-    return { edit: false, text: "不用修：执行时你动了鼠标或键盘，程序为了不和你抢，先停下了。执行时别碰键鼠就行。" };
-  }
-  return null;
-}
 
 // 成功了、但按图找的得分离门槛很近（规则同 reviewer.TARGET_WEAK）：提前提醒，免得哪天突然找不到
 function weakTarget(e) {
@@ -566,7 +509,7 @@ $("#btn-clear-day").addEventListener("click", (e) => {
   confirmClick(btn, "确认清空", async () => {
     const r = await attempt(() => api("DELETE", `/api/audit/days/${day}`));
     if (!r) return;
-    toast(r.deleted ? `已清空${label}的 ${r.deleted} 条记录` : `${label}没有记录`);
+    toast(r.deleted ? `已清空${label}的 ${r.deleted} 条记录` : `${label}没有记录`, r.deleted ? false : "info");
     await attempt(async () => { await loadDays(); await load(); });
   });
 });
@@ -604,8 +547,11 @@ function startTour() {
 }
 $("#btn-tour").addEventListener("click", startTour);
 
+// 编辑器运行面板的「看详情」：/audit?day=…&run=… 直接打开那次运行
+const linked = new URLSearchParams(location.search);
 attempt(async () => {
+  if (linked.get("day")) A.day = linked.get("day");
   await loadDays();
-  await load();
+  await load(linked.get("run") || undefined);
   if (!Tour.seen("cw.tour.audit")) startTour();
 });

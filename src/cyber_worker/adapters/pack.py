@@ -179,7 +179,7 @@ def read_pack(data: bytes) -> tuple[Manifest, dict[str, bytes]]:
     if manifest.format > FORMAT:
         raise PackError("这个包是用更新版本导出的，请先升级赛博打工人")
     if not _PLATFORM.match(manifest.platform):
-        raise PackError(f"平台名不合法：{manifest.platform}")
+        raise PackError(f"应用名不合法：{manifest.platform}")
 
     flows = 0
     for name, content in files.items():
