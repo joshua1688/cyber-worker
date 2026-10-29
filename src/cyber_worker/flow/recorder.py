@@ -550,11 +550,11 @@ def listen(
 
         return wrapper
 
-    key_name = key_to_name  # Windows 上 Ctrl+Alt+字母 只有键码没有字符，也能认出来
+    key_name = key_to_name  # Windows 上 Ctrl+Alt+字母 只有键码没有字符、macOS 上 Option+字母 是特殊符号，都能认出来
 
     @safe
     def on_press(key, injected=False):
-        name = key_name(key)
+        name = key_name(key, modifiers)
         if name is None:
             return
         if name == "space":

@@ -11,6 +11,13 @@ import threading
 import time
 from collections.abc import Callable
 
+if sys.platform == "darwin":
+    # pynput 每个监听线程启动时都会取 AXIsProcessTrusted；pyobjc 第一次取时的懒加载没加锁，
+    # 几个线程同时取会有一个 KeyError 退出（那个监听就没了）。在这里（主线程）先取一次
+    import HIServices
+
+    HIServices.AXIsProcessTrusted  # noqa: B018
+
 _SPECIAL_KEYS = {
     "enter": "enter", "return": "enter", "tab": "tab", "space": "space",
     "backspace": "backspace", "delete": "delete", "esc": "esc", "escape": "esc",
@@ -145,14 +152,6 @@ def wait_for_click(timeout: float) -> tuple[float, float] | None:
     return got.get("pos")
 
 
-def to_pynput_hotkey(combo: str) -> str:
-    """"ctrl+alt+cmd+." → "<ctrl>+<alt>+<cmd>+."。"""
-    parts = []
-    for k in combo.lower().split("+"):
-        parts.append(f"<{_SPECIAL_KEYS[k]}>" if k in _SPECIAL_KEYS else k)
-    return "+".join(parts)
-
-
 MODIFIERS = ("ctrl", "shift", "alt", "cmd")  # 也是组合键里修饰键的固定顺序
 
 # Windows 虚拟键码 → 键名。按住 Ctrl+Alt 时，pynput 给出的字母键只有键码、没有字符（比如 R 是 <82>）
@@ -161,6 +160,16 @@ _WIN_VK = {
     **{0x41 + i: chr(0x61 + i) for i in range(26)},
     0xBA: ";", 0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: ".", 0xBF: "/", 0xC0: "`",
     0xDB: "[", 0xDC: "\\", 0xDD: "]", 0xDE: "'",
+}
+
+# macOS 键码 → 美式键盘上的字符。按住 Option 时字母会变成特殊符号（R → ®，T → †，. → ≥），只能按键码认
+_MAC_VK = {
+    0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v",
+    11: "b", 12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t",
+    18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7",
+    27: "-", 28: "8", 29: "0", 30: "]", 31: "o", 32: "u", 33: "[", 34: "i", 35: "p",
+    37: "l", 38: "j", 39: "'", 40: "k", 41: ";", 42: "\\", 43: ",", 44: "/",
+    45: "n", 46: "m", 47: ".", 50: "`",
 }
 
 
@@ -173,11 +182,16 @@ def normalize_combo(combo: str) -> str:
     return "+".join([*(m for m in MODIFIERS if m in mods), *(p for p in parts if p not in MODIFIERS)])
 
 
-def key_to_name(key) -> str | None:
-    """pynput 的按键 → 键名：普通字符原样（区分大小写）；特殊键用名字（enter、cmd…）；拿不到就 None。"""
+def key_to_name(key, mods=()) -> str | None:
+    """pynput 的按键 → 键名：普通字符原样（区分大小写）；特殊键用名字（enter、cmd…）；拿不到就 None。
+
+    mods 是当前按着的修饰键：macOS 上按着 Option 时按键码还原字母，alt+r 才不会变成 alt+®。
+    """
     from pynput import keyboard
 
     if isinstance(key, keyboard.KeyCode):
+        if sys.platform == "darwin" and "alt" in mods and getattr(key, "vk", None) in _MAC_VK:
+            return _MAC_VK[key.vk]
         ch = key.char
         if ch is not None and len(ch) == 1 and ord(ch) < 32:  # 按住 ctrl 时给出控制字符（ctrl+v → ）
             return chr(ord(ch) + 96)
@@ -205,7 +219,7 @@ class HotkeyListener:
     def on_press(self, key, injected: bool = False) -> None:
         if injected and not self.include_injected:
             return
-        name = key_to_name(key)
+        name = key_to_name(key, self._mods)
         if not name:
             return
         if name in MODIFIERS:
@@ -238,11 +252,6 @@ def listen_hotkey(combo: str, callback: Callable[[], None]) -> threading.Thread:
 
 
 def listen_hotkeys(bindings: dict[str, Callable[[], None]], *, include_injected: bool = False):
-    """一次注册多个全局快捷键。macOS 上 Option 会把字母变成特殊符号，用 pynput 自带的（按键码匹配）。"""
-    if sys.platform == "darwin" and not include_injected:
-        from pynput import keyboard
-
-        listener = keyboard.GlobalHotKeys({to_pynput_hotkey(c): cb for c, cb in bindings.items()})
-        listener.start()
-        return listener
+    """一次注册多个全局快捷键。"""
+    # 不用 pynput 的 GlobalHotKeys：它按字符匹配，macOS 上 Option+R 是 ®，alt+r 永远不触发
     return HotkeyListener(bindings, include_injected=include_injected).start()

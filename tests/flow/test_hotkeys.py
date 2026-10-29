@@ -40,6 +40,23 @@ def test_ctrl_alt_letter_with_only_vk_code():
     assert hits == ["rec"]
 
 
+def test_mac_option_letter_matches_by_keycode(monkeypatch):
+    # macOS 实测：按住 Option 时 R 给出的字符是 ®、T 是 †，只有键码（15、17）还是原来的键
+    monkeypatch.setattr(sys, "platform", "darwin")
+    hits = []
+    hl = HotkeyListener({
+        "alt+r": lambda: hits.append("rec"),
+        "alt+t": lambda: hits.append("dry"),
+        "ctrl+alt+cmd+.": lambda: hits.append("panic"),
+    })
+    tap(hl, Key.alt_l, KeyCode.from_vk(15, char="®"))
+    tap(hl, Key.alt, KeyCode.from_vk(17, char="†"))
+    tap(hl, Key.ctrl, Key.alt, Key.cmd, KeyCode.from_vk(47, char="≥"))
+    tap(hl, KeyCode.from_vk(15, char="r"))  # 不按 Option 不触发
+    assert hits == ["rec", "dry", "panic"]
+    assert key_to_name(KeyCode.from_vk(15, char="®")) == "®"  # 没按 Option 时照旧用字符
+
+
 def test_held_key_fires_once_and_injected_is_ignored():
     hits = []
     hl = HotkeyListener({"ctrl+alt+shift+.": lambda: hits.append("panic")})
