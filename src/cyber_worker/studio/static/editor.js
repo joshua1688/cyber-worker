@@ -399,8 +399,10 @@ function localProblems() {
       add("还没设「在哪个画面执行」", PAGE_WHY + "点「自动选一个」让程序自己挑，或者点「我自己框」在画面上拖一个框。", PAGE_FIXES);
     }
     if (s.typed_with_ime) {
-      add(`录到的是输入法按键「${s.text}」`, "录制时开着中文输入法，只录到了按键，没录到打出来的字。请改成实际要输入的文字。",
-        [["改文字", "edit-text"]]);
+      // Mac 上分不清输入法自己切的中 / 英文：打的本来就是英文时，点「文字没错」就行
+      add(`录到的是输入法按键「${s.text}」`, "录制时开着中文输入法，只录到了按键，没录到打出来的字。请改成实际要输入的文字；"
+        + "如果你打的本来就是这些字母（输入法切成了英文），点「文字没错」。",
+        [["改文字", "edit-text"], ["文字没错", "text-ok"]]);
     }
     if (s.expected_page && !pages.has(s.expected_page)) noAnchor(s.expected_page);
     else if (s.expected_page && !pageWins(s.expected_page).has(s.win || null)) otherWin(s.expected_page);
@@ -1305,6 +1307,8 @@ async function fixProblem(act, btn) {
     $("#pane-step [data-f=page]")?.focus();
   } else if (act === "edit-text") {
     $("#pane-step [data-f=text]")?.select();
+  } else if (act === "text-ok") {
+    mutate((sc) => { sc.steps[i].typed_with_ime = false; });
   } else if (act === "snap-target") {
     mutate((sc) => {
       const st = sc.steps[i], t = st.target;

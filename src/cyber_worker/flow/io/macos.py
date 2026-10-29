@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -57,12 +58,63 @@ def _check_names(window: Window) -> None:
                                "在「流程设置」里把窗口标题里的这些字符删掉")
 
 
+def ime_from_defaults(text: str) -> bool:
+    """`defaults read com.apple.HIToolbox AppleSelectedInputSources` 的输出 → 当前是不是输入法（不是英文键盘）。
+
+    能看出用的是 ABC 这类键盘布局，还是豆包 / 搜狗 / 系统拼音这类输入法；看不出输入法内部按 Shift 切的中英文
+    （实测豆包切英文，系统里记的还是拼音），所以开着输入法一律当成在打拼音。"""
+    kinds = re.findall(r'InputSourceKind = "?([^";]+)"?;', text)
+    return any(k == "Input Mode" or (k.endswith("Input Method") and not k.startswith("Non")) for k in kinds)
+
+
+class _ImeWatch:
+    """当前输入法。在程序里直接问系统（TIS）只会拿到程序启动时的那个，之后切换看不到；
+    所以读系统偏好里记的当前输入法（一次十几毫秒）。按键回调里不能等：拿缓存的，过期了在后台读新的。"""
+
+    STALE = 0.3
+
+    def __init__(self, read=None) -> None:
+        self._read = read or self._defaults
+        self._value: bool | None = None
+        self._at = 0.0
+        self._busy = False
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _defaults() -> bool:
+        out = subprocess.run(["defaults", "read", "com.apple.HIToolbox", "AppleSelectedInputSources"],
+                             capture_output=True, text=True, timeout=2).stdout
+        return ime_from_defaults(out)
+
+    def _refresh(self) -> None:
+        try:
+            value = self._read()
+        except Exception:  # noqa: BLE001 —— 读不出来就当没开，别让录制出错
+            value = False
+        with self._lock:
+            self._value, self._at, self._busy = value, time.monotonic(), False
+
+    def active(self) -> bool:
+        with self._lock:
+            first = self._value is None
+            stale = time.monotonic() - self._at > self.STALE
+            start = stale and not self._busy and not first
+            if start:
+                self._busy = True
+        if first:  # 头一回：等它读完，第一个字就要判断对
+            self._refresh()
+        elif start:
+            threading.Thread(target=self._refresh, daemon=True).start()
+        return bool(self._value)
+
+
 class MacScreenIO(PynputInput):
     input_factor = 1.0  # macOS 上 pynput 坐标就是点
 
     def __init__(self, *, settle: float = 0.4) -> None:
         super().__init__()
         self._settle = settle
+        self._ime = _ImeWatch()
 
     def list_windows(self) -> list[WindowInfo]:
         out = _osascript(
@@ -143,8 +195,7 @@ class MacScreenIO(PynputInput):
         return None
 
     def ime_active(self) -> bool:
-        # TODO(macOS 实机)：用 TISCopyCurrentKeyboardInputSource 判断当前是不是中文输入模式
-        return False
+        return self._ime.active()
 
     def held_modifiers(self) -> set[str]:
         # TODO(macOS 实机)：用 CGEventSourceFlagsState 读修饰键
