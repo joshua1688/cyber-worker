@@ -1,0 +1,184 @@
+"""监控：应用页「监控」标签的卡片、监控详情（每次读取、那次的画面、设置）、暂停 / 继续、现在读一次、全部暂停。
+设置文件归 adapters/monitors，盯着、对齐归 engine/monitor；这里只展示和提交。"""
+
+from __future__ import annotations
+
+import threading
+from datetime import date
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from cyber_worker.adapters.monitors import MonitorConfig, Region, list_monitors, load_monitor, monitor_path, save_monitor
+from cyber_worker.config import save_value
+from cyber_worker.flow.schema import Flow, Read
+from cyber_worker.studio.routes.edit import studio
+
+router = APIRouter(prefix="/api/monitors")
+
+
+def _loop(st):
+    if st.app.monitor is None:
+        raise HTTPException(503, "监控没有启动")
+    return st.app.monitor
+
+
+def _flow_names(st, platform: str) -> dict[str, str]:
+    """流程文件名 → 显示名。"""
+    out = {}
+    for p in sorted((st.root / platform / "flows").glob("*.yaml")):
+        if not p.name.endswith(".pages.yaml"):
+            try:
+                out[p.stem] = Flow.load(p).name
+            except Exception:  # noqa: BLE001, S112 —— 读不出来的流程不列
+                continue
+    return out
+
+
+def summary(st, platform: str, mid: str, cfg: MonitorConfig, names: dict[str, str], today: date) -> dict:
+    """卡片上要的：名字、用哪个流程怎么读、状态、最近一次、今天读到几条新的、最新一条。"""
+    key = f"{platform}/{mid}"
+    store = st.app.monitor.store if st.app.monitor else None
+    runs = store.runs(key, 200) if store else []
+    last = runs[0] if runs else None
+    latest = next((p.text for r in runs if r.ok for p in reversed(r.new)), "")
+    status = "paused" if cfg.paused else "error" if last is not None and not last.ok else "watching"
+    return {
+        "key": key, "id": mid, "name": cfg.name, "flow": cfg.flow, "flow_name": names.get(cfg.flow),
+        "inputs": cfg.inputs, "signal": cfg.signal is not None, "every_minutes": cfg.every_minutes, "paused": cfg.paused,
+        "status": status, "latest": latest,
+        "today_new": sum(len(r.new) for r in runs if r.ok and r.at[:10] == today.isoformat()),
+        "last": last and {"at": last.at, "ok": last.ok, "reason": last.reason, "new": len(last.new)},
+    }
+
+
+def app_monitors(st, platform: str, today: date) -> list[dict]:
+    names = _flow_names(st, platform)
+    return [summary(st, p, mid, cfg, names, today) for p, mid, cfg in list_monitors(st.root) if p == platform]
+
+
+@router.get("/status")
+def status(request: Request):
+    """顶部「在盯 N 个」：开着的监控有几个、是不是全部暂停了。"""
+    st = studio(request)
+    active = sum(not cfg.paused for _, _, cfg in list_monitors(st.root))
+    return {"watching": active, "paused": bool(st.app.monitor and st.app.monitor.paused)}
+
+
+class Paused(BaseModel):
+    paused: bool
+
+
+@router.put("/status")
+def set_paused(body: Paused, request: Request):
+    """全部暂停 / 继续：写进 config.toml，重启 studio 也记得。"""
+    st = studio(request)
+    _loop(st).paused = body.paused
+    st.app.config.monitor.paused = body.paused
+    if st.app.config_path:
+        save_value(st.app.config_path, "monitor", "paused", body.paused)
+    return status(request)
+
+
+def _cfg_path(st, platform: str, mid: str) -> Path:
+    path = monitor_path(st.root / platform, mid).resolve()
+    if not path.is_relative_to(st.root.resolve()) or not path.exists():
+        raise HTTPException(404, "这个监控已经不在了：回到应用页看看")
+    return path
+
+
+def _read_flows(st, platform: str) -> list[dict]:
+    """可以用来监控的流程：有「读取」步骤、不会发送。"""
+    out = []
+    for p in sorted((st.root / platform / "flows").glob("*.yaml")):
+        if p.name.endswith(".pages.yaml"):
+            continue
+        try:
+            f = Flow.load(p)
+        except Exception:  # noqa: BLE001, S112
+            continue
+        if any(isinstance(s, Read) for s in f.steps) and not any(getattr(s, "sends", False) for s in f.steps):
+            out.append({"stem": p.stem, "name": f.name, "variables": f.variables, "notes": f.variable_notes,
+                        "id": st.flow_id(p)})
+    return out
+
+
+@router.get("/{platform}/{mid}")
+def detail(platform: str, mid: str, request: Request):
+    st = studio(request)
+    cfg = load_monitor(_cfg_path(st, platform, mid))
+    store = st.app.monitor.store if st.app.monitor else None
+    runs = []
+    for r in store.runs(f"{platform}/{mid}", 50) if store else []:
+        shot = next((e["screenshot"] for e in st.app.audit.run(r.run_id) if e["action"] == "read" and e["screenshot"]),
+                    None) if r.run_id else None
+        runs.append({"at": r.at, "ok": r.ok, "reason": r.reason, "first": r.first, "gap": r.gap, "matched": r.matched,
+                     "new": [p.__dict__ for p in r.new], "run_id": r.run_id,
+                     "screenshot": st.file_url(Path(shot)) if shot else None})
+    return {"summary": summary(st, platform, mid, cfg, _flow_names(st, platform), date.today()),
+            "config": cfg.model_dump(mode="json"), "runs": runs, "flows": _read_flows(st, platform),
+            "app_title": st.app_title(platform)}
+
+
+class Patch(BaseModel):
+    name: str | None = None
+    flow: str | None = None
+    inputs: dict[str, str] | None = None
+    signal: Region | None = None
+    no_signal: bool = False  # 去掉信号，改成定时
+    every_minutes: int | None = None
+
+
+@router.patch("/{platform}/{mid}")
+def update(platform: str, mid: str, body: Patch, request: Request):
+    """改设置。换了流程或者变量的值：读的东西不一样了，读到哪了清掉，下次只记下现在的。"""
+    st = studio(request)
+    path = _cfg_path(st, platform, mid)
+    cfg = load_monitor(path)
+    changes = body.model_dump(exclude_unset=True, exclude={"no_signal"})
+    if body.no_signal:
+        changes["signal"] = None
+    new = MonitorConfig.model_validate({**cfg.model_dump(), **changes})
+    save_monitor(st.root / platform, mid, new)
+    if (new.flow, new.inputs) != (cfg.flow, cfg.inputs) and st.app.monitor:
+        st.app.monitor.store.forget(f"{platform}/{mid}")
+    return detail(platform, mid, request)
+
+
+@router.post("/{platform}/{mid}/pause")
+def pause(platform: str, mid: str, body: Paused, request: Request):
+    """暂停 / 继续这一个。继续时读到哪了清掉：暂停期间的内容当旧的，不然停了一天会冒出几百条「新消息」。"""
+    st = studio(request)
+    path = _cfg_path(st, platform, mid)
+    cfg = load_monitor(path)
+    cfg.paused = body.paused
+    save_monitor(st.root / platform, mid, cfg)
+    if not body.paused and st.app.monitor:
+        st.app.monitor.store.forget(f"{platform}/{mid}")
+    return detail(platform, mid, request)
+
+
+@router.post("/{platform}/{mid}/read")
+def read_now(platform: str, mid: str, request: Request):
+    """现在读一次：后台去读（进执行器排队），读完通过 monitor_run 事件推给页面。"""
+    st = studio(request)
+    loop = _loop(st)
+    _cfg_path(st, platform, mid)
+    spec = next((m for m in loop.watch.monitors() if m.key == f"{platform}/{mid}"), None)
+    if spec is None:
+        raise HTTPException(404, "这个监控已经不在了：回到应用页看看")
+    threading.Thread(target=loop.read_now, args=(spec,), name="monitor-read-now", daemon=True).start()
+    return {"queued": True}
+
+
+@router.delete("/{platform}/{mid}")
+def remove(platform: str, mid: str, request: Request):
+    """删掉这个监控：设置、读取记录、信号的样子一起删。流程不动。"""
+    st = studio(request)
+    _cfg_path(st, platform, mid).unlink()
+    key = f"{platform}/{mid}"
+    if st.app.monitor:
+        st.app.monitor.store.remove(key)
+    (st.user_data / "monitor_signals" / f"{key}.png").unlink(missing_ok=True)
+    return {"removed": key}

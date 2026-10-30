@@ -39,6 +39,10 @@ class AuditConfig(BaseModel):
     keep_days: int = 30  # 审计记录和截图保留多少天，更早的在启动时自动删掉
 
 
+class MonitorSettings(BaseModel):
+    paused: bool = False  # 全部暂停：所有监控都先别读（顶部「在盯 N 个」旁边切换）
+
+
 class PathsConfig(BaseModel):
     user_data: Path = Path("user_data")
 
@@ -47,6 +51,7 @@ class Config(BaseModel, extra="allow"):
     executor: ExecutorConfig = ExecutorConfig()
     studio: StudioConfig = StudioConfig()
     audit: AuditConfig = AuditConfig()
+    monitor: MonitorSettings = MonitorSettings()
     paths: PathsConfig = PathsConfig()
 
     @classmethod

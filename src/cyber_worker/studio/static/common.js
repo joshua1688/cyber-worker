@@ -384,7 +384,40 @@ function advise(e) {
   return null;
 }
 
+// 顶部的「在盯 N 个」：每页都有（有监控才显示），点一下全部暂停 / 继续，写进 config.toml，重启也记得
+const WatchPill = {
+  el: null,
+  async refresh() {
+    let s;
+    try { s = await api("GET", "/api/monitors/status"); } catch { return; }
+    if (!this.el) {
+      this.el = document.createElement("button");
+      this.el.type = "button";
+      this.el.className = "watch-pill";
+      this.el.addEventListener("click", () => this.toggle());
+      const anchor = document.querySelector("#status, #btn-settings");
+      anchor?.parentNode.insertBefore(this.el, anchor);
+    }
+    this.paused = s.paused;
+    this.el.hidden = !s.watching && !s.paused;
+    this.el.classList.toggle("paused", s.paused);
+    this.el.innerHTML = `${icon("eye")}${s.paused ? "监控已全部暂停" : `在盯 ${s.watching} 个`}`;
+    this.el.title = s.paused ? "点一下继续盯着；恢复后第一次只记下现在的内容" : "点一下全部暂停；监控只在你不用电脑时才去读";
+  },
+  async toggle() {
+    const s = await attempt(() => api("PUT", "/api/monitors/status", { paused: !this.paused }));
+    if (s) {
+      toast(s.paused ? "监控已全部暂停" : "继续盯着", "info");
+      this.refresh();
+    }
+  },
+};
+
 document.addEventListener("DOMContentLoaded", () => {
   hydrateIcons();
   Theme.init();
+  if (document.querySelector(".topbar")) {
+    WatchPill.refresh();
+    setInterval(() => document.visibilityState === "visible" && WatchPill.refresh(), 30000);
+  }
 });

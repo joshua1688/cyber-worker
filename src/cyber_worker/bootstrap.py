@@ -167,4 +167,5 @@ def build(config_path: str | Path = "config.toml") -> App:
     watch = ScreenWatch(app.platforms_dir, io, lambda platform, flow, inputs, dry: app._run_for(platform)(flow, inputs, dry),
                         data / "monitor_signals")
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
+    app.monitor.paused = config.monitor.paused
     return app

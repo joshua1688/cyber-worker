@@ -1,0 +1,116 @@
+"""studio 里的监控：应用页的监控卡片、监控详情、改设置、暂停 / 继续、全部暂停、删除。"""
+
+import random
+
+import pytest
+from fakes import FakeActivity, FakeHotkeys, FakeIO
+from fastapi.testclient import TestClient
+from helpers import screen_with
+
+from cyber_worker.adapters.monitors import MonitorConfig, ScreenWatch, load_monitor, save_monitor
+from cyber_worker.bootstrap import App
+from cyber_worker.config import Config, PathsConfig
+from cyber_worker.engine.monitor import MonitorLoop
+from cyber_worker.engine.ports.monitor import MonitorRun, Piece
+from cyber_worker.flow.executor import Executor
+from cyber_worker.flow.io.hotkeys import HotkeyManager
+from cyber_worker.flow.runner import Runner
+from cyber_worker.flow.schema import Click, Flow, Read, Window
+from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
+from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
+from cyber_worker.studio.server import create_app
+
+
+def flow(path, name, steps, variables=()):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Flow(name=name, window=Window(app="QQ", width=400, height=300), variables=list(variables), steps=steps).dump(path)
+
+
+@pytest.fixture
+def env(tmp_path):
+    data = tmp_path / "user_data"
+    flows = data / "platforms" / "qq" / "flows"
+    flow(flows / "read.yaml", "读群消息", [Read(id="s01", x=0, y=0, w=100, h=100)], ["群名"])
+    flow(flows / "send.yaml", "群里发消息", [Click(id="s01", x=1, y=1, sends=True)])
+    save_monitor(data / "platforms" / "qq", "hiking",
+                 MonitorConfig(name="徒步群 · 新消息", flow="read", inputs={"群名": "徒步群"}))
+    io = FakeIO(lambda: screen_with(None))
+    conn = connect(data / "state.db")
+    audit, store = SqliteAuditStore(conn), SqliteMonitorStore(conn)
+    storage = ScreenshotStorage(data / "screenshots")
+    executor = Executor(FakeActivity(), poll_interval=0.01)
+    (tmp_path / "config.toml").write_text("", encoding="utf-8")
+    app = App(config=Config(paths=PathsConfig(user_data=data)), io=io, activity=executor.activity, storage=storage,
+              audit=audit, runner=Runner(io, storage, audit, rng=random.Random(0), sleep=lambda s: None),
+              executor=executor, listen=lambda b, s: s.wait(), wait_click=lambda t: None,
+              hotkeys=HotkeyManager(FakeHotkeys()), config_path=tmp_path / "config.toml")
+    app.monitor = MonitorLoop(ScreenWatch(app.platforms_dir, io, lambda *a: None, data / "signals"), store)
+    store.add("qq/hiking", MonitorRun("2026-10-30T09:00:00", True, first=True, tail=["a"]))
+    store.add("qq/hiking", MonitorRun("2026-10-30T10:00:00", True, new=[Piece("text", "阿紫：路线有吗")], matched="a",
+                                      tail=["a", "阿紫：路线有吗"]))
+    with TestClient(create_app(app, run_idle_sec=0), base_url="http://127.0.0.1:9999") as c:
+        app.monitor.stop()  # 后台别真的转：测试里手动调
+        yield c, app, store, data, tmp_path
+    executor.shutdown()
+
+
+def test_apps_carry_monitors_and_flow_badges(env):
+    c, *_ = env
+    [qq] = c.get("/api/apps").json()
+    [m] = qq["monitors"]
+    assert (m["key"], m["flow_name"], m["status"], m["latest"], m["signal"]) == (
+        "qq/hiking", "读群消息", "watching", "阿紫：路线有吗", False)
+    flows = {f["name"]: f for f in qq["flows"]}
+    assert flows["读群消息"]["monitors"] == 1 and not flows["读群消息"]["sends"]
+    assert flows["群里发消息"]["monitors"] == 0 and flows["群里发消息"]["sends"]
+
+
+def test_detail(env):
+    c, *_ = env
+    d = c.get("/api/monitors/qq/hiking").json()
+    assert d["app_title"] == "QQ" and d["config"]["inputs"] == {"群名": "徒步群"}
+    assert [r["matched"] for r in d["runs"]] == ["a", ""] and d["runs"][0]["new"] == [{"kind": "text", "text": "阿紫：路线有吗"}]
+    assert [f["name"] for f in d["flows"]] == ["读群消息"]  # 会发送的不能拿来监控
+    assert c.get("/api/monitors/qq/nope").status_code == 404
+    assert c.get("/api/monitors/..%2F..%2Fx/y").status_code == 404
+
+
+def test_changing_what_it_reads_forgets_where_it_was(env):
+    c, _, store, data, _ = env
+    d = c.patch("/api/monitors/qq/hiking", json={"name": "徒步群"}).json()
+    assert d["summary"]["name"] == "徒步群" and store.tail("qq/hiking") is not None  # 只改名字：读到哪了还在
+    c.patch("/api/monitors/qq/hiking", json={"inputs": {"群名": "家人群"}})
+    assert store.tail("qq/hiking") is None
+    assert load_monitor(data / "platforms/qq/monitors/hiking.yaml").inputs == {"群名": "家人群"}
+
+
+def test_pause_and_resume(env):
+    c, _, store, data, _ = env
+    d = c.post("/api/monitors/qq/hiking/pause", json={"paused": True}).json()
+    assert d["summary"]["status"] == "paused" and store.tail("qq/hiking") is not None
+    c.post("/api/monitors/qq/hiking/pause", json={"paused": False})
+    assert store.tail("qq/hiking") is None  # 继续：暂停期间的不算新的，下次只记下现在的
+    assert not load_monitor(data / "platforms/qq/monitors/hiking.yaml").paused
+
+
+def test_pause_all_is_remembered(env):
+    c, app, _, _, tmp_path = env
+    assert c.get("/api/monitors/status").json() == {"watching": 1, "paused": False}
+    assert c.put("/api/monitors/status", json={"paused": True}).json() == {"watching": 1, "paused": True}
+    assert app.monitor.paused and Config.load(tmp_path / "config.toml").monitor.paused
+
+
+def test_delete(env):
+    c, _, store, data, _ = env
+    assert c.delete("/api/monitors/qq/hiking").json() == {"removed": "qq/hiking"}
+    assert not (data / "platforms/qq/monitors/hiking.yaml").exists() and store.last("qq/hiking") is None
+    assert (data / "platforms/qq/flows/read.yaml").exists()  # 流程不动
+    assert c.get("/api/apps").json()[0]["monitors"] == []
+
+
+def test_monitor_page_is_served(env):
+    c, *_ = env
+    r = c.get("/monitor?key=qq/hiking")
+    assert r.status_code == 200 and "monitor.js" in r.text

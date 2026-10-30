@@ -1546,3 +1546,43 @@ button.link:hover { text-decoration: underline; }
 .flow-fail:hover { text-decoration: underline; }
 .flow-actions { display: flex; gap: 8px; }
 a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮一样 */
+
+/* ---------------- 监控（应用页的「监控」标签） ---------------- */
+.app-tabs button .icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.badge.watch { background: var(--teal-soft); color: var(--teal); border: 0; cursor: pointer; font: inherit; font-size: 12px; }
+.badge.watch .icon { width: 12px; height: 12px; }
+.flow-meta .badge { margin-left: 8px; }
+.monitor-card.paused { opacity: .62; }
+.monitor-card.error { border-color: var(--danger); }
+.empty-ico.watch { background: var(--teal-soft); color: var(--teal); }
+
+/* ---------------- 监控详情（monitor.html）：和流程编辑器同一套三栏 ---------------- */
+.mon-subbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mon-subbar .flow-picker { display: flex; align-items: center; gap: 10px; }
+.mon-title { text-decoration: none; color: inherit; }
+.mon-actions { display: flex; gap: 8px; }
+.mon-runs { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.mon-runs button {
+  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 10px;
+  border: 0; border-left: 3px solid transparent; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.mon-runs button:hover { background: var(--hover); }
+.mon-runs button.on { background: var(--surface-2); border-left-color: var(--teal); }
+.mon-runs button span { font-size: 12px; }
+.mon-empty { padding: 14px; line-height: 1.6; }
+.mon-shot { display: flex; flex-direction: column; min-width: 0; }
+.mon-shot-body { flex: 1; min-height: 0; display: grid; place-items: center; padding: 12px; background: var(--canvas-bg); overflow: auto; }
+.mon-shot-body img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.mon-pane { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+.mon-sub { color: var(--text-3); font-size: 12px; }
+.mon-why { margin: 0; line-height: 1.6; font-size: 13px; }
+.mon-new li.text { color: var(--text); }
+
+/* 顶部「在盯 N 个」 */
+.watch-pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; margin-right: 6px;
+  border: 0; border-radius: 14px; background: var(--teal-soft); color: var(--teal); font: inherit; font-size: 12px; cursor: pointer;
+}
+.watch-pill .icon { width: 14px; height: 14px; }
+.watch-pill.paused { background: var(--surface-2); color: var(--text-3); }
+.watch-pill[hidden] { display: none; }

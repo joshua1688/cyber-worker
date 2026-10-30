@@ -267,6 +267,7 @@ class Studio:
                     "id": self.flow_id(p), "name": s.name, "description": s.description,
                     "steps": sum(not isinstance(st, Wait) for st in s.steps),
                     "seconds": round(sum(st.seconds if isinstance(st, Wait) else st.delay_after for st in s.steps), 1),
+                    "stem": p.stem, "sends": any(getattr(st, "sends", False) for st in s.steps),
                     "last": run and {k: run[k] for k in ("at", "dry_run", "bad", "stopped", "step_id", "detail")},
                 })
             mine = [r for r in today_runs if r["platform"] == platform]

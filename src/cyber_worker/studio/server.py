@@ -19,6 +19,7 @@ from cyber_worker.studio.routes import (
     audit,
     edit,
     hotkeys,
+    monitors,
     packs,
     preview,
     record,
@@ -86,7 +87,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     _warm_ocr(app)
 
     for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router,
-              settings.router, packs.router):
+              settings.router, packs.router, monitors.router):
         api.include_router(r)
 
     @api.websocket("/ws")
@@ -100,6 +101,10 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     @api.get("/audit")
     def audit_page():
         return FileResponse(STATIC / "audit.html")
+
+    @api.get("/monitor")
+    def monitor_page():
+        return FileResponse(STATIC / "monitor.html")
 
     @api.get("/apps")
     def apps_page():
