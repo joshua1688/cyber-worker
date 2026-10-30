@@ -150,3 +150,34 @@ def test_typing_pastes_letters_but_presses_enter(monkeypatch):
     for ch in "a你\n":
         io.type_char(ch)
     assert put == ["a", "你"] and combos == ["cmd+v", "cmd+v"] and keys == ["\n"]
+
+
+def test_window_number_finds_the_window_by_place_and_size():
+    """按窗口截图：在窗口列表里按程序 + 位置大小找出编号；露在屏幕上的优先，别的程序同样大小的不算。"""
+    from cyber_worker.flow.io.base import WindowGeometry
+    from cyber_worker.flow.io.macos import window_number
+
+    def w(n, owner, x, y, ww, hh, on=True, layer=0):
+        return {"kCGWindowNumber": n, "kCGWindowOwnerName": owner, "kCGWindowLayer": layer, "kCGWindowIsOnscreen": on,
+                "kCGWindowBounds": {"X": x, "Y": y, "Width": ww, "Height": hh}}
+
+    geo = WindowGeometry(484, 191, 960, 640, scale=1.0)
+    infos = [w(1, "QQ", 0, 0, 1920, 30, layer=25), w(2, "Chrome", 484, 191, 960, 640),
+             w(3, "QQ", 484, 191, 960, 640, on=False), w(4, "QQ", 484.5, 191, 960, 640)]
+    assert window_number(infos, "QQ", geo) == 4  # 露在屏幕上的那个；差半个点也算
+    assert window_number(infos[:3], "QQ", geo) == 3  # 只剩最小化 / 在别的桌面的
+    assert window_number(infos[:2], "QQ", geo) == 0
+    assert window_number(infos[:2], None, geo) == 2  # 不知道是哪个程序：位置大小对得上就行
+
+
+def test_window_shot_must_look_like_the_window():
+    import numpy as np
+
+    from cyber_worker.flow.io.base import WindowGeometry
+    from cyber_worker.flow.io.macos import usable_shot
+
+    geo = WindowGeometry(0, 0, 960, 640, scale=1.0)
+    assert usable_shot(np.full((1280, 1920, 3), 200, np.uint8), geo)  # Retina：两倍大小
+    assert not usable_shot(np.zeros((640, 960, 3), np.uint8), geo)  # 一片黑
+    assert not usable_shot(np.full((300, 960, 3), 200, np.uint8), geo)  # 形状不对
+    assert not usable_shot(None, geo)

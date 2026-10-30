@@ -103,6 +103,33 @@ def held_from_flags(flags: int) -> set[str]:
 _names: dict[int, str] = {}
 
 
+def window_number(infos, app: str | None, geo: WindowGeometry) -> int:
+    """在 Quartz 的窗口列表里找 geo 这个窗口的编号（截它自己的画面用）：普通层级、位置大小对得上
+    （差 1 点以内），给了 app 就还要是这个程序的；露在屏幕上的优先。找不到返回 0。"""
+    best = 0
+    for w in infos:
+        b = w.get("kCGWindowBounds") or {}
+        if w.get("kCGWindowLayer", 1) != 0 or not all(
+                abs(b.get(k, -9) - v) <= 1 for k, v in (("X", geo.x), ("Y", geo.y), ("Width", geo.width),
+                                                        ("Height", geo.height))):
+            continue
+        owner = w.get("kCGWindowOwnerName") or ""
+        if app and app.lower() not in {_process_name(w.get("kCGWindowOwnerPID"), owner).lower(), owner.lower()}:
+            continue
+        if w.get("kCGWindowIsOnscreen"):
+            return int(w["kCGWindowNumber"])
+        best = best or int(w["kCGWindowNumber"])
+    return best
+
+
+def usable_shot(img: np.ndarray | None, geo: WindowGeometry) -> bool:
+    """按窗口截到的图能不能用：宽高比和窗口一样（差 2% 以内），也不是一片黑。"""
+    if img is None or not img.size or geo.width <= 0 or geo.height <= 0:
+        return False
+    h, w = img.shape[:2]
+    return abs(w / h - geo.width / geo.height) <= 0.02 * geo.width / geo.height and int(img.max()) > 10
+
+
 def _process_name(pid: int | None, shown: str) -> str:
     """屏幕窗口列表给的是本地化的程序名（中文系统上 TextEdit 叫「文本编辑」、Finder 叫「访达」），
     而新建流程、找窗口用的是 System Events 的进程名（TextEdit）。对不上的话录制时每个事件都被当成
@@ -301,26 +328,26 @@ class MacScreenIO(PynputInput):
             app = _process_name(w.get("kCGWindowOwnerPID"), w.get("kCGWindowOwnerName") or "")
             if not _APP_NAME.match(app) or b.get("Width", 0) < 200 or b.get("Height", 0) < 150:
                 continue
-            yield app, w.get("kCGWindowName") or "", b
+            yield app, w.get("kCGWindowName") or "", b, int(w.get("kCGWindowNumber") or 0)
 
     def _scale(self) -> float:
         from AppKit import NSScreen
 
         return float(NSScreen.mainScreen().backingScaleFactor())
 
-    def _pack(self, app, title, b):
+    def _pack(self, app, title, b, number):
         info = WindowInfo(app=app, title=title, width=int(b["Width"]), height=int(b["Height"]))
-        return info, WindowGeometry(b["X"], b["Y"], b["Width"], b["Height"], scale=self._scale())
+        return info, WindowGeometry(b["X"], b["Y"], b["Width"], b["Height"], scale=self._scale(), handle=number)
 
     def window_geometry_at(self, x: float, y: float):
-        for app, title, b in self._onscreen():
+        for app, title, b, number in self._onscreen():
             if b["X"] <= x < b["X"] + b["Width"] and b["Y"] <= y < b["Y"] + b["Height"]:
-                return self._pack(app, title, b)
+                return self._pack(app, title, b, number)
         return None
 
     def foreground(self):
-        for app, title, b in self._onscreen():  # 最前面的普通窗口
-            return self._pack(app, title, b)
+        for app, title, b, number in self._onscreen():  # 最前面的普通窗口
+            return self._pack(app, title, b, number)
         return None
 
     def ime_active(self) -> bool:
@@ -348,8 +375,20 @@ class MacScreenIO(PynputInput):
             _what(window),
         )
         x, y, w, h = (float(v) for v in out.split(","))
-        shot = self.capture(WindowGeometry(x, y, w, h, scale=1.0))
-        return WindowGeometry(x, y, w, h, scale=shot.shape[1] / w)
+        return self._located(window, x, y, w, h)
+
+    def _located(self, window: Window, x: float, y: float, w: float, h: float) -> WindowGeometry:
+        """找到的位置大小 → 带窗口编号的 WindowGeometry（截图倍率按实际截到的算）。"""
+        geo = WindowGeometry(x, y, w, h, scale=1.0)
+        geo = WindowGeometry(x, y, w, h, scale=1.0, handle=self._window_number(window.app, geo))
+        shot = self.capture(geo)
+        return WindowGeometry(x, y, w, h, scale=shot.shape[1] / w, handle=geo.handle)
+
+    def _window_number(self, app: str | None, geo: WindowGeometry) -> int:
+        import Quartz
+
+        opts = Quartz.kCGWindowListOptionAll | Quartz.kCGWindowListExcludeDesktopElements
+        return window_number(Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or [], app, geo)
 
     def calibrate(self, window: Window, avoid: Iterable[str] = ()) -> WindowGeometry:
         _check_names(window)
@@ -372,8 +411,7 @@ class MacScreenIO(PynputInput):
                 "把窗口从全屏 / 最大化还原成普通窗口，再试一次"
             )
         time.sleep(self._settle)
-        shot = self.capture(WindowGeometry(x, y, w, h, scale=1.0))
-        return WindowGeometry(x, y, w, h, scale=shot.shape[1] / w)
+        return self._located(window, x, y, w, h)
 
     def type_char(self, ch: str) -> None:
         """一个字一个字粘贴（⌘V），绕过输入法。Mac 上模拟按键会先进输入法：开着豆包时实测
@@ -400,9 +438,18 @@ class MacScreenIO(PynputInput):
         Quartz.CGEventPost(Quartz.kCGSessionEventTap, ev)
 
     def capture(self, geo: WindowGeometry) -> np.ndarray:
+        """截窗口自己的画面（-l 窗口编号）：被别的窗口盖着也截得到它，不会截成盖在上面的东西
+        （截屏幕上那块时，录完停下那一刻浏览器盖在 QQ 上，试读读出来的全是 studio 页面上的字）。
+        不知道编号、截出来不对（大小对不上、一片黑）才退回截屏幕上那块。"""
+        number = geo.handle or self._window_number(None, geo)
+        if number:
+            img = self._screencapture("-o", f"-l{number}")
+            if usable_shot(img, geo):
+                return img
+        return self._screencapture(f"-R{geo.x:.0f},{geo.y:.0f},{geo.width:.0f},{geo.height:.0f}", check=True)
+
+    def _screencapture(self, *args: str, check: bool = False) -> np.ndarray | None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "shot.png"
-            region = f"{geo.x:.0f},{geo.y:.0f},{geo.width:.0f},{geo.height:.0f}"
-            subprocess.run(["screencapture", "-x", "-t", "png", f"-R{region}", str(path)],
-                           check=True, timeout=10)
-            return read_image(path)
+            done = subprocess.run(["screencapture", "-x", "-t", "png", *args, str(path)], check=check, timeout=10)
+            return read_image(path) if done.returncode == 0 and path.exists() else None
