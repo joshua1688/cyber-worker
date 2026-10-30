@@ -1,0 +1,123 @@
+"""监控：替你盯着群消息、好友动态，有新的就读下来，和上次对齐，只交出新的。
+
+什么时候去读：有信号的（框了未读数那一块）变了才读，两次至少隔 MIN_GAP；没信号的每 every_minutes 读一次；
+读失败了隔 FAIL_GAP 再试，不一直失败下去。读要动鼠标，进执行器排队，等你不用电脑时才跑。
+
+哪些是新的（align）：把读到的按时间排好（新内容在上面的倒过来），找上次记下的「最后几段」在这次的哪里，
+后面的就是新的。按顺序对齐，重复的「好的」「哈哈」也分得清；第一次只记下现在的，不算新的。
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, MonitorStore, Piece, Reading, WatchPort
+
+TAIL = 10  # 记住最后几段，下次拿来对齐
+MIN_MATCH = 3  # 至少对上这么多段才算对上（上次记下的不到这么多就要全对上）
+MIN_GAP = timedelta(minutes=1)  # 有信号的两次读取至少隔这么久
+FAIL_GAP = timedelta(minutes=10)  # 读失败了隔这么久再试
+TICK = 15.0  # 后台多久看一遍（秒）
+
+log = logging.getLogger(__name__)
+
+
+def token(p: Piece) -> str:
+    """对齐时比较的样子：图片都一样；字去掉空格、不分大小写（认字时空格认得不稳）。"""
+    return "[图片]" if p.kind == "image" else "".join(p.text.split()).casefold()
+
+
+def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
+    """tail：上次记下的最后几段（按时间先后）；None = 第一次。返回这次的记录：新的是哪几段、和上次对上的是哪一段。"""
+    pieces = list(reading.pieces if reading.new_at == "bottom" else reversed(reading.pieces))  # 按时间先后
+    tokens = [token(p) for p in pieces]
+    if tail is None:
+        return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=tokens[-TAIL:])
+    if not tokens:  # 什么都没读到（窗口还没画出来）：不算新的，也别把记下的冲掉
+        return MonitorRun(at, True, run_id=reading.run_id, tail=tail)
+    need = min(MIN_MATCH, len(tail))
+    for k in range(len(tail), need - 1, -1):
+        ends = [p for p in range(k, len(tokens) + 1) if tokens[p - k:p] == tail[-k:]]
+        if ends:
+            p = ends[-1]  # 好几处对得上（重复的话）：取最后一处，新的最少，宁可少报不重复报
+            return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].text,
+                              tail=tokens[-TAIL:])
+    # 中间对不上，再看开头是不是正好接着上次的结尾（旧的滚出去了大半，只剩两三段）：位置卡在开头，比中间找两段可靠
+    for k in range(min(len(tail), len(tokens)), 1, -1):
+        if tokens[:k] == tail[-k:]:
+            return MonitorRun(at, True, run_id=reading.run_id, new=pieces[k:], matched=pieces[k - 1].text,
+                              tail=tokens[-TAIL:])
+    # 和上次一段都对不上：多半是新的太多，一屏装不下了。看得见的都算新的，标一下前面可能漏了
+    return MonitorRun(at, True, run_id=reading.run_id, new=pieces, gap=True, tail=tokens[-TAIL:])
+
+
+class MonitorLoop:
+    """后台一遍遍看所有监控，该读的去读一次，记下结果；on_run(key, 记录) 用来通知界面（以后也通知决策层）。"""
+
+    def __init__(self, watch: WatchPort, store: MonitorStore, *, now: Callable[[], datetime] = datetime.now,
+                 on_run: Callable[[str, MonitorRun], None] | None = None) -> None:
+        self.watch = watch
+        self.store = store
+        self.now = now
+        self.on_run = on_run
+        self.paused = False  # 「全部暂停」
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()  # 同一时刻只读一个（「现在读一次」和后台不会撞上）
+
+    def due(self, m: MonitorSpec, now: datetime) -> bool:
+        if m.paused or self.paused:
+            return False
+        last = self.store.last(m.key)
+        if last is None:
+            return True
+        elapsed = now - datetime.fromisoformat(last.at)
+        if not last.ok:
+            return elapsed >= FAIL_GAP
+        if m.signal:
+            return elapsed >= MIN_GAP and self.watch.signal_changed(m)
+        return elapsed >= timedelta(minutes=m.every_minutes)
+
+    def tick(self) -> list[tuple[str, MonitorRun]]:
+        """看一遍：该读的读一次，返回这一遍读了哪些。"""
+        out = []
+        for m in self.watch.monitors():
+            try:
+                if self.due(m, self.now()):
+                    out.append((m.key, self.read_now(m)))
+            except Exception:  # 一个监控出错，别的照样看
+                log.exception("监控「%s」出错", m.key)
+        return out
+
+    def read_now(self, m: MonitorSpec) -> MonitorRun:
+        """去读一次（后台到点了，或者你点了「现在读一次」）。"""
+        with self._lock:
+            reading = self.watch.read(m)
+            at = self.now().isoformat(timespec="seconds")
+            if not reading.ok:
+                run = MonitorRun(at, False, reading.reason, reading.run_id)
+            else:
+                run = align(self.store.tail(m.key), reading, at)
+                self.watch.settle(m)
+            self.store.add(m.key, run)
+        if self.on_run:
+            self.on_run(m.key, run)
+        return run
+
+    def start(self, interval: float = TICK) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+
+        def loop() -> None:
+            while not self._stop.wait(interval):
+                self.tick()
+
+        self._thread = threading.Thread(target=loop, name="monitor-loop", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()

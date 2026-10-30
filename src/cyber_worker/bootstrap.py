@@ -11,8 +11,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from cyber_worker.adapters.loader import load_packs
+from cyber_worker.adapters.monitors import ScreenWatch
 from cyber_worker.adapters.screen_adapter import ScreenAdapter
 from cyber_worker.config import Config
+from cyber_worker.engine.monitor import MonitorLoop
 from cyber_worker.flow.executor import Executor
 from cyber_worker.flow.io.base import ActivityMonitor, ScreenIO
 from cyber_worker.flow.io.effects import EffectsIO, NullOverlay, Overlay
@@ -26,6 +28,7 @@ from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.flow.vision.ocr import Ocr
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
 
 # 录制监听：阻塞到 stop 被置位，期间把真实输入喂给 builder
 Listen = Callable[[RecordingBuilder, threading.Event], None]
@@ -50,6 +53,8 @@ class App:
     config_path: Path | None = None
     # 执行特效（runner 用的 io 外面那层）；设置里的开关改它的 enabled。None = 没有特效（测试）
     effects: EffectsIO | None = None
+    # 监控：后台盯着各应用的新内容（studio 启动时开始转）。None = 没有监控（测试）
+    monitor: MonitorLoop | None = None
 
     @property
     def user_data(self) -> Path:
@@ -135,13 +140,14 @@ def build(config_path: str | Path = "config.toml") -> App:
     effects = EffectsIO(io, _platform_overlay(), sound=_platform_sound(), enabled=config.executor.show_effects,
                         sound_enabled=config.executor.play_sounds)
     storage = ScreenshotStorage(data / "screenshots")
-    audit = SqliteAuditStore(connect(data / "state.db"))
+    conn = connect(data / "state.db")
+    audit = SqliteAuditStore(conn)
     executor = Executor(
         InputActivityMonitor(),
         pause_on_user_input=config.executor.pause_on_user_input,
         resume_after_idle_sec=config.executor.resume_after_idle_sec,
     )
-    return App(
+    app = App(
         config=config,
         io=io,
         activity=executor.activity,
@@ -157,3 +163,8 @@ def build(config_path: str | Path = "config.toml") -> App:
         config_path=Path(config_path),
         effects=effects,
     )
+    # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
+    watch = ScreenWatch(app.platforms_dir, io, lambda platform, flow, inputs, dry: app._run_for(platform)(flow, inputs, dry),
+                        data / "monitor_signals")
+    app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
+    return app

@@ -26,7 +26,8 @@ _DAY_WORDS = re.compile(r"昨天|今天|前天|刚刚|(星期|周)[一二三四�
 _VOLATILE_REST = re.compile(r"[\d\s:：/.\-+%·]*")
 
 
-def _volatile(text: str) -> bool:
+def volatile(text: str) -> bool:
+    """每次都不一样的字：时间、日期、未读数（「10:32」「昨天 21:30」「99+」）。"""
     return bool(_VOLATILE_REST.fullmatch(_DAY_WORDS.sub("", text)))
 
 
@@ -107,7 +108,7 @@ def target_of(box: TextBox) -> TextTarget:
 def usable(text: str) -> bool:
     """这段字能不能拿来找：至少两个字，不是时间、日期、未读数这种每次都不一样的（也不是把头像认成的「0」）。"""
     t = target_of(TextBox(text, 0, 0, 0, 0, 1)).text
-    return len(normalize(t)) >= 2 and not _volatile(t)
+    return len(normalize(t)) >= 2 and not volatile(t)
 
 
 def text_at(boxes: list[TextBox], x: float, y: float) -> TextBox | None:

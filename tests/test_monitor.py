@@ -1,0 +1,304 @@
+"""监控：新旧对齐、什么时候去读、读取记录、监控设置和信号。"""
+
+from datetime import datetime, timedelta
+
+import numpy as np
+import pytest
+from fakes import FakeIO
+from helpers import screen_with
+
+from cyber_worker.adapters.monitors import MonitorConfig, Region, ScreenWatch, list_monitors, new_id, save_monitor
+from cyber_worker.engine.monitor import FAIL_GAP, MIN_GAP, MonitorLoop, align
+from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, Piece, Reading
+from cyber_worker.flow.runner import ReadResult, RunResult, RunStatus
+from cyber_worker.flow.schema import Click, Flow, Read, Window
+from cyber_worker.flow.vision.read import Block
+from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
+
+AT = "2026-10-30T10:00:00"
+
+
+def reading(*texts, new_at="bottom"):
+    return Reading(True, run_id="r", new_at=new_at,
+                   pieces=[Piece("image", "[图片]") if t == "[图片]" else Piece("text", t) for t in texts])
+
+
+def texts(run):
+    return [p.text for p in run.new]
+
+
+# ---- 对齐 ----
+
+def test_first_read_only_remembers():
+    run = align(None, reading("a", "b", "c"), AT)
+    assert run.first and run.new == [] and run.tail == ["a", "b", "c"]
+
+
+def test_new_at_the_bottom():
+    run = align(["小王：明早7点", "[图片]", "收到"], reading("小王：明早7点", "[图片]", "收到", "阿紫加入", "路线有吗"), AT)
+    assert texts(run) == ["阿紫加入", "路线有吗"] and run.matched == "收到" and not run.gap
+
+
+def test_new_at_the_top():
+    """朋友圈、动态：新的在上面，倒过来按时间排再对齐；新的也按时间先后交出去。"""
+    run = align(["a", "b", "c"], reading("e", "d", "c", "b", "a", new_at="top"), AT)  # 上次画面上是 c b a
+    assert texts(run) == ["d", "e"]
+
+
+def test_repeated_messages_are_told_apart():
+    """群里一堆「好的」：按顺序对齐，上次是「问 好的 好的」，这次多出来的两个「好的」才是新的。"""
+    run = align(["几点到", "好的", "好的"], reading("几点到", "好的", "好的", "好的", "好的"), AT)
+    assert texts(run) == ["好的", "好的"]
+
+
+def test_scrolled_out_old_content():
+    """上次的开头已经滚出去了，只剩后半截对得上，照样对上。"""
+    run = align(["a", "b", "c", "d"], reading("c", "d", "e"), AT)
+    assert texts(run) == ["e"]
+
+
+def test_one_shared_line_at_the_start_is_not_enough():
+    """开头只有一段和上次结尾一样（大家都会说「好的」）：不算接上，当作对不上。"""
+    run = align(["几点到", "好的"], reading("好的", "明天见"), AT)
+    assert run.gap
+
+
+def test_nothing_matches_means_a_gap():
+    run = align(["x", "y", "z"], reading("a", "b"), AT)
+    assert texts(run) == ["a", "b"] and run.gap
+
+
+def test_nothing_read_keeps_the_tail():
+    run = align(["a", "b"], reading(), AT)
+    assert run.new == [] and run.tail == ["a", "b"]
+
+
+def test_spaces_and_case_dont_matter():
+    run = align(["明早7点集合", "ok"], reading("明早 7 点集合", "OK", "新的"), AT)
+    assert texts(run) == ["新的"]
+
+
+def test_tail_keeps_the_last_ten():
+    run = align([], reading(*[str(i) for i in range(30)]), AT)
+    assert run.tail == [str(i) for i in range(20, 30)]
+
+
+# ---- 什么时候读 ----
+
+class MemStore:
+    def __init__(self):
+        self.runs, self.tails = {}, {}
+
+    def last(self, key):
+        return (self.runs.get(key) or [None])[-1]
+
+    def tail(self, key):
+        return self.tails.get(key)
+
+    def add(self, key, run):
+        self.runs.setdefault(key, []).append(run)
+        if run.ok:
+            self.tails[key] = run.tail
+
+    def forget(self, key):
+        self.tails.pop(key, None)
+
+
+class FakeWatch:
+    def __init__(self, *specs):
+        self.specs = list(specs)
+        self.changed = False
+        self.readings = []
+        self.reads, self.settled = [], []
+
+    def monitors(self):
+        return self.specs
+
+    def signal_changed(self, m):
+        return self.changed
+
+    def read(self, m):
+        self.reads.append(m.key)
+        return self.readings.pop(0)
+
+    def settle(self, m):
+        self.settled.append(m.key)
+
+
+def spec(key="qq/hiking", signal=True, every=120, paused=False):
+    return MonitorSpec(key, "qq", "徒步群", "读群消息", {"群名": "徒步群"}, signal, every, paused)
+
+
+class Clock:
+    def __init__(self):
+        self.t = datetime(2026, 10, 30, 10, 0)
+
+    def __call__(self):
+        return self.t
+
+
+def loop_with(*specs):
+    watch, store, clock = FakeWatch(*specs), MemStore(), Clock()
+    seen = []
+    loop = MonitorLoop(watch, store, now=clock, on_run=lambda k, r: seen.append((k, r)))
+    return loop, watch, store, clock, seen
+
+
+def test_signal_monitor_reads_when_the_signal_changes():
+    loop, watch, store, clock, seen = loop_with(spec())
+    watch.readings = [reading("a", "b"), reading("a", "b", "c")]
+    loop.tick()  # 第一次：直接读，只记下
+    assert watch.reads == ["qq/hiking"] and store.last("qq/hiking").first and watch.settled == ["qq/hiking"]
+    clock.t += MIN_GAP * 3
+    assert loop.tick() == [] and len(watch.reads) == 1  # 信号没变：不读
+    watch.changed = True
+    clock.t += timedelta(seconds=10)
+    loop.tick()
+    assert len(watch.reads) == 2 and texts(store.last("qq/hiking")) == ["c"]
+    assert seen[-1][0] == "qq/hiking" and texts(seen[-1][1]) == ["c"]
+
+
+def test_signal_waits_min_gap():
+    loop, watch, _, clock, _ = loop_with(spec())
+    watch.readings = [reading("a"), reading("a")]
+    loop.tick()
+    watch.changed = True
+    clock.t += MIN_GAP / 2
+    assert loop.tick() == []
+
+
+def test_timed_monitor():
+    loop, watch, _, clock, _ = loop_with(spec(signal=False, every=30))
+    watch.readings = [reading("a"), reading("a", "b")]
+    loop.tick()
+    clock.t += timedelta(minutes=29)
+    assert loop.tick() == []
+    clock.t += timedelta(minutes=2)
+    assert texts(loop.tick()[0][1]) == ["b"]
+
+
+def test_failed_read_waits_longer_and_keeps_the_tail():
+    loop, watch, store, clock, _ = loop_with(spec(signal=False, every=5))
+    watch.readings = [reading("a"), Reading(False, "找不到「徒步群」：可能改了名"), reading("a", "b")]
+    loop.tick()
+    clock.t += timedelta(minutes=6)
+    run = loop.tick()[0][1]
+    assert not run.ok and run.reason.startswith("找不到") and watch.settled == ["qq/hiking"]  # 没读成：信号不更新
+    assert store.tail("qq/hiking") == ["a"]  # 读到哪了不变，下次接着对齐
+    clock.t += timedelta(minutes=6)
+    assert loop.tick() == []
+    clock.t += FAIL_GAP
+    assert texts(loop.tick()[0][1]) == ["b"]
+
+
+def test_paused():
+    loop, watch, *_ = loop_with(spec(paused=True), spec("qq/family"))
+    watch.readings = [reading("a")]
+    loop.tick()
+    assert watch.reads == ["qq/family"]
+    loop.paused = True  # 全部暂停
+    watch.changed = True
+    assert loop.tick() == []
+
+
+# ---- 读取记录 ----
+
+def test_sqlite_store():
+    store = SqliteMonitorStore(connect(":memory:"))
+    assert store.last("qq/a") is None and store.tail("qq/a") is None
+    store.add("qq/a", MonitorRun(AT, True, first=True, tail=["x", "y"]))
+    store.add("qq/a", MonitorRun(AT, True, new=[Piece("text", "阿紫：路线有吗"), Piece("image", "[图片]")],
+                                 matched="y", tail=["y", "阿紫：路线有吗", "[图片]"]))
+    store.add("qq/a", MonitorRun(AT, False, reason="找不到窗口"))
+    last = store.last("qq/a")
+    assert not last.ok and last.reason == "找不到窗口"
+    assert store.tail("qq/a") == ["y", "阿紫：路线有吗", "[图片]"]  # 失败的那次不改读到哪了
+    assert [r.matched for r in store.runs("qq/a")] == ["", "y", ""]
+    assert store.runs("qq/a")[1].new[1] == Piece("image", "[图片]")
+    store.forget("qq/a")
+    assert store.tail("qq/a") is None and store.last("qq/a") is not None
+    store.remove("qq/a")
+    assert store.last("qq/a") is None
+
+
+# ---- 监控设置和落地 ----
+
+def make_read_flow(platforms, stem="read", sends=False):
+    path = platforms / "qq" / "flows" / f"{stem}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    steps = [Read(id="s01", x=0, y=40, w=400, h=200)]
+    if sends:
+        steps.append(Click(id="s02", x=1, y=1, sends=True))
+    Flow(name="读群消息", window=Window(app="QQ", width=400, height=300), variables=["群名"], steps=steps).dump(path)
+
+
+def test_config_files(tmp_path):
+    d = tmp_path / "qq"
+    mid = new_id(d, "周末徒步群 · 新消息")
+    save_monitor(d, mid, MonitorConfig(name="周末徒步群 · 新消息", flow="read", inputs={"群名": "周末徒步群"},
+                                       signal=Region(x=10, y=100, w=200, h=40)))
+    assert mid == "周末徒步群-新消息" and new_id(d, "周末徒步群 · 新消息") == "周末徒步群-新消息-2"
+    (d / "monitors" / "坏的.yaml").write_text("name: 1\nflow: [\n", encoding="utf-8")
+    [(app, got_id, cfg)] = list_monitors(tmp_path)
+    assert (app, got_id, cfg.inputs, cfg.every_minutes) == ("qq", mid, {"群名": "周末徒步群"}, 120)
+
+
+def watch_on(tmp_path, run_result, sends=False, signal=None, screen=None):
+    platforms = tmp_path / "platforms"
+    make_read_flow(platforms, sends=sends)
+    save_monitor(platforms / "qq", "hiking", MonitorConfig(name="徒步群", flow="read", inputs={"群名": "徒步群"},
+                                                           signal=signal))
+    calls = []
+
+    def run(app, flow, inputs, dry):
+        calls.append((app, flow.name, inputs, dry))
+        return run_result
+
+    io = FakeIO(screen or (lambda: screen_with(None)))
+    watch = ScreenWatch(platforms, io, run, tmp_path / "signals")
+    return watch, watch.monitors()[0], calls
+
+
+def test_watch_reads_with_the_flow(tmp_path):
+    blocks = [Block("text", "10:32", 0, 0, 1, 1), Block("text", "阿紫：路线有吗", 0, 10, 1, 1),
+              Block("image", "[图片]", 0, 20, 1, 1), Block("text", "昨天 21:30", 0, 30, 1, 1)]
+    result = RunResult("r9", RunStatus.OK, 1, reads=[ReadResult("s01", "bottom", blocks)])
+    watch, m, calls = watch_on(tmp_path, result)
+    assert (m.key, m.flow, m.signal) == ("qq/hiking", "read", False)
+    r = watch.read(m)
+    assert calls == [("qq", "读群消息", {"群名": "徒步群"}, False)]
+    assert r.ok and r.run_id == "r9" and [p.text for p in r.pieces] == ["阿紫：路线有吗", "[图片]"]  # 时间去掉了
+
+
+@pytest.mark.parametrize(("case", "expect"), [
+    ("sends", "会发送东西，监控不能用"),
+    ("no_read", "里没有「读取」步骤"),
+    ("failed", "找不到 QQ"),
+])
+def test_watch_refuses_or_reports(tmp_path, case, expect):
+    result = RunResult("r", RunStatus.FAILED if case == "failed" else RunStatus.OK, 0,
+                       "找不到 QQ 的窗口" if case == "failed" else "")
+    watch, m, calls = watch_on(tmp_path, result, sends=case == "sends")
+    r = watch.read(m)
+    assert not r.ok and expect in r.reason
+    assert (calls == []) == (case == "sends")  # 会发送的流程根本不跑
+
+
+def test_watch_missing_flow(tmp_path):
+    watch, m, _ = watch_on(tmp_path, RunResult("r", RunStatus.OK, 1))
+    (tmp_path / "platforms" / "qq" / "flows" / "read.yaml").unlink()
+    assert "已经不在了" in watch.read(m).reason
+
+
+def test_signal_by_screenshot(tmp_path):
+    frames = {"img": screen_with(None)}
+    watch, m, _ = watch_on(tmp_path, RunResult("r", RunStatus.OK, 1), signal=Region(x=10, y=10, w=60, h=30),
+                           screen=lambda: frames["img"])
+    assert m.signal and watch.signal_changed(m)  # 还没记过样子：算变了（第一次去读）
+    watch.settle(m)
+    assert not watch.signal_changed(m)
+    img = frames["img"].copy()
+    img[20:30, 50:65] = np.array([60, 60, 220], np.uint8)  # 未读数红点出来了
+    frames["img"] = img
+    assert watch.signal_changed(m)

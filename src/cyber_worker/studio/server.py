@@ -66,7 +66,13 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_):
+        if app.monitor is not None:  # 监控：每读一次推给页面（读到新内容、读失败）
+            app.monitor.on_run = lambda key, run: api.state.studio.hub.publish(
+                {"type": "monitor_run", "key": key, "ok": run.ok, "new": len(run.new), "reason": run.reason})
+            app.monitor.start()
         yield
+        if app.monitor is not None:
+            app.monitor.stop()
         app.hotkeys.stop()
 
     api = FastAPI(title="赛博打工人 Studio", lifespan=lifespan)

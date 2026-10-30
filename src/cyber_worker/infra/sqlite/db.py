@@ -1,4 +1,4 @@
-"""state.db 连接与建表。待确认队列、行为记忆后续也放这里。"""
+"""state.db 连接与建表：审计、监控的读取记录。待确认队列、行为记忆后续也放这里。"""
 
 from __future__ import annotations
 
@@ -24,6 +24,24 @@ CREATE TABLE IF NOT EXISTS audit_log (
     platform      TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_log_run ON audit_log (run_id);
+CREATE TABLE IF NOT EXISTS monitor_runs (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    key      TEXT NOT NULL,          -- 应用/监控编号
+    at       TEXT NOT NULL,
+    ok       INTEGER NOT NULL,
+    reason   TEXT NOT NULL DEFAULT '',
+    run_id   TEXT,                   -- 审计里那次运行
+    first    INTEGER NOT NULL DEFAULT 0,
+    new      TEXT NOT NULL DEFAULT '[]',  -- 新的几段（JSON）
+    matched  TEXT NOT NULL DEFAULT '',
+    gap      INTEGER NOT NULL DEFAULT 0,
+    tail     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS monitor_runs_key ON monitor_runs (key, id);
+CREATE TABLE IF NOT EXISTS monitor_state (
+    key   TEXT PRIMARY KEY,
+    tail  TEXT                       -- 读到哪了（最后几段，JSON）；NULL = 下次只记下现在的
+);
 """
 
 
