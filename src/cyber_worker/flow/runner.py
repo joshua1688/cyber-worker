@@ -25,7 +25,7 @@ from cyber_worker.flow.anchors import learn_look
 from cyber_worker.flow.audit.logger import AuditEntry, AuditSink, StepStatus
 from cyber_worker.flow.io.base import CalibrationError, ScreenIO, WindowGeometry
 from cyber_worker.flow.locator.icon import Located, locate_click
-from cyber_worker.flow.locator.text import locate_text
+from cyber_worker.flow.locator.text import locate_text, volatile
 from cyber_worker.flow.schema import (
     MAIN,
     Click,
@@ -79,7 +79,7 @@ class ReadResult:
     """一个「读取」步骤读到的东西：从上到下的段（见 vision/read）。监控拿它和上次的对齐，找出新的。"""
 
     step_id: str
-    new_at: str  # top / bottom：新内容在上面还是下面
+    new_at: str  # top / bottom / any：新内容在上面、下面，还是位置不固定
     blocks: list[Block]
 
 
@@ -202,7 +202,7 @@ class Runner:
                     shot = self.io.capture(geo)
                     if self.ocr is None:
                         raise OcrUnavailable("没有配置文字识别，不能读取")
-                    blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read)
+                    blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read, skip=volatile)
                     reads.append(ReadResult(step.id, step.new_at, blocks))
                     images = sum(b.kind == "image" for b in blocks)
                     detail = f"读到 {len(blocks) - images} 段字" + (f"、{images} 张图" if images else "")

@@ -18,12 +18,12 @@ from cyber_worker.flow.anchors import (
     save_target,
 )
 from cyber_worker.flow.io.base import CalibrationError
-from cyber_worker.flow.locator.text import in_points, matches, usable
+from cyber_worker.flow.locator.text import in_points, matches, usable, volatile
 from cyber_worker.flow.recorder import is_studio_title
 from cyber_worker.flow.schema import MAIN, Click, Flow, Hover, Window
 from cyber_worker.flow.screenshot.storage import read_image, write_image
 from cyber_worker.flow.vision.ocr import OcrUnavailable
-from cyber_worker.flow.vision.read import read_region
+from cyber_worker.flow.vision.read import read_region, suggest_region
 from cyber_worker.studio.state import (
     Studio,
     check_name,
@@ -347,7 +347,7 @@ class ReadPreview(BaseModel):
 
 @router.post("/flows/{flow_id:path}/read-preview")
 def read_preview(flow_id: str, body: ReadPreview, request: Request):
-    """「读取」步骤的「试读」：在画面上读一遍框出的那块，读到什么给界面看（一行字一段，图片记成占位）。"""
+    """「读取」步骤的「试读」：在画面上读一遍框出的那块，读到什么给界面看（分栏、合段，和执行时读到的一样）。"""
     st = studio(request)
     flow = Flow.load(st.flow_path(flow_id))
     img, scale, win = _frame(st, flow_id, flow, body.frame, body.win, body.step_id)
@@ -355,10 +355,34 @@ def read_preview(flow_id: str, body: ReadPreview, request: Request):
     if ocr is None:
         raise HTTPException(503, "没有配置文字识别")
     try:
-        blocks = read_region(img, scale, (body.x, body.y, body.w, body.h), ocr.read)
+        blocks = read_region(img, scale, (body.x, body.y, body.w, body.h), ocr.read, skip=volatile)
     except OcrUnavailable as e:
         raise HTTPException(503, str(e)) from e
     return {"win": win or MAIN, "blocks": [b.__dict__ for b in blocks]}
+
+
+class ReadSuggest(BaseModel):
+    frame: str = "latest"
+    win: str | None = None
+
+
+TITLE_BAR = 28  # 标题栏大概这么高（点）：默认框的时候不要
+
+
+@router.post("/flows/{flow_id:path}/read-suggest")
+def read_suggest(flow_id: str, body: ReadSuggest, request: Request):
+    """默认框哪一块：画面里最宽、又有字的那一栏（聊天区），上下贴着字。读不到字给 null，界面自己框中间一大块。"""
+    st = studio(request)
+    flow = Flow.load(st.flow_path(flow_id))
+    img, scale, _ = _frame(st, flow_id, flow, body.frame, body.win)
+    ocr = getattr(st.app.runner, "ocr", None)
+    if ocr is None:
+        return {"region": None}
+    try:
+        r = suggest_region(img, scale, ocr.read, top=TITLE_BAR)
+    except OcrUnavailable:
+        return {"region": None}
+    return {"region": r and dict(zip(("x", "y", "w", "h"), r, strict=True))}
 
 
 @router.delete("/flows/{flow_id:path}/anchors/{page}/{index}")
