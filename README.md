@@ -496,8 +496,8 @@ cyber-worker/
 
 | Status | Item |
 | :---: | :--- |
-| 🚧 | `flow/` minimal loop (record + window calibration + page verification + execute + post-action screenshot + dry run): verified on Windows, pending on macOS |
-| 🚧 | Global executor (mutual exclusion, yields while you use the computer, panic stop): verified on Windows, pending on macOS |
+| ✅ | `flow/` minimal loop (record + window calibration + page verification + execute + post-action screenshot + dry run): verified on Windows and macOS |
+| ✅ | Global executor (mutual exclusion, yields while you use the computer, panic stop): verified on Windows and macOS |
 | ✅ | Audit page (suspicion ranking, spot checks, daily report; failed steps come with a "how to fix" note and a button straight to the fix) |
 | ✅ | `studio/` app pages (app overview, each app's flow cards: description, last run) + flow editor (create + record + edit + anchors + find-by-image clicks + wait-for-page + dry run / run + dark / light appearance + settings center + onboarding tour; every problem comes with a one-click fix) |
 | ✅ | Platform pack export / import (one-click `.cwpack` export, drop onto the page to import, easy to share with others) |
