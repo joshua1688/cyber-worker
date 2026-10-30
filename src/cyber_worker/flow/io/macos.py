@@ -177,7 +177,7 @@ class _ImeWatch:
         return bool(self._value)
 
 
-PASTE_GAP = 0.15  # 秒；人打字的中位间隔是 0.12 秒，只是偶尔快的几下慢一点
+PASTE_GAP = 0.1  # 秒；人打字的中位间隔是 0.12 秒，大多数字不用等；比这更快会把下一个字粘两遍
 
 
 class _Clipboard:
