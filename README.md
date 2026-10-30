@@ -166,7 +166,7 @@ Who owns each step:
 | Web service | FastAPI + Uvicorn | studio |
 | Real-time | WebSocket | Live push of steps during recording |
 | Image processing | OpenCV | Region change detection, template matching, page fingerprints |
-| OCR | PaddleOCR's PP-OCRv6 models (RapidOCR's ONNX export, run by OpenCV) | Find-by-text clicks, content extraction |
+| OCR | RapidOCR (PaddleOCR's PP-OCRv6 models, onnxruntime) | Find-by-text clicks, content extraction |
 | Frontend | Vanilla HTML + JS + Canvas | Web only, no frontend / desktop UI framework; dark / light appearance, settings center, onboarding tour |
 
 ## 🖱️ Execution rules
@@ -346,7 +346,7 @@ cyber-worker/
 │   │   │   ├── text.py             # Text buttons (uses vision/ocr)
 │   │   │   └── icon.py             # Icon buttons (uses vision/template)
 │   │   ├── vision/                 # Visual recognition (pure image algorithms)
-│   │   │   ├── ocr.py              # Text recognition (PP-OCRv6 models run by OpenCV)
+│   │   │   ├── ocr.py              # Text recognition (RapidOCR wrapper)
 │   │   │   ├── template.py         # OpenCV template matching
 │   │   │   ├── fingerprint.py      # Page fingerprint: which page is on screen
 │   │   │   ├── detect.py           # Region change detection (selected region vs. baseline), used by monitor; also tells whether the frame changed while recording

@@ -116,7 +116,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         activity=executor.activity,
         storage=storage,
         audit=audit,
-        runner=Runner(effects, storage, audit, ocr=Ocr(data / "models")),  # 只有执行经过特效层；录制、截图直接用 io
+        runner=Runner(effects, storage, audit, ocr=Ocr()),  # 只有执行经过特效层；录制、截图直接用 io
         executor=executor,
         listen=lambda builder, stop: listen(builder, stop, io.input_to_points,
                                             locate=io.window_geometry_at, foreground=io.foreground,

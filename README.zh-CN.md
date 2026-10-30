@@ -166,7 +166,7 @@ flowchart TD
 | Web 服务 | FastAPI + Uvicorn | studio |
 | 实时通信 | WebSocket | 录制时实时推步骤 |
 | 图像处理 | OpenCV | 区域变化检测、模板匹配、页面指纹 |
-| OCR | PaddleOCR 的 PP-OCRv6 模型（RapidOCR 的 ONNX 版，用 OpenCV 跑） | 按文字找点击、内容提取 |
+| OCR | RapidOCR（PaddleOCR 的 PP-OCRv6 模型，onnxruntime） | 按文字找点击、内容提取 |
 | 前端 | 原生 HTML + JS + Canvas | 纯 Web，不引任何前端 / 桌面 UI 框架；深色 / 浅色外观、设置中心、新手引导 |
 
 ## 🖱️ 执行约定
@@ -346,7 +346,7 @@ cyber-worker/
 │   │   │   ├── text.py             # 文字按钮（调 vision/ocr）
 │   │   │   └── icon.py             # 图标按钮（调 vision/template）
 │   │   ├── vision/                 # 视觉识别（纯图像算法）
-│   │   │   ├── ocr.py              # 文字识别（PP-OCRv6 模型，OpenCV 跑）
+│   │   │   ├── ocr.py              # 文字识别（RapidOCR 封装）
 │   │   │   ├── template.py         # OpenCV 模板匹配
 │   │   │   ├── fingerprint.py      # 页面指纹：判断当前在哪个页面
 │   │   │   ├── detect.py           # 区域变化检测（圈选区域 vs 基准图），供监控使用；录制时判断画面变没变

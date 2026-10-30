@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import difflib
 import math
+import re
 import unicodedata
 from collections.abc import Callable
 
 import numpy as np
 
 from cyber_worker.flow.locator.icon import Located
-from cyber_worker.flow.schema import Click, Hover
+from cyber_worker.flow.schema import Click, Hover, Region, TextTarget
 from cyber_worker.flow.vision.ocr import TextBox
+
+NEAR_X, NEAR_Y = 160, 120  # 执行时先在录制位置周围这么大一圈里认字（点）：小块认得快，找不到再认整个窗口
+ROW_REACH = 120  # 录制时点在同一行、离字这么近（点）也算点的是这段字：点头像、点这一行的空白处
+ELLIPSIS = ("…", "...", "⋯")  # 名字太长显示不全时末尾的省略号
+# 每次都不一样的字不能拿来找：时间、日期、未读数
+_VOLATILE = re.compile(r"[\d\s:：/.\-+%·]+|昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|\d+(秒|分钟|小时|天)前")
 
 
 def _norm_char(ch: str) -> str:
@@ -60,14 +67,68 @@ def closest_text(boxes: list[TextBox], want: str) -> str:
     return best
 
 
+def in_points(boxes: list[TextBox], scale: float) -> list[TextBox]:
+    """认字的结果从像素换成点（窗口内坐标）。"""
+    return [TextBox(b.text, round(b.x / scale, 1), round(b.y / scale, 1), round(b.w / scale, 1),
+                    round(b.h / scale, 1), b.score) for b in boxes]
+
+
+def target_of(box: TextBox) -> TextTarget:
+    """按这一段字找（box 是点）：显示不全（末尾是省略号）的去掉省略号、改成「包含」。"""
+    text, match = box.text.strip(), "exact"
+    for e in ELLIPSIS:
+        if text.endswith(e):
+            text, match = text[: -len(e)].rstrip(), "contains"
+            break
+    return TextTarget(text=text, match=match, x=box.x, y=box.y, w=box.w, h=box.h)
+
+
+def text_at(boxes: list[TextBox], x: float, y: float) -> TextBox | None:
+    """点 (x, y) 点的是哪一段字（都是点）：点在字上，或者同一行、离字不远（点头像、点这一行的空白处）。"""
+    def gap(b: TextBox) -> float:
+        return max(b.x - x, 0, x - (b.x + b.w))
+
+    inside = [b for b in boxes if b.y - 4 <= y <= b.y + b.h + 4]
+    near = [b for b in inside if gap(b) <= ROW_REACH]
+    return min(near, key=lambda b: (gap(b), abs(b.center[1] - y)), default=None)
+
+
+def suggest(boxes: list[TextBox], x: float, y: float) -> TextTarget | None:
+    """录制时：这次点击能不能按文字找（boxes 是点）。点的是一段字、字是固定的（不是时间、未读数）、
+    窗口里只有这一处对得上，才按它找；否则返回 None，保持原样。"""
+    box = text_at(boxes, x, y)
+    if box is None:
+        return None
+    t = target_of(box)
+    word = normalize(t.text)
+    if len(word) < 2 or _VOLATILE.fullmatch(t.text.strip()):
+        return None
+    if sum(_span(b, t.text, t.match) is not None for b in boxes) != 1:
+        return None
+    return t
+
+
 def locate_text(step: Click | Hover, text: str, shot: np.ndarray, scale: float,
                 read: Callable[[np.ndarray], list[TextBox]]) -> Located:
     """text：要找的字（变量已经替换好）。read：认字（Ocr.read），传进来方便测试。
-    有好几处都对得上时，选离录制时位置最近的那个。"""
+    有好几处都对得上时，选离录制时位置最近的那个。记了录制时的位置、又没限定区域的，先在那附近认，
+    找不到再认整个窗口（会话列表里的名字多半就在原处附近，小块认得快）。"""
+    t = step.text_target
+    if t.region is None and t.box is not None:
+        bx, by, bw, bh = t.box
+        near = Region(x=max(0.0, bx - NEAR_X), y=max(0.0, by - NEAR_Y), w=bw + 2 * NEAR_X, h=bh + 2 * NEAR_Y)
+        loc = _locate(step, text, shot, scale, read, near)
+        if loc.found:
+            return loc
+    return _locate(step, text, shot, scale, read, t.region)
+
+
+def _locate(step: Click | Hover, text: str, shot: np.ndarray, scale: float,
+            read: Callable[[np.ndarray], list[TextBox]], region: Region | None) -> Located:
     t = step.text_target
     ox = oy = 0
-    if t.region is not None:  # 只认这块区域：快，也不会被别处同样的字带偏
-        r = t.region
+    if region is not None:  # 只认这块区域：快，也不会被别处同样的字带偏
+        r = region
         ox, oy = max(0, int(r.x * scale)), max(0, int(r.y * scale))
         shot = shot[oy:int((r.y + r.h) * scale), ox:int((r.x + r.w) * scale)]
     boxes = read(shot) if shot.size else []

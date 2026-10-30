@@ -129,7 +129,6 @@ def cmd_run(args) -> int:
 
 
 def cmd_ocr(args) -> int:
-    from cyber_worker.config import Config
     from cyber_worker.flow.locator.text import normalize
     from cyber_worker.flow.screenshot.storage import read_image
     from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
@@ -139,7 +138,7 @@ def cmd_ocr(args) -> int:
     except (OSError, ValueError):
         print(f"读不出图片：{args.image}（要 PNG / JPG / WebP）")
         return 1
-    ocr = Ocr(Config.load(args.config).paths.user_data / "models")
+    ocr = Ocr()
     try:
         ocr.load()
     except OcrUnavailable as e:

@@ -3,6 +3,7 @@
 import random
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,12 +11,11 @@ from fakes import FakeIO, MemoryAudit
 from pydantic import ValidationError
 
 from cyber_worker.flow.audit.logger import StepStatus
-from cyber_worker.flow.locator.text import closest_text, locate_text, normalize
+from cyber_worker.flow.locator.text import closest_text, locate_text, normalize, suggest
 from cyber_worker.flow.runner import Runner, RunStatus
 from cyber_worker.flow.schema import Click, Flow, Hover
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
-from cyber_worker.flow.vision import ocr as ocr_mod
-from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable, TextBox, onnx_metadata
+from cyber_worker.flow.vision.ocr import Ocr, TextBox
 
 BLANK = np.full((300, 400, 3), 255, np.uint8)
 
@@ -82,6 +82,59 @@ def test_region_and_retina_scale():
 def test_closest_text_only_when_somewhat_similar():
     assert closest_text([box("设置", 0, 0), box("张三丰", 0, 0)], "张三") == "张三丰"
     assert closest_text([box("设置", 0, 0)], "张三") == ""
+
+
+# ---- 录制时自动选 ----
+
+CHATS = [box("张三", 100, 40), box("明天几点开会？", 100, 64, w=120, h=16), box("10:32", 330, 40, w=40),
+         box("张三丰的小…", 100, 110, w=96), box("昨天", 330, 110, w=30), box("产品讨论群", 100, 180, w=80)]
+
+
+def test_suggest_text_under_the_click():
+    t = suggest(CHATS, 120, 50)
+    assert (t.text, t.match, t.box) == ("张三", "exact", (100, 40, 60, 20))
+
+
+def test_suggest_from_the_avatar_on_the_same_row():
+    """点的是这一行的头像（字左边 60 点）：也算点的是这个名字。"""
+    t = suggest(CHATS, 50, 120)
+    assert t.text == "张三丰的小" and t.match == "contains"  # 显示不全：去掉省略号、改成包含
+
+
+def test_no_suggestion_for_changing_or_repeated_text():
+    assert suggest(CHATS, 345, 50) is None  # 时间每次都不一样
+    assert suggest(CHATS, 340, 118) is None  # 昨天
+    assert suggest([*CHATS, box("产品讨论群", 100, 400, w=80)], 120, 188) is None  # 窗口里有两处
+    assert suggest(CHATS, 300, 260) is None  # 点在空白处，附近没有字
+
+
+def test_contains_suggestion_must_be_unique_too():
+    """「张三丰的小…」改成包含「张三丰的小」以后，别处也包含它就不算独一无二。"""
+    boxes = [*CHATS, box("张三丰的小号", 100, 300, w=100)]
+    assert suggest(boxes, 120, 120) is None
+
+
+# ---- 先找附近 ----
+
+def test_near_first_then_whole_window():
+    """记了录制位置的：先认附近一小块，找到了就不认整个窗口；附近没有再认整个窗口。"""
+    shot = np.zeros((600, 800, 3), np.uint8)
+    shapes = []
+
+    def read(img):
+        shapes.append(img.shape[:2])
+        return [box("张三", 20, 20)] if len(shapes) == 1 else []
+
+    loc = locate_text(click(), "张三", shot, 1.0, read)
+    assert loc.found and shapes == [(260, 380)]  # 0..260 × 0..380：(100, 40, 60×20) 往外各扩 160 / 120（贴边截掉）
+
+    shapes.clear()
+    def far(img):  # 字挪到了附近那一块外面：只有认整个窗口才找得到
+        shapes.append(img.shape[:2])
+        return [box("张三", 600, 500)] if img.shape[0] == 600 else []
+
+    loc = locate_text(click(), "张三", shot, 1.0, far)
+    assert loc.found and shapes == [(260, 380), (600, 800)] and (loc.dx, loc.dy) == (500, 460)
 
 
 # ---- 步骤格式 ----
@@ -203,45 +256,50 @@ def test_without_ocr_fails_with_plain_reason(env):
     assert r.status is RunStatus.FAILED and r.reason == "没有配置文字识别，不能按文字找"
 
 
-def test_model_download_failure_says_what_to_do(env, tmp_path):
-    def offline(url, dest):
-        raise OSError("network down")
+def test_engine_missing_says_what_to_do(env):
+    def broken():
+        raise ImportError("No module named 'onnxruntime'")
 
-    _, audit, runner, _ = env(Ocr(tmp_path / "models", download=offline))
+    _, audit, runner, _ = env(Ocr(broken))
     r = runner.run(flow())
-    assert r.status is RunStatus.FAILED and r.reason.startswith("下载文字识别模型失败（OSError）：检查网络后重试")
+    assert r.status is RunStatus.FAILED and r.reason == "文字识别没装好（ImportError）：在项目目录运行 uv sync，再重启 studio"
     assert "OcrUnavailable" not in audit.entries[-1].detail
 
 
-# ---- 模型文件 ----
+class FakeEngine:
+    """假的 RapidOCR：记下认了几次。"""
 
-def test_corrupt_download_is_deleted(tmp_path):
-    def junk(url, dest):
-        dest.write_bytes(b"not a model")
+    def __init__(self):
+        self.calls = 0
 
-    with pytest.raises(OcrUnavailable, match="不完整"):
-        Ocr(tmp_path, download=junk).load()
-    assert not list(tmp_path.glob("*.onnx"))
-
-
-def _field(num, payload: bytes) -> bytes:
-    return bytes([num << 3 | 2, len(payload)]) + payload
+    def __call__(self, img):
+        self.calls += 1
+        return SimpleNamespace(boxes=np.array([[[0, 0], [10, 0], [10, 8], [0, 8]], [[0, 9], [9, 9], [9, 12], [0, 12]]]),
+                               txts=("张三", "■"), scores=(0.9, 0.3))
 
 
-def test_onnx_metadata(tmp_path):
-    entry = _field(1, b"character") + _field(2, "张\n三".encode())
-    data = bytes([1 << 3, 8]) + _field(7, b"graph...") + _field(14, entry)  # ir_version、graph、metadata_props
-    (tmp_path / "m.onnx").write_bytes(data)
-    assert onnx_metadata(tmp_path / "m.onnx") == {"character": "张\n三"}
+def test_engine_output_to_boxes_and_same_frame_read_once():
+    """四个角 → 外接矩形，置信度太低的不要；一模一样的图不再认一遍，变了一个像素就重新认。"""
+    engine = FakeEngine()
+    o = Ocr(lambda: engine)
+    img = np.zeros((20, 20, 3), np.uint8)
+    assert o.read(img) == [TextBox("张三", 0, 0, 10, 8, 0.9)]
+    assert o.read(img.copy()) == o.read(img) and engine.calls == 1
+    img[0, 0] = 1
+    o.read(img)
+    assert engine.calls == 2
 
 
-# ---- 真模型（模型已下载、有中文字体时才跑）----
+def test_nothing_recognised():
+    o = Ocr(lambda: lambda img: SimpleNamespace(boxes=None, txts=None, scores=None))
+    assert o.read(np.zeros((20, 20, 4), np.uint8)) == []
 
-MODELS = Path(__file__).resolve().parents[2] / "user_data" / "models"
+
+# ---- 真的认字（有中文字体时才跑）----
+
 FONTS = ["/System/Library/Fonts/STHeiti Medium.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf"]
 
 
-@pytest.mark.skipif(not all((MODELS / f).exists() for f, _, _ in ocr_mod.MODELS.values()), reason="模型没下载")
 def test_real_ocr_reads_a_chat_list():
     from PIL import Image, ImageDraw, ImageFont
 
@@ -253,22 +311,8 @@ def test_real_ocr_reads_a_chat_list():
     for i, name in enumerate(["张三", "张三丰", "文件传输助手"]):
         d.text((90, 20 + i * 60), name, font=ImageFont.truetype(font, 26), fill=(20, 20, 20))
     shot = np.array(img)[:, :, ::-1].copy()
-    boxes = Ocr(MODELS).read(shot)
-    assert [b.text for b in boxes] == ["张三", "张三丰", "文件传输助手"]
+    ocr = Ocr()
+    assert [b.text for b in ocr.read(shot)] == ["张三", "张三丰", "文件传输助手"]
     step = click(box_at=(90, 20, 60, 30), at=(100, 35))
-    loc = locate_text(step, "张三丰", shot, 1.0, Ocr(MODELS).read)
+    loc = locate_text(step, "张三丰", shot, 1.0, ocr.read)
     assert loc.found and loc.count == 1 and abs(loc.y - 95) < 6
-
-
-def test_same_frame_is_read_once(tmp_path):
-    """等字出现时画面常常没变：一模一样的图不再认一遍，变了一个像素就重新认。"""
-    o = Ocr(tmp_path)
-    o._det = object()  # 当作已经加载好
-    calls = []
-    o._detect = lambda img: calls.append(1) or [(0, 0, 10, 10)]
-    o._recognize = lambda crops: [("张三", 0.9)]
-    img = np.zeros((20, 20, 3), np.uint8)
-    assert o.read(img) == o.read(img.copy()) and len(calls) == 1
-    img[0, 0] = 1
-    o.read(img)
-    assert len(calls) == 2
