@@ -402,7 +402,7 @@ const WatchPill = {
     this.el.hidden = !s.watching && !s.paused;
     this.el.classList.toggle("paused", s.paused);
     this.el.innerHTML = `${icon("eye")}${s.paused ? "监控已全部暂停" : `在盯 ${s.watching} 个`}`;
-    this.el.title = s.paused ? "点一下继续盯着；恢复后第一次只记下现在的内容" : "点一下全部暂停；监控只在你不用电脑时才去读";
+    this.el.title = s.paused ? "点一下继续盯着；恢复后第一次只记下现在的内容" : "点一下全部暂停";
   },
   async toggle() {
     const s = await attempt(() => api("PUT", "/api/monitors/status", { paused: !this.paused }));

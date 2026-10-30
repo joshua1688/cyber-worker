@@ -23,10 +23,12 @@
       <a href="/audit"><i data-icon="audit"></i>审计</a>
     </nav>
     <span class="grow"></span>
+    <span id="status" class="status-pill">空闲</span>
     <button class="icon-btn" id="btn-settings" title="设置"><i data-icon="gear"></i></button>
+    <button class="btn danger sm" id="btn-panic" title="中止当前动作并清空执行队列"><i data-icon="octagon"></i>急停</button>
   </header>
 
-  <!-- 监控详情：和流程编辑器同一套三栏（每次读取 | 那次的画面 | 这一次 / 设置），由 monitor.js 画 -->
+  <!-- 监控详情：和流程编辑器同一套三栏（监控记录 | 那次的画面 | 这一次 / 设置），由 monitor.js 画 -->
   <div class="subbar mon-subbar" id="mon-bar"></div>
   <main class="layout mon-layout" id="mon-main"></main>
 

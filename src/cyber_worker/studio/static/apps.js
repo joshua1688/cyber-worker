@@ -123,17 +123,19 @@ function tabsHtml(a) {
   const tab = tabParam();
   return `<div class="seg app-tabs" role="tablist" aria-label="流程和监控">
     <button type="button" role="tab" data-tab="flows" aria-selected="${tab === "flows"}" class="${tab === "flows" ? "on" : ""}">流程</button>
-    <button type="button" role="tab" data-tab="monitors" aria-selected="${tab === "monitors"}" class="${tab === "monitors" ? "on" : ""}">监控${a.monitors?.length ? ` ${a.monitors.length}` : ""}</button>
+    <button type="button" role="tab" data-tab="monitors" aria-selected="${tab === "monitors"}" class="${tab === "monitors" ? "on" : ""}">监控</button>
   </div>`;
 }
 
 // 监控卡片：和流程卡片同一套（名字、一句说明、最新一条、底部状态 + 查看）
 function monitorCard(m) {
-  const how = `${m.every_seconds ? `每 ${m.every_seconds} 秒` : m.signal ? "有提示时" : `每 ${m.every_minutes} 分钟`}用「${m.flow_name || m.flow}」去读`;
+  const how = m.every_seconds ? `每 ${m.every_seconds} 秒检查一次` : m.signal ? "有提示时检查" : `每 ${m.every_minutes} 分钟检查一次`;
   const vars = Object.entries(m.inputs || {}).map(([k, v]) => `${k} = ${v}`).join("，");
   const state = m.status === "paused" ? `<span class="run-state none">暂停</span>`
-    : m.status === "error" ? `<span class="run-state bad">● ${when(m.last.at)} 没读到</span>`
-    : `<span class="run-state ok">● 在看${m.last ? ` · ${when(m.last.at)} 读过` : ""}</span>`;
+    : m.status === "error" ? `<span class="run-state bad">● ${when(m.last.at)} 没检查成</span>`
+    : m.state?.wait ? `<span class="run-state none">● 等你停手再检查</span>`
+    : m.state ? `<span class="run-state ok">● 正在检查…</span>`
+    : `<span class="run-state ok">● 在看${m.last ? ` · ${when(m.last.at)} 检查过` : ""}</span>`;
   return `
     <article class="flow-card monitor-card ${m.status}" data-open="${monitorUrl(m.key)}">
       <div class="flow-main">
@@ -142,9 +144,9 @@ function monitorCard(m) {
           <span class="grow"></span>${m.today_new ? `<span class="badge ok">新 ${m.today_new}</span>` : ""}
         </span>
         <span class="flow-desc-row"><span class="flow-desc" title="${escapeHtml(vars)}">${escapeHtml(how)}${vars ? `<span class="muted">　${escapeHtml(vars)}</span>` : ""}</span></span>
-        <span class="flow-meta">${m.status === "paused" ? "暂停时不读" : m.latest ? `最新：${escapeHtml(m.latest)}` : "还没读到新的"}</span>
+        <span class="flow-meta">${m.status === "paused" ? "暂停时不检查" : m.latest ? `最新：${escapeHtml(m.latest)}` : "还没发现新的"}</span>
       </div>
-      ${m.status === "error" ? `<a class="flow-fail" href="${monitorUrl(m.key)}">${escapeHtml(human(m.last.reason) || "没读成")} · 去修改 →</a>` : ""}
+      ${m.status === "error" ? `<a class="flow-fail" href="${monitorUrl(m.key)}">${escapeHtml(human(m.last.reason) || "没检查成")} · 去修改 →</a>` : ""}
       <span class="flow-actions">${state}<span class="grow"></span><a class="btn sm" href="${monitorUrl(m.key)}">查看</a></span>
     </article>`;
 }
@@ -156,7 +158,7 @@ function monitorsHtml(a) {
     .filter((m) => !q || m.name.toLowerCase().includes(q) || (m.flow_name || "").toLowerCase().includes(q));
   if (!list.length) {
     return `<div class="empty"><div class="empty-ico watch">${icon("eye", "lg")}</div><h3>还没有监控</h3>
-      <p>让程序替你盯着群消息、好友动态：有新的就读下来。只读不发，等你不用电脑时才去看。</p>
+      <p>让程序替你监控群消息、好友动态：有新的就记下来。只看不发。</p>
       <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("plus")}加一个监控</a></div>`;
   }
   return `
@@ -187,7 +189,7 @@ function appHtml(a) {
           ? `<span class="flow-desc" title="${escapeHtml(m.description)}">${escapeHtml(m.description)}</span>
              <button type="button" class="pencil" data-edit="description" data-id="${escapeHtml(m.id)}" title="改说明" aria-label="编辑「${escapeHtml(m.name)}」的说明">${icon("pencil")}</button>`
           : `<button type="button" class="add-desc" data-edit="description" data-id="${escapeHtml(m.id)}">＋ 加一句说明</button>`}</span>
-        <span class="flow-meta">${m.steps} 步 · 约 ${Math.round(m.seconds)} 秒${m.monitors ? `<button type="button" class="badge watch" data-tab="monitors" title="有监控用这个流程去读">${icon("eye")}${m.monitors} 个监控在用</button>` : ""}${m.sends ? `<span class="badge send" title="这个流程会把东西发出去">会发送</span>` : ""}</span>
+        <span class="flow-meta">${m.steps} 步 · 约 ${Math.round(m.seconds)} 秒${m.monitors ? `<button type="button" class="badge watch" data-tab="monitors" title="有监控用这个流程去检查">${icon("eye")}${m.monitors} 个监控在用</button>` : ""}${m.sends ? `<span class="badge send" title="这个流程会把东西发出去">会发送</span>` : ""}</span>
       </div>
       ${failHtml(m)}
       <span class="flow-actions">
@@ -203,7 +205,7 @@ function appHtml(a) {
     <div class="apps-head">
       ${avatar(a.platform, "lg", a.title)}
       <div><h1>${escapeHtml(a.title)}</h1><p class="muted">${monitorsTab
-        ? `${mons.length} 个监控${mons.length ? ` · 今天读到 ${fresh} 条新的` : ""}`
+        ? `${mons.length} 个监控${mons.length ? ` · 今天发现 ${fresh} 条新的` : ""}`
         : `${a.flows.length} 个流程 · ${t.runs ? `今天运行 ${t.runs} 次${t.bad ? `，${t.bad} 次失败` : "，全部成功"}` : "今天还没运行"}`}</p></div>
       <span class="grow"></span>
       ${tabsHtml(a)}
@@ -412,7 +414,17 @@ document.addEventListener("drop", (e) => {
 connectEvents((ev) => {
   if (ev.type === "settings") Settings.applyRemote(ev);
   if (ev.type === "run_state" && ev.state === "done") attempt(load);
+  if (ev.type === "monitor_run") attempt(load);
+  // 监控卡片上的「等你停手再读 / 正在读」：只在换了一种状态时刷新（倒计时每秒都推，不跟着刷）
+  if (ev.type === "monitor_state") {
+    const kind = ev.state ? (ev.state.wait ? "wait" : "busy") : "";
+    if (monitorKinds[ev.key] !== kind) {
+      monitorKinds[ev.key] = kind;
+      attempt(load);
+    }
+  }
 });
+const monitorKinds = {};
 
 function startTour() {
   Tour.start([
