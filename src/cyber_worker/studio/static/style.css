@@ -1415,6 +1415,9 @@ button.link:hover { text-decoration: underline; }
 .step .tags .badge { height: 20px; font-size: 11px; }
 .panel .fields { grid-template-columns: 72px minmax(0, 1fr); }
 .panel .fields input[type="number"] { width: 76px; }
+/* 跟在别的控件后面的数字和单位（长按几秒）：窄一点放得下一行，换行时两个一起走，「秒」不会单独掉下去 */
+.num-inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.panel .fields .num-inline input[type="number"] { width: 56px; }
 
 /* 审计：复核标记 */
 .run-row.seen .run-line b, .run-row.seen .run-sum { color: var(--text-3); }

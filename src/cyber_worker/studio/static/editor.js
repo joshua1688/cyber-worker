@@ -913,7 +913,7 @@ function renderStepPane() {
           <button type="button" data-v="1" class="${mode === "1" ? "on" : ""}">单击</button>
           <button type="button" data-v="2" class="${mode === "2" ? "on" : ""}">双击</button>
           <button type="button" data-v="hold" class="${mode === "hold" ? "on" : ""}">长按</button></div>
-        ${mode === "hold" ? `${num("hold", s.hold, 0.1)}<span class="muted">秒</span>` : ""}`,
+        ${mode === "hold" ? `<span class="num-inline">${num("hold", s.hold, 0.1)}<span class="muted">秒</span></span>` : ""}`,
         mode === "hold" ? "按住不放的时长，比如按住说话" : "打开聊天、打开文件这类操作通常要双击")
       + locateField(s, more)
       + field("发送", toggle("sends", s.sends, "这一下就是「发送」"), "空跑时会跳过这一步；必须指定所在页面");
