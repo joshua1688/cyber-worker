@@ -220,7 +220,8 @@ class Read(_StepBase):
     y: float
     w: float = Field(gt=0)
     h: float = Field(gt=0)
-    new_at: Literal["top", "bottom"] = "bottom"  # 新内容出现在上面（动态、朋友圈）还是下面（聊天记录）
+    # 新内容出现在哪：下面（聊天记录）/ 上面（动态、朋友圈）/ 不固定（按热度排的评论：没见过的就算新的）
+    new_at: Literal["top", "bottom", "any"] = "bottom"
     delay_after: float = 0.0
 
 
@@ -273,6 +274,11 @@ class Flow(BaseModel):
         for step, new in zip(self.steps, new_ids):
             step.id = new
         return renamed
+
+    @property
+    def read_only(self) -> bool:
+        """只读不动：只有「读取」和延时，不碰鼠标键盘（监控读一直开着的窗口）。"""
+        return bool(self.steps) and all(isinstance(s, (Read, Wait)) for s in self.steps)
 
     def other_titles(self, key: str | None) -> tuple[str, ...]:
         """流程里除了 key 以外的窗口的标题：找 key 这个窗口时要避开它们。"""

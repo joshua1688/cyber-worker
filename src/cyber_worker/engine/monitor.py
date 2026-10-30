@@ -1,10 +1,12 @@
 """监控：替你盯着群消息、好友动态，有新的就读下来，和上次对齐，只交出新的。
 
 什么时候去读：有信号的（框了未读数那一块）变了才读，两次至少隔 MIN_GAP；没信号的每 every_minutes 读一次；
+「一直读」的（一直开着的窗口，只截图）每 every_seconds 读一次；
 读失败了隔 FAIL_GAP 再试，不一直失败下去。读要动鼠标，进执行器排队，等你不用电脑时才跑。
 
 哪些是新的（align）：把读到的按时间排好（新内容在上面的倒过来），找上次记下的「最后几段」在这次的哪里，
 后面的就是新的。按顺序对齐，重复的「好的」「哈哈」也分得清；第一次只记下现在的，不算新的。
+位置不固定的（按热度排的评论，新的会插在中间）不看位置：记住见过的，没见过的就算新的（unseen）。
 """
 
 from __future__ import annotations
@@ -18,12 +20,13 @@ from difflib import SequenceMatcher
 from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, MonitorStore, Piece, Reading, WatchPort
 
 TAIL = 10  # 记住最后几段，下次拿来对齐
+SEEN = 300  # 位置不固定（new_at: any）时记住见过的这么多段：没见过的才算新的
 MIN_MATCH = 3  # 至少对上这么多段才算对上（上次记下的不到这么多就要全对上）
 MATCH_SHARE = 0.6  # 上次记下的里面至少有这么多（按顺序）在这次也找得到，才算对上：认字时偶尔多一段、少一段、换个位置不要紧
 SIMILAR = 0.8  # 认错一两个字（「阿紫」认成「可紫」）：这么像、又在该在的位置上，就算同一段
 MIN_GAP = timedelta(minutes=1)  # 有信号的两次读取至少隔这么久
 FAIL_GAP = timedelta(minutes=10)  # 读失败了隔这么久再试
-TICK = 15.0  # 后台多久看一遍（秒）
+TICK = 5.0  # 后台多久看一遍（秒）：「一直读」最快也就这么快
 
 log = logging.getLogger(__name__)
 
@@ -38,8 +41,24 @@ def similar(a: str, b: str) -> bool:
     return a == b or (min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= SIMILAR)
 
 
+def unseen(seen: list[str] | None, reading: Reading, at: str) -> MonitorRun:
+    """位置不固定：这次读到的里面，以前没见过的就是新的（认错一两个字的算见过）。记住的是见过的，最近的放后面。"""
+    pieces = list(reading.pieces)
+    tokens = [token(p) for p in pieces]
+    if not seen:
+        return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=list(dict.fromkeys(tokens))[-SEEN:])
+    known = set(seen)
+    new = [p for p, t in zip(pieces, tokens, strict=True)
+           if t not in known and not any(similar(t, s) for s in seen)]
+    now = set(tokens)
+    tail = [s for s in seen if s not in now] + list(dict.fromkeys(tokens))  # 这次还看得见的挪到最后，最先忘掉的是早就看不见的
+    return MonitorRun(at, True, run_id=reading.run_id, new=new, tail=tail[-SEEN:])
+
+
 def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
     """tail：上次记下的最后几段（按时间先后）；None = 第一次。返回这次的记录：新的是哪几段、和上次对上的是哪一段。"""
+    if reading.new_at == "any":
+        return unseen(tail, reading, at)
     pieces = list(reading.pieces if reading.new_at == "bottom" else reversed(reading.pieces))  # 按时间先后
     tokens = [token(p) for p in pieces]
     if not tail:  # 第一次，或者上次什么都没读到：没东西可对，只记下
@@ -94,6 +113,8 @@ class MonitorLoop:
         elapsed = now - datetime.fromisoformat(last.at)
         if not last.ok:
             return elapsed >= FAIL_GAP
+        if m.every_seconds:  # 「一直读」：只截图不动鼠标，可以读得很勤
+            return elapsed >= timedelta(seconds=m.every_seconds)
         if m.signal:
             return elapsed >= MIN_GAP and self.watch.signal_changed(m)
         return elapsed >= timedelta(minutes=m.every_minutes)

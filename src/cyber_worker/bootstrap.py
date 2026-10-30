@@ -75,9 +75,12 @@ class App:
         return packs[name]
 
     def _run_for(self, platform: str):
-        """跑一个流程：和 studio 的「执行」一样进执行器排队（等你停手、急停照样管用），等它跑完。"""
+        """跑一个流程：和 studio 的「执行」一样进执行器排队（等你停手、急停照样管用），等它跑完。
+        只读不动的流程（只有「读取」）直接跑：它不碰鼠标键盘，你用着电脑也能读。"""
         def run(flow: Flow, variables: dict[str, str], dry_run: bool) -> RunResult:
             pages = PageBook.load(flow.pages_path) if flow.pages_path else None
+            if flow.read_only:  # 只截图读字、不碰鼠标键盘：不用排队等你停手
+                return self.runner.run(flow, pages=pages, variables=variables, dry_run=dry_run, platform=platform)
             fut = self.executor.submit(lambda gate: self.runner.run(
                 flow, pages=pages, variables=variables, dry_run=dry_run, gate=gate, platform=platform))
             try:

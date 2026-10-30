@@ -27,6 +27,7 @@ class MonitorSpec:
     signal: bool  # 有信号（框了一块，变了才去读）；没有就按 every_minutes 定时去读
     every_minutes: int
     paused: bool
+    every_seconds: int | None = None  # 「一直读」：每隔几秒（只读一直开着的窗口，不动鼠标）
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class Reading:
     ok: bool
     reason: str = ""  # 没读成时的原因（找不到群、窗口没开…），带怎么修
     run_id: str | None = None
-    new_at: str = "bottom"  # top / bottom：新内容在上面还是下面
+    new_at: str = "bottom"  # top / bottom / any：新内容在上面、下面，还是位置不固定（没见过的就算）
     pieces: list[Piece] = field(default_factory=list)
 
 

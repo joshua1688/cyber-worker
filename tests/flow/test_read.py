@@ -119,3 +119,10 @@ def test_runner_hands_over_what_it_read(tmp_path):
     assert read.blocks[0].y == 50  # 区域从 y=40 开始
     assert audit.entries[-1].detail == "读到 1 段字" and audit.entries[-1].screenshot
     assert not [c for c in io.calls if c[0] in ("click", "char")]  # 不碰鼠标键盘
+    assert io.calibrations == 0 and ("locate", "QQ") in io.calls  # 只读不动：只找窗口截图，不调到前台、不改大小
+
+
+def test_flow_with_clicks_is_not_read_only():
+    steps = [{"id": "s01", "action": "click", "x": 1, "y": 1}, {"id": "s02", "action": "read", "x": 0, "y": 0, "w": 9, "h": 9}]
+    flow = Flow.model_validate({"name": "x", "window": {"app": "QQ", "width": 400, "height": 300}, "steps": steps})
+    assert not flow.read_only and flow.model_copy(update={"steps": flow.steps[1:]}).read_only

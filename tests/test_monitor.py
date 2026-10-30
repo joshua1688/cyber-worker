@@ -30,6 +30,24 @@ def texts(run):
 
 # ---- 对齐 ----
 
+def test_unseen_counts_what_was_never_seen():
+    """位置不固定（按热度排的评论）：新的插在中间也认得出；认错一两个字的老评论不算新的。"""
+    first = align(None, reading("老评论一号很长", "老评论二号很长", "老评论三号很长", new_at="any"), "t1")
+    assert first.first and first.tail == ["老评论一号很长", "老评论二号很长", "老评论三号很长"]
+    run = align(first.tail, reading("老评论二号很长", "新来的一条", "老评论一号很木", new_at="any"), "t2")
+    assert texts(run) == ["新来的一条"] and not run.gap
+    assert run.tail[-3:] == ["老评论二号很长", "新来的一条", "老评论一号很木"] and "老评论三号很长" in run.tail  # 看不见了也记着
+
+
+def test_every_seconds_reads_without_waiting_for_a_signal():
+    store = SqliteMonitorStore(connect(":memory:"))
+    loop = MonitorLoop(None, store)
+    m = MonitorSpec("qq/live", "qq", "弹幕", "read", {}, False, 120, False, every_seconds=10)
+    now = datetime(2026, 10, 30, 9, 0, 0)
+    store.add("qq/live", MonitorRun(now.isoformat(), True, tail=["a"]))
+    assert not loop.due(m, now + timedelta(seconds=9)) and loop.due(m, now + timedelta(seconds=10))
+
+
 def test_first_read_only_remembers():
     run = align(None, reading("a", "b", "c"), AT)
     assert run.first and run.new == [] and run.tail == ["a", "b", "c"]

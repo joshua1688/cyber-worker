@@ -1592,6 +1592,7 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .mon-new { width: min(640px, 100%); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
 .mon-new h2 { margin: 0; font-size: 18px; }
 .mon-new > label { color: var(--text-2); font-size: 13px; }
+.mon-new > p.muted { margin: 0; }
 .mon-new .fields { margin-top: 4px; }
 .mon-new-foot { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-top: 8px; }
 .mon-new-foot small { flex: 1; line-height: 1.5; }
@@ -1610,16 +1611,51 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .signal-shot { position: relative; margin-top: 8px; border-radius: 8px; overflow: hidden; cursor: crosshair; max-width: 100%; }
 .signal-shot img { display: block; max-width: 100%; user-select: none; }
 .signal-box { position: absolute; border: 2px dashed var(--orange); background: var(--orange-soft); border-radius: 4px; pointer-events: none; }
-
-/* 「加一个监控 › 录一个新的」：编辑器底部一直显示的说明条（第几步、取消；框好后变成「下一步」） */
-.monitor-next {
-  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px;
-  max-width: min(760px, calc(100vw - 32px)); padding: 12px 14px 12px 16px; border-radius: var(--radius-lg);
-  background: var(--surface); border: 1px solid var(--teal); box-shadow: var(--shadow); color: var(--text); font-size: 13px; line-height: 1.5;
+.mon-new.wide { width: min(960px, 100%); }
+/* 五步进度：做过的打勾，正在的那一步青色 */
+.mon-steps { display: flex; flex-wrap: wrap; gap: 6px 4px; margin: 0 0 4px; padding: 0; list-style: none; font-size: 12px; color: var(--text-3); }
+.mon-steps li { display: flex; align-items: center; gap: 4px; }
+.mon-steps li + li::before { content: "›"; margin-right: 4px; color: var(--border-strong); }
+.mon-steps li.done { color: var(--text-2); }
+.mon-steps li.on { color: var(--teal); font-weight: 600; }
+.mon-existing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.mon-existing small { flex-basis: 100%; padding-left: 22px; font-size: 12px; line-height: 1.5; }
+/* 选项下面跟着的内容（录制、窗口列表）：缩进到和选项文字对齐 */
+.choice-more { margin: -4px 0 0 26px; display: flex; flex-direction: column; gap: 8px; }
+.mon-rec-start { display: flex; align-items: center; gap: 12px; }
+.mon-rec-start small { flex: 1; line-height: 1.5; }
+.mon-rec-start .btn { flex: none; }
+.mon-rec { padding: 12px 14px; border: 1px solid var(--danger); border-radius: var(--radius-lg); display: flex; flex-direction: column; gap: 8px; }
+.mon-rec-head { display: flex; align-items: center; gap: 8px; }
+.mon-rec-head b { flex: 1; }
+.rec-dot.live { animation: pulse 1.2s infinite; }
+.mon-rec-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.7; color: var(--text-3); }
+.mon-rec-steps li.on { color: var(--text); font-weight: 600; }
+.mon-rec-steps li.done { color: var(--text-2); text-decoration: line-through; }
+.mon-wins { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.mon-win {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; text-align: left; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
 }
-.monitor-next > .icon { color: var(--teal); flex: none; }
-.monitor-next .btn { flex: none; }
-.mg-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.mg-steps { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-3); }
-.mg-step.on { color: var(--teal); font-weight: 600; }
-.mg-step.done { color: var(--text-2); text-decoration: line-through; }
+.mon-win:hover { border-color: var(--teal); background: var(--teal-soft); }
+.mon-win b, .mon-win small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 读哪里：左边画面上框一块，右边马上试读 */
+.mon-where { align-self: flex-start; }
+.mon-read { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); gap: 16px; align-items: start; }
+.mon-read > div:first-child { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mon-read small { line-height: 1.5; }
+/* 外框贴着图片：读取框和拖动都按它换算 */
+.read-shot { margin-top: 0; align-self: center; width: fit-content; }
+.read-shot img { max-height: 520px; }
+.read-shot.whole { cursor: default; }
+.read-box { position: absolute; border: 2px dashed var(--teal); background: var(--teal-soft); border-radius: 4px; pointer-events: none; }
+.mon-read-try { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; }
+.mon-read-try .read-blocks { max-height: 480px; }
+.mon-read-try .read-blocks li.text { color: var(--text); }
+/* 新内容在哪的小图：青色那条是新的 */
+.choice:has(.new-bars) { position: relative; padding-right: 88px; }
+.new-bars { position: absolute; right: 18px; top: 16px; display: flex; flex-direction: column; gap: 3px; width: 46px; }
+.new-bars i { display: block; height: 5px; border-radius: 3px; background: var(--border-strong); }
+.new-bars i.new { background: var(--teal); }
+@media (max-width: 760px) { .mon-read { grid-template-columns: minmax(0, 1fr); } }
+

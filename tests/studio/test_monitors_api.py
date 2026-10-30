@@ -126,6 +126,41 @@ def test_pack_carries_monitors_and_renames_their_flow(env):
     assert load_monitor(data / "platforms/qq/monitors/hiking.yaml").flow == "read-2"
 
 
+def test_read_step_replaces_the_last_one(env):
+    """框好要读的那块：放到流程最后（前面垫 1 秒）；回到上一步重新框，换掉上次放的。"""
+    c, _, _, data, _ = env
+    flows = data / "platforms/qq/flows"
+    flow(flows / "open.yaml", "读徒步群", [Click(id="s01", x=150, y=120, sends=True)])  # 录制时猜成了发送
+    body = {"flow_id": "qq/flows/open.yaml", "x": 0, "y": 40, "w": 400, "h": 200, "new_at": "top", "win": "main"}
+    assert c.post("/api/monitors/read-step", json=body).json() == {"stem": "open", "read_only": False}
+    c.post("/api/monitors/read-step", json={**body, "new_at": "any", "y": 50})
+    steps = Flow.load(flows / "open.yaml").steps
+    assert [s.action for s in steps] == ["click", "wait", "read"]
+    assert (steps[2].new_at, steps[2].y, steps[2].win) == ("any", 50, None)
+    assert not steps[0].sends
+
+
+def test_read_every_few_seconds_only_for_a_window_that_stays_open(env):
+    c, _, _, data, _ = env
+    assert c.post("/api/monitors", json={"app": "qq", "name": "直播弹幕", "flow": "read", "every_seconds": 10}).status_code == 200
+    flow(data / "platforms/qq/flows/open.yaml", "读徒步群", [Click(id="s01", x=1, y=1), Read(id="s02", x=0, y=0, w=9, h=9)])
+    r = c.post("/api/monitors", json={"app": "qq", "name": "x", "flow": "open", "every_seconds": 10})
+    assert r.status_code == 400 and "一直开着的窗口" in r.json()["detail"]
+
+
+def test_switch_to_read_every_few_seconds_and_back(env):
+    """详情页里改成「一直读」：只给只读的流程；改回定时就不一直读了。"""
+    c, _, _, data, _ = env
+    d = c.patch("/api/monitors/qq/hiking", json={"every_seconds": 20}).json()
+    assert d["config"]["every_seconds"] == 20 and d["summary"]["every_seconds"] == 20
+    d = c.patch("/api/monitors/qq/hiking", json={"every_seconds": None, "no_signal": True}).json()
+    assert d["config"]["every_seconds"] is None
+    flow(data / "platforms/qq/flows/open.yaml", "读徒步群", [Click(id="s01", x=1, y=1), Read(id="s02", x=0, y=0, w=9, h=9)])
+    c.patch("/api/monitors/qq/hiking", json={"flow": "open"})
+    r = c.patch("/api/monitors/qq/hiking", json={"every_seconds": 20})
+    assert r.status_code == 400 and "一直开着的窗口" in r.json()["detail"]
+
+
 def test_new_monitor_without_flows_has_no_window(env):
     c, _, _, data, _ = env
     (data / "platforms/empty").mkdir()
@@ -150,6 +185,8 @@ def test_add_a_monitor(env):
     assert info["window"] == {"app": "QQ", "match_title": None, "width": 400, "height": 300}  # 录新的直接用它，不用点窗口
     info = c.get("/api/monitors/new", params={"app": "qq", "flow": "chat"}).json()
     assert info["signal"]["region"] == {"x": 70, "y": 92, "w": 330, "h": 56}  # 点的那一行，盖到窗口右边为止
+    assert info["flow"]["read_only"] is False  # 要先点开：不能「一直读」
+    assert c.get("/api/monitors/new", params={"app": "qq", "flow": "read"}).json()["flow"]["read_only"] is True
     assert c.get("/api/monitors/new", params={"app": "nope"}).status_code == 404
 
     assert c.post("/api/monitors", json={"app": "qq", "name": "x", "flow": "send"}).status_code == 400  # 会发送

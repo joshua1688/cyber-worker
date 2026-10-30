@@ -143,8 +143,10 @@ class Runner:
             log("-", "start", StepStatus.FAILED, detail=reason)
             return RunResult(run_id, RunStatus.FAILED, 0, reason)
 
+        # 只读不动的流程（监控读一直开着的窗口）：只找到窗口截图，不调到前台、不改大小，你正用着电脑也不打扰
+        look = self.io.locate_window if flow.read_only else self.io.calibrate
         try:
-            geo = self.io.calibrate(flow.window, avoid=flow.other_titles(MAIN))
+            geo = look(flow.window, avoid=flow.other_titles(MAIN))
         except CalibrationError as e:
             log("-", "calibrate", StepStatus.FAILED, detail=str(e))
             return RunResult(run_id, RunStatus.FAILED, 0, str(e))
@@ -160,8 +162,9 @@ class Runner:
                 if not isinstance(step, Wait) and key != current:
                     # 换窗口：把这一步的窗口调到前台、校准尺寸。
                     # 主窗口以外的窗口常常是上一步才打开的（比如双击会话弹出的聊天窗口），给它一点时间出现
-                    geo = self._calibrate(flow.window_for(key), gate, wait=0 if key == MAIN else WINDOW_WAIT,
-                                          avoid=flow.other_titles(key))
+                    geo = (look(flow.window_for(key), avoid=flow.other_titles(key)) if flow.read_only
+                           else self._calibrate(flow.window_for(key), gate, wait=0 if key == MAIN else WINDOW_WAIT,
+                                                avoid=flow.other_titles(key)))
                     current = key
 
                 if isinstance(step, TypeText) and step.typed_with_ime:

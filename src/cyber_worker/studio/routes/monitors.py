@@ -21,7 +21,7 @@ from cyber_worker.adapters.monitors import (
     save_monitor,
 )
 from cyber_worker.config import save_value
-from cyber_worker.flow.schema import Click, Flow, Hover, Read
+from cyber_worker.flow.schema import MAIN, Click, Flow, Hover, Read, Wait
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/monitors")
@@ -56,6 +56,7 @@ def summary(st, platform: str, mid: str, cfg: MonitorConfig, names: dict[str, st
     return {
         "key": key, "id": mid, "name": cfg.name, "flow": cfg.flow, "flow_name": names.get(cfg.flow),
         "inputs": cfg.inputs, "signal": cfg.signal is not None, "every_minutes": cfg.every_minutes, "paused": cfg.paused,
+        "every_seconds": cfg.every_seconds,
         "status": status, "latest": latest,
         "today_new": sum(len(r.new) for r in runs if r.ok and r.at[:10] == today.isoformat()),
         "last": last and {"at": last.at, "ok": last.ok, "reason": last.reason, "new": len(last.new)},
@@ -109,7 +110,7 @@ def _read_flows(st, platform: str) -> list[dict]:
             continue
         if any(isinstance(s, Read) for s in f.steps) and not any(getattr(s, "sends", False) for s in f.steps):
             out.append({"stem": p.stem, "name": f.name, "variables": f.variables, "notes": f.variable_notes,
-                        "id": st.flow_id(p)})
+                        "id": st.flow_id(p), "read_only": f.read_only})  # 只读的才能「一直读」
     return out
 
 
@@ -162,6 +163,41 @@ def new_info(request: Request, app: str, flow: str | None = None):
     return out
 
 
+class ReadStep(BaseModel):
+    flow_id: str
+    x: float
+    y: float
+    w: float
+    h: float
+    new_at: str = "bottom"
+    win: str | None = None
+
+
+@router.post("/read-step")
+def read_step(body: ReadStep, request: Request):
+    """「加一个监控」框好要读的那块：放到流程最后一个「读取」（前面垫 1 秒等画面出来）。
+    回到上一步重新框：换掉上次放的，不越放越多。返回流程文件名（建监控用）。"""
+    st = studio(request)
+    path = st.flow_path(body.flow_id)
+    flow = Flow.load(path)
+    steps = list(flow.steps)
+    while steps and isinstance(steps[-1], Read):
+        steps.pop()
+        if steps and isinstance(steps[-1], Wait):
+            steps.pop()
+    if steps:
+        steps.append(Wait(id="d99", seconds=1))
+    win = body.win if body.win and body.win != MAIN else None
+    steps.append(Read(id="s99", x=body.x, y=body.y, w=body.w, h=body.h, new_at=body.new_at, win=win))
+    for s in steps:  # 录的是「怎么点开」：录制时猜的「发送」（搜索框里输完回车）在这里不算，监控不能用会发送的流程
+        if getattr(s, "sends", False):
+            s.sends = False
+    flow.steps = steps
+    flow.renumber()
+    flow.dump(path)
+    return {"stem": path.stem, "read_only": flow.read_only}
+
+
 class NewMonitor(BaseModel):
     app: str
     name: str
@@ -169,6 +205,7 @@ class NewMonitor(BaseModel):
     inputs: dict[str, str] = {}
     signal: Region | None = None
     every_minutes: int = 120
+    every_seconds: int | None = None
 
 
 @router.post("")
@@ -180,10 +217,12 @@ def create(body: NewMonitor, request: Request):
         raise HTTPException(404, "这个应用已经不在了：回到应用页看看")
     if not any(f["stem"] == body.flow for f in _read_flows(st, body.app)):
         raise HTTPException(400, "这个流程不能拿来监控：它要有「读取」步骤、不能会发送")
+    if body.every_seconds and not Flow.load(app_dir / "flows" / f"{body.flow}.yaml").read_only:
+        raise HTTPException(400, "「一直读」只能给一直开着的窗口用：这个流程每次要先点开，会动鼠标")
     name = body.name.strip() or "新监控"
     mid = new_id(app_dir, name)
     save_monitor(app_dir, mid, MonitorConfig(name=name, flow=body.flow, inputs=body.inputs, signal=body.signal,
-                                             every_minutes=body.every_minutes))
+                                             every_minutes=body.every_minutes, every_seconds=body.every_seconds))
     return {"key": f"{body.app}/{mid}"}
 
 
@@ -211,6 +250,7 @@ class Patch(BaseModel):
     signal: Region | None = None
     no_signal: bool = False  # 去掉信号，改成定时
     every_minutes: int | None = None
+    every_seconds: int | None = None  # 「一直读」；null = 不一直读了
 
 
 @router.patch("/{platform}/{mid}")
@@ -223,6 +263,8 @@ def update(platform: str, mid: str, body: Patch, request: Request):
     if body.no_signal:
         changes["signal"] = None
     new = MonitorConfig.model_validate({**cfg.model_dump(), **changes})
+    if new.every_seconds and not any(f["stem"] == new.flow and f["read_only"] for f in _read_flows(st, platform)):
+        raise HTTPException(400, "「一直读」只能给一直开着的窗口用：这个流程每次要先点开，会动鼠标")
     save_monitor(st.root / platform, mid, new)
     if (new.flow, new.inputs) != (cfg.flow, cfg.inputs) and st.app.monitor:
         st.app.monitor.store.forget(f"{platform}/{mid}")

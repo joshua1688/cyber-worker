@@ -129,7 +129,7 @@ function tabsHtml(a) {
 
 // 监控卡片：和流程卡片同一套（名字、一句说明、最新一条、底部状态 + 查看）
 function monitorCard(m) {
-  const how = `${m.signal ? "有未读时" : `每 ${m.every_minutes} 分钟`}用「${m.flow_name || m.flow}」去读`;
+  const how = `${m.every_seconds ? `每 ${m.every_seconds} 秒` : m.signal ? "有提示时" : `每 ${m.every_minutes} 分钟`}用「${m.flow_name || m.flow}」去读`;
   const vars = Object.entries(m.inputs || {}).map(([k, v]) => `${k} = ${v}`).join("，");
   const state = m.status === "paused" ? `<span class="run-state none">暂停</span>`
     : m.status === "error" ? `<span class="run-state bad">● ${when(m.last.at)} 没读到</span>`

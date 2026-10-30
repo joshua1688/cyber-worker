@@ -1,5 +1,6 @@
 """监控的设置和落地：每个监控是应用目录下的 monitors/<编号>.yaml；信号靠截图比对（不动鼠标），
-读靠跑它的流程（进执行器排队）拿「读取」步骤读到的东西。决策层通过 engine/ports/monitor.WatchPort 用它。
+读靠跑它的流程拿「读取」步骤读到的东西：要动鼠标的进执行器排队，只读不动的（一直开着的窗口）直接读。
+决策层通过 engine/ports/monitor.WatchPort 用它。
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ class MonitorConfig(BaseModel):
     inputs: dict[str, str] = {}  # 填进流程的变量
     signal: Region | None = None  # 框了一块：变了才去读；没有就定时去读
     every_minutes: int = Field(120, ge=5, le=24 * 60)
+    every_seconds: int | None = Field(None, ge=10, le=600)  # 「一直读」：只给只读不动的流程（一直开着的窗口）
     paused: bool = False
     to_llm: bool = False  # 新内容交给大模型（接上大模型以后用；现在不显示）
 
@@ -104,7 +106,7 @@ class ScreenWatch:
         out = []
         for app, mid, cfg in list_monitors(self.platforms_dir):
             out.append(MonitorSpec(f"{app}/{mid}", app, cfg.name, cfg.flow, cfg.inputs, cfg.signal is not None,
-                                   cfg.every_minutes, cfg.paused))
+                                   cfg.every_minutes, cfg.paused, cfg.every_seconds))
         return out
 
     def _signal_shot(self, key: str) -> np.ndarray | None:
