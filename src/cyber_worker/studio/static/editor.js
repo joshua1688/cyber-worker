@@ -483,10 +483,11 @@ const ELLIPSIS = ["…", "...", "⋯"];  // 名字太长显示不全时末尾的
 const ROW_REACH = 120;  // 点在同一行、离字这么近也算点的是这段字（同 locator/text.ROW_REACH）
 const HAS_VAR = /\{[^{}]+\}/u;
 // 每次都不一样的字（时间、日期、未读数）和太短的（头像常被认成「0」）不拿来找（同 locator/text.usable）
-const VOLATILE = /^([\d\s:：/.\-+%·]+|昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|\d+(秒|分钟|小时|天)前)$/u;
+const DAY_WORDS = /昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|上午|下午|中午|晚上|凌晨|早上|(秒|分钟|小时|天)前/gu;
+const volatile = (t) => /^[\d\s:：/.\-+%·]*$/u.test(t.replace(DAY_WORDS, ""));
 const usable = (text) => {
   const t = targetOf({ text, x: 0, y: 0, w: 0, h: 0 }).text;
-  return t.normalize("NFKC").replace(/\s+/gu, "").length >= 2 && !VOLATILE.test(t);
+  return t.normalize("NFKC").replace(/\s+/gu, "").length >= 2 && !volatile(t);
 };
 
 // 定位方式：按文字找 / 按图找 / 固定坐标（没写 locate 的旧步骤看 target / use_target）
@@ -497,19 +498,36 @@ function locateMode(s) {
 
 // 按这一段字找：显示不全（末尾省略号）的去掉省略号、改成「包含」（同 locator/text.target_of）
 function targetOf(box, old = {}) {
-  let text = box.text.trim(), match = "exact";
+  let text = box.text.trim(), match = "exact", w = box.w;
   const e = ELLIPSIS.find((x) => text.endsWith(x));
-  if (e) [text, match] = [text.slice(0, -e.length).trimEnd(), "contains"];
+  if (e) {
+    // 框也只留字的那部分（按字宽算，同 locator/text.target_of）：执行时「包含」点的是这几个字的中间
+    const width = (t) => [...t].reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u.test(c) ? 2 : 1), 0);
+    const whole = width(text);
+    [text, match] = [text.slice(0, -e.length).trimEnd(), "contains"];
+    w = Math.round((box.w * width(text)) / Math.max(whole, 1) * 10) / 10;
+  }
   const keep = { timeout: old.timeout, region: old.region };
   return { ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v != null)), text, match,
-    x: box.x, y: box.y, w: box.w, h: box.h };
+    x: box.x, y: box.y, w, h: box.h };
 }
 
 // 点 (x, y) 点的是哪段字：点在字上，或同一行、离字不远；只看能拿来找的字（同 locator/text.text_at）
 function textAt(boxes, x, y) {
   const gap = (b) => Math.max(b.x - x, 0, x - (b.x + b.w));
   const near = boxes.filter((b) => b.y - 4 <= y && y <= b.y + b.h + 4 && gap(b) <= ROW_REACH && usable(b.text));
-  return near.sort((a, b) => gap(a) - gap(b) || Math.abs(a.y + a.h / 2 - y) - Math.abs(b.y + b.h / 2 - y))[0] || null;
+  const box = near.sort((a, b) => gap(a) - gap(b) || Math.abs(a.y + a.h / 2 - y) - Math.abs(b.y + b.h / 2 - y))[0];
+  return box ? titleOf(box, boxes) : null;
+}
+
+// 这一项的第一行：正上方紧挨着、左边对齐的那行字（会话名字在最后一条消息上面）（同 locator/text.title_of）
+function titleOf(box, boxes) {
+  for (;;) {
+    const above = boxes.filter((b) => b !== box && usable(b.text) && Math.abs(b.x - box.x) <= 8
+      && Math.abs(box.y - (b.y + b.h)) <= 6 && b.y < box.y);
+    if (!above.length) return box;
+    box = above.sort((a, b) => b.y - a.y)[0];
+  }
 }
 
 function textParams(s) {

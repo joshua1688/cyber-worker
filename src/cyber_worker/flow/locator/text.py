@@ -16,9 +16,16 @@ from cyber_worker.flow.vision.ocr import TextBox
 
 NEAR_X, NEAR_Y = 160, 120  # 执行时先在录制位置周围这么大一圈里认字（点）：小块认得快，找不到再认整个窗口
 ROW_REACH = 120  # 录制时点在同一行、离字这么近（点）也算点的是这段字：点头像、点这一行的空白处
+TITLE_GAP, TITLE_ALIGN = 6, 8  # 正上方挨着（间隔不到这么多点）、左边对齐的那行字是同一项的标题（会话名字在消息上面）
 ELLIPSIS = ("…", "...", "⋯")  # 名字太长显示不全时末尾的省略号
-# 每次都不一样的字不能拿来找：时间、日期、未读数
-_VOLATILE = re.compile(r"[\d\s:：/.\-+%·]+|昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|\d+(秒|分钟|小时|天)前")
+# 每次都不一样的字不能拿来找：时间、日期、未读数。去掉「昨天」「星期二」「下午」这类词以后只剩数字和符号的都算
+# （「昨天 21:30」「下午 3:05」「10/28」「99+」「3 分钟前」）
+_DAY_WORDS = re.compile(r"昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|上午|下午|中午|晚上|凌晨|早上|(秒|分钟|小时|天)前")
+_VOLATILE_REST = re.compile(r"[\d\s:：/.\-+%·]*")
+
+
+def _volatile(text: str) -> bool:
+    return bool(_VOLATILE_REST.fullmatch(_DAY_WORDS.sub("", text)))
 
 
 def _norm_char(ch: str) -> str:
@@ -80,18 +87,21 @@ def in_points(boxes: list[TextBox], scale: float) -> list[TextBox]:
 
 def target_of(box: TextBox) -> TextTarget:
     """按这一段字找（box 是点）：显示不全（末尾是省略号）的去掉省略号、改成「包含」。"""
-    text, match = box.text.strip(), "exact"
+    text, match, w = box.text.strip(), "exact", box.w
     for e in ELLIPSIS:
         if text.endswith(e):
+            # 框也只留字的那部分（按字宽算）：执行时「包含」点的是这几个字的中间，两边得是同一个参照
+            whole = sum(_width(c) for c in text)
             text, match = text[: -len(e)].rstrip(), "contains"
+            w = round(box.w * sum(_width(c) for c in text) / max(whole, 1), 1)
             break
-    return TextTarget(text=text, match=match, x=box.x, y=box.y, w=box.w, h=box.h)
+    return TextTarget(text=text, match=match, x=box.x, y=box.y, w=w, h=box.h)
 
 
 def usable(text: str) -> bool:
     """这段字能不能拿来找：至少两个字，不是时间、日期、未读数这种每次都不一样的（也不是把头像认成的「0」）。"""
     t = target_of(TextBox(text, 0, 0, 0, 0, 1)).text
-    return len(normalize(t)) >= 2 and not _VOLATILE.fullmatch(t)
+    return len(normalize(t)) >= 2 and not _volatile(t)
 
 
 def text_at(boxes: list[TextBox], x: float, y: float) -> TextBox | None:
@@ -102,7 +112,19 @@ def text_at(boxes: list[TextBox], x: float, y: float) -> TextBox | None:
 
     inside = [b for b in boxes if b.y - 4 <= y <= b.y + b.h + 4 and usable(b.text)]
     near = [b for b in inside if gap(b) <= ROW_REACH]
-    return min(near, key=lambda b: (gap(b), abs(b.center[1] - y)), default=None)
+    box = min(near, key=lambda b: (gap(b), abs(b.center[1] - y)), default=None)
+    return None if box is None else title_of(box, boxes)
+
+
+def title_of(box: TextBox, boxes: list[TextBox]) -> TextBox:
+    """这一项的第一行：会话列表一行有两行字，上面是名字，下面是最后一条消息（每来一条消息就变）。
+    正上方紧挨着、左边对齐的那行就是同一项的标题，一直往上找。菜单项之间隔得开，不会被当成一项。"""
+    while True:
+        above = [b for b in boxes if b is not box and usable(b.text) and abs(b.x - box.x) <= TITLE_ALIGN
+                 and -TITLE_GAP <= box.y - (b.y + b.h) <= TITLE_GAP and b.y < box.y]
+        if not above:
+            return box
+        box = max(above, key=lambda b: b.y)
 
 
 def suggest(boxes: list[TextBox], x: float, y: float) -> TextTarget | None:

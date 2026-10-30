@@ -101,11 +101,38 @@ def test_suggest_from_the_avatar_on_the_same_row():
     assert t.text == "张三丰的小" and t.match == "contains"  # 显示不全：去掉省略号、改成包含
 
 
+def test_changing_text_is_not_usable():
+    from cyber_worker.flow.locator.text import usable
+
+    for t in ["10:32", "昨天", "昨天 21:30", "星期二", "周二 08:15", "下午 3:05", "10/28", "2026/10/28", "99+", "3分钟前", "0"]:
+        assert not usable(t), t
+    for t in ["张三", "产品讨论群", "OK", "张三 2号", "文件传输助手"]:
+        assert usable(t), t
+
+
 def test_no_suggestion_for_changing_or_repeated_text():
     assert suggest(CHATS, 345, 50) is None  # 时间每次都不一样
     assert suggest(CHATS, 340, 118) is None  # 昨天
     assert suggest([*CHATS, box("产品讨论群", 100, 400, w=80)], 120, 188) is None  # 窗口里有两处
     assert suggest(CHATS, 300, 260) is None  # 点在空白处，附近没有字
+
+
+def test_cut_off_name_clicks_where_it_was_recorded():
+    """「张三丰的小…」改成包含「张三丰的小」：没挪位置时执行算出来的偏移是 0，不会因为去掉了省略号往左偏。"""
+    line = box("张三丰的小…", 100, 110, w=96)
+    t = suggest([line], 60, 120)
+    step = Click(id="s01", x=60, y=120, locate="text", text_target=t.model_dump())
+    loc = locate_text(step, t.text, BLANK, 1.0, lambda _: [line])
+    assert loc.found and (loc.dx, loc.dy) == (0, 0) and (loc.x, loc.y) == (60, 120)
+
+
+def test_preview_line_gives_the_name_above_it():
+    """会话一行两行字：点在第二行（最后一条消息，每来一条就变）上也按上面的名字找；隔得开的菜单项不算一项。"""
+    rows = [box("全体成员", 116, 296, w=64, h=21), box("初步方案已经发群里了", 115, 316, w=150, h=21),
+            box("转发", 116, 400, w=40, h=18), box("删除", 116, 432, w=40, h=18)]
+    assert suggest(rows, 75, 326).text == "全体成员"  # 点头像，高度正好在第二行
+    assert suggest(rows, 150, 326).text == "全体成员"  # 直接点在消息上
+    assert suggest(rows, 130, 440).text == "删除"  # 菜单项上面那项隔着 14 点，不是同一项
 
 
 def test_contains_suggestion_must_be_unique_too():
