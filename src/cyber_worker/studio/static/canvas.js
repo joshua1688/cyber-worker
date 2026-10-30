@@ -25,6 +25,7 @@ class Stage {
     this.region = null; // 框选完成、等待命名的区域
     this.texts = null; // 画面上认出的字 {win, boxes: [{text, x, y, w, h}], hits: [下标]}（点）
     this.pickText = false; // 「换一段字」：点画面上的一段字，就按它找
+    this.readBlocks = null; // 选中的「读取」步骤试读出来的段（点）
 
     canvas.addEventListener("mousedown", (e) => this._down(e));
     window.addEventListener("mousemove", (e) => this._move(e));
@@ -336,6 +337,26 @@ class Stage {
       if (t?.x != null && !this.pickText) {
         const ly = t.y * s - 6 * k >= 14 * k ? t.y * s - 6 * k : t.y * s + t.h * s + 16 * k;
         label(ctx, "要找的字", t.x * s, ly, violet, k);
+      }
+      ctx.restore();
+    }
+
+    // 选中的「读取」步骤：读取区域（青色虚线），试读过的话把读到的每一段框出来
+    if (sel?.action === "read" && (sel.win || null) === (this.win || null)) {
+      const teal = css.getPropertyValue("--teal").trim();
+      ctx.save();
+      ctx.strokeStyle = teal;
+      ctx.lineWidth = 2 * k;
+      ctx.setLineDash([6 * k, 4 * k]);
+      ctx.strokeRect(sel.x * s, sel.y * s, sel.w * s, sel.h * s);
+      ctx.font = `${12 * k}px sans-serif`;
+      const ly = sel.y * s - 4 * k >= 14 * k ? sel.y * s - 4 * k : sel.y * s + 16 * k;
+      label(ctx, `读取区域 · 新内容在${sel.new_at === "top" ? "上面" : "下面"}`, sel.x * s, ly, teal, k);
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1.2 * k;
+      for (const b of this.readBlocks || []) {
+        ctx.globalAlpha = b.kind === "image" ? 0.9 : 0.6;
+        ctx.strokeRect(b.x * s - 2 * k, b.y * s - 2 * k, b.w * s + 4 * k, b.h * s + 4 * k);
       }
       ctx.restore();
     }

@@ -211,7 +211,20 @@ class WaitPage(_StepBase):
     delay_after: float = 0.0
 
 
-Step = Annotated[Click | Drag | Hover | TypeText | Key | Scroll | Wait | WaitPage, Field(discriminator="action")]
+class Read(_StepBase):
+    """读取：把窗口里框出的这一块读出来（认字；图片、表情记成「[图片]」占位），交给监控判断哪些是新的。
+    只看不动：不碰鼠标键盘。"""
+
+    action: Literal["read"] = "read"
+    x: float  # 读取区域（窗口内，点）
+    y: float
+    w: float = Field(gt=0)
+    h: float = Field(gt=0)
+    new_at: Literal["top", "bottom"] = "bottom"  # 新内容出现在上面（动态、朋友圈）还是下面（聊天记录）
+    delay_after: float = 0.0
+
+
+Step = Annotated[Click | Drag | Hover | TypeText | Key | Scroll | Wait | WaitPage | Read, Field(discriminator="action")]
 
 _VAR = re.compile(r"\{(\w+)\}")
 

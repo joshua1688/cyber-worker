@@ -22,6 +22,7 @@ from cyber_worker.flow.recorder import is_studio_title
 from cyber_worker.flow.schema import MAIN, Click, Flow, Hover, Window
 from cyber_worker.flow.screenshot.storage import read_image, write_image
 from cyber_worker.flow.vision.ocr import OcrUnavailable
+from cyber_worker.flow.vision.read import read_region
 from cyber_worker.studio.state import (
     Studio,
     check_name,
@@ -326,6 +327,32 @@ def read_texts(flow_id: str, request: Request, frame: str = "latest", win: str |
     # usable：能拿来找（不是时间、未读数，也不是把头像认成的「0」）；画布上只框这些，也只能点这些
     return {"win": win or MAIN, "hits": hits,
             "boxes": [{"text": b.text, "x": b.x, "y": b.y, "w": b.w, "h": b.h, "usable": usable(b.text)} for b in boxes]}
+
+
+class ReadPreview(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+    frame: str = "latest"
+    win: str | None = None
+    step_id: str | None = None
+
+
+@router.post("/flows/{flow_id:path}/read-preview")
+def read_preview(flow_id: str, body: ReadPreview, request: Request):
+    """「读取」步骤的「试读」：在画面上读一遍框出的那块，读到什么给界面看（一行字一段，图片记成占位）。"""
+    st = studio(request)
+    flow = Flow.load(st.flow_path(flow_id))
+    img, scale, win = _frame(st, flow_id, flow, body.frame, body.win, body.step_id)
+    ocr = getattr(st.app.runner, "ocr", None)
+    if ocr is None:
+        raise HTTPException(503, "没有配置文字识别")
+    try:
+        blocks = read_region(img, scale, (body.x, body.y, body.w, body.h), ocr.read)
+    except OcrUnavailable as e:
+        raise HTTPException(503, str(e)) from e
+    return {"win": win or MAIN, "blocks": [b.__dict__ for b in blocks]}
 
 
 @router.delete("/flows/{flow_id:path}/anchors/{page}/{index}")

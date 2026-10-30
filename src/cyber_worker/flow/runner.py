@@ -15,7 +15,7 @@ import random
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
@@ -33,6 +33,7 @@ from cyber_worker.flow.schema import (
     Flow,
     Hover,
     Key,
+    Read,
     Scroll,
     TypeText,
     Wait,
@@ -42,6 +43,7 @@ from cyber_worker.flow.schema import (
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage, read_image
 from cyber_worker.flow.vision.fingerprint import PageBook, match_page
 from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
+from cyber_worker.flow.vision.read import Block, read_region
 
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
@@ -72,12 +74,22 @@ class RunStatus(str, Enum):
     DRY_RUN_STOPPED = "dry_run_stopped"  # 空跑走到了「发送」，正常结束
 
 
+@dataclass(frozen=True)
+class ReadResult:
+    """一个「读取」步骤读到的东西：从上到下的段（见 vision/read）。监控拿它和上次的对齐，找出新的。"""
+
+    step_id: str
+    new_at: str  # top / bottom：新内容在上面还是下面
+    blocks: list[Block]
+
+
 @dataclass
 class RunResult:
     run_id: str
     status: RunStatus
     steps_done: int
     reason: str = ""
+    reads: list[ReadResult] = field(default_factory=list)  # 每个「读取」步骤读到的，按步骤顺序
 
 
 class Runner:
@@ -139,6 +151,7 @@ class Runner:
 
         current = MAIN  # 当前操作的是哪个窗口
         done = 0
+        reads: list[ReadResult] = []
         targets: dict[str, object] = {}  # 目标图缓存
         for step in flow.steps:
             try:
@@ -182,6 +195,20 @@ class Runner:
                 else:
                     page_score = None
 
+                if isinstance(step, Read):  # 只看不动：空跑照样读
+                    shot = self.io.capture(geo)
+                    if self.ocr is None:
+                        raise OcrUnavailable("没有配置文字识别，不能读取")
+                    blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read)
+                    reads.append(ReadResult(step.id, step.new_at, blocks))
+                    images = sum(b.kind == "image" for b in blocks)
+                    detail = f"读到 {len(blocks) - images} 段字" + (f"、{images} 张图" if images else "")
+                    path = str(self.storage.save(shot, at=self.now(), step_id=step.id, action=step.action))
+                    log(step.id, step.action, StepStatus.OK, screenshot=path, expected_page=step.expected_page,
+                        page_score=page_score, detail="，".join(x for x in (detail, page_note) if x))
+                    done += 1
+                    continue
+
                 # 按图找：先找到目标再说（空跑也找，提前发现「找不到」）
                 where: Located | None = None
                 before = None  # 动作之前的画面：这一步把窗口关掉（点「关闭」、按 Esc）时，拿它当证据
@@ -209,7 +236,7 @@ class Runner:
                     log(step.id, step.action, StepStatus.SKIPPED, screenshot=str(shot),
                         expected_page=step.expected_page, page_score=page_score,
                         detail="空跑：跳过发送")
-                    return RunResult(run_id, RunStatus.DRY_RUN_STOPPED, done)
+                    return RunResult(run_id, RunStatus.DRY_RUN_STOPPED, done, reads=reads)
 
                 if before is None and isinstance(step, (Click, Drag, Key)):
                     before = self._before_shot(geo)
@@ -245,7 +272,7 @@ class Runner:
                 log(step.id, step.action, StepStatus.FAILED, detail=f"{type(e).__name__}: {e}")
                 return RunResult(run_id, RunStatus.FAILED, done, str(e))
 
-        return RunResult(run_id, RunStatus.OK, done)
+        return RunResult(run_id, RunStatus.OK, done, reads=reads)
 
     def _learn(self, flow: Flow, step, where: Located, frame, scale: float) -> bool:
         """按图找到了、但得分偏低：自动记住目标现在的样子（见 anchors.learn_look）。

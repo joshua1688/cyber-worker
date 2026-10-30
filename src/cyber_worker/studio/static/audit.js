@@ -17,7 +17,7 @@ const A = {
   report: null, // 后台的日报（卡片上只用它的成功率；数量都在页面里按运行数）
 };
 const TYPE_TEXT = { click: "点击", type: "输入", key: "按键", scroll: "滚动", wait: "延迟", drag: "拖动",
-  hover: "悬停", wait_page: "等待页面", start: "开始", calibrate: "找窗口" };
+  hover: "悬停", wait_page: "等待页面", read: "读取", start: "开始", calibrate: "找窗口" };
 
 const isBad = (e) => (e.status === "failed" || e.status === "aborted") && !userStop(e);
 const pending = (e) => !e.reviewed && e.suspicion >= 0.3;

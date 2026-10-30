@@ -42,6 +42,7 @@ const TYPE = {
   drag: { icon: "move", name: "拖动" },
   hover: { icon: "mouse", name: "悬停" },
   wait_page: { icon: "page", name: "等待页面" },
+  read: { icon: "read", name: "读取" },
 };
 
 const stage = new Stage($("#canvas"), {
@@ -51,6 +52,7 @@ const stage = new Stage($("#canvas"), {
   onRegion: (r) => {
     if (S.regionFor === "target") return saveTarget(r);
     if (S.regionFor === "textRegion") return setTextRegion(r);
+    if (S.regionFor === "readRegion") return setReadRegion(r);
     $("#anchor-form").hidden = false;
     $("#anchor-hint").textContent = `已框选 ${r.w}×${r.h} 的区域，回车保存（名字可以不改）：`;
     const input = $("#anchor-page");
@@ -278,6 +280,9 @@ function stepBase(kind, at, win) {
     type: { action: "type", text: "", expected_page: lastPage(S.flow.steps, at - 1) },
     wait_page: { action: "wait_page", page: lastPage(S.flow.steps, at - 1) || Object.keys(S.detail?.pages || {})[0] || "",
       timeout: 10 },
+    // 读取：默认框住窗口中间一大块，加好后提示在画面上重新框
+    read: { action: "read", x: Math.round(width * 0.1), y: Math.round(height * 0.1),
+      w: Math.round(width * 0.8), h: Math.round(height * 0.8), new_at: "bottom" },
   }[kind];
   if (kind === "wait_page") base.win = pageWindow(base.page);
   else if (kind !== "wait" && win) base.win = win;
@@ -473,6 +478,8 @@ function frameWin() {
 
 function syncStage() {
   if (!S.flow) return stage.setData([], {}, -1);
+  const sel = S.flow.steps[S.selected];
+  stage.readBlocks = sel?.action === "read" && S.readPreview?.id === sel.id ? S.readPreview.blocks : null;
   stage.setData([...S.flow.steps, ...S.recSteps], S.detail?.pages, S.selected, frameWin());
   syncTexts();
 }
@@ -662,6 +669,7 @@ function summary(s) {
     }
     case "wait": return `等待 ${s.seconds} 秒`;
     case "wait_page": return s.page ? `等待页面「${s.page}」出现（最多 ${s.timeout} 秒）` : "等待页面（还没选）";
+    case "read": return `读取 ${Math.round(s.w)}×${Math.round(s.h)} 的区域（新内容在${s.new_at === "top" ? "上面" : "下面"}）`;
   }
   return s.action;
 }
@@ -952,6 +960,8 @@ function renderStepPane() {
       + field("位置", `x ${num("x", s.x, 0.1)} y ${num("y", s.y, 0.1)}`, "在哪里滚动；留空则在当前位置");
   } else if (s.action === "wait") {
     body += field("秒数", num("seconds", s.seconds, 0.1));
+  } else if (s.action === "read") {
+    body += readFields(s);
   } else if (s.action === "wait_page") {
     const names = Object.keys(S.detail?.pages || {});
     if (s.page && !names.includes(s.page)) names.push(s.page);
@@ -1440,6 +1450,19 @@ $("#pane-step").addEventListener("click", (e) => {
     toast("在左边画面上点一段字（Esc 取消）", "info");
     return;
   }
+  if (e.target.closest("[data-read-region]")) {
+    setAnchorMode(true, "readRegion");
+    return;
+  }
+  if (e.target.closest("[data-read-try]")) {
+    ensureSaved().then((ok) => ok && tryRead());  // 试读用存好的流程（画面按步骤取）
+    return;
+  }
+  const newAt = e.target.closest('[data-seg="new_at"] button');
+  if (newAt) {
+    mutate((sc) => (sc.steps[S.selected].new_at = newAt.dataset.v));
+    return;
+  }
   if (e.target.closest("[data-text-region]")) {
     setAnchorMode(true, "textRegion");
     return;
@@ -1664,6 +1687,7 @@ function setAnchorMode(on, purpose = "anchor") {
   $("#anchor-hint").textContent = purpose === "target"
     ? "在画面上框出这一步要点的东西（头像、按钮、文字），执行时会在窗口里找到它再点"
     : purpose === "textRegion" ? "框出要在哪一块里找这段字（比如整个会话列表）：只认这一块，快，也不会被别处同样的字带偏"
+    : purpose === "readRegion" ? "框出要读的那块（比如整个聊天记录区）：执行到这一步就把里面的字读出来，图片记成「[图片]」"
     : "在画面上拖出一块这个页面独有、不会变化的区域（按钮、标题），别选头像和正文";
   $("#page-names").innerHTML = Object.keys(S.detail?.pages || {}).map((n) => `<option value="${escapeHtml(n)}">`).join("");
   if (on && S.frame === "shot") {
@@ -1774,6 +1798,48 @@ function textTarget(s, more) {
       "要找的字可以写 {好友} 这样的变量，每次执行找不同的人；「换一段字」是在左边画面上点一段")
     + field("", `<span class="loc-status ${status[0]}">${escapeHtml(status[1])}</span>`)
     + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);
+}
+
+// 「读取」步骤：读哪块（在画面上框）、新内容在上面还是下面、在当前画面试读
+function readFields(s) {
+  const tried = S.readPreview?.id === s.id ? S.readPreview : null;
+  const list = tried?.error ? `<span class="loc-status warn">${escapeHtml(tried.error)}</span>`
+    : tried?.blocks ? (tried.blocks.length
+      ? `<ol class="read-blocks">${tried.blocks.map((b) => `<li class="${b.kind}">${escapeHtml(b.text)}</li>`).join("")}</ol>`
+      : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
+    : tried ? `<span class="loc-status muted">正在读…</span>` : "";
+  return field("读哪块", `<span class="muted">${Math.round(s.w)}×${Math.round(s.h)} @ (${Math.round(s.x)}, ${Math.round(s.y)})</span>
+        <button type="button" class="btn sm" data-read-region>${icon("scan")}在画面上框</button>`,
+      "框住会出现新内容的那块，比如整个聊天记录区；标题栏、输入框不要框进去")
+    + field("新内容在", `<div class="seg" data-seg="new_at">
+        <button type="button" data-v="top" class="${s.new_at === "top" ? "on" : ""}">上面</button>
+        <button type="button" data-v="bottom" class="${s.new_at !== "top" ? "on" : ""}">下面</button></div>`,
+      "聊天记录新的在下面；朋友圈、动态新的在上面")
+    + field("", `<button type="button" class="btn sm" data-read-try>${icon("read")}在当前画面试读</button>
+        ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} 段</span>` : ""}`)
+    + (list ? `<div class="read-preview">${list}</div>` : "");
+}
+
+// 试读：用画布上正显示的画面读一遍框出的那块
+async function tryRead() {
+  const s = S.flow.steps[S.selected];
+  S.readPreview = { id: s.id };
+  render();
+  try {
+    const d = await api("POST", `/api/flows/${S.id}/read-preview`, { ...frameParams(), x: s.x, y: s.y, w: s.w, h: s.h });
+    if (S.readPreview?.id === s.id) S.readPreview = { id: s.id, blocks: d.blocks };
+  } catch (e) {
+    if (S.readPreview?.id === s.id) S.readPreview = { id: s.id, error: e.message };
+  }
+  render();
+}
+
+function setReadRegion(r) {
+  setAnchorMode(false);
+  const i = S.selected;
+  if (S.flow?.steps[i]?.action !== "read") return;
+  S.readPreview = null;
+  mutate((sc) => Object.assign(sc.steps[i], { x: r.x, y: r.y, w: r.w, h: r.h }));
 }
 
 function nextPageName() {

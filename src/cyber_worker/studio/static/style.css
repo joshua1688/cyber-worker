@@ -26,6 +26,8 @@
   --orange: #e2731b;
   --orange-soft: rgba(226, 115, 27, .11);
   --violet: #7c4ddb;
+  --teal: #12857f;
+  --teal-soft: rgba(18, 133, 127, .1);
   --violet-soft: rgba(124, 77, 219, .1);
   --canvas-bg: #e9ebef;
   --mask: rgba(15, 17, 21, .55);
@@ -60,6 +62,8 @@
   --orange: #f28b3c;
   --orange-soft: rgba(242, 139, 60, .14);
   --violet: #b48cff;
+  --teal: #2bb8b0;
+  --teal-soft: rgba(43, 184, 176, .14);
   --violet-soft: rgba(180, 140, 255, .14);
   --canvas-bg: #0a0b0d;
   --mask: rgba(0, 0, 0, .66);
@@ -527,6 +531,12 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 }
 .type-ico.wait { background: var(--surface-2); color: var(--text-2); }
 .type-ico.wait_page { background: var(--info-soft); color: var(--info); }
+.type-ico.read { background: var(--teal-soft); color: var(--teal); }
+/* 「读取」步骤试读出来的段 */
+.read-preview { grid-column: 1 / -1; }
+.read-blocks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.read-blocks li { display: flex; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12px; }
+.read-blocks li.image { color: var(--text-3); }
 .type-ico.key { background: var(--accent-soft); color: var(--accent); }
 .type-ico.click, .type-ico.scroll, .type-ico.drag, .type-ico.hover { background: var(--orange-soft); color: var(--orange); }
 .type-ico.type { background: var(--info-soft); color: var(--info); }
