@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -112,18 +113,36 @@ def _read_flows(st, platform: str) -> list[dict]:
     return out
 
 
+def _main_window(st, platform: str) -> dict | None:
+    """这个应用的流程里最常用的主窗口（程序 + 标题），尺寸取最后一个：录新的读取流程时直接用它，不用再点一下窗口。"""
+    seen: dict[tuple[str, str | None], dict] = {}
+    count: Counter = Counter()
+    for p in sorted((st.root / platform / "flows").glob("*.yaml"), key=lambda p: p.stat().st_mtime):
+        if p.name.endswith(".pages.yaml"):
+            continue
+        try:
+            w = Flow.load(p).window
+        except Exception:  # noqa: BLE001, S112
+            continue
+        key = (w.app, w.title)
+        count[key] += 1
+        seen[key] = {"app": w.app, "match_title": w.title, "width": w.width, "height": w.height}
+    return seen[count.most_common(1)[0][0]] if count else None
+
+
 SIGNAL_W, SIGNAL_H = 360, 56  # 猜的信号区域：点的那一行（点），要盖到这一行右边：未读数多半在时间下面
 
 
 @router.get("/new")
 def new_info(request: Request, app: str, flow: str | None = None):
-    """「加一个监控」要的：能拿来读的流程；选好了流程的话，再猜一块信号区域：录的时候点的第一行（未读数多半就在那一行），
+    """「加一个监控」要的：能拿来读的流程、录新流程用的主窗口；选好了流程的话，再猜一块信号区域：录的时候点的第一行（未读数多半就在那一行），
     连同那一刻的画面，界面上可以拖着换一块。"""
     st = studio(request)
     if not (st.root / app).is_dir():
         raise HTTPException(404, "这个应用已经不在了：回到应用页看看")
     flows = _read_flows(st, app)
-    out = {"app_title": st.app_title(app), "flows": flows, "flow": None, "signal": None}
+    out = {"app_title": st.app_title(app), "flows": flows, "flow": None, "signal": None,
+           "window": _main_window(st, app)}
     chosen = next((f for f in flows if f["stem"] == flow), None)
     if chosen is None:
         return out

@@ -126,6 +126,12 @@ def test_pack_carries_monitors_and_renames_their_flow(env):
     assert load_monitor(data / "platforms/qq/monitors/hiking.yaml").flow == "read-2"
 
 
+def test_new_monitor_without_flows_has_no_window(env):
+    c, _, _, data, _ = env
+    (data / "platforms/empty").mkdir()
+    assert c.get("/api/monitors/new", params={"app": "empty"}).json()["window"] is None  # 退回「点一下目标窗口」
+
+
 def test_monitor_page_is_served(env):
     c, *_ = env
     r = c.get("/monitor?key=qq/hiking")
@@ -141,6 +147,7 @@ def test_add_a_monitor(env):
     write_image(flows / "chat.shots/s01.png", screen_with(None))
     info = c.get("/api/monitors/new", params={"app": "qq"}).json()
     assert info["app_title"] == "QQ" and {f["name"] for f in info["flows"]} == {"读群消息", "读徒步群"} and info["signal"] is None
+    assert info["window"] == {"app": "QQ", "match_title": None, "width": 400, "height": 300}  # 录新的直接用它，不用点窗口
     info = c.get("/api/monitors/new", params={"app": "qq", "flow": "chat"}).json()
     assert info["signal"]["region"] == {"x": 70, "y": 92, "w": 330, "h": 56}  # 点的那一行，盖到窗口右边为止
     assert c.get("/api/monitors/new", params={"app": "nope"}).status_code == 404

@@ -252,8 +252,11 @@ function whatStep() {
       ${field("流程", `<select class="input" id="n-flow">${flows.map((f) =>
         `<option value="${escapeHtml(f.stem)}" ${f === pick ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("")}</select>`)}
       ${vars}</div>` : ""}
-    <div class="mon-new-foot"><button type="button" class="btn primary" data-act="next">${N.how === "record"
-      ? `<span class="rec-dot"></span>开始录制 →` : "下一步：什么时候读 →"}</button></div>
+    <div class="mon-new-foot">${N.how === "record" ? `<small class="muted">${N.info.window
+      ? `会打开录制页面，马上开始录 ${escapeHtml(N.info.app_title)} 的窗口：你去点开要盯的地方，按停止快捷键，再框出要读的那块`
+      : "会打开录制页面：先点一下目标窗口，再去点开要盯的地方，按停止快捷键，再框出要读的那块"}</small>` : ""}
+      <button type="button" class="btn primary" data-act="next">${N.how === "record"
+      ? `<span class="rec-dot"></span>去录制（会打开录制页面）→` : "下一步：什么时候读 →"}</button></div>
   </section>`;
 }
 
@@ -299,7 +302,7 @@ if (Q.has("new")) {
       N.name = $("#n-name").value.trim();
       if (!N.name) return toast("先起个名字，比如「周末徒步群 · 新消息」", true);
       if (N.how === "record") {
-        // 去流程编辑器录：点一下目标窗口 → 新建 → 开始录；录完框出要读的那块，再回到这里选什么时候读
+        // 去流程编辑器录：用这个应用常用的主窗口新建（没有流程才点一下窗口）→ 开始录；录完框出要读的那块，再回到这里选什么时候读
         location.href = `/?new=1&app=${encodeURIComponent(N.app)}&for=monitor&name=${encodeURIComponent(N.name)}`;
       } else {
         N.flow = $("#n-flow").value;

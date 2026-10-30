@@ -470,6 +470,7 @@ function render() {
   renderVars();
   renderStatus();
   syncStage();
+  renderMonitorGuide();
 }
 
 // 画面上显示的是哪个窗口：参考图是主窗口；最新截图记着自己是哪个窗口；运行截图跟着对应步骤
@@ -1838,10 +1839,11 @@ async function tryRead() {
 
 // 「加一个监控」录完：切到最新画面（刚点开群的样子），让人框出要读的那块
 async function frameMonitorRead() {
+  S.forMonitor.recorded = true;
+  renderMonitorGuide();
   S.frame = frameOf("latest") ? "latest" : "reference";
   await showFrame();
   setAnchorMode(true, "monitorRead");
-  toast("录好了。最后一步：在画面上框出要读的那块（比如聊天记录区）", "info");
 }
 
 // 框好了：流程最后加一个「读取」（前面垫 1 秒，等画面出来），试读一下，再给「下一步：什么时候读」
@@ -1856,13 +1858,49 @@ async function addMonitorRead(r) {
   select(S.flow.steps.length - 1);
   if (!(await ensureSaved())) return;
   tryRead();
-  const [platform] = S.id.split("/");
-  const stem = S.id.split("/").pop().replace(/\.yaml$/, "");
-  const bar = document.createElement("div");
-  bar.className = "monitor-next";
-  bar.innerHTML = `${icon("eye")}<span>加好了「读取」：右边是在这张画面上试读的结果。新内容在上面的（朋友圈、动态），在右边改成「上面」</span>
-    <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(platform)}&flow=${encodeURIComponent(stem)}&name=${encodeURIComponent(S.forMonitor.name)}">下一步：什么时候读 →</a>`;
-  document.body.appendChild(bar);
+  renderMonitorGuide();
+}
+
+// 「加一个监控 › 录一个新的」：一直在底部的说明条，标出做到第几步，随时能回监控那边
+function renderMonitorGuide() {
+  const m = S.forMonitor;
+  let bar = $("#monitor-guide");
+  if (!m) return bar?.remove();
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "monitor-guide";
+    bar.className = "monitor-next";
+    bar.addEventListener("click", onMonitorGuide);
+    document.body.appendChild(bar);
+  }
+  const hk = prettyKey(S.recHotkey);
+  const now = m.framed ? 4 : S.stopping ? 2 : S.recording ? 1 : m.recorded ? 3 : 0;
+  const steps = [`在 ${escapeHtml(m.app || "应用")} 里点开要盯的地方（比如那个群）`, hk ? `按 <kbd>${escapeHtml(hk)}</kbd> 停下` : "回来点「停止」",
+    "在画面上框出要读的那块"];
+  const list = steps.map((t, i) => `<span class="mg-step ${i + 1 === now ? "on" : i + 1 < now ? "done" : ""}">${"①②③"[i]} ${t}</span>`).join("");
+  const key = `${now}|${hk}|${m.app}`;
+  if (bar.dataset.key === key) return;
+  bar.dataset.key = key;
+  const back = `/monitor?new=1&app=${encodeURIComponent(m.platform)}&name=${encodeURIComponent(m.name)}`;
+  if (now === 4) {
+    const stem = S.id.split("/").pop().replace(/\.yaml$/, "");
+    bar.innerHTML = `${icon("eye")}<span class="mg-text">加好了「读取」：右边是在这张画面上试读的结果。新内容在上面的（朋友圈、动态），在右边改成「上面」</span>
+      <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(m.platform)}&flow=${encodeURIComponent(stem)}&name=${encodeURIComponent(m.name)}">下一步：什么时候读 →</a>`;
+    return;
+  }
+  bar.innerHTML = `${icon("eye")}<span class="mg-text"><b>正在给监控「${escapeHtml(m.name)}」录读取流程</b><span class="mg-steps">${list}</span></span>
+    ${now === 3 ? `<button type="button" class="btn primary" data-mg="frame">框出要读的地方</button>` : ""}
+    <a class="btn ghost" href="${back}" data-mg="back">取消，回到监控</a>`;
+}
+
+async function onMonitorGuide(e) {
+  const b = e.target.closest("[data-mg]");
+  if (b?.dataset.mg === "frame") frameMonitorRead();
+  else if (b?.dataset.mg === "back" && S.recording) {
+    e.preventDefault();  // 先停下录制，不然后台还在录
+    await stopRecording();
+    location.href = b.href;
+  }
 }
 
 function setReadRegion(r) {
@@ -2034,7 +2072,10 @@ $("#new-form").addEventListener("submit", async (e) => {
 
 // 还没有流程时的一键流程：点窗口 → 建流程 → 开始录制
 async function quickStart() {
-  const w = await pickByClick();
+  // 给监控录：直接用这个应用流程里常用的主窗口，不用再点一下；应用里还没有流程才去点
+  const known = S.forMonitor && (await attempt(() => api("GET", `/api/monitors/new?app=${encodeURIComponent(S.newApp)}`)));
+  if (known) Object.assign(S.forMonitor, { app: known.app_title });
+  const w = known?.window ? { ...known.window, suggested_name: "" } : await pickByClick();
   if (w) await createFromWindow(w, { record: true });
 }
 
@@ -2628,7 +2669,7 @@ $("#btn-tour").addEventListener("click", startTour);
   if (q.has("new")) {
     S.newApp = q.get("app");  // 在某个应用里「录一个新流程」：建在这个应用下
     // 「加一个监控 › 录一个新的」过来的：录完让人框出要读的那块，再回监控那边选什么时候读
-    if (q.get("for") === "monitor") S.forMonitor = { name: q.get("name") || "" };
+    if (q.get("for") === "monitor") S.forMonitor = { name: q.get("name") || "", platform: S.newApp };
     quickStart();
   } else if (q.get("dry") && S.flow) {
     run(true);  // 应用首页卡片上的「空跑」

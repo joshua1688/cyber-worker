@@ -123,7 +123,7 @@ function tabsHtml(a) {
   const tab = tabParam();
   return `<div class="seg app-tabs" role="tablist" aria-label="流程和监控">
     <button type="button" role="tab" data-tab="flows" aria-selected="${tab === "flows"}" class="${tab === "flows" ? "on" : ""}">流程</button>
-    <button type="button" role="tab" data-tab="monitors" aria-selected="${tab === "monitors"}" class="${tab === "monitors" ? "on" : ""}">${icon("eye")}监控${a.monitors?.length ? ` ${a.monitors.length}` : ""}</button>
+    <button type="button" role="tab" data-tab="monitors" aria-selected="${tab === "monitors"}" class="${tab === "monitors" ? "on" : ""}">监控${a.monitors?.length ? ` ${a.monitors.length}` : ""}</button>
   </div>`;
 }
 
