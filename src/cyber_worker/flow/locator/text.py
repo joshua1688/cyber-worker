@@ -56,6 +56,11 @@ def _span(box: TextBox, want: str, match: str) -> tuple[float, float] | None:
     return sum(widths[:first]) * unit, sum(widths[:last + 1]) * unit
 
 
+def matches(box: TextBox, want: str, match: str = "exact") -> bool:
+    """这一段字对不对得上 want（规则同执行时）。"""
+    return _span(box, want, match) is not None
+
+
 def closest_text(boxes: list[TextBox], want: str) -> str:
     """认出的字里最像 want 的那段（相似度太低就不算）：找不到时告诉用户画面里有什么。"""
     needle = normalize(want)
@@ -83,12 +88,19 @@ def target_of(box: TextBox) -> TextTarget:
     return TextTarget(text=text, match=match, x=box.x, y=box.y, w=box.w, h=box.h)
 
 
+def usable(text: str) -> bool:
+    """这段字能不能拿来找：至少两个字，不是时间、日期、未读数这种每次都不一样的（也不是把头像认成的「0」）。"""
+    t = target_of(TextBox(text, 0, 0, 0, 0, 1)).text
+    return len(normalize(t)) >= 2 and not _VOLATILE.fullmatch(t)
+
+
 def text_at(boxes: list[TextBox], x: float, y: float) -> TextBox | None:
-    """点 (x, y) 点的是哪一段字（都是点）：点在字上，或者同一行、离字不远（点头像、点这一行的空白处）。"""
+    """点 (x, y) 点的是哪一段字（都是点）：点在字上，或者同一行、离字不远（点头像、点这一行的空白处）。
+    只看能拿来找的字（usable）：圆角头像常被认成「0」，点头像时要找的是旁边的名字。"""
     def gap(b: TextBox) -> float:
         return max(b.x - x, 0, x - (b.x + b.w))
 
-    inside = [b for b in boxes if b.y - 4 <= y <= b.y + b.h + 4]
+    inside = [b for b in boxes if b.y - 4 <= y <= b.y + b.h + 4 and usable(b.text)]
     near = [b for b in inside if gap(b) <= ROW_REACH]
     return min(near, key=lambda b: (gap(b), abs(b.center[1] - y)), default=None)
 
@@ -100,9 +112,6 @@ def suggest(boxes: list[TextBox], x: float, y: float) -> TextTarget | None:
     if box is None:
         return None
     t = target_of(box)
-    word = normalize(t.text)
-    if len(word) < 2 or _VOLATILE.fullmatch(t.text.strip()):
-        return None
     if sum(_span(b, t.text, t.match) is not None for b in boxes) != 1:
         return None
     return t

@@ -96,8 +96,8 @@ def test_suggest_text_under_the_click():
 
 
 def test_suggest_from_the_avatar_on_the_same_row():
-    """点的是这一行的头像（字左边 60 点）：也算点的是这个名字。"""
-    t = suggest(CHATS, 50, 120)
+    """点的是这一行的头像（字左边 60 点）：也算点的是这个名字。圆角头像常被认成「0」，不能当成点的是它。"""
+    t = suggest([*CHATS, box("0", 30, 100, w=50, h=50)], 50, 120)
     assert t.text == "张三丰的小" and t.match == "contains"  # 显示不全：去掉省略号、改成包含
 
 

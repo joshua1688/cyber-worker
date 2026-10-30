@@ -25,6 +25,7 @@ from cyber_worker.flow.anchors import (
     save_target_crop,
 )
 from cyber_worker.flow.io.base import CalibrationError, stable_title
+from cyber_worker.flow.locator.text import in_points, suggest
 from cyber_worker.flow.recorder import RecordingBuilder, guess_send_step
 from cyber_worker.flow.schema import (
     MAIN,
@@ -322,6 +323,7 @@ def _stop(st) -> dict:
                 s.target.alt = save_target_crop(path, f"{s.id}-normal", normal, box, scale,
                                                 keep_existing=bool(replaced)).image
             targets += 1
+    texts = _auto_texts(st, new, rec)
     _save_shots(path, new, rec, keep_existing=bool(replaced))
     flow.steps = [*kept, *new]
     flow.windows = rec.builder.windows  # 录制中新出现的窗口（如双击会话弹出的聊天窗口）
@@ -370,7 +372,7 @@ def _stop(st) -> dict:
     # studio 重启后计数从头来，没刷新的页面会把新结果当成处理过的丢掉，屏幕上一直是旧步骤
     result = {"rec_id": uuid.uuid4().hex, "added": _actions(new), "replaced": replaced,
               "auto_send": send_id, "auto_anchor": auto, "dropped_pages": dropped,
-              "auto_targets": targets,
+              "auto_targets": targets, "auto_texts": texts,
               # 录制结束时在哪个窗口：画面先显示它
               "last_win": None if not rec.frames or rec.frames[-1][0] == MAIN else rec.frames[-1][0],
               **st.describe(rec.flow_id)}
@@ -443,6 +445,35 @@ def _pointer_at(steps, j: int) -> tuple[float | None, float | None]:
         if isinstance(st, (Click, Scroll, Hover)) and st.x is not None:
             return st.x, st.y
     return None, None
+
+
+def _auto_texts(st, steps, rec: Recording) -> int:
+    """按图认不出来的点击 / 悬停（和别处长得一样，比如会话列表里的一行）：点在一段固定、窗口里独一无二的字上，
+    就改成按文字找。点完紧接着打字的不改：那是点输入框，框里的提示字（「搜索」）打过字就没了。
+    文字识别还没加载好（studio 刚启动、没装好）就不改，不为它拖慢停止录制。返回改了几步。"""
+    ocr = getattr(st.app.runner, "ocr", None)
+    if ocr is None or not ocr.ready:
+        return 0
+    n = 0
+    for i, s in enumerate(steps):
+        if not isinstance(s, (Click, Hover)) or s.target is not None or s.locate is not None:
+            continue
+        after = next((t for t in steps[i + 1:] if not isinstance(t, Wait)), None)
+        if isinstance(after, TypeText):
+            continue
+        frame = (rec.press_frames.get(rec.builder.press_of.get(s.id)) if isinstance(s, Click)
+                 else rec.step_frames.get(s.id))
+        if frame is None:
+            continue
+        _, scale, img = frame
+        try:
+            t = suggest(in_points(ocr.read(img), scale), s.x, s.y)
+        except Exception:  # noqa: BLE001, S112 —— 认不出来就保持固定坐标
+            continue
+        if t is not None:
+            s.locate, s.text_target = "text", t
+            n += 1
+    return n
 
 
 def _normal_look(steps, i: int, rec: Recording, box, scale: float, crop):

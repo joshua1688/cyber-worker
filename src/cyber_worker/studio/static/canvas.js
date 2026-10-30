@@ -14,7 +14,7 @@ class Stage {
   constructor(canvas, handlers) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
-    this.h = handlers; // onMove(index, x, y) / onSelect(index) / onRegion(rect) / onHover(pt|null)
+    this.h = handlers; // onMove(index, x, y) / onSelect(index) / onRegion(rect) / onHover(pt|null) / onPickText(box)
     this.img = null;
     this.scale = 1;
     this.steps = [];
@@ -23,6 +23,8 @@ class Stage {
     this.anchorMode = false;
     this.drag = null; // {kind: "marker", index, x, y} | {kind: "rect", x0, y0, x1, y1}
     this.region = null; // 框选完成、等待命名的区域
+    this.texts = null; // 画面上认出的字 {win, boxes: [{text, x, y, w, h}], hits: [下标]}（点）
+    this.pickText = false; // 「换一段字」：点画面上的一段字，就按它找
 
     canvas.addEventListener("mousedown", (e) => this._down(e));
     window.addEventListener("mousemove", (e) => this._move(e));
@@ -75,6 +77,28 @@ class Stage {
     this.anchorMode = on;
     this.region = null;
     this.draw();
+  }
+
+  // 按文字找的步骤：画面上认出的字；pick = 正在「换一段字」，点一段字就选它
+  setTexts(texts, pick = false) {
+    this.texts = texts;
+    this.pickText = pick;
+    this.canvas.style.cursor = "";
+    this.draw();
+  }
+
+  _shownTexts() {
+    const t = this.texts;
+    return t && ((t.win === "main" ? null : t.win) === (this.win || null)) ? t : null;
+  }
+
+  // 点在哪段字上（框外留一点余地，小字也好点）；叠在一起时取小的那个
+  _textAt(pt) {
+    const t = this._shownTexts();
+    if (!t) return null;
+    const pad = (4 * this._k()) / this.scale;
+    const inside = t.boxes.filter((b) => b.usable && pt.x >= b.x - pad && pt.x <= b.x + b.w + pad && pt.y >= b.y - pad && pt.y <= b.y + b.h + pad);
+    return inside.sort((a, b) => a.w * a.h - b.w * b.h)[0] || null;
   }
 
   clearRegion() {
@@ -170,6 +194,12 @@ class Stage {
       this.drag = { kind: "rect", x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y };
       return;
     }
+    // 「换一段字」时点的是字：只有这时点画面才会改步骤（平时随手一点什么都不改）
+    const box = this.pickText ? this._textAt(pt) : null;
+    if (box) {
+      this.drag = { kind: "text", box };
+      return;
+    }
     // 只有按住编号标记拖动才会改位置：点一下画面不改，看截图时随手一点不会把步骤挪走（改动会自动保存，挪了执行时就点空）
     const m = this._hit(pt);
     if (m) this.drag = { kind: "marker", index: m.i, which: m.which, x: m.x, y: m.y, moved: false };
@@ -188,14 +218,19 @@ class Stage {
       this.drag.y1 = clamp(pt.y, 0, this.canvas.height / this.scale);
       this.draw();
     }
-    if (e.target === this.canvas) this.h.onHover?.(this._inside(pt) ? pt : null);
+    if (e.target === this.canvas) {
+      this.h.onHover?.(this._inside(pt) ? pt : null);
+      if (this.pickText) this.canvas.style.cursor = this._textAt(pt) ? "pointer" : "";
+    }
   }
 
   _up() {
     const d = this.drag;
     this.drag = null;
     if (!d) return;
-    if (d.kind === "marker") {
+    if (d.kind === "text") {
+      this.h.onPickText?.(d.box);
+    } else if (d.kind === "marker") {
       if (d.moved) this.h.onMove?.(d.index, round1(d.x), round1(d.y), d.which);
       else this.h.onSelect?.(d.index);
     } else if (d.kind === "rect") {
@@ -266,6 +301,42 @@ class Stage {
       ctx.strokeRect(t.x * s, t.y * s, t.w * s, t.h * s);
       const ly = t.y * s - 4 * k >= 14 * k ? t.y * s - 4 * k : t.y * s + t.h * s + 16 * k;
       label(ctx, "目标", t.x * s, ly, orange, k);
+      ctx.restore();
+    }
+
+    // 按文字找：认出的字都用虚线框出来，对得上的实线加底色；还没认出来时先画录制时那段字的位置
+    const texts = this._shownTexts();
+    const byText = (sel?.action === "click" || sel?.action === "hover") && (sel.win || null) === (this.win || null)
+      && (sel.locate === "text" || this.pickText);
+    if (byText) {
+      const violet = css.getPropertyValue("--violet").trim();
+      const hits = new Set(texts?.hits || []);
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle = violet;
+      ctx.font = `${12 * k}px sans-serif`;
+      (texts?.boxes || []).forEach((b, j) => {
+        const hot = hits.has(j);
+        if (!hot && !b.usable) return;  // 时间、未读数、认成「0」的头像：框出来只会让人误点
+        ctx.lineWidth = (hot ? 2.5 : 1.2) * k;
+        ctx.setLineDash(hot ? [] : [4 * k, 3 * k]);
+        if (hot) {
+          ctx.save();
+          ctx.globalAlpha = 0.18;
+          ctx.fillRect(b.x * s, b.y * s, b.w * s, b.h * s);
+          ctx.restore();
+        }
+        ctx.strokeRect(b.x * s - 2 * k, b.y * s - 2 * k, b.w * s + 4 * k, b.h * s + 4 * k);
+      });
+      const t = sel.text_target;
+      if (!texts && t?.x != null) {
+        ctx.lineWidth = 2 * k;
+        ctx.setLineDash([5 * k, 3 * k]);
+        ctx.strokeRect(t.x * s, t.y * s, t.w * s, t.h * s);
+      }
+      if (t?.x != null && !this.pickText) {
+        const ly = t.y * s - 6 * k >= 14 * k ? t.y * s - 6 * k : t.y * s + t.h * s + 16 * k;
+        label(ctx, "要找的字", t.x * s, ly, violet, k);
+      }
       ctx.restore();
     }
 

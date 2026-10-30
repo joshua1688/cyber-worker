@@ -16,6 +16,7 @@ from cyber_worker.flow.io import hotkeys
 from cyber_worker.flow.io.hotkeys import HotkeyManager
 from cyber_worker.flow.runner import Runner
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.flow.vision.ocr import TextBox
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
@@ -195,6 +196,37 @@ def test_text_target_survives_save(client):
     assert step["locate"] == "text"
     assert step["text_target"]["text"] == "{好友}" and step["text_target"]["match"] == "contains"
     assert step["text_target"]["region"] == {"x": 0, "y": 0, "w": 200, "h": 300}
+
+
+class FakeOcr:
+    """认字：不管什么图都认出这几段（像素）。"""
+
+    ready = True
+
+    def __init__(self, *boxes):
+        self.boxes = list(boxes)
+
+    def load(self):
+        pass
+
+    def read(self, img):
+        return self.boxes
+
+
+def test_texts_on_the_canvas(client):
+    """画布上认字：框出每段字（点），给了要找的字就标出对得上的那几段（「试找」）。"""
+    d = new_flow(client)
+    url = f"/api/flows/{d['id']}/texts"
+    r = client.get(url, params={"frame": "reference"})
+    assert r.status_code == 503 and r.json()["detail"] == "没有配置文字识别"
+
+    client.app.state.studio.app.runner.ocr = FakeOcr(TextBox("张三", 10, 20, 40, 16, 0.99),
+                                                     TextBox("张三丰", 10, 60, 50, 16, 0.98))
+    r = client.get(url, params={"frame": "reference", "text": "张三"}).json()
+    assert r["win"] == "main" and [b["text"] for b in r["boxes"]] == ["张三", "张三丰"] and r["hits"] == [0]
+    assert r["boxes"][0] == {"text": "张三", "x": 10, "y": 20, "w": 40, "h": 16, "usable": True}
+    assert client.get(url, params={"frame": "reference", "text": "张三", "match": "contains"}).json()["hits"] == [0, 1]
+    assert client.get(url, params={"frame": "latest"}).status_code == 400  # 还没截过当前画面
 
 
 def test_capture_then_anchor(client):

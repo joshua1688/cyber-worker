@@ -17,9 +17,11 @@ from cyber_worker.flow.anchors import (
     save_target,
 )
 from cyber_worker.flow.io.base import CalibrationError
+from cyber_worker.flow.locator.text import in_points, matches, usable
 from cyber_worker.flow.recorder import is_studio_title
 from cyber_worker.flow.schema import MAIN, Click, Flow, Hover, Window
 from cyber_worker.flow.screenshot.storage import read_image, write_image
+from cyber_worker.flow.vision.ocr import OcrUnavailable
 from cyber_worker.studio.state import (
     Studio,
     check_name,
@@ -304,6 +306,26 @@ def set_target(flow_id: str, body: NewTarget, request: Request):
     step.target, step.use_target = target, True
     flow.dump(path)
     return st.describe(flow_id)
+
+
+@router.get("/flows/{flow_id:path}/texts")
+def read_texts(flow_id: str, request: Request, frame: str = "latest", win: str | None = None,
+               step_id: str | None = None, text: str = "", match: str = "exact"):
+    """认出画面上的字（画布上标出来、点一段换成按它找）。给了 text：hits 是对得上的那几段的下标（「试找」）。"""
+    st = studio(request)
+    flow = Flow.load(st.flow_path(flow_id))
+    img, scale, win = _frame(st, flow_id, flow, frame, win, step_id)
+    ocr = getattr(st.app.runner, "ocr", None)
+    if ocr is None:
+        raise HTTPException(503, "没有配置文字识别")
+    try:
+        boxes = in_points(ocr.read(img), scale)
+    except OcrUnavailable as e:
+        raise HTTPException(503, str(e)) from e
+    hits = [i for i, b in enumerate(boxes) if text and matches(b, text, match)]
+    # usable：能拿来找（不是时间、未读数，也不是把头像认成的「0」）；画布上只框这些，也只能点这些
+    return {"win": win or MAIN, "hits": hits,
+            "boxes": [{"text": b.text, "x": b.x, "y": b.y, "w": b.w, "h": b.h, "usable": usable(b.text)} for b in boxes]}
 
 
 @router.delete("/flows/{flow_id:path}/anchors/{page}/{index}")

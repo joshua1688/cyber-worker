@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -45,6 +46,21 @@ def build_id(static: Path = STATIC) -> str:
     return h.hexdigest()[:12]
 
 
+def _warm_ocr(app: App) -> None:
+    """后台先把文字识别加载好：录制一停就要用它挑「按文字找」，不能让停止录制等它。加载失败就算了，执行时会说怎么修。"""
+    ocr = getattr(app.runner, "ocr", None)
+    if ocr is None:
+        return
+
+    def load() -> None:
+        try:
+            ocr.load()
+        except Exception:  # noqa: BLE001, S110 —— 用到时会再报一次（带怎么修）
+            pass
+
+    threading.Thread(target=load, name="ocr-warmup", daemon=True).start()
+
+
 def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     """run_idle_sec：点执行后等鼠标和键盘停几秒才开始；不给就用配置里的（测试传 0）。"""
 
@@ -61,6 +77,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio.migrate_layout()  # 以前的 templates/ 挪成 flows/
     api.state.studio.collect_garbage()  # 流程目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）
     hotkeys.bind(api.state.studio)  # 全局快捷键：配置的键被占用时自动换一个，界面上会提示
+    _warm_ocr(app)
 
     for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router,
               settings.router, packs.router):
