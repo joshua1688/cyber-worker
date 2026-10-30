@@ -70,6 +70,9 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         if app.monitor is not None:  # 监控：每读一次推给页面（读到新内容、读失败）
             app.monitor.on_run = lambda key, run: api.state.studio.hub.publish(
                 {"type": "monitor_run", "key": key, "ok": run.ok, "new": len(run.new), "reason": run.reason})
+            # 在等你停手 / 在读：页面上要说清楚在等什么，能取消
+            app.monitor.on_state = lambda key, state: api.state.studio.hub.publish(
+                {"type": "monitor_state", "key": key, "state": state})
             app.monitor.start()
         yield
         if app.monitor is not None:

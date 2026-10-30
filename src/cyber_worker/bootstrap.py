@@ -76,13 +76,21 @@ class App:
 
     def _run_for(self, platform: str):
         """跑一个流程：和 studio 的「执行」一样进执行器排队（等你停手、急停照样管用），等它跑完。
-        只读不动的流程（只有「读取」）直接跑：它不碰鼠标键盘，你用着电脑也能读。"""
-        def run(flow: Flow, variables: dict[str, str], dry_run: bool) -> RunResult:
+        只读不动的流程（只有「读取」）直接跑：它不碰鼠标键盘，你用着电脑也能读。
+        idle：开始前等你停手几秒（None = 设置里的「空闲多久后继续」）；on_wait(还要等几秒)，开始时报 0。"""
+        def run(flow: Flow, variables: dict[str, str], dry_run: bool, idle: float | None = None,
+                on_wait: Callable[[float], None] | None = None) -> RunResult:
             pages = PageBook.load(flow.pages_path) if flow.pages_path else None
+
+            def job(gate=None) -> RunResult:
+                if on_wait:
+                    on_wait(0)
+                return self.runner.run(flow, pages=pages, variables=variables, dry_run=dry_run, gate=gate,
+                                       platform=platform)
+
             if flow.read_only:  # 只截图读字、不碰鼠标键盘：不用排队等你停手
-                return self.runner.run(flow, pages=pages, variables=variables, dry_run=dry_run, platform=platform)
-            fut = self.executor.submit(lambda gate: self.runner.run(
-                flow, pages=pages, variables=variables, dry_run=dry_run, gate=gate, platform=platform))
+                return job()
+            fut = self.executor.submit(job, resume_after_idle_sec=idle, on_wait=on_wait)
             try:
                 return fut.result()
             except (Cancelled, CancelledError):
@@ -167,8 +175,10 @@ def build(config_path: str | Path = "config.toml") -> App:
         effects=effects,
     )
     # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
-    watch = ScreenWatch(app.platforms_dir, io, lambda platform, flow, inputs, dry: app._run_for(platform)(flow, inputs, dry),
-                        data / "monitor_signals")
+    watch = ScreenWatch(app.platforms_dir, io,
+                        lambda platform, flow, inputs, dry, idle, on_wait: app._run_for(platform)(
+                            flow, inputs, dry, idle, on_wait),
+                        data / "monitor_signals", idle_remaining=app.executor.idle_remaining)
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
     app.monitor.paused = config.monitor.paused
     return app

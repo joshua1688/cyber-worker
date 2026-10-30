@@ -120,6 +120,10 @@ class Executor:
         if wait:
             self._worker.join()
 
+    def idle_remaining(self, idle_sec: float | None = None) -> float:
+        """还要等你停手几秒才能开始一个任务（不给就按 resume_after_idle_sec）：监控在执行器外面先看一眼，不进来干等。"""
+        return self._idle_remaining(self.resume_after_idle_sec if idle_sec is None else idle_sec)
+
     def _user_active(self, idle_sec: float) -> bool:
         return self._idle_remaining(idle_sec) > 0
 

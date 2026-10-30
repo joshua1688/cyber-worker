@@ -148,7 +148,8 @@ class FakeWatch:
         self.specs = list(specs)
         self.changed = False
         self.readings = []
-        self.reads, self.settled = [], []
+        self.reads, self.settled, self.idles = [], [], []
+        self.idle, self.wait_left = 0.0, 0.0  # 还要等你停手几秒：后台看的 / 你点的那次在执行器里等的
 
     def monitors(self):
         return self.specs
@@ -156,8 +157,15 @@ class FakeWatch:
     def signal_changed(self, m):
         return self.changed
 
-    def read(self, m):
+    def idle_wait(self, m):
+        return self.idle
+
+    def read(self, m, idle=None, on_wait=None):
         self.reads.append(m.key)
+        self.idles.append(idle)
+        if on_wait:
+            on_wait(self.wait_left)  # 还在等你停手：可能被取消
+            on_wait(0)
         return self.readings.pop(0)
 
     def settle(self, m):
@@ -289,7 +297,7 @@ def watch_on(tmp_path, run_result, sends=False, signal=None, screen=None):
                                                            signal=signal))
     calls = []
 
-    def run(app, flow, inputs, dry):
+    def run(app, flow, inputs, dry, idle=None, on_wait=None):
         calls.append((app, flow.name, inputs, dry))
         return run_result
 
@@ -340,3 +348,35 @@ def test_signal_by_screenshot(tmp_path):
     img[20:30, 50:65] = np.array([60, 60, 220], np.uint8)  # 未读数红点出来了
     frames["img"] = img
     assert watch.signal_changed(m)
+
+
+def test_waits_for_you_outside_the_queue_and_can_be_cancelled():
+    """要动鼠标的：你还在用电脑就这一轮先不读，只记下在等（不进执行器干等，不挡住你点的「执行」）；
+    取消这次：FAIL_GAP 以内不再自动读。"""
+    watch, store, clock = FakeWatch(spec(signal=False)), SqliteMonitorStore(connect(":memory:")), Clock()
+    loop = MonitorLoop(watch, store, now=clock)
+    seen = []
+    loop.on_state = lambda key, state: seen.append(state)
+    watch.idle, watch.readings = 95.2, [reading("a")]
+    assert loop.tick() == [] and watch.reads == []
+    assert loop.states == {"qq/hiking": {"wait": 96, "mine": False}} and seen == [{"wait": 96, "mine": False}]
+    assert loop.cancel("qq/hiking") == "snoozed" and loop.states == {}
+    watch.idle = 0
+    assert loop.tick() == []  # 取消了：一阵子不自动读
+    clock.t += FAIL_GAP
+    assert [k for k, _ in loop.tick()] == ["qq/hiking"] and watch.idles == [None]  # 后台的：按设置里的等
+    assert loop.states == {} and seen[-1] is None
+
+
+def test_read_you_asked_for_reports_the_wait_and_can_be_cancelled():
+    watch, store = FakeWatch(spec()), SqliteMonitorStore(connect(":memory:"))
+    loop = MonitorLoop(watch, store, now=Clock())
+    seen = []
+    loop.on_state = lambda key, state: seen.append(state)
+    watch.wait_left, watch.readings = 1.5, [reading("a")]
+    assert loop.read_now(spec(), idle=2) is not None and watch.idles == [2]
+    assert seen == [{"queued": True, "mine": True}, {"wait": 2, "mine": True}, {"reading": True}, None]
+
+    watch.readings = [reading("a", "b")]
+    loop.on_state = lambda key, state: state and state.get("wait") and loop.cancel(key)
+    assert loop.read_now(spec(), idle=2) is None and store.last("qq/hiking").first  # 取消了：没记下这次

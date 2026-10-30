@@ -2,7 +2,9 @@
 
 什么时候去读：有信号的（框了未读数那一块）变了才读，两次至少隔 MIN_GAP；没信号的每 every_minutes 读一次；
 「一直读」的（一直开着的窗口，只截图）每 every_seconds 读一次；
-读失败了隔 FAIL_GAP 再试，不一直失败下去。读要动鼠标，进执行器排队，等你不用电脑时才跑。
+读失败了隔 FAIL_GAP 再试，不一直失败下去。要动鼠标的（先点开再读），该读了你却还在用电脑，就这一轮先不读，
+记下「等你停手」（states）给界面看，不去执行器里干等：不挡住你自己点的「执行」，也不卡住别的监控；
+你停手够久了才进执行器。你自己点的「现在读一次」只等几秒，和「执行」一样。等的时候可以取消（cancel）。
 
 哪些是新的（align）：把读到的按时间排好（新内容在上面的倒过来），找上次记下的「最后几段」在这次的哪里，
 后面的就是新的。按顺序对齐，重复的「好的」「哈哈」也分得清；第一次只记下现在的，不算新的。
@@ -12,12 +14,21 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 
-from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, MonitorStore, Piece, Reading, WatchPort
+from cyber_worker.engine.ports.monitor import (
+    MonitorRun,
+    MonitorSpec,
+    MonitorStore,
+    Piece,
+    ReadCancelled,
+    Reading,
+    WatchPort,
+)
 
 TAIL = 10  # 记住最后几段，下次拿来对齐
 SEEN = 300  # 位置不固定（new_at: any）时记住见过的这么多段：没见过的才算新的
@@ -103,9 +114,24 @@ class MonitorLoop:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()  # 同一时刻只读一个（「现在读一次」和后台不会撞上）
+        # 正在等 / 正在读的：key → {"queued": True} / {"wait": 秒, "mine": 你自己点的} / {"reading": True}
+        self.states: dict[str, dict] = {}
+        self.on_state: Callable[[str, dict | None], None] | None = None
+        self._cancel: dict[str, threading.Event] = {}
+        self._snooze: dict[str, datetime] = {}  # 后台等你停手时你点了「取消这次」：这么久以内不再自动读
+
+    def _set(self, key: str, state: dict | None) -> None:
+        if self.states.get(key) == state:
+            return
+        if state is None:
+            self.states.pop(key, None)
+        else:
+            self.states[key] = state
+        if self.on_state:
+            self.on_state(key, state)
 
     def due(self, m: MonitorSpec, now: datetime) -> bool:
-        if m.paused or self.paused:
+        if m.paused or self.paused or now < self._snooze.get(m.key, now):
             return False
         last = self.store.last(m.key)
         if last is None:
@@ -123,27 +149,70 @@ class MonitorLoop:
         """看一遍：该读的读一次，返回这一遍读了哪些。"""
         out = []
         for m in self.watch.monitors():
+            if m.key in self._cancel:  # 已经有一次在等 / 在读（你点的「现在读一次」）：别再排一次
+                continue
             try:
-                if self.due(m, self.now()):
-                    out.append((m.key, self.read_now(m)))
+                if not self.due(m, self.now()):
+                    if self.states.get(m.key, {}).get("mine") is False:  # 不该读了（暂停了…）：别再显示在等
+                        self._set(m.key, None)
+                    continue
+                wait = self.watch.idle_wait(m)
+                if wait > 0:  # 要动鼠标，你还在用电脑：这一轮先不读，下一轮再看
+                    self._set(m.key, {"wait": math.ceil(wait), "mine": False})
+                    continue
+                run = self.read_now(m)
+                if run is not None:
+                    out.append((m.key, run))
             except Exception:  # 一个监控出错，别的照样看
                 log.exception("监控「%s」出错", m.key)
         return out
 
-    def read_now(self, m: MonitorSpec) -> MonitorRun:
-        """去读一次（后台到点了，或者你点了「现在读一次」）。"""
-        with self._lock:
-            reading = self.watch.read(m)
-            at = self.now().isoformat(timespec="seconds")
-            if not reading.ok:
-                run = MonitorRun(at, False, reading.reason, reading.run_id)
-            else:
-                run = align(self.store.tail(m.key), reading, at)
-                self.watch.settle(m)
-            self.store.add(m.key, run)
+    def read_now(self, m: MonitorSpec, idle: float | None = None) -> MonitorRun | None:
+        """去读一次（后台到点了，或者你点了「现在读一次」：idle = 等你停手几秒）。取消了返回 None。"""
+        cancel = threading.Event()
+        self._cancel[m.key] = cancel
+        mine = idle is not None
+
+        def on_wait(remaining: float) -> None:
+            if cancel.is_set():
+                raise ReadCancelled()
+            self._set(m.key, {"reading": True} if remaining <= 0 else {"wait": math.ceil(remaining), "mine": mine})
+
+        self._set(m.key, {"queued": True, "mine": mine})
+        try:
+            with self._lock:
+                if cancel.is_set():
+                    raise ReadCancelled()
+                reading = self.watch.read(m, idle, on_wait)
+                at = self.now().isoformat(timespec="seconds")
+                if not reading.ok:
+                    run = MonitorRun(at, False, reading.reason, reading.run_id)
+                else:
+                    run = align(self.store.tail(m.key), reading, at)
+                    self.watch.settle(m)
+                self.store.add(m.key, run)
+        except ReadCancelled:
+            return None
+        finally:
+            if self._cancel.get(m.key) is cancel:
+                del self._cancel[m.key]
+            self._set(m.key, None)
         if self.on_run:
             self.on_run(m.key, run)
         return run
+
+    def cancel(self, key: str) -> str | None:
+        """取消这次：你点的、还在等的那次不读了（"read"）；后台在等你停手的，FAIL_GAP 以内不再自动读（"snoozed"）。
+        没在等返回 None。"""
+        ev = self._cancel.get(key)
+        if ev is not None:
+            ev.set()
+            return "read"
+        if key in self.states:
+            self._snooze[key] = self.now() + FAIL_GAP
+            self._set(key, None)
+            return "snoozed"
+        return None
 
     def start(self, interval: float = TICK) -> None:
         if self._thread and self._thread.is_alive():

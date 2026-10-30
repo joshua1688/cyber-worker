@@ -14,11 +14,11 @@ import yaml
 from pydantic import BaseModel, Field
 
 from cyber_worker.adapters.loader import load_packs
-from cyber_worker.engine.ports.monitor import MonitorSpec, Piece, Reading
+from cyber_worker.engine.ports.monitor import MonitorSpec, Piece, Reading, WaitReport
 from cyber_worker.flow.io.base import CalibrationError, ScreenIO
 from cyber_worker.flow.locator.text import volatile
 from cyber_worker.flow.runner import RunResult, RunStatus
-from cyber_worker.flow.schema import Flow
+from cyber_worker.flow.schema import Flow, Window
 from cyber_worker.flow.screenshot.storage import read_image, write_image
 from cyber_worker.flow.vision.detect import changed_pixels
 
@@ -40,6 +40,7 @@ class MonitorConfig(BaseModel):
     flow: str = Field(min_length=1)  # 用哪个流程去读（flows/ 下的文件名，不带 .yaml）
     inputs: dict[str, str] = {}  # 填进流程的变量
     signal: Region | None = None  # 框了一块：变了才去读；没有就定时去读
+    signal_window: Window | None = None  # 提示在别的窗口（不是读的流程的主窗口）：只截它来看
     every_minutes: int = Field(120, ge=5, le=24 * 60)
     every_seconds: int | None = Field(None, ge=10, le=600)  # 「一直读」：只给只读不动的流程（一直开着的窗口）
     paused: bool = False
@@ -83,17 +84,24 @@ def list_monitors(platforms_dir: Path) -> list[tuple[str, str, MonitorConfig]]:
     return out
 
 
-RunFlow = Callable[[str, Flow, dict[str, str], bool], RunResult]  # (应用, 流程, 变量, 空跑) → 结果
+# (应用, 流程, 变量, 空跑, 等你停手几秒（None = 设置里的）, 报还要等多久) → 结果
+RunFlow = Callable[[str, Flow, dict[str, str], bool, float | None, WaitReport | None], RunResult]
 
 
 class ScreenWatch:
     """WatchPort 的实现。io 只用来截图（找窗口、不切前台）；读交给 run（执行器排队）。"""
 
-    def __init__(self, platforms_dir: Path, io: ScreenIO, run: RunFlow, signal_dir: Path) -> None:
+    def __init__(self, platforms_dir: Path, io: ScreenIO, run: RunFlow, signal_dir: Path,
+                 idle_remaining: Callable[[], float] = lambda: 0.0) -> None:
         self.platforms_dir = platforms_dir
         self.io = io
         self.run = run
         self.signal_dir = signal_dir
+        self.idle_remaining = idle_remaining  # 还要等你停手几秒（执行器按设置里的「空闲多久后继续」算）
+
+    def idle_wait(self, m: MonitorSpec) -> float:
+        _, _, flow = self._config(m.key)
+        return 0.0 if flow is None or flow.read_only else self.idle_remaining()  # 只截图的不用等
 
     def _config(self, key: str) -> tuple[str, MonitorConfig, Flow | None]:
         app, mid = key.split("/", 1)
@@ -114,7 +122,8 @@ class ScreenWatch:
         if cfg.signal is None or flow is None:
             return None
         try:
-            geo = self.io.locate_window(flow.window, avoid=flow.other_titles(None))
+            geo = (self.io.locate_window(cfg.signal_window) if cfg.signal_window
+                   else self.io.locate_window(flow.window, avoid=flow.other_titles(None)))
             shot = self.io.capture(geo)
         except CalibrationError:  # 窗口没开、最小化了：看不到信号，等它出来
             return None
@@ -137,17 +146,17 @@ class ScreenWatch:
         if now is not None:
             write_image(self._baseline(m.key), now)
 
-    def read(self, m: MonitorSpec) -> Reading:
+    def read(self, m: MonitorSpec, idle: float | None = None, on_wait: WaitReport | None = None) -> Reading:
         app, cfg, flow = self._config(m.key)
         if flow is None:
-            return Reading(False, f"读的流程「{cfg.flow}」已经不在了（删掉了或改了名）：在监控设置里重新选一个")
+            return Reading(False, f"监控用的流程「{cfg.flow}」已经不在了（删掉了或改了名）：在监控设置里重新选一个")
         if any(getattr(s, "sends", False) for s in flow.steps):
-            return Reading(False, f"流程「{flow.name}」会发送东西，监控不能用：换一个只读的流程")
-        r = self.run(app, flow, cfg.inputs, False)
+            return Reading(False, f"流程「{flow.name}」会发送东西，监控不能用：换一个不会发送的流程")
+        r = self.run(app, flow, cfg.inputs, False, idle, on_wait)
         if r.status is not RunStatus.OK:
-            return Reading(False, r.reason or "没读成", r.run_id)
+            return Reading(False, r.reason or "没检查成", r.run_id)
         if not r.reads:
-            return Reading(False, f"流程「{flow.name}」里没有「读取」步骤：在它最后加一个「读取」，框出要读的地方", r.run_id)
+            return Reading(False, f"流程「{flow.name}」里没有「读取」步骤：在它最后加一个「读取」，框出要监控的地方", r.run_id)
         pieces = [Piece(b.kind, b.text) for read in r.reads for b in read.blocks
                   if b.kind == "image" or not volatile(b.text)]  # 时间、日期每次都变，对齐时只会捣乱
         return Reading(True, run_id=r.run_id, new_at=r.reads[0].new_at, pieces=pieces)

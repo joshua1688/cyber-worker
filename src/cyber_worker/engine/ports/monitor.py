@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -56,14 +57,25 @@ class MonitorRun:
     tail: list[str] = field(default_factory=list)  # 这次读完以后的「最后几段」：下次拿它来对齐
 
 
+class ReadCancelled(Exception):
+    """你取消了这一次读取（还在等你停手的时候点了「取消这次」）。"""
+
+
+WaitReport = Callable[[float], None]  # 还要等你停手几秒（0 = 开始读了）；可以抛 ReadCancelled 取消
+
+
 class WatchPort(Protocol):
     def monitors(self) -> list[MonitorSpec]: ...
+
+    def idle_wait(self, m: MonitorSpec) -> float:
+        """要读 m 还得等你停手几秒：流程要动鼠标的，你在用电脑就得等；只截图的、你已经停手了的是 0。"""
 
     def signal_changed(self, m: MonitorSpec) -> bool:
         """信号那一块和上次读完时比变了（未读数出来了）。只截图，不动鼠标。"""
 
-    def read(self, m: MonitorSpec) -> Reading:
-        """用 m 的流程去读一次（进执行器排队，等你不用电脑），等它读完。"""
+    def read(self, m: MonitorSpec, idle: float | None = None, on_wait: WaitReport | None = None) -> Reading:
+        """用 m 的流程去读一次，等它读完。要动鼠标的进执行器排队，等你停手 idle 秒（None = 设置里的「空闲多久后继续」；
+        你自己点的读取只等几秒，和「执行」一样）；on_wait 报还要等多久。"""
 
     def settle(self, m: MonitorSpec) -> None:
         """读完以后记住信号那一块现在的样子：之后再变才算有新的。"""
