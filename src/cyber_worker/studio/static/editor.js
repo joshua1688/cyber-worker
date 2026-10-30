@@ -1032,6 +1032,9 @@ function renderFlowPane() {
       ${field("窗口标题", `<input type="text" class="input" data-s="title" value="${escapeHtml(sc.window.title || "")}" placeholder="可选">`, "同一程序有多个窗口时用")}
       ${field("窗口尺寸", `${sc.window.width} × ${sc.window.height}<span class="muted">（缩放 ${sc.window.scale}）</span>`, "坐标都相对这个尺寸；要换尺寸请新建流程")}
       ${field("变量", `<input type="text" class="input" data-s="variables" value="${escapeHtml(sc.variables.join(", "))}" placeholder="comment_draft" style="flex:1">`, "逗号分隔；在文本里写 {变量名} 使用")}
+      ${sc.variables.map((v) => field(`<span class="var-name">{${escapeHtml(v)}}</span>`,
+        `<input type="text" class="input" data-s="note:${escapeHtml(v)}" value="${escapeHtml(sc.variable_notes?.[v] || "")}" placeholder="该填什么，比如：群的名字，和 QQ 里显示的一样" style="flex:1">`,
+        "以后大模型用这个流程时，照这句话来填这个变量")).join("")}
     </div>
     <div class="section-title" style="margin-top:22px">${icon("scan")}页面锚点</div>
     ${anchors ? `<div class="anchors">${anchors}</div>`
@@ -1541,7 +1544,17 @@ $("#pane-flow").addEventListener("change", (e) => {
     if (name === "description") sc.description = el.value.trim();
     if (name === "app") sc.window.app = el.value.trim();
     if (name === "title") sc.window.title = el.value.trim() || null;
-    if (name === "variables") sc.variables = el.value.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+    if (name === "variables") {
+      sc.variables = el.value.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+      // 删掉的变量，说明也一起删
+      sc.variable_notes = Object.fromEntries(Object.entries(sc.variable_notes || {}).filter(([k]) => sc.variables.includes(k)));
+    }
+    if (name.startsWith("note:")) {
+      const notes = { ...(sc.variable_notes || {}) }, key = name.slice(5), text = el.value.trim();
+      if (text) notes[key] = text;
+      else delete notes[key];
+      sc.variable_notes = notes;
+    }
   });
 });
 $("#pane-flow").addEventListener("click", async (e) => {

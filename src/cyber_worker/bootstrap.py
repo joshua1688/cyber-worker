@@ -5,10 +5,13 @@ from __future__ import annotations
 import sys
 import threading
 from collections.abc import Callable
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
+from cyber_worker.adapters.loader import load_packs
+from cyber_worker.adapters.screen_adapter import ScreenAdapter
 from cyber_worker.config import Config
 from cyber_worker.flow.executor import Executor
 from cyber_worker.flow.io.base import ActivityMonitor, ScreenIO
@@ -16,8 +19,10 @@ from cyber_worker.flow.io.effects import EffectsIO, NullOverlay, Overlay
 from cyber_worker.flow.io.hotkeys import HotkeyManager, NullBackend
 from cyber_worker.flow.io.sounds import NullSound, Sound
 from cyber_worker.flow.recorder import RecordingBuilder
-from cyber_worker.flow.runner import Runner
+from cyber_worker.flow.runner import Cancelled, Runner, RunResult, RunStatus
+from cyber_worker.flow.schema import Flow
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.flow.vision.ocr import Ocr
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
@@ -49,6 +54,32 @@ class App:
     @property
     def user_data(self) -> Path:
         return self.config.paths.user_data
+
+    @property
+    def platforms_dir(self) -> Path:
+        return self.user_data / "platforms"
+
+    def platforms(self) -> dict[str, ScreenAdapter]:
+        """所有应用（平台包），每个都是一个 PlatformPort：决策层通过它说「评论『哈哈』」，不碰流程。"""
+        return {name: ScreenAdapter(pack, self._run_for(name)) for name, pack in load_packs(self.platforms_dir).items()}
+
+    def platform(self, name: str) -> ScreenAdapter:
+        packs = self.platforms()
+        if name not in packs:
+            raise KeyError(f"没有应用「{name}」：先在 studio 里录一个它的流程")
+        return packs[name]
+
+    def _run_for(self, platform: str):
+        """跑一个流程：和 studio 的「执行」一样进执行器排队（等你停手、急停照样管用），等它跑完。"""
+        def run(flow: Flow, variables: dict[str, str], dry_run: bool) -> RunResult:
+            pages = PageBook.load(flow.pages_path) if flow.pages_path else None
+            fut = self.executor.submit(lambda gate: self.runner.run(
+                flow, pages=pages, variables=variables, dry_run=dry_run, gate=gate, platform=platform))
+            try:
+                return fut.result()
+            except (Cancelled, CancelledError):
+                return RunResult("", RunStatus.CANCELLED, 0, "急停")
+        return run
 
     def prune_audit(self, today: date) -> int:
         """删掉保留期（[audit] keep_days）以前的审计记录和截图，返回删了几条记录。"""

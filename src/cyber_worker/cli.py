@@ -5,6 +5,7 @@
     cyber-worker anchor FLOW.yaml PAGE --region x,y,w,h
     cyber-worker run FLOW.yaml [--dry-run] [--var name=value ...]
     cyber-worker ocr IMAGE [--find 文字] [--contains]
+    cyber-worker do 应用 [操作 --var 变量=值 ...] [--dry-run]   # 不写操作：列出它能做什么
 """
 
 from __future__ import annotations
@@ -157,6 +158,29 @@ def cmd_ocr(args) -> int:
     return 0 if want is None or hits else 1
 
 
+def cmd_do(args) -> int:
+    from cyber_worker.bootstrap import build
+
+    app = build(args.config)
+    try:
+        platform = app.platform(args.platform)
+    except KeyError as e:
+        print(e.args[0])
+        return 1
+    if args.operation is None:
+        for op in platform.operations():
+            inputs = "、".join(f"{{{k}}}" + (f"（{v}）" if v else "") for k, v in op.inputs.items())
+            print(f"{op.name}{'　会发送' if op.sends else ''}" + (f"：{op.description}" if op.description else "")
+                  + (f"\n    要填：{inputs}" if inputs else ""))
+        return 0
+    inputs = dict(v.split("=", 1) for v in args.var)
+    dry_run = args.dry_run or app.config.executor.dry_run
+    print(f"{args.platform} · {args.operation}{'（空跑）' if dry_run else ''}")
+    r = platform.do(args.operation, inputs, dry_run=dry_run)
+    print(f"[{r.status}]" + (f" run_id={r.run_id}" if r.run_id else "") + (f"：{r.reason}" if r.reason else ""))
+    return 0 if r.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cyber-worker")
     parser.add_argument("--config", default="config.toml")
@@ -184,6 +208,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--var", action="append", default=[], help="变量 name=value，可重复")
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("do", help="让一个应用做一件事（它的流程）；不写操作就列出它能做什么")
+    p.add_argument("platform", help="应用目录名，如 wechat、qq")
+    p.add_argument("operation", nargs="?", help="操作名（流程名），如 刷视频、群里发消息")
+    p.add_argument("--var", action="append", default=[], help="变量 name=value，可重复")
+    p.add_argument("--dry-run", action="store_true", help="空跑：走到「发送」前停下")
+    p.set_defaults(func=cmd_do)
 
     p = sub.add_parser("ocr", help="认出图片里的字（试按文字找用）")
     p.add_argument("image")

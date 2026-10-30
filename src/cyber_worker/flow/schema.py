@@ -225,6 +225,8 @@ class Flow(BaseModel):
     pages: str | None = None  # pages.yaml 路径，相对流程文件
     reference: str | None = None  # 参考截图（录制开始时的窗口），相对流程文件；studio 画布用
     variables: list[str] = []
+    # 变量 → 说明（该填什么）：给决策层（以后是大模型）看，比如「消息内容：一两句话，口语」
+    variable_notes: dict[str, str] = {}
     steps: list[Step]
 
     _source: Path | None = PrivateAttr(default=None)

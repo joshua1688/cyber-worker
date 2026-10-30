@@ -34,6 +34,8 @@ uv run cyber-worker record user_data/platforms/wechat/flows/moments_comment.yaml
 name: moments_comment
 window: {app: WeChat, width: 1200, height: 900, scale: 2.0}
 variables: [comment_draft]          # ① 声明变量
+variable_notes:                     # 可选：每个变量该填什么（以后大模型照着填；studio「流程设置」里每个变量下面写）
+  comment_draft: 对这条朋友圈的评论，一两句话
 steps:
 - {id: s01, action: click, x: 540, y: 300}
 - {id: s02, action: type, text: "{comment_draft}", expected_page: comment_box}   # ② 输入前必须在这个页面
