@@ -13,11 +13,13 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 
 from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, MonitorStore, Piece, Reading, WatchPort
 
 TAIL = 10  # 记住最后几段，下次拿来对齐
 MIN_MATCH = 3  # 至少对上这么多段才算对上（上次记下的不到这么多就要全对上）
+MATCH_SHARE = 0.6  # 上次记下的里面至少有这么多（按顺序）在这次也找得到，才算对上：认字时偶尔多一段、少一段、换个位置不要紧
 MIN_GAP = timedelta(minutes=1)  # 有信号的两次读取至少隔这么久
 FAIL_GAP = timedelta(minutes=10)  # 读失败了隔这么久再试
 TICK = 15.0  # 后台多久看一遍（秒）
@@ -34,17 +36,19 @@ def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
     """tail：上次记下的最后几段（按时间先后）；None = 第一次。返回这次的记录：新的是哪几段、和上次对上的是哪一段。"""
     pieces = list(reading.pieces if reading.new_at == "bottom" else reversed(reading.pieces))  # 按时间先后
     tokens = [token(p) for p in pieces]
-    if tail is None:
+    if not tail:  # 第一次，或者上次什么都没读到：没东西可对，只记下
         return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=tokens[-TAIL:])
     if not tokens:  # 什么都没读到（窗口还没画出来）：不算新的，也别把记下的冲掉
         return MonitorRun(at, True, run_id=reading.run_id, tail=tail)
     need = min(MIN_MATCH, len(tail))
-    for k in range(len(tail), need - 1, -1):
-        ends = [p for p in range(k, len(tokens) + 1) if tokens[p - k:p] == tail[-k:]]
-        if ends:
-            p = ends[-1]  # 好几处对得上（重复的话）：取最后一处，新的最少，宁可少报不重复报
-            return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].text,
-                              tail=tokens[-TAIL:])
+    # 按顺序找上次记下的那几段在这次的哪里：不要求一段不差地连着（真窗口里认字偶尔多出、漏掉一段，
+    # 左右两边差不多高的两段偶尔换个位置），大半按顺序找得到就算对上，最后一段对上的后面才是新的
+    blocks = [b for b in SequenceMatcher(None, tail, tokens, autojunk=False).get_matching_blocks() if b.size]
+    hit = sum(b.size for b in blocks)
+    if hit >= need and hit >= MATCH_SHARE * len(tail):
+        p = blocks[-1].b + blocks[-1].size
+        return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].text,
+                          tail=tokens[-TAIL:])
     # 中间对不上，再看开头是不是正好接着上次的结尾（旧的滚出去了大半，只剩两三段）：位置卡在开头，比中间找两段可靠
     for k in range(min(len(tail), len(tokens)), 1, -1):
         if tokens[:k] == tail[-k:]:

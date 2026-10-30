@@ -37,6 +37,16 @@ def test_images_are_big_textured_blocks_without_text():
     assert abs(x - 20) <= 4 and abs(y - 20) <= 4 and abs(w - 120) <= 8 and abs(h - 100) <= 8
 
 
+def test_same_row_is_left_to_right_despite_jitter():
+    """左右两段差一两个像素高：算同一行，按左右排；不会因为抖了一下前后颠倒。"""
+    from cyber_worker.flow.vision.read import Block, reading_order
+
+    left, below = Block("text", "左边", 20, 100, 60, 20), Block("text", "下一行", 20, 140, 60, 20)
+    a = [Block("text", "右边", 300, 101, 60, 20), left, below]
+    b = [Block("text", "右边", 300, 99, 60, 20), left, below]
+    assert [x.text for x in reading_order(a)] == [x.text for x in reading_order(b)] == ["左边", "右边", "下一行"]
+
+
 def test_avatar_read_as_a_character_is_dropped():
     """圆角头像常被认成「0」：一个字、比字行高出一大截的不要；正常的单字（「好」）留着。"""
     def read(crop):

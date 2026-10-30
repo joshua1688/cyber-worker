@@ -52,6 +52,13 @@ def test_repeated_messages_are_told_apart():
     assert texts(run) == ["好的", "好的"]
 
 
+def test_ocr_noise_doesnt_break_alignment():
+    """真窗口里认字不稳：中间多出一段「q」、漏掉一段、两段换了位置，照样对得上，只有真的新冒出来的算新的。"""
+    tail = ["群消息", "哈哈", "明天", "现在走", "标题", "管理员", "远", "收到", "a", "b"]
+    run = align(tail, reading("群消息", "q", "哈哈", "明天", "标题", "现在走", "管理员", "收到", "a", "b", "新来的"), AT)
+    assert texts(run) == ["新来的"] and not run.gap
+
+
 def test_scrolled_out_old_content():
     """上次的开头已经滚出去了，只剩后半截对得上，照样对上。"""
     run = align(["a", "b", "c", "d"], reading("c", "d", "e"), AT)
@@ -80,8 +87,13 @@ def test_spaces_and_case_dont_matter():
 
 
 def test_tail_keeps_the_last_ten():
-    run = align([], reading(*[str(i) for i in range(30)]), AT)
+    run = align(["x"] * 3, reading(*[str(i) for i in range(30)]), AT)
     assert run.tail == [str(i) for i in range(20, 30)]
+
+
+def test_nothing_remembered_is_like_the_first_read():
+    run = align([], reading("a", "b"), AT)
+    assert run.first and run.new == []
 
 
 # ---- 什么时候读 ----

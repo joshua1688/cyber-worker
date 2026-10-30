@@ -64,4 +64,21 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     for x, y, w, h in find_images(crop, [(b.x, b.y, b.w, b.h) for b in boxes], scale):
         blocks.append(Block("image", IMAGE, round((x0 + x) / scale, 1), round((y0 + y) / scale, 1),
                             round(w / scale, 1), round(h / scale, 1)))
-    return sorted(blocks, key=lambda b: (round(b.y + b.h / 2), b.x))
+    return reading_order(blocks)
+
+
+def reading_order(blocks: list[Block]) -> list[Block]:
+    """从上到下、同一行从左到右。先分行（中线差不到半个字高算同一行），再在行里按 x 排：
+    聊天里左右两边的气泡、居中的时间差不多一样高，直接按 y 排会因为一两个像素前后颠倒，下次就对不齐了。"""
+    if not blocks:
+        return []
+    texts = [b.h for b in blocks if b.kind == "text"]
+    half = (float(np.median(texts)) if texts else 20.0) / 2
+    rows: list[list[Block]] = []
+    for b in sorted(blocks, key=lambda b: b.y + b.h / 2):
+        mid = b.y + b.h / 2
+        if rows and mid - (rows[-1][0].y + rows[-1][0].h / 2) <= half:
+            rows[-1].append(b)
+        else:
+            rows.append([b])
+    return [b for row in rows for b in sorted(row, key=lambda b: b.x)]
