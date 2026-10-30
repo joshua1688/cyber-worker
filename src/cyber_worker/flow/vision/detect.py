@@ -26,5 +26,12 @@ def changed_ratio(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.count_nonzero(diff > PIXEL_DIFF)) / diff.size
 
 
+def changed_pixels(a: np.ndarray, b: np.ndarray) -> int:
+    """变了多少个像素（缩到一半以后数）；尺寸不一样算全变了。"""
+    if a.shape[:2] != b.shape[:2]:
+        return a.shape[0] * a.shape[1]
+    return int(np.count_nonzero(cv2.absdiff(_small_gray(a), _small_gray(b)) > PIXEL_DIFF))
+
+
 def frame_changed(a: np.ndarray, b: np.ndarray, ratio: float = CHANGED_RATIO) -> bool:
     return changed_ratio(a, b) > ratio

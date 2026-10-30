@@ -19,9 +19,11 @@ from cyber_worker.flow.locator.text import volatile
 from cyber_worker.flow.runner import RunResult, RunStatus
 from cyber_worker.flow.schema import Flow
 from cyber_worker.flow.screenshot.storage import read_image, write_image
-from cyber_worker.flow.vision.detect import frame_changed
+from cyber_worker.flow.vision.detect import changed_pixels
 
-SIGNAL_CHANGED = 0.02  # 信号那一小块变了的像素超过这个比例才算变了（未读数出来了）
+# 信号那一块变了多少个像素（缩到一半以后）才算变了：一两个字、一个未读数红点都过得去，光标闪一下（十来个）不算。
+# 按个数不按比例：框得大的时候，多一行字只占一点点，按比例就看不出来了
+SIGNAL_PIXELS = 40
 DIR = "monitors"
 
 
@@ -126,7 +128,7 @@ class ScreenWatch:
         if now is None:
             return False
         base = self._baseline(m.key)
-        return not base.exists() or frame_changed(read_image(base), now, SIGNAL_CHANGED)
+        return not base.exists() or changed_pixels(read_image(base), now) >= SIGNAL_PIXELS
 
     def settle(self, m: MonitorSpec) -> None:
         now = self._signal_shot(m.key)

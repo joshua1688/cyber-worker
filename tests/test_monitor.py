@@ -59,6 +59,14 @@ def test_ocr_noise_doesnt_break_alignment():
     assert texts(run) == ["新来的"] and not run.gap
 
 
+def test_old_line_misread_is_not_new():
+    """上次最后一段这次认错了一个字（阿紫 → 可紫）：还是旧的；真新来的、和旧的很像的那条照样算新的。"""
+    tail = ["周末徒步群", "小王明早7点集合", "我：收到", "阿紫：大家好，路线有吗"]
+    run = align(tail, reading("周末徒步群", "小王明早7点集合", "我：收到", "可紫：大家好，路线有吗", "小王：在群文件里",
+                              "阿紫：大家好，路线有吗？"), AT)
+    assert texts(run) == ["小王：在群文件里", "阿紫：大家好，路线有吗？"]
+
+
 def test_scrolled_out_old_content():
     """上次的开头已经滚出去了，只剩后半截对得上，照样对上。"""
     run = align(["a", "b", "c", "d"], reading("c", "d", "e"), AT)

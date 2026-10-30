@@ -20,6 +20,7 @@ from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, MonitorSt
 TAIL = 10  # 记住最后几段，下次拿来对齐
 MIN_MATCH = 3  # 至少对上这么多段才算对上（上次记下的不到这么多就要全对上）
 MATCH_SHARE = 0.6  # 上次记下的里面至少有这么多（按顺序）在这次也找得到，才算对上：认字时偶尔多一段、少一段、换个位置不要紧
+SIMILAR = 0.8  # 认错一两个字（「阿紫」认成「可紫」）：这么像、又在该在的位置上，就算同一段
 MIN_GAP = timedelta(minutes=1)  # 有信号的两次读取至少隔这么久
 FAIL_GAP = timedelta(minutes=10)  # 读失败了隔这么久再试
 TICK = 15.0  # 后台多久看一遍（秒）
@@ -30,6 +31,11 @@ log = logging.getLogger(__name__)
 def token(p: Piece) -> str:
     """对齐时比较的样子：图片都一样；字去掉空格、不分大小写（认字时空格认得不稳）。"""
     return "[图片]" if p.kind == "image" else "".join(p.text.split()).casefold()
+
+
+def similar(a: str, b: str) -> bool:
+    """两段字是不是同一段、只是认错了一两个字（短的必须一模一样：「好的」和「好」不是一回事）。"""
+    return a == b or (min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= SIMILAR)
 
 
 def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
@@ -47,6 +53,13 @@ def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
     hit = sum(b.size for b in blocks)
     if hit >= need and hit >= MATCH_SHARE * len(tail):
         p = blocks[-1].b + blocks[-1].size
+        # 上次记下的、排在最后一处对上之后的那几段，这次就该紧跟着出现：认错了一两个字也算是它们，不当成新的。
+        # 只认「该在这个位置的那一段」，真新来的、碰巧和旧的像的消息排在后面，不会被吞掉
+        for old in tail[blocks[-1].a + blocks[-1].size:]:
+            if p < len(tokens) and similar(tokens[p], old):
+                p += 1
+            else:
+                break
         return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].text,
                           tail=tokens[-TAIL:])
     # 中间对不上，再看开头是不是正好接着上次的结尾（旧的滚出去了大半，只剩两三段）：位置卡在开头，比中间找两段可靠
