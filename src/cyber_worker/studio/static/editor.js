@@ -53,6 +53,7 @@ const stage = new Stage($("#canvas"), {
     if (S.regionFor === "target") return saveTarget(r);
     if (S.regionFor === "textRegion") return setTextRegion(r);
     if (S.regionFor === "readRegion") return setReadRegion(r);
+    if (S.regionFor === "monitorRead") return addMonitorRead(r);
     $("#anchor-form").hidden = false;
     $("#anchor-hint").textContent = `已框选 ${r.w}×${r.h} 的区域，回车保存（名字可以不改）：`;
     const input = $("#anchor-page");
@@ -1688,6 +1689,7 @@ function setAnchorMode(on, purpose = "anchor") {
     ? "在画面上框出这一步要点的东西（头像、按钮、文字），执行时会在窗口里找到它再点"
     : purpose === "textRegion" ? "框出要在哪一块里找这段字（比如整个会话列表）：只认这一块，快，也不会被别处同样的字带偏"
     : purpose === "readRegion" ? "框出要读的那块（比如整个聊天记录区）：执行到这一步就把里面的字读出来，图片记成「[图片]」"
+    : purpose === "monitorRead" ? "最后一步：在画面上框出要读的那块（比如聊天记录区，别框标题栏和输入框），会在流程最后加一个「读取」"
     : "在画面上拖出一块这个页面独有、不会变化的区域（按钮、标题），别选头像和正文";
   $("#page-names").innerHTML = Object.keys(S.detail?.pages || {}).map((n) => `<option value="${escapeHtml(n)}">`).join("");
   if (on && S.frame === "shot") {
@@ -1834,6 +1836,35 @@ async function tryRead() {
   render();
 }
 
+// 「加一个监控」录完：切到最新画面（刚点开群的样子），让人框出要读的那块
+async function frameMonitorRead() {
+  S.frame = frameOf("latest") ? "latest" : "reference";
+  await showFrame();
+  setAnchorMode(true, "monitorRead");
+  toast("录好了。最后一步：在画面上框出要读的那块（比如聊天记录区）", "info");
+}
+
+// 框好了：流程最后加一个「读取」（前面垫 1 秒，等画面出来），试读一下，再给「下一步：什么时候读」
+async function addMonitorRead(r) {
+  setAnchorMode(false);
+  S.forMonitor.framed = true;
+  mutate((sc) => {
+    if (sc.steps.length && sc.steps[sc.steps.length - 1].action !== "wait") sc.steps.push({ id: nextId(sc.steps), action: "wait", seconds: 1 });
+    sc.steps.push({ id: nextId(sc.steps), action: "read", x: r.x, y: r.y, w: r.w, h: r.h, new_at: "bottom",
+      ...(S.win ? { win: S.win } : {}) });
+  });
+  select(S.flow.steps.length - 1);
+  if (!(await ensureSaved())) return;
+  tryRead();
+  const [platform] = S.id.split("/");
+  const stem = S.id.split("/").pop().replace(/\.yaml$/, "");
+  const bar = document.createElement("div");
+  bar.className = "monitor-next";
+  bar.innerHTML = `${icon("eye")}<span>加好了「读取」：右边是在这张画面上试读的结果。新内容在上面的（朋友圈、动态），在右边改成「上面」</span>
+    <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(platform)}&flow=${encodeURIComponent(stem)}&name=${encodeURIComponent(S.forMonitor.name)}">下一步：什么时候读 →</a>`;
+  document.body.appendChild(bar);
+}
+
 function setReadRegion(r) {
   setAnchorMode(false);
   const i = S.selected;
@@ -1919,7 +1950,7 @@ function fillAdvanced(w) {
 async function createFromWindow(w, { record = false } = {}) {
   const custom = $("#new-dialog").open && $("#nf-advanced").open;
   const body = {
-    name: (custom && $("#nf-name").value.trim()) || w.suggested_name,
+    name: (custom && $("#nf-name").value.trim()) || (S.forMonitor ? `读「${S.forMonitor.name}」` : w.suggested_name),
     app: w.app,
     title: (custom && $("#nf-title").value.trim()) || w.match_title,
     width: (custom && +$("#nf-width").value) || w.width,
@@ -2113,6 +2144,7 @@ async function handleRecordDone(d) {
   }
   if (d.dropped_pages?.length) done.push(`收起了没有步骤再用的页面「${d.dropped_pages.join("、")}」`);
   toast(done.join(" · "));
+  if (S.forMonitor && !S.forMonitor.framed) return frameMonitorRead();
   const imeAt = S.flow.steps.findIndex((s) => s.typed_with_ime);
   if (imeAt >= 0) {
     select(imeAt);
@@ -2595,6 +2627,8 @@ $("#btn-tour").addEventListener("click", startTour);
   }
   if (q.has("new")) {
     S.newApp = q.get("app");  // 在某个应用里「录一个新流程」：建在这个应用下
+    // 「加一个监控 › 录一个新的」过来的：录完让人框出要读的那块，再回监控那边选什么时候读
+    if (q.get("for") === "monitor") S.forMonitor = { name: q.get("name") || "" };
     quickStart();
   } else if (q.get("dry") && S.flow) {
     run(true);  // 应用首页卡片上的「空跑」

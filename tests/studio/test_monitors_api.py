@@ -16,7 +16,7 @@ from cyber_worker.flow.executor import Executor
 from cyber_worker.flow.io.hotkeys import HotkeyManager
 from cyber_worker.flow.runner import Runner
 from cyber_worker.flow.schema import Click, Flow, Read, Window
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.flow.screenshot.storage import ScreenshotStorage, write_image
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
@@ -110,7 +110,46 @@ def test_delete(env):
     assert c.get("/api/apps").json()[0]["monitors"] == []
 
 
+def test_flow_used_by_monitors_cannot_be_deleted(env):
+    c, *_ = env
+    r = c.delete("/api/flows/qq/flows/read.yaml/detail")
+    assert r.status_code == 409 and "有 1 个监控在用这个流程（徒步群 · 新消息）" in r.json()["detail"]
+    assert c.delete("/api/flows/qq/flows/send.yaml/detail").status_code == 200
+
+
+def test_pack_carries_monitors_and_renames_their_flow(env):
+    """导出的应用包带着监控；导入时流程重名改成 -2，监控跟着指向改了名的那个。"""
+    c, _, _, data, _ = env
+    pack = c.get("/api/packs/qq").content
+    (data / "platforms/qq/monitors/hiking.yaml").unlink()
+    c.post("/api/packs", content=pack)
+    assert load_monitor(data / "platforms/qq/monitors/hiking.yaml").flow == "read-2"
+
+
 def test_monitor_page_is_served(env):
     c, *_ = env
     r = c.get("/monitor?key=qq/hiking")
     assert r.status_code == 200 and "monitor.js" in r.text
+
+
+def test_add_a_monitor(env):
+    """加一个监控：只能用带「读取」、不会发送的流程；录的时候点的第一行猜成信号区域；建好第一次读只记下。"""
+    c, _, store, data, _ = env
+    flows = data / "platforms/qq/flows"
+    flow(flows / "chat.yaml", "读徒步群", [Click(id="s01", x=150, y=120, shot="chat.shots/s01.png"),
+                                         Read(id="s02", x=0, y=40, w=400, h=200)])
+    write_image(flows / "chat.shots/s01.png", screen_with(None))
+    info = c.get("/api/monitors/new", params={"app": "qq"}).json()
+    assert info["app_title"] == "QQ" and {f["name"] for f in info["flows"]} == {"读群消息", "读徒步群"} and info["signal"] is None
+    info = c.get("/api/monitors/new", params={"app": "qq", "flow": "chat"}).json()
+    assert info["signal"]["region"] == {"x": 70, "y": 92, "w": 330, "h": 56}  # 点的那一行，盖到窗口右边为止
+    assert c.get("/api/monitors/new", params={"app": "nope"}).status_code == 404
+
+    assert c.post("/api/monitors", json={"app": "qq", "name": "x", "flow": "send"}).status_code == 400  # 会发送
+    r = c.post("/api/monitors", json={"app": "qq", "name": "徒步群 · 新消息", "flow": "chat",
+                                      "signal": info["signal"]["region"]}).json()
+    assert r == {"key": "qq/徒步群-新消息"}  # 文件名从名字来
+    assert c.post("/api/monitors", json={"app": "qq", "name": "徒步群 · 新消息", "flow": "chat"}).json() == {
+        "key": "qq/徒步群-新消息-2"}  # 重名：加 -2
+    cfg = load_monitor(data / "platforms/qq/monitors/徒步群-新消息.yaml")
+    assert cfg.flow == "chat" and cfg.signal.w == 330 and store.last(r["key"]) is None

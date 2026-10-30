@@ -15,6 +15,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 from cyber_worker.adapters import pack
+from cyber_worker.adapters.monitors import load_monitor, save_monitor
 from cyber_worker.bootstrap import App
 from cyber_worker.flow.anchors import (
     anchors_dir,
@@ -434,12 +435,19 @@ class Studio:
                 raise HTTPException(400, f"导入失败，{e}{tail}") from None
             platform = manifest.platform
             dst = self.root / platform
-            ids = []
+            ids, stems = [], {}
             for src in sorted(staging.glob("flows/*.yaml")):
                 if src.name.endswith(".pages.yaml"):
                     continue
-                stem = self.unique_stem(platform, src.stem)
+                stem = stems[src.stem] = self.unique_stem(platform, src.stem)
                 ids.append(self.flow_id(relocate_flow(src, dst / "flows", stem)))
+            # 包里的监控：流程重名改了名的跟着改；本机已有同名监控的不覆盖
+            for src in sorted(staging.glob("monitors/*.yaml")):
+                if not (dst / "monitors" / src.name).exists():
+                    cfg = load_monitor(src)
+                    cfg.flow = stems.get(cfg.flow, cfg.flow)
+                    save_monitor(dst, src.stem, cfg)
+                src.unlink()
             # 流程自己的文件已经跟着搬走了；剩下的是平台级文件，本机已有的不覆盖
             for p in sorted(staging.rglob("*")):
                 target = dst / p.relative_to(staging)

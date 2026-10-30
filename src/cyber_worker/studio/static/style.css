@@ -1586,3 +1586,35 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .watch-pill .icon { width: 14px; height: 14px; }
 .watch-pill.paused { background: var(--surface-2); color: var(--text-3); }
 .watch-pill[hidden] { display: none; }
+
+/* 加一个监控 */
+.mon-new-page { flex: 1; overflow: auto; padding: 24px 16px; display: flex; justify-content: center; align-items: flex-start; }
+.mon-new { width: min(640px, 100%); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.mon-new h2 { margin: 0; font-size: 18px; }
+.mon-new > label { color: var(--text-2); font-size: 13px; }
+.mon-new .fields { margin-top: 4px; }
+.mon-new-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.mon-new-note { font-size: 12px; line-height: 1.6; margin: 0; }
+.choice {
+  display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 14px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer;
+}
+.choice:disabled { opacity: .5; cursor: not-allowed; }
+.choice.on { border-color: var(--teal); background: var(--teal-soft); }
+.choice-dot { flex: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; border: 2px solid var(--border-strong); box-sizing: border-box; }
+.choice.on .choice-dot { border: 4px solid var(--teal); }
+.choice-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.choice-text small { color: var(--text-2); line-height: 1.5; }
+.choice .every { width: 64px; display: inline-block; height: 26px; margin: 0 4px; }
+.signal-shot { position: relative; margin-top: 8px; border-radius: 8px; overflow: hidden; cursor: crosshair; max-width: 100%; }
+.signal-shot img { display: block; max-width: 100%; user-select: none; }
+.signal-box { position: absolute; border: 2px dashed var(--orange); background: var(--orange-soft); border-radius: 4px; pointer-events: none; }
+
+/* 「加一个监控」录完、框好读取区域后，底部的「下一步」 */
+.monitor-next {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px;
+  max-width: min(760px, calc(100vw - 32px)); padding: 12px 14px 12px 16px; border-radius: var(--radius-lg);
+  background: var(--surface); border: 1px solid var(--teal); box-shadow: var(--shadow); color: var(--text); font-size: 13px; line-height: 1.5;
+}
+.monitor-next > .icon { color: var(--teal); flex: none; }
+.monitor-next .btn { flex: none; }

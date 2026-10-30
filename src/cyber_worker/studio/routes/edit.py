@@ -7,6 +7,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
+from cyber_worker.adapters.monitors import list_monitors
 from cyber_worker.flow.anchors import (
     add_anchor,
     auto_page,
@@ -186,6 +187,11 @@ def delete_flow(flow_id: str, request: Request):
     st = studio(request)
     if st.recording and st.recording.flow_id == flow_id:
         raise HTTPException(409, "正在录制这个流程，先停止录制")
+    path = st.flow_path(flow_id)
+    users = [cfg.name for app, _, cfg in list_monitors(st.root) if app == path.parent.parent.name and cfg.flow == path.stem]
+    if users:  # 删了它，这些监控就读不了了
+        raise HTTPException(409, f"有 {len(users)} 个监控在用这个流程（{'、'.join(users)}）："
+                                 "先删这些监控，或者在监控设置里给它们换一个流程")
     st.delete(flow_id)
     return {"ok": True}
 

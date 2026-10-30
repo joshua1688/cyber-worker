@@ -10,9 +10,17 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from cyber_worker.adapters.monitors import MonitorConfig, Region, list_monitors, load_monitor, monitor_path, save_monitor
+from cyber_worker.adapters.monitors import (
+    MonitorConfig,
+    Region,
+    list_monitors,
+    load_monitor,
+    monitor_path,
+    new_id,
+    save_monitor,
+)
 from cyber_worker.config import save_value
-from cyber_worker.flow.schema import Flow, Read
+from cyber_worker.flow.schema import Click, Flow, Hover, Read
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/monitors")
@@ -102,6 +110,62 @@ def _read_flows(st, platform: str) -> list[dict]:
             out.append({"stem": p.stem, "name": f.name, "variables": f.variables, "notes": f.variable_notes,
                         "id": st.flow_id(p)})
     return out
+
+
+SIGNAL_W, SIGNAL_H = 360, 56  # 猜的信号区域：点的那一行（点），要盖到这一行右边：未读数多半在时间下面
+
+
+@router.get("/new")
+def new_info(request: Request, app: str, flow: str | None = None):
+    """「加一个监控」要的：能拿来读的流程；选好了流程的话，再猜一块信号区域：录的时候点的第一行（未读数多半就在那一行），
+    连同那一刻的画面，界面上可以拖着换一块。"""
+    st = studio(request)
+    if not (st.root / app).is_dir():
+        raise HTTPException(404, "这个应用已经不在了：回到应用页看看")
+    flows = _read_flows(st, app)
+    out = {"app_title": st.app_title(app), "flows": flows, "flow": None, "signal": None}
+    chosen = next((f for f in flows if f["stem"] == flow), None)
+    if chosen is None:
+        return out
+    out["flow"] = chosen
+    f = Flow.load(st.root / app / "flows" / f"{flow}.yaml")
+    step = next((s for s in f.steps if isinstance(s, (Click, Hover)) and not s.win and s.shot
+                 and (f.base_dir / s.shot).exists()), None)
+    shot = f.base_dir / step.shot if step else f.reference_path
+    if shot is None or not shot.exists():
+        return out
+    w = f.window
+    region = None
+    if step is not None:
+        x, y = max(0.0, step.x - 80), max(0.0, step.y - SIGNAL_H / 2)
+        region = {"x": round(x), "y": round(y), "w": round(min(SIGNAL_W, w.width - x)), "h": SIGNAL_H}
+    out["signal"] = {"url": st.file_url(shot), "width": w.width, "height": w.height, "region": region}
+    return out
+
+
+class NewMonitor(BaseModel):
+    app: str
+    name: str
+    flow: str
+    inputs: dict[str, str] = {}
+    signal: Region | None = None
+    every_minutes: int = 120
+
+
+@router.post("")
+def create(body: NewMonitor, request: Request):
+    """建一个监控。第一次读只把现在的内容记下来，不算新的。"""
+    st = studio(request)
+    app_dir = (st.root / body.app).resolve()
+    if not app_dir.is_relative_to(st.root.resolve()) or not app_dir.is_dir():
+        raise HTTPException(404, "这个应用已经不在了：回到应用页看看")
+    if not any(f["stem"] == body.flow for f in _read_flows(st, body.app)):
+        raise HTTPException(400, "这个流程不能拿来监控：它要有「读取」步骤、不能会发送")
+    name = body.name.strip() or "新监控"
+    mid = new_id(app_dir, name)
+    save_monitor(app_dir, mid, MonitorConfig(name=name, flow=body.flow, inputs=body.inputs, signal=body.signal,
+                                             every_minutes=body.every_minutes))
+    return {"key": f"{body.app}/{mid}"}
 
 
 @router.get("/{platform}/{mid}")
