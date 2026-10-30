@@ -126,6 +126,17 @@ def test_cut_off_name_clicks_where_it_was_recorded():
     assert loc.found and (loc.dx, loc.dy) == (0, 0) and (loc.x, loc.y) == (60, 120)
 
 
+def test_icon_read_as_a_letter_is_dropped():
+    """「G 编辑个性签名」的 G 是图标：去掉它按「包含」找，没挪位置时偏移还是 0。"""
+    line = box("G 编辑个性签名", 100, 40, w=150)
+    t = suggest([line], 160, 50)
+    assert (t.text, t.match) == ("编辑个性签名", "contains")
+    step = Click(id="s01", x=160, y=50, locate="text", text_target=t.model_dump())
+    loc = locate_text(step, t.text, BLANK, 1.0, lambda _: [line])
+    assert loc.found and (loc.dx, loc.dy) == (0, 0)
+    assert suggest([box("A plan", 100, 40)], 120, 50).text == "A plan"  # 后面是英文的不动
+
+
 def test_preview_line_gives_the_name_above_it():
     """会话一行两行字：点在第二行（最后一条消息，每来一条就变）上也按上面的名字找；隔得开的菜单项不算一项。"""
     rows = [box("全体成员", 116, 296, w=64, h=21), box("初步方案已经发群里了", 115, 316, w=150, h=21),

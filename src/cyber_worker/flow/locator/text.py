@@ -18,6 +18,8 @@ NEAR_X, NEAR_Y = 160, 120  # 执行时先在录制位置周围这么大一圈里
 ROW_REACH = 120  # 录制时点在同一行、离字这么近（点）也算点的是这段字：点头像、点这一行的空白处
 TITLE_GAP, TITLE_ALIGN = 6, 8  # 正上方挨着（间隔不到这么多点）、左边对齐的那行字是同一项的标题（会话名字在消息上面）
 ELLIPSIS = ("…", "...", "⋯")  # 名字太长显示不全时末尾的省略号
+# 开头单独一个字母再空格、后面是中文：多半是图标被认成了字母（「G 编辑个性签名」的 G 是一支笔）
+ICON_PREFIX = re.compile(r"^[A-Za-z]\s+(?=[^\x00-\x7f])")
 # 每次都不一样的字不能拿来找：时间、日期、未读数。去掉「昨天」「星期二」「下午」这类词以后只剩数字和符号的都算
 # （「昨天 21:30」「下午 3:05」「10/28」「99+」「3 分钟前」）
 _DAY_WORDS = re.compile(r"昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|上午|下午|中午|晚上|凌晨|早上|(秒|分钟|小时|天)前")
@@ -86,16 +88,20 @@ def in_points(boxes: list[TextBox], scale: float) -> list[TextBox]:
 
 
 def target_of(box: TextBox) -> TextTarget:
-    """按这一段字找（box 是点）：显示不全（末尾是省略号）的去掉省略号、改成「包含」。"""
-    text, match, w = box.text.strip(), "exact", box.w
+    """按这一段字找（box 是点）：开头被认成字母的图标、显示不全时末尾的省略号都去掉，改成「包含」。
+    去掉的部分连同它在框里占的宽度一起去掉（按字宽算）：执行时「包含」点的是剩下这几个字的中间，两边得是同一个参照。"""
+    line = box.text.strip()
+    unit = box.w / max(sum(_width(c) for c in line), 1)
+    text, match, x = line, "exact", box.x
+    if icon := ICON_PREFIX.match(text):
+        x = round(box.x + sum(_width(c) for c in icon.group()) * unit, 1)
+        text, match = text[icon.end():], "contains"
     for e in ELLIPSIS:
         if text.endswith(e):
-            # 框也只留字的那部分（按字宽算）：执行时「包含」点的是这几个字的中间，两边得是同一个参照
-            whole = sum(_width(c) for c in text)
             text, match = text[: -len(e)].rstrip(), "contains"
-            w = round(box.w * sum(_width(c) for c in text) / max(whole, 1), 1)
             break
-    return TextTarget(text=text, match=match, x=box.x, y=box.y, w=w, h=box.h)
+    w = box.w if text == line else round(sum(_width(c) for c in text) * unit, 1)
+    return TextTarget(text=text, match=match, x=x, y=box.y, w=w, h=box.h)
 
 
 def usable(text: str) -> bool:

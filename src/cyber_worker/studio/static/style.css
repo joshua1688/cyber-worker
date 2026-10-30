@@ -636,22 +636,19 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .badge.ok { background: var(--accent-soft); color: var(--accent); }
 .badge.find { background: var(--orange-soft); color: var(--orange); }
 .badge.text { background: var(--violet-soft); color: var(--violet); }
-/* 按文字找：找哪段字、为什么、当前画面里找不找得到 */
-.loc-card {
-  grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; padding: 12px;
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+/* 按文字找的目标：紫框里是要找的字（和按图找的橙框缩略图同一个位置），下面一行说找不找得到 */
+.text-chip {
+  min-width: 0; max-width: 190px; height: 44px; padding: 0 10px; border: 1px dashed var(--violet); border-radius: 6px;
+  background: var(--canvas-bg); color: var(--text); font: inherit; font-weight: 600; cursor: text;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.loc-what { font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.loc-why { font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.text-chip.editing { border-style: solid; font-weight: 400; cursor: auto; }
 .loc-status { font-size: 12px; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 .loc-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .loc-status.ok { color: var(--accent); }
 .loc-status.warn { color: var(--warn); }
 .loc-status.info { color: var(--info); }
 .loc-status.muted { color: var(--text-3); }
-.loc-switch { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
-details.loc-more { grid-column: 1 / -1; margin-top: 4px; }
-details.loc-more > .fields { margin-top: 10px; }
 .target-thumb {
   display: grid; place-items: center; min-width: 64px; height: 44px; padding: 3px; border-radius: 6px;
   background: var(--canvas-bg); border: 1px dashed var(--orange); overflow: hidden;

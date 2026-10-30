@@ -481,6 +481,7 @@ function syncStage() {
 
 const ELLIPSIS = ["…", "...", "⋯"];  // 名字太长显示不全时末尾的省略号（同 locator/text.ELLIPSIS）
 const ROW_REACH = 120;  // 点在同一行、离字这么近也算点的是这段字（同 locator/text.ROW_REACH）
+const ICON_PREFIX = /^[A-Za-z]\s+(?=[^\x00-\x7f])/u;  // 开头单独一个字母再空格、后面是中文：多半是图标被认成了字母（同 locator/text.ICON_PREFIX）
 const HAS_VAR = /\{[^{}]+\}/u;
 // 每次都不一样的字（时间、日期、未读数）和太短的（头像常被认成「0」）不拿来找（同 locator/text.usable）
 const DAY_WORDS = /昨天|今天|前天|刚刚|(星期|周)[一二三四五六日天]|上午|下午|中午|晚上|凌晨|早上|(秒|分钟|小时|天)前/gu;
@@ -498,18 +499,22 @@ function locateMode(s) {
 
 // 按这一段字找：显示不全（末尾省略号）的去掉省略号、改成「包含」（同 locator/text.target_of）
 function targetOf(box, old = {}) {
-  let text = box.text.trim(), match = "exact", w = box.w;
-  const e = ELLIPSIS.find((x) => text.endsWith(x));
-  if (e) {
-    // 框也只留字的那部分（按字宽算，同 locator/text.target_of）：执行时「包含」点的是这几个字的中间
-    const width = (t) => [...t].reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u.test(c) ? 2 : 1), 0);
-    const whole = width(text);
-    [text, match] = [text.slice(0, -e.length).trimEnd(), "contains"];
-    w = Math.round((box.w * width(text)) / Math.max(whole, 1) * 10) / 10;
+  // 去掉的部分（图标、省略号）连同它在框里占的宽度一起去掉（按字宽算，同 locator/text.target_of）：
+  // 执行时「包含」点的是剩下这几个字的中间，两边得是同一个参照
+  const width = (t) => [...t].reduce((n, c) => n + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u.test(c) ? 2 : 1), 0);
+  const line = box.text.trim(), unit = box.w / Math.max(width(line), 1);
+  let text = line, match = "exact", x = box.x;
+  const icon = ICON_PREFIX.exec(text);
+  if (icon) {
+    x = Math.round((box.x + width(icon[0]) * unit) * 10) / 10;
+    [text, match] = [text.slice(icon[0].length), "contains"];
   }
+  const e = ELLIPSIS.find((t) => text.endsWith(t));
+  if (e) [text, match] = [text.slice(0, -e.length).trimEnd(), "contains"];
+  const w = text === line ? box.w : Math.round(width(text) * unit * 10) / 10;
   const keep = { timeout: old.timeout, region: old.region };
   return { ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v != null)), text, match,
-    x: box.x, y: box.y, w, h: box.h };
+    x, y: box.y, w, h: box.h };
 }
 
 // 点 (x, y) 点的是哪段字：点在字上，或同一行、离字不远；只看能拿来找的字（同 locator/text.text_at）
@@ -910,14 +915,14 @@ function renderStepPane() {
           <button type="button" data-v="hold" class="${mode === "hold" ? "on" : ""}">长按</button></div>
         ${mode === "hold" ? `${num("hold", s.hold, 0.1)}<span class="muted">秒</span>` : ""}`,
         mode === "hold" ? "按住不放的时长，比如按住说话" : "打开聊天、打开文件这类操作通常要双击")
-      + locateField(s)
+      + locateField(s, more)
       + field("发送", toggle("sends", s.sends, "这一下就是「发送」"), "空跑时会跳过这一步；必须指定所在页面");
     more.push(["按键", buttonSelect(s.button)], ["同时按住", modChips(s.modifiers), "比如按住 Ctrl 多选"]);
   } else if (s.action === "hover") {
     body += field("位置", `x ${num("x", s.x, 0.1)} y ${num("y", s.y, 0.1)}`, "鼠标停在哪里；也可以在画面上拖动标记")
       + field("停多久", `${num("seconds", s.seconds, 0.1)}<span class="muted">秒</span>`,
         "停在这里等资料卡、菜单这类悬停才出现的东西弹出来")
-      + locateField(s);
+      + locateField(s, more);
   } else if (s.action === "drag") {
     body += field("起点", `x ${num("x", s.x, 0.1)} y ${num("y", s.y, 0.1)}`, "画面上圆点是起点、方块是终点，都可以直接拖")
       + field("终点", `x ${num("x2", s.x2, 0.1)} y ${num("y2", s.y2, 0.1)}`)
@@ -1337,6 +1342,7 @@ $("#pane-step").addEventListener("change", (e) => {
   let v = el.type === "checkbox" ? el.checked : el.value;
   if (el.dataset.t === "num") v = el.value === "" ? null : Number(el.value);
   if ((name === "expected_page" || name === "win") && v === "") v = null;
+  if (name === "text_target.text") S.editText = null;  // 改完了：变回紫框
   if (name === "text_target.text" && !String(v).trim()) {
     toast("要找的字不能空：写上要点的那段字，或者点「换一段字」在画面上点一段", true);
     return renderStepPane();
@@ -1365,9 +1371,24 @@ $("#pane-step").addEventListener("change", (e) => {
   });
 });
 $("#pane-step").addEventListener("toggle", (e) => {
-  if (e.target.matches("details.loc-more")) S.locMoreOpen = e.target.open;
-  else if (e.target.matches("details.more")) S.moreOpen = e.target.open;
+  if (e.target.matches("details.more")) S.moreOpen = e.target.open;
 }, true);
+// 就地改字：改完（回车、点别处）或者没改就离开，都变回紫框
+$("#pane-step").addEventListener("focusout", (e) => {
+  if (!e.target.matches(".text-chip.editing")) return;
+  setTimeout(() => {
+    if (S.editText == null) return;
+    S.editText = null;
+    renderStepPane();
+  });
+});
+$("#pane-step").addEventListener("keydown", (e) => {
+  if (e.target.matches(".text-chip.editing") && (e.key === "Enter" || e.key === "Escape")) {
+    if (e.key === "Escape") e.target.value = e.target.defaultValue;
+    e.stopPropagation();
+    e.target.blur();
+  }
+});
 // 点按钮时输入框会先失焦，所以失焦前记下光标位置
 $("#pane-step").addEventListener("focusout", (e) => {
   if (e.target.dataset.f !== "text") return;
@@ -1389,9 +1410,10 @@ $("#pane-step").addEventListener("click", (e) => {
     });
     return;
   }
-  const loc = e.target.closest('[data-seg="locate"] button, [data-loc]');
+  const loc = e.target.closest('[data-seg="locate"] button');
   if (loc && !loc.disabled) {
-    const v = loc.dataset.v || loc.dataset.loc;
+    const v = loc.dataset.v;
+    if (v === "text" && locateMode(S.flow.steps[S.selected]) === "text") return;
     if (v === "text") useText();
     else if (v === "image" && !S.flow.steps[S.selected].target) setAnchorMode(true, "target");
     else mutate((sc) => {
@@ -1399,6 +1421,14 @@ $("#pane-step").addEventListener("click", (e) => {
       delete st.locate;  // 按图 / 固定坐标照旧看 use_target；要找的字留着，切回来不用重新选
       st.use_target = v === "image";
     });
+    return;
+  }
+  if (e.target.closest("[data-edit-text]")) {
+    S.editText = S.selected;
+    renderStepPane();
+    const input = $("#pane-step .text-chip.editing");
+    input?.focus();
+    input?.select();
     return;
   }
   if (e.target.closest("[data-pick-text]")) {
@@ -1673,22 +1703,25 @@ async function saveTarget(r) {
   }
 }
 
-// 点击 / 悬停的「定位」：按图找 / 按文字找 / 固定坐标。按图找：目标图缩略图、最多等几秒、重新框选
-function locateField(s) {
+// 点击 / 悬停的「定位」：按图找 / 按文字找 / 固定坐标，三种都是「目标 + 最多等」这一套：
+// 按图找的目标是一块图（重新框选），按文字找的目标是一段字（点它改字、换一段字）。不常用的放进这一步的「更多」
+function locateField(s, more) {
   const mode = locateMode(s);
-  if (mode === "text") return textLocateField(s);
   const has = !!s.target;
   const url = S.detail?.targets?.[s.id];
   const seg = `<div class="seg" data-seg="locate">
       <button type="button" data-v="image" class="${mode === "image" ? "on" : ""}">按图找</button>
-      <button type="button" data-v="text">按文字找</button>
+      <button type="button" data-v="text" class="${mode === "text" ? "on" : ""}">按文字找</button>
       <button type="button" data-v="fixed" class="${mode === "coord" ? "on" : ""}">固定坐标</button></div>`;
   const help = mode === "image" ? "执行时先在窗口里找这块图，找到了点在它上面；界面变了（列表多了一条）也能点中，找不到就等，超时中止"
+    : mode === "text" ? "执行时先认出窗口里的字，找到这段字才点；样子一样、只有字不同（会话列表里的名字、菜单项）也能点对，列表换了顺序也不怕"
     : has ? "按录制时的坐标点，界面一变就可能点错"
     : "录制时这里认不出来（空白、纯色），所以按坐标点；可以改成按文字找，或者自己框一块目标图";
   let html = field("定位", seg, help);
   if (S.pickText === S.selected) {
-    html += field("", `<span class="muted">在左边画面上点一段字（Esc 取消）</span>`);
+    html += field("", `<span class="loc-status info">在左边画面上点一段字（Esc 取消）</span>`);
+  } else if (mode === "text") {
+    html += textTarget(s, more);
   } else if (mode === "image") {
     html += field("目标", `<span class="target-thumb">${url ? `<img src="${url}" alt="目标图">` : ""}</span>
         <button type="button" class="btn sm" data-reframe>${icon("scan")}重新框选</button>`,
@@ -1700,18 +1733,15 @@ function locateField(s) {
   return html;
 }
 
-// 按文字找：找哪段字、为什么这样找、当前画面里找不找得到；不常用的（包含就算、区域、最多等）收进「更多」
-function textLocateField(s) {
+// 按文字找的「目标」：紫框里是要找的字（点一下就地改）、换一段字；下面一行说当前画面里找不找得到
+function textTarget(s, more) {
   const t = s.text_target;
-  const vary = HAS_VAR.test(t.text);
-  const what = `${t.match === "contains" ? "点包含" : "点写着"}「${escapeHtml(t.text)}」的地方`;
-  const why = s.target ? "按字找：样子一样、只有字不同（会话列表里的名字、菜单项）时也能点对"
-    : "这里按图认不出来（和别处长得一样），按字可以：列表换了顺序也能点对";
-  const picking = S.pickText === S.selected;
+  const chip = S.editText === S.selected
+    ? `<input type="text" class="input text-chip editing" data-f="text_target.text" value="${escapeHtml(t.text)}" aria-label="要找的字">`
+    : `<button type="button" class="text-chip" data-edit-text title="点一下改字">${escapeHtml(t.text)}</button>`;
   let status;
-  if (picking) status = ["info", "在左边画面上点一段字（Esc 取消）"];
-  else if (S.frame === "shot") status = ["muted", "切到「录制画面」或「当前画面」，看看找不找得到"];
-  else if (vary) status = ["muted", "带变量：执行时才知道找哪段字"];
+  if (S.frame === "shot") status = ["muted", "切到「录制画面」或「当前画面」，看看找不找得到"];
+  else if (HAS_VAR.test(t.text)) status = ["muted", "带变量：执行时才知道找哪段字"];
   else if (S.texts?.error) status = ["warn", S.texts.error];
   else if (!S.texts?.data) status = ["muted", "正在认画面上的字…"];
   else {
@@ -1720,26 +1750,17 @@ function textLocateField(s) {
       : n === 1 ? ["ok", "当前画面里找得到，只有 1 处"]
       : ["info", `当前画面里有 ${n} 处，执行时点离录制位置最近的那处`];
   }
-  const region = t.region
-    ? `<span class="muted">只在框出的那块里找</span><button type="button" class="link" data-clear-region>改成整个窗口</button>`
-    : `<button type="button" class="btn sm" data-text-region>${icon("scan")}框一块区域</button>`;
-  return `<div class="loc-card">
-      <div class="loc-head"><span class="badge text">${icon("type")}按文字找</span></div>
-      <div class="loc-what">${what}</div>
-      <div class="loc-why">${why}</div>
-      <div class="loc-status ${status[0]}">${escapeHtml(status[1])}</div>
-    </div>`
-    + field("要找的字", `<input type="text" class="input" data-f="text_target.text" value="${escapeHtml(t.text)}">
-        <button type="button" class="btn sm" data-pick-text>${icon("pointer")}换一段字</button>`,
-      "可以写 {好友} 这样的变量，每次执行找不同的人；也可以点「换一段字」，在左边画面上点一段")
-    + `<div class="loc-switch"><button type="button" class="btn sm" data-loc="image">换成按图找</button>
-        <button type="button" class="btn sm" data-loc="coord">换成固定坐标</button></div>`
-    + `<details class="more loc-more"${S.locMoreOpen ? " open" : ""}><summary>${icon("chevron")}更多：包含就算、只在一块区域里找、最多等几秒</summary><div class="fields">`
-    + field("包含就算", toggle("text_target.match", t.match === "contains", "这一行里包含这段字就算对上"),
-      "名字太长显示不全（「张三丰的小…」）时勾上；不勾就要整段字一样（不管空格、全角半角、大小写）")
-    + field("在哪找", region, "只认这一块：更快，也不会被窗口里别处同样的字带偏")
-    + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`)
-    + `</div></details>`;
+  more.unshift(
+    ["包含就算", toggle("text_target.match", t.match === "contains", "这一行里包含这段字就算对上"),
+      "名字太长显示不全（「张三丰的小…」）时勾上；不勾就要整段字一样（不管空格、全角半角、大小写）"],
+    ["在哪找", t.region
+      ? `<span class="muted">只在框出的那块里找</span><button type="button" class="link" data-clear-region>改成整个窗口</button>`
+      : `<button type="button" class="btn sm" data-text-region>${icon("scan")}框一块区域</button>`,
+      "只认这一块：更快，也不会被窗口里别处同样的字带偏"]);
+  return field("目标", `${chip}<button type="button" class="btn sm" data-pick-text>${icon("pointer")}换一段字</button>`,
+      "要找的字可以写 {好友} 这样的变量，每次执行找不同的人；「换一段字」是在左边画面上点一段")
+    + field("", `<span class="loc-status ${status[0]}">${escapeHtml(status[1])}</span>`)
+    + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);
 }
 
 function nextPageName() {
