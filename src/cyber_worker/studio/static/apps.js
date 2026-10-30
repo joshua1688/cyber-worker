@@ -157,7 +157,7 @@ function monitorsHtml(a) {
   if (!list.length) {
     return `<div class="empty"><div class="empty-ico watch">${icon("eye", "lg")}</div><h3>还没有监控</h3>
       <p>让程序替你盯着群消息、好友动态：有新的就读下来。只读不发，等你不用电脑时才去看。</p>
-      <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("eye")}加一个监控</a></div>`;
+      <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("plus")}加一个监控</a></div>`;
   }
   return `
     <div class="apps-tools">
@@ -207,7 +207,7 @@ function appHtml(a) {
         : `${a.flows.length} 个流程 · ${t.runs ? `今天运行 ${t.runs} 次${t.bad ? `，${t.bad} 次失败` : "，全部成功"}` : "今天还没运行"}`}</p></div>
       <span class="grow"></span>
       ${tabsHtml(a)}
-      ${monitorsTab ? `<a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("eye")}加一个监控</a>`
+      ${monitorsTab ? `<a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("plus")}加一个监控</a>`
         : `<a class="btn primary" href="/?new=1&app=${encodeURIComponent(a.platform)}"><span class="rec-dot"></span>录一个新流程</a>`}
       <span class="more-group">
         <button class="btn" data-act="more" aria-label="更多操作" aria-haspopup="menu" title="更多操作">${icon("more")}</button>
