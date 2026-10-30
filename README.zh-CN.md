@@ -166,7 +166,7 @@ flowchart TD
 | Web 服务 | FastAPI + Uvicorn | studio |
 | 实时通信 | WebSocket | 录制时实时推步骤 |
 | 图像处理 | OpenCV | 区域变化检测、模板匹配、页面指纹 |
-| OCR | PaddleOCR | 文字按钮定位、内容提取 |
+| OCR | PaddleOCR 的 PP-OCRv6 模型（RapidOCR 的 ONNX 版，用 OpenCV 跑） | 按文字找点击、内容提取 |
 | 前端 | 原生 HTML + JS + Canvas | 纯 Web，不引任何前端 / 桌面 UI 框架；深色 / 浅色外观、设置中心、新手引导 |
 
 ## 🖱️ 执行约定
@@ -346,7 +346,7 @@ cyber-worker/
 │   │   │   ├── text.py             # 文字按钮（调 vision/ocr）
 │   │   │   └── icon.py             # 图标按钮（调 vision/template）
 │   │   ├── vision/                 # 视觉识别（纯图像算法）
-│   │   │   ├── ocr.py              # PaddleOCR 封装
+│   │   │   ├── ocr.py              # 文字识别（PP-OCRv6 模型，OpenCV 跑）
 │   │   │   ├── template.py         # OpenCV 模板匹配
 │   │   │   ├── fingerprint.py      # 页面指纹：判断当前在哪个页面
 │   │   │   ├── detect.py           # 区域变化检测（圈选区域 vs 基准图），供监控使用；录制时判断画面变没变
@@ -501,7 +501,7 @@ cyber-worker/
 | ✅ | 审计页（按可疑度排序、抽查、日报；出问题的步骤附「怎么修」和直达修改的按钮） |
 | ✅ | `studio/` 应用页（应用总览、每个应用的流程卡片：说明、最近一次运行）+ 流程设计器（新建 + 录制 + 编辑 + 锚点 + 按图找点击 + 等待页面 + 空跑 / 执行 + 深色 / 浅色外观 + 设置中心 + 新手引导；报错都附一键修复） |
 | ✅ | 平台包导出 / 导入（一键导出 `.cwpack`，拖进页面即导入，方便分享给其他人） |
-| ⬜ | 按文字找点击（OCR，`locator/text.py` + `vision/ocr.py`） |
+| 🚧 | 按文字找点击（OCR，`locator/text.py` + `vision/ocr.py`）：执行已完成（手写 YAML 可用），studio 界面待做 |
 | ⬜ | 平台包格式 + 通用 `ScreenAdapter`，用微信朋友圈验证 |
 | ⬜ | B站 / 抖音适配（只新增平台包，不改代码） |
 | ⬜ | `engine/` 人格解析 + 决策引擎 + 监控 |

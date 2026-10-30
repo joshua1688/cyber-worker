@@ -181,6 +181,22 @@ def test_save_validates_and_reports_problems(client):
     assert client.put(url, json=flow).status_code == 422
 
 
+def test_text_target_survives_save(client):
+    """按文字找的步骤（现在只能手写 YAML）在 studio 里打开、自动保存后，locate / text_target 不能丢。"""
+    d = new_flow(client)
+    url = f"/api/flows/{d['id']}/detail"
+    flow = d["flow"]
+    flow["variables"] = ["好友"]
+    flow["steps"] = [{"id": "s01", "action": "click", "x": 50, "y": 40, "locate": "text",
+                      "text_target": {"text": "{好友}", "match": "contains", "region": {"x": 0, "y": 0, "w": 200, "h": 300}}}]
+    saved = client.put(url, json=flow).json()
+    assert client.put(url, json=saved["flow"]).status_code == 200  # 编辑器拿到什么就原样写回什么
+    step = client.get(url).json()["flow"]["steps"][0]
+    assert step["locate"] == "text"
+    assert step["text_target"]["text"] == "{好友}" and step["text_target"]["match"] == "contains"
+    assert step["text_target"]["region"] == {"x": 0, "y": 0, "w": 200, "h": 300}
+
+
 def test_capture_then_anchor(client):
     d = new_flow(client)
     sid = d["id"]

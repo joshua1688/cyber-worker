@@ -1,0 +1,274 @@
+"""按文字找点击：比对规则、选哪一处、runner 里的找 / 等 / 中止，以及 OCR 模型的下载和字表。"""
+
+import random
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fakes import FakeIO, MemoryAudit
+from pydantic import ValidationError
+
+from cyber_worker.flow.audit.logger import StepStatus
+from cyber_worker.flow.locator.text import closest_text, locate_text, normalize
+from cyber_worker.flow.runner import Runner, RunStatus
+from cyber_worker.flow.schema import Click, Flow, Hover
+from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.flow.vision import ocr as ocr_mod
+from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable, TextBox, onnx_metadata
+
+BLANK = np.full((300, 400, 3), 255, np.uint8)
+
+
+def box(text, x, y, w=60, h=20, score=0.99):
+    return TextBox(text, x, y, w, h, score)
+
+
+def click(text="张三", match="exact", box_at=(100, 40, 60, 20), at=(110, 50), **extra):
+    """录制时「张三」在 (100, 40, 60×20)，点在它左边一点的 (110, 50)。"""
+    t = {"text": text, "match": match, **extra}
+    if box_at:
+        t.update(zip("xywh", box_at))
+    return Click(id="s01", x=at[0], y=at[1], locate="text", text_target=t)
+
+
+# ---- 比对 ----
+
+def test_normalize_ignores_width_case_and_spaces():
+    assert normalize("ＯＫ，收 到") == normalize("ok,收到")
+    assert normalize("发送(S)") == normalize("发送 （Ｓ）")
+
+
+def test_exact_does_not_match_a_longer_name():
+    """认字不做模糊匹配：「张三丰」不是「张三」，点错人比找不到危险。"""
+    loc = locate_text(click(), "张三", BLANK, 1.0, lambda _: [box("张三丰", 100, 40)])
+    assert not loc.found and loc.closest == "张三丰"
+
+
+def test_contains_clicks_on_the_words_not_the_line_centre():
+    line = box("李四: 文档已更新", 100, 100, w=180)  # 汉字算 2 个字宽，「:」和空格各算 1 个
+    loc = locate_text(click("文档", "contains", box_at=None, at=(0, 0)), "文档", BLANK, 1.0, lambda _: [line])
+    unit = 180 / 16  # 一共 16 个字宽；「文档」从第 6 个字宽开始，占 4 个，中心在第 8 个
+    assert loc.found and abs(loc.x - (100 + 8 * unit)) < 0.2 and loc.y == 110
+
+
+def test_nearest_of_several_matches_and_offset_kept():
+    boxes = [box("张三", 100, 240), box("张三", 100, 70)]  # 第二个离录制位置 (100, 40) 更近
+    loc = locate_text(click(), "张三", BLANK, 1.0, lambda _: boxes)
+    assert loc.found and loc.count == 2
+    assert (loc.dx, loc.dy) == (0, 30) and (loc.x, loc.y) == (110, 80)  # 点击处相对字的位置不变
+
+
+def test_without_recorded_box_clicks_the_middle_of_the_text():
+    loc = locate_text(click(box_at=None), "张三", BLANK, 1.0, lambda _: [box("张三", 200, 100)])
+    assert (loc.x, loc.y) == (230, 110)
+
+
+def test_region_and_retina_scale():
+    """只认 region 里的那块；Retina（2 倍）截图里的像素换回点。"""
+    seen = []
+
+    def read(img):
+        seen.append(img.shape)
+        return [box("张三", 20, 20, 120, 40)]  # 区域里的像素坐标
+
+    shot = np.zeros((600, 800, 3), np.uint8)
+    step = click(box_at=None, region={"x": 50, "y": 100, "w": 200, "h": 100})
+    loc = locate_text(step, "张三", shot, 2.0, read)
+    assert seen == [(200, 400, 3)]
+    assert (loc.x, loc.y) == (50 + (20 + 60) / 2, 100 + (20 + 20) / 2)
+
+
+def test_closest_text_only_when_somewhat_similar():
+    assert closest_text([box("设置", 0, 0), box("张三丰", 0, 0)], "张三") == "张三丰"
+    assert closest_text([box("设置", 0, 0)], "张三") == ""
+
+
+# ---- 步骤格式 ----
+
+def test_locate_text_requires_text_target():
+    with pytest.raises(ValidationError, match="需要 text_target"):
+        Click(id="s01", x=1, y=2, locate="text")
+
+
+def test_text_target_box_all_or_nothing():
+    with pytest.raises(ValidationError, match="要么都写"):
+        click(box_at=None, x=1)
+
+
+def test_locate_overrides_use_target():
+    image = {"image": "a.png", "x": 0, "y": 0, "w": 9, "h": 9}
+    assert Click(id="s", x=1, y=1, target=image).finds_target  # 旧文件：有目标图就按图找
+    s = Click(id="s", x=1, y=1, target=image, locate="text", text_target={"text": "a"})
+    assert s.finds_text and not s.finds_target
+    assert not Click(id="s", x=1, y=1, target=image, locate="coord").finds_target
+
+
+# ---- runner ----
+
+class FakeOcr:
+    """按顺序给出每次认出的字（最后一次一直重复），模拟字在执行过程中出现。"""
+
+    def __init__(self, *frames):
+        self.frames = list(frames)
+        self.n = 0
+        self.loaded = 0
+
+    def load(self):
+        self.loaded += 1
+
+    def read(self, img):
+        f = self.frames[min(self.n, len(self.frames) - 1)]
+        self.n += 1
+        return f
+
+
+@pytest.fixture
+def env(tmp_path):
+    def make(ocr):
+        io = FakeIO(lambda: BLANK)
+        audit = MemoryAudit()
+        slept = []
+        runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=random.Random(0),
+                        sleep=slept.append, now=lambda: datetime(2026, 10, 30, 9, 0), ocr=ocr)
+        return io, audit, runner, slept
+    return make
+
+
+def flow(step=None, **extra):
+    step = step or {"id": "s01", "action": "click", "x": 110, "y": 50, "locate": "text",
+                    "text_target": {"text": "张三", "x": 100, "y": 40, "w": 60, "h": 20, "timeout": 2}}
+    return Flow.model_validate({"name": "m", "window": {"app": "QQ", "width": 400, "height": 300},
+                                "steps": [step], **extra})
+
+
+def clicked_at(io):
+    (_, (x, y), _), = [c for c in io.calls if c[0] == "click"]
+    return x - 100, y - 50  # 窗口原点 (100, 50)
+
+
+def test_text_moved_still_clicks_it(env):
+    io, audit, runner, _ = env(FakeOcr([box("张三", 100, 140)]))
+    r = runner.run(flow())
+    assert r.status is RunStatus.OK
+    x, y = clicked_at(io)
+    assert abs(x - 110) <= 2 and abs(y - 150) <= 2
+    assert "按文字找到「张三」，位置偏了 +0, +100（置信度 0.99）" in audit.entries[-1].detail
+
+
+def test_waits_for_text_then_clicks(env):
+    ocr = FakeOcr([], [], [box("张三", 100, 40)])
+    _, audit, runner, _ = env(ocr)
+    assert runner.run(flow()).status is RunStatus.OK
+    assert ocr.n == 3 and ocr.loaded == 1 and "位置没变" in audit.entries[-1].detail
+
+
+def test_text_never_appears_aborts_without_clicking(env):
+    io, audit, runner, slept = env(FakeOcr([box("张三丰", 100, 40)]))
+    r = runner.run(flow())
+    assert r.status is RunStatus.ABORTED
+    assert r.reason == "s01 没找到文字「张三」（等了 2 秒，画面里最像的是「张三丰」）"
+    assert not [c for c in io.calls if c[0] == "click"]  # 不会退回去点旧坐标
+    assert audit.entries[-1].status is StepStatus.ABORTED and audit.entries[-1].screenshot
+    assert 1.9 <= sum(slept) <= 2.1
+
+
+def test_text_with_variable(env):
+    step = {"id": "s01", "action": "click", "x": 110, "y": 50, "locate": "text", "text_target": {"text": "{好友}"}}
+    io, audit, runner, _ = env(FakeOcr([box("张三", 100, 40), box("李四", 100, 90)]))
+    r = runner.run(flow(step, variables=["好友"]), variables={"好友": "李四"})
+    assert r.status is RunStatus.OK and abs(clicked_at(io)[1] - 100) <= 2
+    assert "找到「李四」" in audit.entries[-1].detail
+
+
+def test_several_matches_noted(env):
+    _, audit, runner, _ = env(FakeOcr([box("张三", 100, 40), box("张三", 100, 200)]))
+    runner.run(flow())
+    assert "窗口里有 2 处，点了离录制位置最近的" in audit.entries[-1].detail
+
+
+def test_hover_by_text(env):
+    step = {"id": "s01", "action": "hover", "x": 110, "y": 50, "seconds": 0.2, "locate": "text",
+            "text_target": {"text": "张三"}}
+    io, _, runner, _ = env(FakeOcr([box("张三", 200, 100)]))
+    assert runner.run(flow(step)).status is RunStatus.OK
+    assert isinstance(flow(step).steps[0], Hover)
+    x, y = io.pos  # 停在了哪
+    assert abs(x - 100 - 230) <= 3 and abs(y - 50 - 110) <= 3
+
+
+def test_without_ocr_fails_with_plain_reason(env):
+    _, _, runner, _ = env(None)
+    r = runner.run(flow())
+    assert r.status is RunStatus.FAILED and r.reason == "没有配置文字识别，不能按文字找"
+
+
+def test_model_download_failure_says_what_to_do(env, tmp_path):
+    def offline(url, dest):
+        raise OSError("network down")
+
+    _, audit, runner, _ = env(Ocr(tmp_path / "models", download=offline))
+    r = runner.run(flow())
+    assert r.status is RunStatus.FAILED and r.reason.startswith("下载文字识别模型失败（OSError）：检查网络后重试")
+    assert "OcrUnavailable" not in audit.entries[-1].detail
+
+
+# ---- 模型文件 ----
+
+def test_corrupt_download_is_deleted(tmp_path):
+    def junk(url, dest):
+        dest.write_bytes(b"not a model")
+
+    with pytest.raises(OcrUnavailable, match="不完整"):
+        Ocr(tmp_path, download=junk).load()
+    assert not list(tmp_path.glob("*.onnx"))
+
+
+def _field(num, payload: bytes) -> bytes:
+    return bytes([num << 3 | 2, len(payload)]) + payload
+
+
+def test_onnx_metadata(tmp_path):
+    entry = _field(1, b"character") + _field(2, "张\n三".encode())
+    data = bytes([1 << 3, 8]) + _field(7, b"graph...") + _field(14, entry)  # ir_version、graph、metadata_props
+    (tmp_path / "m.onnx").write_bytes(data)
+    assert onnx_metadata(tmp_path / "m.onnx") == {"character": "张\n三"}
+
+
+# ---- 真模型（模型已下载、有中文字体时才跑）----
+
+MODELS = Path(__file__).resolve().parents[2] / "user_data" / "models"
+FONTS = ["/System/Library/Fonts/STHeiti Medium.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf"]
+
+
+@pytest.mark.skipif(not all((MODELS / f).exists() for f, _, _ in ocr_mod.MODELS.values()), reason="模型没下载")
+def test_real_ocr_reads_a_chat_list():
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = next((f for f in FONTS if Path(f).exists()), None)
+    if font is None:
+        pytest.skip("没有中文字体")
+    img = Image.new("RGB", (480, 200), (245, 245, 245))
+    d = ImageDraw.Draw(img)
+    for i, name in enumerate(["张三", "张三丰", "文件传输助手"]):
+        d.text((90, 20 + i * 60), name, font=ImageFont.truetype(font, 26), fill=(20, 20, 20))
+    shot = np.array(img)[:, :, ::-1].copy()
+    boxes = Ocr(MODELS).read(shot)
+    assert [b.text for b in boxes] == ["张三", "张三丰", "文件传输助手"]
+    step = click(box_at=(90, 20, 60, 30), at=(100, 35))
+    loc = locate_text(step, "张三丰", shot, 1.0, Ocr(MODELS).read)
+    assert loc.found and loc.count == 1 and abs(loc.y - 95) < 6
+
+
+def test_same_frame_is_read_once(tmp_path):
+    """等字出现时画面常常没变：一模一样的图不再认一遍，变了一个像素就重新认。"""
+    o = Ocr(tmp_path)
+    o._det = object()  # 当作已经加载好
+    calls = []
+    o._detect = lambda img: calls.append(1) or [(0, 0, 10, 10)]
+    o._recognize = lambda crops: [("张三", 0.9)]
+    img = np.zeros((20, 20, 3), np.uint8)
+    assert o.read(img) == o.read(img.copy()) and len(calls) == 1
+    img[0, 0] = 1
+    o.read(img)
+    assert len(calls) == 2

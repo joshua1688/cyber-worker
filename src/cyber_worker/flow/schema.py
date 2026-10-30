@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 
 class Window(BaseModel):
@@ -67,7 +67,72 @@ class Target(BaseModel):
         return [self.image, *([self.alt] if self.alt else [])]
 
 
-class Click(_StepBase):
+class Region(BaseModel):
+    x: float  # 窗口内，点
+    y: float
+    w: float = Field(gt=0)
+    h: float = Field(gt=0)
+
+
+class TextTarget(BaseModel):
+    """按文字找：执行时在窗口里认字（OCR），找到这段文字才点，点击处相对文字的位置和录制时一样。
+
+    样子一样、只有字不同的东西（会话列表里的名字、菜单项）按图分不出来，按字可以。
+    认字不做模糊匹配：认成「张三丰」也算「张三」就会点错人。找不到就等，超时中止，不会退回去点旧坐标。
+    """
+
+    text: str = Field(min_length=1)  # 支持 {变量}
+    match: Literal["exact", "contains"] = "exact"  # exact = 整段字一样（不管空格、全角半角、大小写）；contains = 包含
+    # 录制时这段字所在的区域（窗口内，点）：有好几处时选离它最近的，点击处相对它的位置不变。没有就点在字的正中间
+    x: float | None = None
+    y: float | None = None
+    w: float | None = None
+    h: float | None = None
+    region: Region | None = None  # 只在这块区域里找（比如只找会话列表）；没有就找整个窗口
+    timeout: float = Field(5.0, ge=0, le=120)  # 找不到时最多等几秒
+
+    @model_validator(mode="after")
+    def _box_complete(self) -> TextTarget:
+        if len({v is None for v in (self.x, self.y, self.w, self.h)}) > 1:
+            raise ValueError("text_target 的 x、y、w、h 要么都写，要么都不写")
+        return self
+
+    @property
+    def box(self) -> tuple[float, float, float, float] | None:
+        return None if self.x is None else (self.x, self.y, self.w, self.h)
+
+
+Locate = Literal["image", "text", "coord"]
+
+
+class _Locating(BaseModel):
+    """点击、悬停共用：这一步怎么定位。locate 没写（旧文件）就看 target / use_target。"""
+
+    locate: Locate | None = None  # image = 按图找，text = 按文字找，coord = 固定坐标
+    text_target: TextTarget | None = None
+
+    @model_validator(mode="after")
+    def _locate_has_target(self) -> _Locating:
+        if self.locate == "text" and self.text_target is None:
+            raise ValueError(f"{self.id}：按文字找（locate: text）需要 text_target")
+        if self.locate == "image" and self.target is None:
+            raise ValueError(f"{self.id}：按图找（locate: image）需要 target")
+        return self
+
+    @property
+    def finds_target(self) -> bool:
+        """按图找。"""
+        if self.locate is not None:
+            return self.locate == "image"
+        return self.target is not None and self.use_target
+
+    @property
+    def finds_text(self) -> bool:
+        """按文字找。"""
+        return self.locate == "text"
+
+
+class Click(_Locating, _StepBase):
     action: Literal["click"] = "click"
     x: float
     y: float
@@ -77,11 +142,7 @@ class Click(_StepBase):
     modifiers: list[Modifier] = []  # 点击时按住的键，如 Ctrl+点击 多选
     sends: bool = False  # 这一下就是「发送」：必须校验页面，空跑时跳过
     target: Target | None = None  # 有就按图找（录制时自动截取）；没有就按固定坐标
-    use_target: bool = True  # 关掉 = 有目标图也按固定坐标点
-
-    @property
-    def finds_target(self) -> bool:
-        return self.target is not None and self.use_target
+    use_target: bool = True  # 关掉 = 有目标图也按固定坐标点（写了 locate 就以 locate 为准）
 
 
 class Drag(_StepBase):
@@ -97,7 +158,7 @@ class Drag(_StepBase):
     modifiers: list[Modifier] = []
 
 
-class Hover(_StepBase):
+class Hover(_Locating, _StepBase):
     """把鼠标移到 (x, y) 停 seconds 秒：悬停才会出现的资料卡、菜单、浮出的按钮。
     录制时只有悬停之后画面真的变了（弹出新窗口、窗口内容变了）才记这一步。"""
 
@@ -108,10 +169,6 @@ class Hover(_StepBase):
     target: Target | None = None  # 同点击：有就按图找（比如头像），列表顺序变了也能停对地方
     use_target: bool = True
     delay_after: float = 0.0  # 停够 seconds 已经等过了
-
-    @property
-    def finds_target(self) -> bool:
-        return self.target is not None and self.use_target
 
 
 class TypeText(_StepBase):

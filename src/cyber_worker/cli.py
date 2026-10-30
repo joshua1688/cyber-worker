@@ -4,6 +4,7 @@
     cyber-worker record OUT.yaml --app WeChat --size 1200x900
     cyber-worker anchor FLOW.yaml PAGE --region x,y,w,h
     cyber-worker run FLOW.yaml [--dry-run] [--var name=value ...]
+    cyber-worker ocr IMAGE [--find 文字] [--contains]
 """
 
 from __future__ import annotations
@@ -127,6 +128,36 @@ def cmd_run(args) -> int:
     return 0 if result.status in (RunStatus.OK, RunStatus.DRY_RUN_STOPPED) else 1
 
 
+def cmd_ocr(args) -> int:
+    from cyber_worker.config import Config
+    from cyber_worker.flow.locator.text import normalize
+    from cyber_worker.flow.screenshot.storage import read_image
+    from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
+
+    try:
+        img = read_image(Path(args.image))
+    except (OSError, ValueError):
+        print(f"读不出图片：{args.image}（要 PNG / JPG / WebP）")
+        return 1
+    ocr = Ocr(Config.load(args.config).paths.user_data / "models")
+    try:
+        ocr.load()
+    except OcrUnavailable as e:
+        print(e)
+        return 1
+    boxes = ocr.read(img)
+    want = normalize(args.find) if args.find else None
+    hits = 0
+    for b in boxes:
+        text = normalize(b.text)
+        hit = want is not None and (want in text if args.contains else want == text)
+        hits += hit
+        print(f"{'→ ' if hit else '  '}{b.text}    （{b.x:g}, {b.y:g}, {b.w:g}×{b.h:g} 像素，置信度 {b.score:.2f}）")
+    if want is not None:
+        print(f"「{args.find}」：{'找到 ' + str(hits) + ' 处' if hits else '没找到'}")
+    return 0 if want is None or hits else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cyber-worker")
     parser.add_argument("--config", default="config.toml")
@@ -154,6 +185,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--var", action="append", default=[], help="变量 name=value，可重复")
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("ocr", help="认出图片里的字（试按文字找用）")
+    p.add_argument("image")
+    p.add_argument("--find", help="要找的文字：标出对得上的那几处")
+    p.add_argument("--contains", action="store_true", help="包含就算（默认要整段一样）")
+    p.set_defaults(func=cmd_ocr)
 
     args = parser.parse_args(argv)
     try:

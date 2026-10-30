@@ -23,6 +23,7 @@ class Located:
     count: int = 0  # 窗口里有几处像目标
     # 没找到、但有一处挺像（≥ NEAR）：x, y 是那一处该点的位置。多半是按钮没被悬停，颜色和录制时不一样
     near: bool = False
+    closest: str = ""  # 按文字找没找到时：画面里最像要找的那段字（写进中止原因）
 
 
 NEAR = 0.6

@@ -3,7 +3,7 @@
 安全规则：
 - 输入和发送之前必须核对页面指纹；没有声明 expected_page、没有 pages.yaml 一律中止；
   页面还没出现就等（最多 PAGE_WAIT 秒），等不到才中止——电脑卡一下不至于失败。
-- 按图找的点击：先在窗口里找目标图，找到才点；找不到就等（最多 target.timeout 秒），超时中止，
+- 按图找 / 按文字找的点击：先在窗口里找目标图 / 那段字，找到才点；找不到就等（最多 timeout 秒），超时中止，
   不会退回去点录制时的旧坐标（宁可不点，也不点错）。
 - 空跑时遇到「发送」步骤：截图、记为 skipped，然后结束本次运行（发送之后的步骤依赖发送后的页面状态）。
 """
@@ -25,6 +25,7 @@ from cyber_worker.flow.anchors import learn_look
 from cyber_worker.flow.audit.logger import AuditEntry, AuditSink, StepStatus
 from cyber_worker.flow.io.base import CalibrationError, ScreenIO, WindowGeometry
 from cyber_worker.flow.locator.icon import Located, locate_click
+from cyber_worker.flow.locator.text import locate_text
 from cyber_worker.flow.schema import (
     MAIN,
     Click,
@@ -40,6 +41,7 @@ from cyber_worker.flow.schema import (
 )
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage, read_image
 from cyber_worker.flow.vision.fingerprint import PageBook, match_page
+from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
 
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
@@ -88,8 +90,10 @@ class Runner:
         rng: random.Random | None = None,
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = datetime.now,
+        ocr: Ocr | None = None,
     ) -> None:
         self.io = io
+        self.ocr = ocr  # 按文字找用；没有就不能跑按文字找的步骤
         self.storage = storage
         self.audit = audit
         self.rng = rng or random.Random()
@@ -189,6 +193,15 @@ class Runner:
                         log(step.id, step.action, StepStatus.ABORTED, screenshot=shot_path,
                             expected_page=step.expected_page, page_score=page_score, detail=reason)
                         return RunResult(run_id, RunStatus.ABORTED, done, reason)
+                elif isinstance(step, (Click, Hover)) and step.finds_text:
+                    text = flow.render_text(step.text_target.text, variables)
+                    where, shot_path, before = self._find_text(step, text, geo, gate)
+                    if not where.found:
+                        seen = f"画面里最像的是「{where.closest}」" if where.closest else "画面里没认出相近的字"
+                        reason = (f"{step.id} 没找到文字「{text}」（等了 {step.text_target.timeout:g} 秒，{seen}）")
+                        log(step.id, step.action, StepStatus.ABORTED, screenshot=shot_path,
+                            expected_page=step.expected_page, page_score=page_score, detail=reason)
+                        return RunResult(run_id, RunStatus.ABORTED, done, reason)
 
                 if dry_run and getattr(step, "sends", False):
                     shot = self.storage.save(self.io.capture(geo), at=self.now(),
@@ -206,8 +219,11 @@ class Runner:
                 else:
                     self.sleep(step.delay_after)
                     shot = self._after_shot(geo, step)
-                    detail = "，".join(x for x in (page_note, _found_text(where) if where else "") if x)
-                    if where is not None and self._learn(flow, step, where, before, geo.scale):
+                    found = ""
+                    if where is not None:
+                        found = _found_words(where, text) if step.finds_text else _found_text(where)
+                    detail = "，".join(x for x in (page_note, found) if x)
+                    if where is not None and step.finds_target and self._learn(flow, step, where, before, geo.scale):
                         detail += f"，{LEARNED_NOTE}"
                     if shot is None and before is not None:
                         shot = str(self.storage.save(before, at=self.now(), step_id=step.id, action=step.action))
@@ -222,6 +238,9 @@ class Runner:
                 reason = "检测到你在用电脑，已中止当前步骤"
                 log(step.id, step.action, StepStatus.ABORTED, detail=reason)
                 return RunResult(run_id, RunStatus.ABORTED, done, reason)
+            except OcrUnavailable as e:  # 模型没下载下来：消息本身就说了怎么办，不带异常类名
+                log(step.id, step.action, StepStatus.FAILED, detail=str(e))
+                return RunResult(run_id, RunStatus.FAILED, done, str(e))
             except Exception as e:  # noqa: BLE001 —— 任何异常都要留审计，不能让执行器吞掉
                 log(step.id, step.action, StepStatus.FAILED, detail=f"{type(e).__name__}: {e}")
                 return RunResult(run_id, RunStatus.FAILED, done, str(e))
@@ -340,6 +359,24 @@ class Runner:
             path = str(self.storage.save(last["shot"], at=self.now(), step_id=step.id, action="find"))
         return last["loc"], path, last["shot"]
 
+    def _find_text(self, step: Click | Hover, text: str, geo: WindowGeometry, gate: Gate):
+        """在窗口里认字、找 text；返回 (定位结果, 截图路径, 最后一次截的画面)。找不到时截图留给审计。"""
+        if self.ocr is None:
+            raise OcrUnavailable("没有配置文字识别，不能按文字找")
+        self.ocr.load()  # 第一次要加载（可能还要下载）模型：放在等之前，不占 timeout
+        last: dict = {}
+
+        def attempt() -> bool:
+            last["shot"] = self.io.capture(geo)
+            last["loc"] = locate_text(step, text, last["shot"], geo.scale, self.ocr.read)
+            return last["loc"].found
+
+        self._poll(attempt, gate, step.text_target.timeout)
+        path = None
+        if not last["loc"].found:
+            path = str(self.storage.save(last["shot"], at=self.now(), step_id=step.id, action="find"))
+        return last["loc"], path, last["shot"]
+
     def _perform(self, step, geo: WindowGeometry, flow: Flow, variables, gate: Gate,
                  where: Located | None = None) -> None:
         if isinstance(step, Click):
@@ -392,6 +429,12 @@ CLOSED_NOTE = "点完窗口就关了，截图是点之前的画面"
 SHIFT_NOTE = "页面锚点挪了位置"  # 页面对上了，但锚点不在录制时的地方（界面布局变了）；审计里会进「待看」
 LEARN_BELOW = 0.9  # 按图找的得分低于这个（但过了门槛）：按钮样子变了一点，自动记住新样子
 LEARNED_NOTE = "按钮样子变了，已自动记住新样子"
+
+
+def _found_words(where: Located, text: str) -> str:
+    many = f"，窗口里有 {where.count} 处，点了离录制位置最近的" if where.count > 1 else ""
+    moved = "位置没变" if not where.dx and not where.dy else f"位置偏了 {where.dx:+g}, {where.dy:+g}"
+    return f"按文字找到「{text}」，{moved}（置信度 {where.score:.2f}{many}）"
 
 
 def _found_text(where: Located) -> str:

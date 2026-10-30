@@ -166,7 +166,7 @@ Who owns each step:
 | Web service | FastAPI + Uvicorn | studio |
 | Real-time | WebSocket | Live push of steps during recording |
 | Image processing | OpenCV | Region change detection, template matching, page fingerprints |
-| OCR | PaddleOCR | Text-button targeting, content extraction |
+| OCR | PaddleOCR's PP-OCRv6 models (RapidOCR's ONNX export, run by OpenCV) | Find-by-text clicks, content extraction |
 | Frontend | Vanilla HTML + JS + Canvas | Web only, no frontend / desktop UI framework; dark / light appearance, settings center, onboarding tour |
 
 ## 🖱️ Execution rules
@@ -346,7 +346,7 @@ cyber-worker/
 │   │   │   ├── text.py             # Text buttons (uses vision/ocr)
 │   │   │   └── icon.py             # Icon buttons (uses vision/template)
 │   │   ├── vision/                 # Visual recognition (pure image algorithms)
-│   │   │   ├── ocr.py              # PaddleOCR wrapper
+│   │   │   ├── ocr.py              # Text recognition (PP-OCRv6 models run by OpenCV)
 │   │   │   ├── template.py         # OpenCV template matching
 │   │   │   ├── fingerprint.py      # Page fingerprint: which page is on screen
 │   │   │   ├── detect.py           # Region change detection (selected region vs. baseline), used by monitor; also tells whether the frame changed while recording
@@ -501,7 +501,7 @@ cyber-worker/
 | ✅ | Audit page (suspicion ranking, spot checks, daily report; failed steps come with a "how to fix" note and a button straight to the fix) |
 | ✅ | `studio/` app pages (app overview, each app's flow cards: description, last run) + flow editor (create + record + edit + anchors + find-by-image clicks + wait-for-page + dry run / run + dark / light appearance + settings center + onboarding tour; every problem comes with a one-click fix) |
 | ✅ | Platform pack export / import (one-click `.cwpack` export, drop onto the page to import, easy to share with others) |
-| ⬜ | Find-by-text clicks (OCR, `locator/text.py` + `vision/ocr.py`) |
+| 🚧 | Find-by-text clicks (OCR, `locator/text.py` + `vision/ocr.py`): running works (hand-written YAML), studio UI to do |
 | ⬜ | Platform pack format + generic `ScreenAdapter`, validated on WeChat Moments |
 | ⬜ | Bilibili / Douyin (new platform packs only, no code changes) |
 | ⬜ | `engine/` persona parsing + decision engine + watching |

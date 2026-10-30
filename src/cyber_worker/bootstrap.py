@@ -18,6 +18,7 @@ from cyber_worker.flow.io.sounds import NullSound, Sound
 from cyber_worker.flow.recorder import RecordingBuilder
 from cyber_worker.flow.runner import Runner
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.flow.vision.ocr import Ocr
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 
@@ -115,7 +116,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         activity=executor.activity,
         storage=storage,
         audit=audit,
-        runner=Runner(effects, storage, audit),  # 只有执行经过特效层；录制、截图直接用 io
+        runner=Runner(effects, storage, audit, ocr=Ocr(data / "models")),  # 只有执行经过特效层；录制、截图直接用 io
         executor=executor,
         listen=lambda builder, stop: listen(builder, stop, io.input_to_points,
                                             locate=io.window_geometry_at, foreground=io.foreground,
