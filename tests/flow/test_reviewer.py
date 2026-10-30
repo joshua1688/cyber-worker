@@ -62,3 +62,17 @@ def test_weak_target_match_needs_a_look():
 def test_page_found_after_a_layout_shift_needs_a_look():
     moved = {**e(1, "ok", 0.99), "detail": "页面锚点挪了位置（+195, +0）"}
     assert suspicion(moved) >= 0.3 > suspicion(e(2, "ok", 0.99))
+
+
+def test_text_found_several_or_unsure_is_pending():
+    """按文字找：窗口里有好几处同样的字（可能点了同名的另一个）、认字没把握，都要看一眼。
+    用 runner 写的原话测，措辞改了这里会发现。"""
+    from cyber_worker.flow.locator.icon import Located
+    from cyber_worker.flow.runner import _found_words
+
+    def found(score, count):
+        return {**e(1, "ok", 0.99), "detail": _found_words(Located(True, 1, 2, 0, 0, score, count), "张三")}
+
+    assert suspicion(found(0.98, 1)) == 0.05
+    assert suspicion(found(0.98, 3)) == 0.5
+    assert suspicion(found(0.72, 1)) == 0.4

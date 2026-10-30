@@ -36,6 +36,22 @@ function weakTarget(e) {
     + `点「去修改」，在右边「目标」旁点「重新框选」，框一块只有它才有的区域。` };
 }
 
+// 成功了、但按文字找时窗口里有好几处同样的字，或者认字的把握不大（规则同 reviewer.text_found）
+function textFind(e) {
+  const m = /按文字找到「(.*)」，.*（置信度 ([\d.]+)(?:，窗口里有 (\d+) 处)?/.exec(e.detail || "");
+  if (e.status !== "ok" || !m) return null;
+  const no = stepNo(e) ? `第 ${stepNo(e)} 步` : "这一步";
+  if (+m[3] > 1) {
+    return { edit: true, text: `窗口里有 ${m[3]} 处「${m[1]}」，${no}点了离录制时位置最近的那处，可能是同名的另一个。`
+      + "看一眼截图，确认点对了；经常有同名的话，点「去修改」，在「更多」里「在哪找」框出只有它的那一块，或者把要找的字写得更完整。" };
+  }
+  if (+m[2] < 0.8) {
+    return { edit: true, text: `${no}按文字找到了「${m[1]}」，但认字的把握不大（置信度 ${m[2]}）。看一眼截图，确认点对了；`
+      + "字太小、背景太花时容易认错，可以点「去修改」改成按图找。" };
+  }
+  return null;
+}
+
 // 成功了、但页面锚点挪了位置（runner.SHIFT_NOTE）：界面布局变了，程序在整个窗口里找到了它。提醒看一眼，不用改流程
 function movedAnchor(e) {
   if (e.status !== "ok" || !/页面锚点挪了位置/.test(e.detail || "")) return null;
@@ -342,7 +358,7 @@ function renderViewer() {
   const reason = human(e.detail);
   const score = e.page_score == null ? "" : `，得分 ${e.page_score.toFixed(2)}`;
   const id = g.flowId;
-  const advice = isBad(e) || userStop(e) ? advise(e) : weakTarget(e) || movedAnchor(e);
+  const advice = isBad(e) || userStop(e) ? advise(e) : weakTarget(e) || textFind(e) || movedAnchor(e);
   v.innerHTML = `
     <div class="card-head viewer-head">
       <span class="pill ${tone(g)}">${status}</span>
