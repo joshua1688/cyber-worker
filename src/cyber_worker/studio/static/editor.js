@@ -1862,8 +1862,8 @@ function readMore() {
       : a.when === "every" ? ["多久看一次", `每 ${minutes} 分钟`]
       : ["没变化也看", `每 ${minutes} 分钟`, "一直没看出变化，到时间也去看一次"],
     ...(a.when === "signal" ? [["提示位置", a.signal
-      ? `<span class="muted">画面上橙色框</span><button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点</button>
-         <button type="button" class="btn sm" data-auto-signal-clear>不用了</button>`
+      ? `<span class="open-chip sig-chip">已选好<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用提示位置了">${icon("x")}</button></span>
+         <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点</button>`
       : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上点红点</button>`,
       "可选：提示在固定的地方（比如图标上的红点）时点一下；不点就看名字那一行"]] : []),
   ];
