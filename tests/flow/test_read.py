@@ -91,10 +91,10 @@ def test_region_offsets_and_order():
         return [TextBox("下面一行", 20, 300, 100, 30, 0.99), TextBox("上面一行", 20, 10, 100, 30, 0.99)]
 
     blocks = read_region(shot, 2.0, (50, 100, 300, 200), read)
-    assert [b.text for b in blocks] == ["上面一行", IMAGE, "下面一行"]
+    assert [b.text for b in blocks] == ["上面一行", "下面一行"]  # 没人发、没有字的图片不算一段
     assert (blocks[0].x, blocks[0].y) == (60, 105)
-    img = blocks[1]
-    assert img.kind == "image" and abs(img.x - 100) <= 2 and abs(img.y - 130) <= 2
+    (x, y, _w, _h), = find_images(shot[200:600, 100:700], [], 2.0)  # 区域里的图片，像素
+    assert abs((100 + x) / 2 - 100) <= 2 and abs((200 + y) / 2 - 130) <= 2
 
 
 def test_real_chat_screenshot():

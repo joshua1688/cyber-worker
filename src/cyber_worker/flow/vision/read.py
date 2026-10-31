@@ -625,7 +625,8 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
             said_all.append(Block("text", m.group(2).strip(), b.x, b.y, b.w, b.h, m.group(1)))
     if said_all:
         return sorted(said_all, key=lambda b: (b.y, b.x))
-    return [b for b in plain if b.kind == "image" or len(b.text.strip()) > 1]
+    # 没有头像时只要字：只有图片、没有字的块（盖在聊天上的表情面板）既不知道是谁、也没有内容
+    return [b for b in plain if b.kind == "text" and len(b.text.strip()) > 1]
 
 
 SAME_GROUND = 5  # 两行字的底色差不到这么多：同一块底（同一个气泡）。浅色的气泡和底板只差十来个色阶
