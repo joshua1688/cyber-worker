@@ -427,9 +427,6 @@ const Pics = (() => {
   return {
     who: () => fig(`<span class="tour-chips"><span class="open-chip">家庭群</span><span class="open-chip">周末徒步群</span><span class="tour-add">＋</span></span>`),
     area: () => fig(mini(mwin(chat) + frame(22, 24)), "✓ 框住整片", "good") + fig(mini(mwin(chat) + frame(52, 24)), "✗ 只框一小条", "bad"),
-    newAt: () => fig(mini(mwin(mline(55) + mline(42) + mline(50) + mline(60, "new"), "end")), "下面")
-      + fig(mini(mwin(mline(60, "new") + mline(55) + mline(42) + mline(50))), "上面")
-      + fig(mini(mwin(mline(55) + mline(60, "new") + mline(42) + mline(58, "new"))), "不固定"),
     when: () => fig(mini(mwin(mrow() + mrow("me ring", `<i class="mini-badge"></i>`) + mrow() + mrow()))),
   };
 })();

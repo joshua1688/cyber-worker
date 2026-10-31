@@ -43,7 +43,6 @@ class Reading:
     ok: bool
     reason: str = ""  # 没读成时的原因（找不到群、窗口没开…），带怎么修
     run_id: str | None = None
-    new_at: str = "bottom"  # top / bottom / any：新内容在上面、下面，还是位置不固定（没见过的就算）
     pieces: list[Piece] = field(default_factory=list)
 
 

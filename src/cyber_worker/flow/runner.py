@@ -83,7 +83,6 @@ class ReadResult:
     """一个「读取」步骤读到的东西：从上到下的段（见 vision/read）。监控拿它和上次的对齐，找出新的。"""
 
     step_id: str
-    new_at: str  # top / bottom / any：新内容在上面、下面，还是位置不固定
     blocks: list[Block]
 
 
@@ -214,7 +213,7 @@ class Runner:
                     shot = self.io.capture(geo)
                     blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read, skip=volatile,
                                          read_line=getattr(self.ocr, "read_line", None))
-                    reads.append(ReadResult(step.id, step.new_at, blocks))
+                    reads.append(ReadResult(step.id, blocks))
                     said = sum(b.who is not None for b in blocks)
                     if said:  # 谁说了什么
                         detail = f"读到 {said} 条消息"

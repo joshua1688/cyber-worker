@@ -139,7 +139,7 @@ def test_runner_hands_over_what_it_read(tmp_path):
     r = runner.run(flow, dry_run=True)  # 读取只看不动，空跑照样读
     assert r.status is RunStatus.OK and len(r.reads) == 1
     read = r.reads[0]
-    assert read.step_id == "s01" and read.new_at == "bottom" and [(b.who, b.text) for b in read.blocks] == [("阿紫", "大家好")]
+    assert read.step_id == "s01" and [(b.who, b.text) for b in read.blocks] == [("阿紫", "大家好")]
     assert read.blocks[0].y == 50  # 区域从 y=40 开始
     assert audit.entries[-1].detail == "读到 1 条消息" and audit.entries[-1].screenshot  # 「阿紫：大家好」是阿紫说的
     assert not [c for c in io.calls if c[0] in ("click", "char")]  # 不碰鼠标键盘

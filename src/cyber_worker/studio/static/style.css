@@ -1575,7 +1575,6 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .mini-body.end { justify-content: flex-end; }
 .mini-line { display: block; flex: none; height: 6px; border-radius: 3px; background: var(--text-3); opacity: .55; }
 .mini-line.me { align-self: flex-end; background: var(--accent); opacity: .45; }
-.mini-line.new { background: var(--teal); opacity: 1; }
 .mini-row { display: flex; align-items: center; gap: 4px; padding: 2px 3px; border-radius: 3px; }
 .mini-row .mini-line { flex: 1; }
 .mini-av { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); opacity: .7; }

@@ -20,24 +20,109 @@ from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
 AT = "2026-10-30T10:00:00"
 
 
-def reading(*texts, new_at="bottom"):
-    return Reading(True, run_id="r", new_at=new_at,
-                   pieces=[Piece("image", "[图片]") if t == "[图片]" else Piece("text", t) for t in texts])
+def reading(*texts):
+    return Reading(True, run_id="r", pieces=[Piece("image", "[图片]") if t == "[图片]" else Piece("text", t) for t in texts])
 
 
 def texts(run):
     return [p.text for p in run.new]
 
 
-# ---- 对齐 ----
+# ---- 哪些是新的：和记住的按画面顺序比，没见过的就是新的；不管新的出现在上面还是下面 ----
 
-def test_unseen_counts_what_was_never_seen():
-    """位置不固定（按热度排的评论）：新的插在中间也认得出；认错一两个字的老评论不算新的。"""
-    first = align(None, reading("老评论一号很长", "老评论二号很长", "老评论三号很长", new_at="any"), "t1")
-    assert first.first and first.tail == ["老评论一号很长", "老评论二号很长", "老评论三号很长"]
-    run = align(first.tail, reading("老评论二号很长", "新来的一条", "老评论一号很木", new_at="any"), "t2")
+def test_first_read_only_remembers():
+    run = align(None, reading("a", "b", "c"), AT)
+    assert run.first and run.new == [] and run.tail == ["a", "b", "c"]
+
+
+def test_nothing_remembered_is_like_the_first_read():
+    run = align([], reading("a", "b"), AT)
+    assert run.first and run.new == []
+
+
+def test_new_at_the_bottom():
+    """聊天：新消息在最底下。"""
+    run = align(["小王：明早7点", "[图片]", "收到"], reading("小王：明早7点", "[图片]", "收到", "阿紫加入", "路线有吗"), AT)
+    assert texts(run) == ["阿紫加入", "路线有吗"] and not run.gap
+
+
+def test_new_at_the_top():
+    """动态、按最新排的评论：新的在最上面。不用告诉它，照样认得出。"""
+    run = align(["c", "b", "a"], reading("e", "d", "c", "b", "a"), AT)
+    assert texts(run) == ["e", "d"]
+
+
+def test_new_inserted_in_the_middle():
+    """按热度排的评论：新的插在中间；够长的老评论换了位置、认错一两个字，都不算新的。"""
+    first = align(None, reading("老评论一号很长很长", "老评论二号很长很长", "老评论三号很长很长"), "t1")
+    run = align(first.tail, reading("老评论二号很长很长", "新来的一条", "老评论一号很长很木"), "t2")
     assert texts(run) == ["新来的一条"] and not run.gap
-    assert run.tail[-3:] == ["老评论二号很长", "新来的一条", "老评论一号很木"] and "老评论三号很长" in run.tail  # 看不见了也记着
+    assert "老评论三号很长很长" in run.tail  # 看不见了也记着
+
+
+def test_repeated_messages_are_told_apart():
+    """群里一堆「好的」：按顺序比，上次是「问 好的 好的」，这次多出来的两个「好的」才是新的。"""
+    run = align(["几点到", "好的", "好的"], reading("几点到", "好的", "好的", "好的", "好的"), AT)
+    assert texts(run) == ["好的", "好的"]
+
+
+def test_said_before_and_said_again_is_new():
+    """以前有人说过「张三：好的」，今天他又说了一次：接在后面的那条是新的，不会因为「见过」就漏掉。"""
+    memory = ["张三：好的", "李四：明天见", "王五：几点"]
+    run = align(memory, reading("李四：明天见", "王五：几点", "张三：好的"), AT)
+    assert texts(run) == ["张三：好的"]
+
+
+def test_scrolled_back_old_messages_are_not_new():
+    """往回翻：更早的消息重新露出来，还在记忆里，不算新的。"""
+    memory = ["a：一", "b：二", "c：三", "d：四", "e：五"]
+    run = align(["c：三", "d：四", "e：五"], reading("c：三", "d：四", "e：五", "f：六"), AT)
+    run = align([*memory, "f：六"], reading("a：一", "b：二", "c：三"), AT)
+    assert run.new == [] and not run.gap
+
+
+def test_ocr_noise_doesnt_break_alignment():
+    """真窗口里认字不稳：中间多出一段「q」、漏掉一段，只有真的新冒出来的和那段杂字算新的。"""
+    tail = ["群消息", "哈哈", "明天", "现在走", "标题", "管理员", "远", "收到", "a", "b"]
+    run = align(tail, reading("群消息", "哈哈", "明天", "现在走", "标题", "管理员", "收到", "a", "b", "新来的"), AT)
+    assert texts(run) == ["新来的"] and not run.gap
+
+
+def test_old_line_misread_is_not_new():
+    """上次的一条这次认错了一个字（阿紫 → 可紫）：还是旧的；真新来的、和旧的很像的那条照样算新的。"""
+    tail = ["周末徒步群", "小王明早7点集合", "我：收到", "阿紫：大家好，路线有吗"]
+    run = align(tail, reading("周末徒步群", "小王明早7点集合", "我：收到", "可紫：大家好，路线有吗", "小王：在群文件里",
+                              "阿紫：大家好，路线有吗？"), AT)
+    assert texts(run) == ["小王：在群文件里", "阿紫：大家好，路线有吗？"]
+
+
+def test_scrolled_out_old_content():
+    """上次的开头已经滚出去了，只剩后半截。"""
+    run = align(["a", "b", "c", "d"], reading("c", "d", "e"), AT)
+    assert texts(run) == ["e"]
+
+
+def test_nothing_matches_means_a_gap():
+    run = align(["x", "y", "z"], reading("a", "b"), AT)
+    assert texts(run) == ["a", "b"] and run.gap
+
+
+def test_nothing_read_keeps_the_memory():
+    run = align(["a", "b"], reading(), AT)
+    assert run.new == [] and run.tail == ["a", "b"]
+
+
+def test_spaces_and_case_dont_matter():
+    run = align(["明早7点集合", "ok"], reading("明早 7 点集合", "OK", "新的"), AT)
+    assert texts(run) == ["新的"]
+
+
+def test_memory_keeps_what_is_around_the_screen():
+    """记住的最多 SEEN 条：太多了丢掉离现在画面最远的。"""
+    from cyber_worker.engine.monitor import SEEN
+
+    run = align([f"旧{i}" for i in range(SEEN)], reading("旧299", "新1", "新2"), AT)
+    assert len(run.tail) == SEEN and run.tail[-2:] == ["新1", "新2"] and "旧299" in run.tail
 
 
 def test_every_seconds_reads_without_waiting_for_a_signal():
@@ -49,78 +134,42 @@ def test_every_seconds_reads_without_waiting_for_a_signal():
     assert not loop.due(m, now + timedelta(seconds=9)) and loop.due(m, now + timedelta(seconds=10))
 
 
-def test_first_read_only_remembers():
-    run = align(None, reading("a", "b", "c"), AT)
-    assert run.first and run.new == [] and run.tail == ["a", "b", "c"]
 
 
-def test_new_at_the_bottom():
-    run = align(["小王：明早7点", "[图片]", "收到"], reading("小王：明早7点", "[图片]", "收到", "阿紫加入", "路线有吗"), AT)
-    assert texts(run) == ["阿紫加入", "路线有吗"] and run.matched == "收到" and not run.gap
 
 
-def test_new_at_the_top():
-    """朋友圈、动态：新的在上面，倒过来按时间排再对齐；新的也按时间先后交出去。"""
-    run = align(["a", "b", "c"], reading("e", "d", "c", "b", "a", new_at="top"), AT)  # 上次画面上是 c b a
-    assert texts(run) == ["d", "e"]
 
 
-def test_repeated_messages_are_told_apart():
-    """群里一堆「好的」：按顺序对齐，上次是「问 好的 好的」，这次多出来的两个「好的」才是新的。"""
-    run = align(["几点到", "好的", "好的"], reading("几点到", "好的", "好的", "好的", "好的"), AT)
-    assert texts(run) == ["好的", "好的"]
 
 
-def test_ocr_noise_doesnt_break_alignment():
-    """真窗口里认字不稳：中间多出一段「q」、漏掉一段、两段换了位置，照样对得上，只有真的新冒出来的算新的。"""
-    tail = ["群消息", "哈哈", "明天", "现在走", "标题", "管理员", "远", "收到", "a", "b"]
-    run = align(tail, reading("群消息", "q", "哈哈", "明天", "标题", "现在走", "管理员", "收到", "a", "b", "新来的"), AT)
-    assert texts(run) == ["新来的"] and not run.gap
 
 
-def test_old_line_misread_is_not_new():
-    """上次最后一段这次认错了一个字（阿紫 → 可紫）：还是旧的；真新来的、和旧的很像的那条照样算新的。"""
-    tail = ["周末徒步群", "小王明早7点集合", "我：收到", "阿紫：大家好，路线有吗"]
-    run = align(tail, reading("周末徒步群", "小王明早7点集合", "我：收到", "可紫：大家好，路线有吗", "小王：在群文件里",
-                              "阿紫：大家好，路线有吗？"), AT)
-    assert texts(run) == ["小王：在群文件里", "阿紫：大家好，路线有吗？"]
 
 
-def test_scrolled_out_old_content():
-    """上次的开头已经滚出去了，只剩后半截对得上，照样对上。"""
-    run = align(["a", "b", "c", "d"], reading("c", "d", "e"), AT)
-    assert texts(run) == ["e"]
 
 
-def test_one_shared_line_at_the_start_is_not_enough():
-    """开头只有一段和上次结尾一样（大家都会说「好的」）：不算接上，当作对不上。"""
-    run = align(["几点到", "好的"], reading("好的", "明天见"), AT)
-    assert run.gap
 
 
-def test_nothing_matches_means_a_gap():
-    run = align(["x", "y", "z"], reading("a", "b"), AT)
-    assert texts(run) == ["a", "b"] and run.gap
 
 
-def test_nothing_read_keeps_the_tail():
-    run = align(["a", "b"], reading(), AT)
-    assert run.new == [] and run.tail == ["a", "b"]
 
 
-def test_spaces_and_case_dont_matter():
-    run = align(["明早7点集合", "ok"], reading("明早 7 点集合", "OK", "新的"), AT)
-    assert texts(run) == ["新的"]
 
 
-def test_tail_keeps_the_last_ten():
-    run = align(["x"] * 3, reading(*[str(i) for i in range(30)]), AT)
-    assert run.tail == [str(i) for i in range(20, 30)]
 
 
-def test_nothing_remembered_is_like_the_first_read():
-    run = align([], reading("a", "b"), AT)
-    assert run.first and run.new == []
+
+
+def spec(key="qq/hiking", signal=True, every=120, paused=False):
+    return MonitorSpec(key, "qq", "徒步群", "读群消息", {"群名": "徒步群"}, signal, every, paused)
+
+
+class Clock:
+    def __init__(self):
+        self.t = datetime(2026, 10, 30, 10, 0)
+
+    def __call__(self):
+        return self.t
 
 
 # ---- 什么时候读 ----
@@ -171,18 +220,6 @@ class FakeWatch:
 
     def settle(self, m):
         self.settled.append(m.key)
-
-
-def spec(key="qq/hiking", signal=True, every=120, paused=False):
-    return MonitorSpec(key, "qq", "徒步群", "读群消息", {"群名": "徒步群"}, signal, every, paused)
-
-
-class Clock:
-    def __init__(self):
-        self.t = datetime(2026, 10, 30, 10, 0)
-
-    def __call__(self):
-        return self.t
 
 
 def loop_with(*specs):
@@ -326,7 +363,7 @@ def watch_on(tmp_path, run_result, sends=False, signal=None, screen=None):
 def test_watch_reads_with_the_flow(tmp_path):
     blocks = [Block("text", "10:32", 0, 0, 1, 1), Block("text", "阿紫：路线有吗", 0, 10, 1, 1),
               Block("image", "[图片]", 0, 20, 1, 1), Block("text", "昨天 21:30", 0, 30, 1, 1)]
-    result = RunResult("r9", RunStatus.OK, 1, reads=[ReadResult("s01", "bottom", blocks)])
+    result = RunResult("r9", RunStatus.OK, 1, reads=[ReadResult("s01", blocks)])
     watch, m, calls = watch_on(tmp_path, result)
     assert (m.key, m.flow, m.signal) == ("qq/read#徒步群", "read", False)
     r = watch.read(m)

@@ -185,4 +185,4 @@ class ScreenWatch:
             return Reading(False, f"流程「{flow.name}」里没有「监控」步骤：在它最后加一个「监控」，框出要盯的地方", r.run_id)
         pieces = [Piece(b.kind, b.text, b.who) for read in r.reads for b in read.blocks
                   if b.kind == "image" or b.who or not volatile(b.text)]  # 时间、日期每次都变，对齐时只会捣乱
-        return Reading(True, run_id=r.run_id, new_at=r.reads[0].new_at, pieces=pieces)
+        return Reading(True, run_id=r.run_id, pieces=pieces)

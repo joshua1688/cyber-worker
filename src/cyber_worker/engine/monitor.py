@@ -6,9 +6,8 @@
 记下「等你停手」（states）给界面看，不去执行器里干等：不挡住你自己点的「执行」，也不卡住别的监控；
 你停手够久了才进执行器。你自己点的「现在读一次」只等几秒，和「执行」一样。等的时候可以取消（cancel）。
 
-哪些是新的（align）：把读到的按时间排好（新内容在上面的倒过来），找上次记下的「最后几段」在这次的哪里，
-后面的就是新的。按顺序对齐，重复的「好的」「哈哈」也分得清；第一次只记下现在的，不算新的。
-位置不固定的（按热度排的评论，新的会插在中间）不看位置：记住见过的，没见过的就算新的（unseen）。
+哪些是新的（align）：把这次读到的「谁：说了什么」和记住的按画面顺序比一遍，没见过的就是新的；
+不管新内容出现在上面还是下面。第一次只记下现在的，不算新的。
 """
 
 from __future__ import annotations
@@ -30,10 +29,7 @@ from cyber_worker.engine.ports.monitor import (
     WatchPort,
 )
 
-TAIL = 10  # 记住最后几段，下次拿来对齐
-SEEN = 300  # 位置不固定（new_at: any）时记住见过的这么多段：没见过的才算新的
-MIN_MATCH = 3  # 至少对上这么多段才算对上（上次记下的不到这么多就要全对上）
-MATCH_SHARE = 0.6  # 上次记下的里面至少有这么多（按顺序）在这次也找得到，才算对上：认字时偶尔多一段、少一段、换个位置不要紧
+SEEN = 300  # 记住这么多条见过的「谁：说了什么」（按画面顺序）：没见过的才算新的
 SIMILAR = 0.8  # 认错一两个字（「阿紫」认成「可紫」）：这么像、又在该在的位置上，就算同一段
 MIN_GAP = timedelta(minutes=1)  # 有信号的两次读取至少隔这么久
 FAIL_GAP = timedelta(minutes=10)  # 读失败了隔这么久再试
@@ -54,53 +50,60 @@ def similar(a: str, b: str) -> bool:
     return a == b or (min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= SIMILAR)
 
 
-def unseen(seen: list[str] | None, reading: Reading, at: str) -> MonitorRun:
-    """位置不固定：这次读到的里面，以前没见过的就是新的（认错一两个字的算见过）。记住的是见过的，最近的放后面。"""
+REORDER = 6  # 说的话至少这么多个字：换了位置（按热度排的评论）也认得出是同一条；短的（「好的」）只按顺序认
+
+
+def said_len(t: str) -> int:
+    return len(t.split("：", 1)[-1])
+
+
+def align(memory: list[str] | None, reading: Reading, at: str) -> MonitorRun:
+    """memory：记住的「谁：说了什么」，按画面上的顺序；None / 空 = 第一次（只记下，不算新的）。
+
+    各平台都把最新的放在一个固定的地方（聊天在最底下，动态、按最新排的评论在最上面），框住的就是那一块：
+    不用管新的在上面还是下面，把这次读到的和记住的按画面顺序比一遍，对上的是旧的，对不上的就是新的。
+    - 按顺序比，重复的分得清：上次「几点到 好的 好的」，这次多出来的两个「好的」才是新的；
+      以前有人说过「好的」，今天又有人说，接在后面的照样是新的
+    - 插在中间的也认得出（按热度排的评论）；够长的话换了位置也认得出是同一条；认错一两个字的算同一条
+    - 往回翻露出来的旧消息还在记忆里，不算新的
+    - 一条都对不上：多半新的太多、一屏装不下，看得见的都算新的，标一下中间可能漏了（gap）"""
     pieces = list(reading.pieces)
     tokens = [token(p) for p in pieces]
-    if not seen:
-        return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=list(dict.fromkeys(tokens))[-SEEN:])
-    known = set(seen)
-    new = [p for p, t in zip(pieces, tokens, strict=True)
-           if t not in known and not any(similar(t, s) for s in seen)]
-    now = set(tokens)
-    tail = [s for s in seen if s not in now] + list(dict.fromkeys(tokens))  # 这次还看得见的挪到最后，最先忘掉的是早就看不见的
-    return MonitorRun(at, True, run_id=reading.run_id, new=new, tail=tail[-SEEN:])
-
-
-def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
-    """tail：上次记下的最后几段（按时间先后）；None = 第一次。返回这次的记录：新的是哪几段、和上次对上的是哪一段。"""
-    if reading.new_at == "any":
-        return unseen(tail, reading, at)
-    pieces = list(reading.pieces if reading.new_at == "bottom" else reversed(reading.pieces))  # 按时间先后
-    tokens = [token(p) for p in pieces]
-    if not tail:  # 第一次，或者上次什么都没读到：没东西可对，只记下
-        return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=tokens[-TAIL:])
-    if not tokens:  # 什么都没读到（窗口还没画出来）：不算新的，也别把记下的冲掉
-        return MonitorRun(at, True, run_id=reading.run_id, tail=tail)
-    need = min(MIN_MATCH, len(tail))
-    # 按顺序找上次记下的那几段在这次的哪里：不要求一段不差地连着（真窗口里认字偶尔多出、漏掉一段，
-    # 左右两边差不多高的两段偶尔换个位置），大半按顺序找得到就算对上，最后一段对上的后面才是新的
-    blocks = [b for b in SequenceMatcher(None, tail, tokens, autojunk=False).get_matching_blocks() if b.size]
-    hit = sum(b.size for b in blocks)
-    if hit >= need and hit >= MATCH_SHARE * len(tail):
-        p = blocks[-1].b + blocks[-1].size
-        # 上次记下的、排在最后一处对上之后的那几段，这次就该紧跟着出现：认错了一两个字也算是它们，不当成新的。
-        # 只认「该在这个位置的那一段」，真新来的、碰巧和旧的像的消息排在后面，不会被吞掉
-        for old in tail[blocks[-1].a + blocks[-1].size:]:
-            if p < len(tokens) and similar(tokens[p], old):
-                p += 1
-            else:
+    if not memory:
+        return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=tokens[-SEEN:])
+    if not tokens:  # 什么都没读到（窗口还没画出来）：不算新的，也别把记住的冲掉
+        return MonitorRun(at, True, run_id=reading.run_id, tail=memory)
+    sm = SequenceMatcher(None, memory, tokens, autojunk=False)
+    seen, used = [False] * len(tokens), [False] * len(memory)
+    for b in sm.get_matching_blocks():
+        for k in range(b.size):
+            seen[b.b + k] = used[b.a + k] = True
+    # 没按顺序对上的：认错一两个字（「阿紫」认成「可紫」），或者够长、只是换了位置的，算记住的那一条
+    for j, t in enumerate(tokens):
+        if seen[j]:
+            continue
+        for i, m in enumerate(memory):
+            if not used[i] and (similar(t, m) and min(len(t), len(m)) >= 4) and (t != m or said_len(t) >= REORDER):
+                seen[j] = used[i] = True
                 break
-        return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].line(),
-                          tail=tokens[-TAIL:])
-    # 中间对不上，再看开头是不是正好接着上次的结尾（旧的滚出去了大半，只剩两三段）：位置卡在开头，比中间找两段可靠
-    for k in range(min(len(tail), len(tokens)), 1, -1):
-        if tokens[:k] == tail[-k:]:
-            return MonitorRun(at, True, run_id=reading.run_id, new=pieces[k:], matched=pieces[k - 1].line(),
-                              tail=tokens[-TAIL:])
-    # 和上次一段都对不上：多半是新的太多，一屏装不下了。看得见的都算新的，标一下前面可能漏了
-    return MonitorRun(at, True, run_id=reading.run_id, new=pieces, gap=True, tail=tokens[-TAIL:])
+    new = [p for p, s in zip(pieces, seen, strict=True) if not s]
+    # 记住的：把这次的并进去，保持画面顺序；太长了只留这次看得见的附近
+    merged: list[tuple[str, bool]] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            merged += [(t, True) for t in tokens[j1:j2]]
+        else:
+            merged += [(m, False) for m in memory[i1:i2]] + [(t, True) for t in tokens[j1:j2]]
+    if len(merged) > SEEN:
+        now = [k for k, (_, here) in enumerate(merged) if here]
+        lo, hi = now[0], now[-1] + 1
+        while hi - lo < SEEN:
+            if lo > 0:
+                lo -= 1
+            if hi < len(merged) and hi - lo < SEEN:
+                hi += 1
+        merged = merged[lo:hi]
+    return MonitorRun(at, True, run_id=reading.run_id, new=new, gap=not any(seen), tail=[t for t, _ in merged])
 
 
 class MonitorLoop:

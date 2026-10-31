@@ -222,7 +222,7 @@ class Read(_StepBase):
     w: float = Field(gt=0)
     h: float = Field(gt=0)
     # 新内容出现在哪：下面（聊天记录）/ 上面（动态、朋友圈）/ 不固定（按热度排的评论：没见过的就算新的）
-    new_at: Literal["top", "bottom", "any"] = "bottom"
+    new_at: Literal["top", "bottom", "any"] = "bottom"  # 以前要选新内容在哪；现在不用了（没见过的就是新的），留着读得了老流程
     # 盯谁：读之前按名字点开它（可以带 {变量}，盯几个群时换着填）；正开着的就是它就不点。没有 = 前面的步骤负责点开
     find: str | None = None
     delay_after: float = 0.0

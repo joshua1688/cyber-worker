@@ -353,7 +353,7 @@ class Stage {
       ctx.strokeRect(sel.x * s, sel.y * s, sel.w * s, sel.h * s);
       ctx.font = `${12 * k}px sans-serif`;
       const ly = sel.y * s - 4 * k >= 14 * k ? sel.y * s - 4 * k : sel.y * s + 16 * k;
-      label(ctx, `监控区域 · ${sel.new_at === "any" ? "没见过的就算新的" : `新内容在${sel.new_at === "top" ? "上面" : "下面"}`}`, sel.x * s, ly, teal, k);
+      label(ctx, "监控区域", sel.x * s, ly, teal, k);
       ctx.setLineDash([]);
       ctx.lineWidth = 1.2 * k;
       for (const b of this.readBlocks || []) {

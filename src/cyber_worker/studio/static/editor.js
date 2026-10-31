@@ -286,7 +286,7 @@ function stepBase(kind, at, win) {
       timeout: 10 },
     // 读取：默认框住窗口中间一大块，加好后提示在画面上重新框
     read: { action: "read", x: Math.round(width * 0.1), y: Math.round(height * 0.1),
-      w: Math.round(width * 0.8), h: Math.round(height * 0.8), new_at: "bottom" },
+      w: Math.round(width * 0.8), h: Math.round(height * 0.8) },
   }[kind];
   if (kind === "wait_page") base.win = pageWindow(base.page);
   else if (kind !== "wait" && win) base.win = win;
@@ -1489,11 +1489,6 @@ $("#pane-step").addEventListener("click", (e) => {
     ensureSaved().then((ok) => ok && tryRead());  // 试读用存好的流程（画面按步骤取）
     return;
   }
-  const newAt = e.target.closest('[data-seg="new_at"] button');
-  if (newAt) {
-    mutate((sc) => (sc.steps[S.selected].new_at = newAt.dataset.v));
-    return;
-  }
   if (e.target.closest("[data-text-region]")) {
     setAnchorMode(true, "textRegion");
     return;
@@ -1839,7 +1834,7 @@ function textTarget(s, more) {
     + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);
 }
 
-// 「监控」步骤只有 4 行：盯谁、监控区域、新的在、什么时候看；不常用的（多久看一次、固定提示位置）收进「更多」，
+// 「监控」步骤只有 3 行：盯谁、监控区域、什么时候看（新内容在哪不用选：没见过的就是新的）；不常用的（多久看一次、固定提示位置）收进「更多」，
 // 说明放 ⓘ 和新手引导里
 // 读到的一条：谁说了什么（名字在上、内容在下）；没有头像的地方（群公告）只有字
 function readItem(b) {
@@ -1865,11 +1860,6 @@ function readFields(s) {
     + field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已框好</span>
         <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框</button>`,
       "框住会出新内容的地方，比如聊天区、动态列表、评论区")
-    + field("新的在", `<div class="seg" data-seg="new_at">
-        <button type="button" data-v="bottom" class="${s.new_at !== "top" && s.new_at !== "any" ? "on" : ""}">下面</button>
-        <button type="button" data-v="top" class="${s.new_at === "top" ? "on" : ""}">上面</button>
-        <button type="button" data-v="any" class="${s.new_at === "any" ? "on" : ""}">不固定</button></div>`,
-      "聊天记录：下面；朋友圈、动态：上面；按热度排的评论：不固定")
     + field("什么时候看", seg("when", [["signal", "有变化时"], ["every", "定时"],
         ["live", "一直", readOnlyFlow() ? "" : "要先点开的会动鼠标，不能一直看"]]),
       "有变化时：名字那一行、或者开着的监控区域变了就去看")
@@ -2107,8 +2097,8 @@ function renderAuto() {
     const right = !r.ok ? `<span class="bad-text">没读成：${escapeHtml(human(r.reason) || r.reason)}</span>`
       : r.first ? `<span class="muted">第一次：记下现在的</span>`
       : r.new.length ? `<span class="ok-text">新 ${r.new.length} 条</span>` : `<span class="muted">没有新的</span>`;
-    const why = r.ok && r.new.length && !r.first ? (r.matched ? `上次读到「${escapeHtml(r.matched)}」，后面这 ${r.new.length} 条是新的`
-      : r.gap ? "和上次对不上（可能一屏放不下了），这次看到的都算新的" : "") : "";
+    const why = r.ok && r.new.length && !r.first ? (r.gap ? "和上次一条都对不上（可能一屏放不下了），这次看到的都算新的"
+      : `这 ${r.new.length} 条上次没见过`) : "";
     return `<li class="auto-run ${r.new.length && r.ok && !r.first ? "fresh" : ""}" ${r.screenshot ? `data-shot="${escapeHtml(r.screenshot)}" title="点一下，中间画面换成这次的截图"` : ""}>
       <span class="auto-run-head"><b>${atText(r.at)}</b>${many && r.target ? `<span class="badge watch">${escapeHtml(r.target)}</span>` : ""}<span class="grow"></span>${right}</span>
       ${r.ok && !r.first && r.new.length ? `<span class="auto-new">${r.new.map((p) => `<span>${p.who ? `<b class="who">${escapeHtml(p.who)}</b>：` : ""}${escapeHtml(p.text)}</span>`).join("")}</span>` : ""}
@@ -2894,7 +2884,6 @@ function startMonitorTour() {
   Tour.start([
     { el: "#pane-step [data-who-add]", title: "盯谁", body: "输入名字，回车", pic: Pics.who() },
     { el: "#pane-step [data-read-region]", title: "监控区域", body: "在画面上框住会出新内容的地方", pic: Pics.area() },
-    { el: '#pane-step [data-seg="new_at"]', title: "新的在", body: "选新内容出现在哪", pic: Pics.newAt() },
     { el: '#pane-step [data-auto-when="signal"]', title: "什么时候看", body: "选「有变化时」就行", pic: Pics.when() },
   ], "cw.tour.monitor");
 }
