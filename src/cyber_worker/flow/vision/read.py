@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -26,8 +27,11 @@ from cyber_worker.flow.vision.ocr import TextBox
 MIN_IMAGE = 60  # 图片至少这么宽、这么高（点）：头像、表情小图标不算
 IMAGE = "[图片]"
 MERGE_GAP = 0.8  # 上下两行间距不到这么多个字高，又左边对齐：同一段（人名和他的话、折行）
+NAME_GAP = 1.6  # 底板上的人名到他的气泡里的第一行：深色主题下隔得远一点（QQ 隔了 0.9 个字高）
+BUBBLE_GAP = 2.5  # 同一个气泡里（中间一直是气泡色）：引用框和正文之间隔得再远也是一条消息
 ALIGN = 1.5  # 左边差不到这么多个字高算对齐
 SEPARATOR = 0.6  # 一条竖线在这么多行上都是明显的边（面板边框、底色交界）：算分栏线
+CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$")
 MIN_COLUMN = 40  # 分出来的一栏至少这么宽（点），太窄的是滚动条、细边框，不算一栏
 
 
@@ -115,6 +119,7 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     boxes = [b for b in boxes if not (len(b.text.strip()) <= 1 and b.h > 1.5 * line)]
     boxes = [b for b in boxes if not lone_icon(b, boxes, line)]
     images = find_images(crop, [(b.x, b.y, b.w, b.h) for b in boxes], scale)  # 时间也不算图片里的字之前先找
+    boxes = [b for b in boxes if not CHROME.match(b.text.strip())]  # 「153条新消息」这种浮着的按钮不是消息
     if skip is not None:
         boxes = [b for b in boxes if not skip(b.text)]
     blocks = [Block("text", b.text, round((x0 + b.x) / scale, 1), round((y0 + b.y) / scale, 1),
@@ -132,26 +137,44 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
         area = crop[max(0, py):py + max(1, int(b.h * scale)), max(0, px):px + max(1, int(b.w * scale))]
         return np.median(area.reshape(-1, area.shape[-1]), axis=0) if area.size else np.zeros(3)
 
-    panel = np.median(crop.reshape(-1, crop.shape[-1]), axis=0)  # 底板的颜色：框里最多的那种
-    return [p for col in columns for p in paragraphs(reading_order(col), ground, panel)]
+    def filled(upper: Block, lower: Block) -> bool:  # 两行之间（对着下面那行的左半边）每一行都是下面那行的底色
+        top, bottom = int((upper.y + upper.h) * scale) - y0, int(lower.y * scale) - y0
+        left = int(max(upper.x, lower.x) * scale) - x0
+        right = int(min(upper.x + upper.w, lower.x + lower.w / 2) * scale) - x0
+        if bottom <= top or right - left < 4:
+            return bottom <= top
+        rows = np.median(crop[max(0, top):bottom, max(0, left):right].astype(np.int16), axis=1)
+        return bool(np.all(np.abs(rows - ground(lower)).max(axis=1) <= SAME_GROUND))
+
+    # 每一栏自己的底板颜色（这一栏里最多的那种）：会话列表的底色和聊天区不一样，拿整块的算会把列表当成一个大气泡
+    edges = [0, *(int(c * scale) - x0 for c in cuts), crop.shape[1]]
+    panels = [np.median(crop[:, a:b].reshape(-1, crop.shape[-1]), axis=0) for a, b in itertools.pairwise(edges)]
+    return [p for col, panel in zip(columns, panels, strict=True) for p in paragraphs(reading_order(col), ground, panel, filled)]
 
 
 SAME_GROUND = 5  # 两行字的底色差不到这么多：同一块底（同一个气泡）。浅色的气泡和底板只差十来个色阶
 
 
 def paragraphs(blocks: list[Block], ground: Callable[[Block], np.ndarray] | None = None,
-               panel: np.ndarray | None = None) -> list[Block]:
+               panel: np.ndarray | None = None, filled: Callable[[Block, Block], bool] | None = None) -> list[Block]:
     """一栏里按读的顺序合段：上下挨得近、左边对齐、底色一样（或者上面是底板上的人名、下面是气泡里他的消息）的字合成一段
     （换行连起来），图片自己一段。接到最近的、正好在它上面的那一段后面；都接不上就另起一段。
-    ground：一行字的底色，panel：底板的颜色（不给就不看底色）。"""
+    ground：一行字的底色，panel：这一栏底板的颜色（不给就不看底色）；
+    filled(上, 下)：两行之间是不是一直是下面那行的底色（同一个气泡）。"""
     def same(a: np.ndarray, b: np.ndarray) -> bool:
         return float(np.abs(a - b).max()) <= SAME_GROUND
 
-    def joins(upper: Block, lower: Block) -> bool:
+    def reach(upper: Block, lower: Block) -> float:
+        """这两行最多隔多远（几个字高）还算一段：一般 MERGE_GAP；底板上的人名、正下方是他的气泡：NAME_GAP；
+        中间一直是同一个气泡的颜色（引用框和正文、长消息分了几块）：BUBBLE_GAP。"""
         if ground is None:
-            return True
+            return MERGE_GAP
         up, low = ground(upper), ground(lower)
-        return same(up, low) or (panel is not None and same(up, panel) and not same(low, panel))
+        if panel is not None and same(up, panel) and not same(low, panel):
+            return NAME_GAP
+        if same(up, low) and (panel is None or not same(low, panel)) and filled is not None and filled(upper, lower):
+            return BUBBLE_GAP
+        return MERGE_GAP if same(up, low) else -1.0
 
     texts = [b.h for b in blocks if b.kind == "text"]
     lh = float(np.median(texts)) if texts else 20.0
@@ -162,12 +185,11 @@ def paragraphs(blocks: list[Block], ground: Callable[[Block], np.ndarray] | None
             for para in reversed(out):
                 last = para[-1]
                 gap = b.y - (last.y + last.h)
-                if last.kind == "text" and -lh / 2 <= gap <= MERGE_GAP * lh and (
-                        abs(b.x - para[0].x) <= ALIGN * lh or min(b.x + b.w, last.x + last.w) - max(b.x, last.x) > 0) and (
-                        joins(last, b)):
+                if last.kind == "text" and -lh / 2 <= gap <= reach(last, b) * lh and (
+                        abs(b.x - para[0].x) <= ALIGN * lh or min(b.x + b.w, last.x + last.w) - max(b.x, last.x) > 0):
                     host = para
                     break
-                if gap > MERGE_GAP * lh:  # 更上面的只会更远
+                if gap > BUBBLE_GAP * lh:  # 更上面的只会更远
                     break
         if host is None:
             out.append([b])

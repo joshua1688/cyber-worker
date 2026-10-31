@@ -225,3 +225,19 @@ def test_tight_chat_does_not_become_one_paragraph():
     bubbles = ["明早几点出发？", "七点地铁站集合", "好的，带上雨衣"]
     assert all(sum(m in t for m in bubbles) == 1 for t in texts if any(m in t for m in bubbles))  # 一段里只有一条消息
     assert sum(any(m in t for m in bubbles) for t in texts) == 3
+
+
+def test_dark_chat_name_and_quoted_reply_stay_one_message():
+    """深色主题（真 QQ 的样子）：名字和气泡隔了将近一行、气泡里引用框和正文隔得更远，都还是一条消息；
+    浮着的「153条新消息」按钮不是消息。两个人的消息不合在一起。"""
+    shot = np.full((340, 470, 3), 31, np.uint8)
+    shot[60:95, 60:180] = 52  # ATtacK 的气泡
+    shot[145:240, 60:260] = 52  # SIGH 的气泡：上面引用框，下面正文
+
+    def read(crop):
+        return [TextBox("153条新消息", 367, 24, 73, 16, 0.99), TextBox("ATtacK", 56, 42, 44, 14, 0.99),
+                TextBox("就是大概率降智", 65, 70, 105, 19, 0.99), TextBox("SIGH", 56, 122, 33, 15, 0.99),
+                TextBox("@ATtacK 这是啥", 79, 160, 94, 15, 0.99), TextBox("@Nono 日抛的codex号", 67, 210, 149, 17, 0.99)]
+
+    blocks = read_region(shot, 1.0, (0, 0, 470, 340), read)
+    assert [b.text for b in blocks] == ["ATtacK\n就是大概率降智", "SIGH\n@ATtacK 这是啥\n@Nono 日抛的codex号"]
