@@ -569,9 +569,11 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .rec-menu { animation: none; } }
 .menu-title { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
-/* 添加菜单的分组：鼠标 / 键盘 / 等待 / 读取 */
-.menu-group { padding: 8px 10px 2px; font-size: 11px; color: var(--text-3); letter-spacing: .04em; }
-.menu-group:first-of-type { padding-top: 2px; }
+/* 添加菜单的分组：「──── 鼠标 ────」，名字居中、两边一条细线 */
+.menu-group { display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; font-size: 11px; color: var(--text-3);
+  letter-spacing: .04em; }
+.menu-group::before, .menu-group::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.menu-title + .menu-group, .menu-group:first-child { padding-top: 4px; }
 .menu-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
 .menu-row:hover { background: var(--hover); }
 .menu-ico {
