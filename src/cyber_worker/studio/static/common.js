@@ -425,7 +425,6 @@ const Pics = (() => {
   const chat = mline(55) + mline(40) + mline(48, "me") + mline(35) + `<i class="mini-input"></i>`;
   const frame = (top, bottom) => `<i class="mini-frame" style="left:12px;right:12px;top:${top}px;bottom:${bottom}px"></i>`;
   return {
-    who: () => fig(`<span class="tour-chips"><span class="open-chip">家庭群</span><span class="open-chip">周末徒步群</span><span class="tour-add">＋</span></span>`),
     area: () => fig(mini(mwin(chat) + frame(22, 24)), "✓ 框住整片", "good") + fig(mini(mwin(chat) + frame(52, 24)), "✗ 只框一小条", "bad"),
     when: () => fig(mini(mwin(mrow() + mrow("me ring", `<i class="mini-badge"></i>`) + mrow() + mrow()))),
   };

@@ -541,3 +541,23 @@ def test_comment_section_with_nested_replies():
 
     blocks = read_region(shot, 1.0, (0, 0, 900, 420), read)
     assert [(b.who, b.text) for b in blocks] == [("张三", "周末去徒步吗"), ("李四", "我去，带上我")]
+
+
+def test_monitor_waits_for_the_chat_to_settle_before_reading(tmp_path):
+    """刚打开的聊天还在加载（画面一直在变）：等它停稳了才读，不会读到半截。"""
+    loading = noise(400, 300, 1)
+    frames = iter([loading, noise(400, 300, 2), blank(), blank(), blank()])
+    seen = []
+
+    class SeeOcr(FakeOcr):
+        def read(self, crop):
+            seen.append(crop.copy())
+            return super().read(crop)
+
+    io = FakeIO(lambda: next(frames, blank()))
+    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=random.Random(0),
+                    sleep=lambda s: None, now=lambda: datetime(2026, 10, 30, 9, 0), ocr=SeeOcr())
+    flow = Flow.model_validate({"name": "读群消息", "window": {"app": "QQ", "width": 400, "height": 300},
+                                "steps": [{"id": "s01", "action": "read", "x": 0, "y": 40, "w": 400, "h": 200}]})
+    assert runner.run(flow, dry_run=True).status is RunStatus.OK
+    assert seen and all(int(c.std()) == 0 for c in seen)  # 读的是停稳以后的那张（空白），不是还在变的

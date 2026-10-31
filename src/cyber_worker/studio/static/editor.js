@@ -1850,19 +1850,14 @@ function readFields(s) {
       : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
     : tried ? `<span class="loc-status muted">正在读…</span>` : "";
   const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
-  const names = whoList();
   const seg = (key, items) => `<div class="seg">${items.map(([v, t, off]) => `<button type="button" data-auto-when="${v}"
       class="${a.when === v ? "on" : ""}" ${off ? `disabled title="${off}"` : ""}>${t}</button>`).join("")}</div>`;
-  return field("盯谁", `<div class="open-chips">${names.map((t, i) => `<span class="open-chip">${escapeHtml(t)}<button type="button"
-        class="chip-x" data-who-del="${i}" aria-label="不盯「${escapeHtml(t)}」了">${icon("x")}</button></span>`).join("")}
-      <input class="auto-add" data-who-add placeholder="${names.length ? "＋ 再加一个" : "＋ 输入名字"}" aria-label="输入要盯的名字，回车"></div>`,
-      "输入群名或人名，回车；读之前会先点开它。不填就盯画面上开着的那块")
-    + field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已框好</span>
+  return field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已框好</span>
         <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框</button>`,
       "框住会出新内容的地方，比如聊天区、动态列表、评论区")
     + field("什么时候看", seg("when", [["signal", "有变化时"], ["every", "定时"],
         ["live", "一直", readOnlyFlow() ? "" : "要先点开的会动鼠标，不能一直看"]]),
-      "有变化时：名字那一行、或者开着的监控区域变了就去看")
+      "有变化时：监控区域变了就去看")
     + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}读一下当前画面</button>
         ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} ${tried.blocks.some((b) => b.who) ? "条消息" : "段"}</span>` : ""}`)
     + (list ? `<div class="read-preview">${list}</div>` : "");
@@ -1880,7 +1875,7 @@ function readMore() {
       ? `<span class="state-chip sig" title="画面上橙色虚线框">${icon("pointer")}已选好<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用提示位置了">${icon("x")}</button></span>
          <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点</button>`
       : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上点红点</button>`,
-      "可选：提示在固定的地方（比如图标上的红点）时点一下；不点就看名字那一行"]] : []),
+      "可选：提示在固定的地方（比如图标上的红点）时点一下；不点就看监控区域"]] : []),
   ];
 }
 
@@ -1932,7 +1927,8 @@ function openStep() {
   return -1;
 }
 
-// 盯谁：盯几个的是自动运行里的名字；只盯一个的，是「监控」这一步按名字点开的那个，或者前面那一步点开的
+// 盯的是谁（只用来给「监控」这一步起名字）：老流程里盯几个的是自动运行里的名字；只盯一个的，是「监控」这一步
+// 按名字点开的那个（老流程），或者前面那一步点开的。界面上已经不填「盯谁」了：一个群开一个窗口，框住聊天区就行
 function whoList() {
   const a = autoOf(S.flow?.auto);
   if (a?.var) return a.targets;
@@ -1971,52 +1967,6 @@ function setAuto(fn) {
   });
 }
 
-// 再加一个要盯的。一个都没有：「监控」这一步按名字点开它（前面有点开的那一步就改那一步的字）；
-// 第二个开始：把那段字换成变量 {名字}，名字都记在自动运行里，每个各跑各的
-function addWho(name) {
-  name = name.trim();
-  if (!name) return;
-  const names = whoList();
-  if (names.includes(name)) return toast(`已经在盯「${name}」了`, "info");
-  const oi = openStep();
-  mutate((sc) => {
-    const read = sc.steps.find((s) => s.action === "read");
-    const auto = autoOf(sc.auto);
-    if (auto?.var) {
-      auto.targets = [...auto.targets, name];
-      sc.auto = auto;
-      return;
-    }
-    const at = oi >= 0 ? sc.steps[oi].text_target : null;
-    if (!names.length) {  // 第一个：直接写名字
-      if (at && HAS_VAR.test(at.text)) at.text = name;
-      else if (!at) read.find = name;
-      else at.text = name;
-      return;
-    }
-    let v = "名字";
-    for (let n = 2; sc.variables.includes(v); n++) v = `名字${n}`;
-    if (at) at.text = `{${v}}`;
-    else read.find = `{${v}}`;
-    sc.variables.push(v);
-    sc.auto = { ...(auto || { ...AUTO_DEFAULT, on: false }), var: v, targets: [...names, name] };
-  });
-}
-
-function removeWho(i) {
-  const names = whoList();
-  mutate((sc) => {
-    const auto = autoOf(sc.auto);
-    if (auto?.var) {
-      auto.targets = auto.targets.filter((_, j) => j !== i);
-      sc.auto = auto;
-      return;
-    }
-    const read = sc.steps.find((s) => s.action === "read");
-    if (read?.find === names[i]) delete read.find;
-  });
-}
-
 function setSignal(r) {
   setAnchorMode(false);
   const box = r.tap ? { x: Math.max(0, round1(r.x - TAP_W / 2)), y: Math.max(0, round1(r.y - TAP_H / 2)), w: TAP_W, h: TAP_H }
@@ -2050,14 +2000,6 @@ $("#pane-step").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("[data-auto-signal-clear]")) return setAuto((a) => Object.assign(a, { signal: null, signal_win: null }));
-  const del = e.target.closest("[data-who-del]");
-  if (del) removeWho(+del.dataset.whoDel);
-});
-$("#pane-step").addEventListener("keydown", (e) => {
-  if (e.target.matches("[data-who-add]") && e.key === "Enter" && !e.isComposing) {
-    e.preventDefault();
-    addWho(e.target.value);
-  }
 });
 
 // ---- 「运行」里：每次读到了什么 ----
@@ -2535,9 +2477,19 @@ document.addEventListener("focusout", (e) => {
 // 在列表空白处右键（或空流程里点「手动添加一步」）：直接是类型，加在最后
 const MENU = { i: -1, sub: null };
 const SUB_TITLE = { after: "在后面添加", before: "在前面添加", change: "换成", end: "添加到最后" };
+// 子菜单（在后面添加 / 换成…）照搬添加菜单，连分组标题一起；换成时去掉现在这种，去掉后空了的分组不要标题
 function typeItems(skip) {
-  return $$("#add-menu .add-item").filter((b) => b.dataset.add !== skip)
-    .map((b) => b.outerHTML.replace("data-add=", "data-pick=")).join("");
+  const out = [];
+  let head = null;
+  for (const el of $("#add-menu").children) {
+    if (el.classList.contains("menu-group")) head = el.outerHTML;
+    else if (el.classList.contains("add-item") && el.dataset.add !== skip) {
+      if (head) out.push(head);
+      head = null;
+      out.push(el.outerHTML.replace("data-add=", "data-pick="));
+    }
+  }
+  return out.join("");
 }
 function placeMenu(el, x, y) {
   el.hidden = false;
@@ -2882,7 +2834,6 @@ $("#btn-tour").addEventListener("click", () => (S.flow?.steps[S.selected]?.actio
 // 「监控」这一步的新手引导：第一次选中它时自动开始。每张只有标题、一句话、一张小图
 function startMonitorTour() {
   Tour.start([
-    { el: "#pane-step [data-who-add]", title: "盯谁", body: "输入名字，回车", pic: Pics.who() },
     { el: "#pane-step [data-read-region]", title: "监控区域", body: "在画面上框住会出新内容的地方", pic: Pics.area() },
     { el: '#pane-step [data-auto-when="signal"]', title: "什么时候看", body: "选「有变化时」就行", pic: Pics.when() },
   ], "cw.tour.monitor");

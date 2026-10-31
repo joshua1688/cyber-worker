@@ -537,7 +537,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .read-blocks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
 .read-blocks li { display: flex; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12px; }
 .read-blocks li.image { color: var(--text-3); }
-.type-ico.key { background: var(--accent-soft); color: var(--accent); }
+.type-ico.key { background: var(--info-soft); color: var(--info); }  /* 键盘类（输入、按键）同一种颜色 */
 .type-ico.click, .type-ico.scroll, .type-ico.drag, .type-ico.hover { background: var(--orange-soft); color: var(--orange); }
 .type-ico.type { background: var(--info-soft); color: var(--info); }
 .type-ico.sm { width: 26px; height: 26px; border-radius: 7px; }
@@ -569,6 +569,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .rec-menu { animation: none; } }
 .menu-title { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+/* 添加菜单的分组：鼠标 / 键盘 / 等待 / 读取 */
+.menu-group { padding: 8px 10px 2px; font-size: 11px; color: var(--text-3); letter-spacing: .04em; }
+.menu-group:first-of-type { padding-top: 2px; }
 .menu-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
 .menu-row:hover { background: var(--hover); }
 .menu-ico {
@@ -1586,9 +1589,6 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .mini-ico svg { width: 14px; height: 14px; }
 .mini-ico.big { inset: 0; align-items: center; justify-content: center; }
 .mini-ico.big svg { width: 38px; height: 38px; }
-.open-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
-.open-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 10px; border-radius: 999px;
-  background: var(--teal-soft); color: var(--teal); border: 1px solid var(--teal); }
 .chip-x { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
   background: transparent; color: var(--text-2); cursor: pointer; }
 .chip-x:hover { background: var(--hover); color: var(--text); }
@@ -1643,10 +1643,6 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .state-chip .chip-x { margin-right: -4px; color: inherit; opacity: .7; }
 .state-chip.area { color: var(--teal); background: var(--teal-soft); }
 .state-chip.sig { color: var(--orange); background: var(--orange-soft); padding-right: 6px; }
-.auto-add { height: 26px; width: 96px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-strong);
-  background: transparent; color: var(--text); font: inherit; font-size: 12px; outline: none; transition: width .15s, border-color .15s; }
-.auto-add::placeholder { color: var(--text-3); }
-.auto-add:focus { width: 150px; border-style: solid; border-color: var(--teal); }
 
 /* 新手引导里的小示意图：一行几张，下面一个字 */
 .tour-pic { display: flex; justify-content: center; gap: 10px; margin: 12px 0 2px; }
@@ -1656,8 +1652,5 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .tour-pic figcaption { font-size: 12px; color: var(--text-2); }
 .tour-pic .good figcaption { color: var(--accent); }
 .tour-pic .bad figcaption { color: var(--danger); }
-.tour-chips { display: flex; gap: 6px; align-items: center; padding: 12px 14px; border-radius: 8px; background: var(--canvas-bg); }
-.tour-add { width: 24px; height: 24px; border-radius: 50%; border: 1px dashed var(--border-strong); display: grid; place-items: center;
-  color: var(--text-3); font-size: 13px; }
 .mini-row.me .mini-line { background: var(--teal); }
 .mini-row.ring { box-shadow: 0 0 0 1.5px var(--orange); border-radius: 3px; }
