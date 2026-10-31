@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import glob
 from collections.abc import Callable
 from pathlib import Path
 
@@ -154,6 +155,8 @@ class ScreenWatch:
         return self.signal_dir / f"{key}.{kind}.png"
 
     def signal_changed(self, m: MonitorSpec) -> bool:
+        if not list(self.signal_dir.glob(f"{glob.escape(m.key)}.*.png")):
+            return True  # 还没记过样子（第一次、记录被清掉了）：先去看一次
         for kind, now in self._looks(m.key).items():
             base = self._baseline(m.key, kind)
             if not base.exists():
