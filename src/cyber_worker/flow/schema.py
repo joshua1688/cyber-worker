@@ -212,7 +212,8 @@ class WaitPage(_StepBase):
 
 
 class Read(_StepBase):
-    """读取：把窗口里框出的这一块读出来（认字；图片、表情记成「[图片]」占位），交给监控判断哪些是新的。
+    """监控（界面上的名字；代码里叫 read）：把窗口里框出的这一块读出来（认字；图片、表情记成「[图片]」占位），
+    交给监控判断哪些是新的。
     只看不动：不碰鼠标键盘。"""
 
     action: Literal["read"] = "read"
@@ -226,6 +227,20 @@ class Read(_StepBase):
 
 
 Step = Annotated[Click | Drag | Hover | TypeText | Key | Scroll | Wait | WaitPage | Read, Field(discriminator="action")]
+
+
+class AutoRun(BaseModel):
+    """自动运行：带「监控」步骤的流程自己隔一阵去看一次，读到的和上次比，多出来的就是新的。
+    盯几个群：targets 是变量 var 的几个值，每个值各跑各的、各记各读到哪。"""
+
+    on: bool = True  # 关掉 = 暂停；再打开时读到哪了清掉，暂停期间的不算新的
+    when: Literal["signal", "every", "live"] = "every"  # 有提示时 / 每隔一段时间 / 一直（只给不动鼠标的流程）
+    every_minutes: int = Field(60, ge=5, le=24 * 60)
+    every_seconds: int = Field(30, ge=10, le=600)  # 「一直」：多久看一次
+    signal: Region | None = None  # 提示（红点、未读数）在哪：变了才去读
+    signal_win: str | None = None  # 提示在哪个窗口（None = 主窗口）
+    var: str | None = None  # targets 填进哪个变量
+    targets: list[str] = []
 
 _VAR = re.compile(r"\{(\w+)\}")
 
@@ -242,6 +257,7 @@ class Flow(BaseModel):
     # 变量 → 说明（该填什么）：给决策层（以后是大模型）看，比如「消息内容：一两句话，口语」
     variable_notes: dict[str, str] = {}
     steps: list[Step]
+    auto: AutoRun | None = None  # 自动运行；没有 = 只在你点「执行」时跑
 
     _source: Path | None = PrivateAttr(default=None)
 

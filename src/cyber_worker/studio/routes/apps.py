@@ -7,8 +7,9 @@ from datetime import date
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from cyber_worker.flow.schema import Flow
 from cyber_worker.studio.routes.edit import studio
-from cyber_worker.studio.routes.monitors import app_monitors
+from cyber_worker.studio.routes.monitors import auto_summary
 
 router = APIRouter(prefix="/api")
 
@@ -19,13 +20,16 @@ class Restore(BaseModel):
 
 @router.get("/apps")
 def list_apps(request: Request):
-    """每个应用带上它的监控；流程带上有几个监控在用它读（卡片上的「N 个监控在用」）。"""
+    """流程带上自动运行的情况（卡片上的「新 N 条」、筛选「自动运行」）。"""
     st = studio(request)
     apps = st.apps(date.today())
     for a in apps:
-        a["monitors"] = app_monitors(st, a["platform"], date.today())
         for f in a["flows"]:
-            f["monitors"] = sum(m["flow"] == f["stem"] for m in a["monitors"])
+            path = st.flow_path(f["id"])
+            try:
+                f["auto"] = auto_summary(st, path, Flow.load(path), date.today())
+            except Exception:  # noqa: BLE001 —— 读不出来的流程不显示自动运行
+                f["auto"] = None
     return apps
 
 

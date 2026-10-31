@@ -1547,36 +1547,13 @@ button.link:hover { text-decoration: underline; }
 .flow-actions { display: flex; gap: 8px; }
 a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮一样 */
 
-/* ---------------- 监控（应用页的「监控」标签） ---------------- */
-.app-tabs button .icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
-.badge.watch { background: var(--teal-soft); color: var(--teal); border: 0; cursor: pointer; font: inherit; font-size: 12px; }
+/* ---------------- 自动运行（应用页卡片） ---------------- */
+.badge.watch { background: var(--teal-soft); color: var(--teal); border: 0; font: inherit; font-size: 12px; }
 .badge.watch .icon { width: 12px; height: 12px; }
 .flow-meta .badge { margin-left: 8px; }
-.monitor-card.paused { opacity: .62; }
-.monitor-card.error { border-color: var(--danger); }
-.empty-ico.watch { background: var(--teal-soft); color: var(--teal); }
+.flow-card.auto { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
 
-/* ---------------- 监控详情（monitor.html）：和流程编辑器同一套三栏 ---------------- */
-.mon-title { text-decoration: none; color: inherit; flex: 1; min-width: 0; }  /* 和左栏一样宽，长的状态字截断 */
-.mon-sub-state.ok { color: var(--accent); }
-.mon-sub-state.warn { color: var(--warn); }
-.mon-sub-state.bad { color: var(--danger); }
-.mon-runs { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
-.mon-runs button {
-  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 10px;
-  border: 0; border-left: 3px solid transparent; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
-}
-.mon-runs button:hover { background: var(--hover); }
-.mon-runs button.on { background: var(--surface-2); border-left-color: var(--teal); }
-.mon-runs button span { font-size: 12px; }
-.mon-empty { padding: 14px; line-height: 1.6; }
-.mon-shot { display: flex; flex-direction: column; min-width: 0; }
-.mon-shot-body { flex: 1; min-height: 0; display: grid; place-items: center; padding: 12px; background: var(--canvas-bg); overflow: auto; }
-.mon-shot-body img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
-.mon-pane { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
-.mon-sub { color: var(--text-3); font-size: 12px; }
-.mon-why { margin: 0; line-height: 1.6; font-size: 13px; }
-.mon-found li.text { color: var(--text); }
+/* ---------------- 选项卡片、示意小图（流程设置 › 自动运行、监控步骤） ---------------- */
 
 /* 顶部「在盯 N 个」 */
 .watch-pill {
@@ -1586,16 +1563,6 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .watch-pill .icon { width: 14px; height: 14px; }
 .watch-pill.paused { background: var(--surface-2); color: var(--text-3); }
 .watch-pill[hidden] { display: none; }
-
-/* 加一个监控 */
-.mon-new-page { flex: 1; overflow: auto; padding: 24px 16px; display: flex; justify-content: center; align-items: flex-start; }
-.mon-new { width: min(640px, 100%); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
-.mon-new h2 { margin: 0; font-size: 18px; }
-.mon-new > label { color: var(--text-2); font-size: 13px; }
-.mon-new > p.muted { margin: 0; }
-.mon-new .fields { margin-top: 4px; }
-.mon-new-foot { display: flex; align-items: center; justify-content: flex-end; gap: 16px; margin-top: 8px; }
-.mon-new-foot small { flex: 1; line-height: 1.5; }
 .choice {
   display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 14px; text-align: left;
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer;
@@ -1606,38 +1573,10 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .choice.on .choice-dot { border: 4px solid var(--teal); }
 .choice-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .choice-text small { color: var(--text-2); line-height: 1.5; }
-.choice .every { width: 64px; display: inline-block; height: 26px; margin: 0 4px; }
-.signal-shot { position: relative; margin-top: 8px; border-radius: 8px; overflow: hidden; cursor: crosshair; max-width: 100%; }
-.signal-shot img { display: block; max-width: 100%; user-select: none; }
-.signal-box { position: absolute; border: 2px dashed var(--orange); background: var(--orange-soft); border-radius: 4px; pointer-events: none; }
-.mon-new.wide { width: min(960px, 100%); }
-/* 五步进度：做过的打勾，正在的那一步青色 */
-.mon-steps { display: flex; flex-wrap: wrap; gap: 6px 4px; margin: 0 0 4px; padding: 0; list-style: none; font-size: 12px; color: var(--text-3); }
-.mon-steps li { display: flex; align-items: center; gap: 4px; }
-.mon-steps li + li::before { content: "›"; margin-right: 4px; color: var(--border-strong); }
-.mon-steps li.done { color: var(--text-2); }
-.mon-steps li.on { color: var(--teal); font-weight: 600; }
-.mon-existing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--text); cursor: pointer; }
-/* 读哪里：左边画面上框一块，右边马上试读 */
-.mon-read { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); gap: 16px; align-items: start; }
-.mon-read > div:first-child { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.mon-read small { line-height: 1.5; }
-/* 外框贴着图片：读取框和拖动都按它换算 */
-.read-shot { margin-top: 0; align-self: center; width: fit-content; }
-.read-shot img { max-height: 520px; }
-.read-shot.whole { cursor: default; }
-.read-box { position: absolute; border: 2px dashed var(--teal); background: var(--teal-soft); border-radius: 4px; pointer-events: none; }
-.mon-read-try { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; }
-.mon-read-try .read-blocks { max-height: 480px; }
-.mon-read-try .read-blocks li.text { color: var(--text); }
 /* 选项右边的小图：一看就知道这个选项说的是什么（小窗口、高亮的一行、红点、虚线框…） */
 .choice.pic { align-items: center; }
 .choice.pic .choice-dot { margin-top: 0; }
-/* 选中后下面展开了画面（有提示时）：圆点、小图跟着标题靠上 */
-.choice.pic:has(.signal-shot) { align-items: flex-start; }
-.choice.pic:has(.signal-shot) .choice-dot { margin-top: 3px; }
 .choice.pic .choice-text { flex: 1; }
-.choice-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .mini { flex: none; position: relative; width: 120px; height: 80px; border-radius: 8px; overflow: hidden;
   background: var(--canvas-bg); box-shadow: inset 0 0 0 1px var(--border); }
 .mini i, .mini b { font-style: normal; }
@@ -1650,15 +1589,9 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .mini-line { display: block; flex: none; height: 6px; border-radius: 3px; background: var(--text-3); opacity: .55; }
 .mini-line.me { align-self: flex-end; background: var(--accent); opacity: .45; }
 .mini-line.new { background: var(--teal); opacity: 1; }
-.mini-new { display: flex; align-items: center; gap: 4px; }
 .mini-row { display: flex; align-items: center; gap: 4px; padding: 2px 3px; border-radius: 3px; }
 .mini-row .mini-line { flex: 1; }
-.mini-row.hl { background: var(--teal-soft); box-shadow: inset 0 0 0 1px var(--teal); }
 .mini-av { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); opacity: .7; }
-.mini-row.hl .mini-av { background: var(--teal); opacity: 1; }
-.mini-row.hl .mini-line { background: var(--teal); opacity: .6; }
-.mini-tag { flex: none; font-size: 9px; line-height: 1; color: var(--teal); }
-.mini-like { flex: none; font-size: 8px; line-height: 1; color: var(--text-3); }
 .mini-badge { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); outline: 2px dashed var(--orange); outline-offset: 2px; }
 .mini-input { flex: none; margin-top: auto; height: 9px; border-radius: 3px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
 .mini-frame { position: absolute; border: 2px dashed var(--teal); background: var(--teal-soft); border-radius: 4px; }
@@ -1667,13 +1600,6 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .mini-ico svg { width: 14px; height: 14px; }
 .mini-ico.big { inset: 0; align-items: center; justify-content: center; }
 .mini-ico.big svg { width: 38px; height: 38px; }
-.mon-new .win-list { margin-bottom: 0; }
-.mon-new .pick-card { margin-bottom: 0; }
-/* 读哪里：拖一下 = 框，点一下 = 点开；点开过的一排小标签（最后一个能去掉） */
-.read-hint { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--text-2); }
-.read-hint span { display: inline-flex; align-items: center; gap: 6px; }
-.read-hint svg { width: 13px; height: 13px; }
-.hint-drag { width: 14px; height: 10px; border: 1.5px dashed var(--teal); border-radius: 2px; }
 .open-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
 .open-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 10px; border-radius: 999px;
   background: var(--teal-soft); color: var(--teal); border: 1px solid var(--teal); }
@@ -1681,23 +1607,42 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
   background: transparent; color: var(--text-2); cursor: pointer; }
 .chip-x:hover { background: var(--hover); color: var(--text); }
 .chip-x svg { width: 10px; height: 10px; }
-.mon-opening { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
-.mon-opening svg { width: 13px; height: 13px; color: var(--teal); animation: pulse 1s infinite; }
-/* 什么时候读 › 有提示时：一路截过的画面 + 别的窗口，选有红点的那张 */
-.choice-below { margin: -4px 0 0 26px; display: flex; flex-direction: column; gap: 8px; }
-.choice-below .signal-shot { width: fit-content; align-self: flex-start; margin-top: 0; }  /* 外框贴着图片：框的位置按图片换算 */
-.sig-thumbs { display: flex; flex-wrap: wrap; gap: 10px; }
-.sig-thumb { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 104px; padding: 0; border: 0; background: none;
-  color: var(--text-2); font: inherit; cursor: pointer; }
-.sig-thumb img, .sig-thumb > span { width: 104px; height: 68px; border-radius: 6px; object-fit: cover; object-position: top left;
-  box-shadow: inset 0 0 0 1px var(--border); }
-.sig-thumb.on img { outline: 2px solid var(--teal); outline-offset: 2px; }
-.sig-thumb.add > span { display: grid; place-items: center; border: 1.5px dashed var(--border-strong); box-shadow: none; color: var(--text-2); }
-.sig-thumb small { font-size: 11px; max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .read-blocks li.text { white-space: pre-line; }
 @media (max-width: 560px) {
-  .choice-row { grid-template-columns: minmax(0, 1fr); }
   .mini { width: 96px; height: 64px; }
 }
-@media (max-width: 760px) { .mon-read { grid-template-columns: minmax(0, 1fr); } }
 
+
+
+/* ---------------- 自动运行（流程设置、运行页） ---------------- */
+.example { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border-strong);
+  border-radius: var(--radius); background: var(--surface-2); }
+.example > span:last-child { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; min-width: 0; }
+.example small { color: var(--text-2); line-height: 1.5; }
+.example .mini { width: 96px; height: 64px; }
+.auto-box { display: flex; flex-direction: column; gap: 10px; }
+.auto-switch { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.auto-row { display: flex; flex-direction: column; gap: 6px; }
+.auto-label { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+.auto-add { width: 150px; height: 26px; font-size: 12px; }
+.auto-below { display: flex; align-items: center; gap: 6px; margin: -4px 0 2px 26px; font-size: 12.5px; color: var(--text-2); }
+.input.num { width: 70px; height: 28px; }
+.warn-text { color: var(--orange); }
+.choice-text small.ok-text, .choice-text small.warn-text { color: inherit; }
+.choice-text small.ok-text { color: var(--accent); }
+.choice-text small.warn-text { color: var(--orange); }
+.auto-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.auto-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.auto-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.auto-status .dot.on { background: var(--accent); }
+.auto-status .dot.busy { background: var(--orange); }
+.auto-filter { align-self: flex-start; flex-wrap: wrap; }
+.auto-runs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.auto-run { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2);
+  border: 1px solid transparent; font-size: 12.5px; }
+.auto-run[data-shot] { cursor: pointer; }
+.auto-run[data-shot]:hover { border-color: var(--border-strong); }
+.auto-run.fresh { border-color: var(--teal); }
+.auto-run-head { display: flex; align-items: center; gap: 8px; }
+.auto-new { display: flex; flex-direction: column; gap: 4px; }
+.auto-new span { padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); white-space: pre-line; }

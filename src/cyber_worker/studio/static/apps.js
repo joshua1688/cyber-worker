@@ -5,10 +5,7 @@
 const P = { apps: [], show: "all", q: "" };
 
 const editUrl = (id, extra = "") => `/?flow=${encodeURIComponent(id)}${extra}`;
-const monitorUrl = (key) => `/monitor?key=${encodeURIComponent(key)}`;
 const appParam = () => new URLSearchParams(location.search).get("app");
-// 应用首页的两个标签：流程（它会做的事）/ 监控（它替你盯着的地方），记在网址里，刷新、后退都还在
-const tabParam = () => (new URLSearchParams(location.search).get("tab") === "monitors" ? "monitors" : "flows");
 
 async function load() {
   P.apps = await api("GET", "/api/apps");
@@ -33,6 +30,7 @@ function when(at) {
   return at.slice(0, 10) === today ? at.slice(11, 16) : `${at.slice(5, 10)} ${at.slice(11, 16)}`;
 }
 function lastHtml(m) {
+  if (m.auto?.on) return autoState(m.auto);
   const r = m.last;
   if (!r) return `<span class="run-state none">还没跑过</span>`;
   // 急停、你动了鼠标或键盘：人为停下，流程没毛病，灰色（和审计页一样），不算成功也不算失败
@@ -50,6 +48,22 @@ function failHtml(m) {
   const why = said === raw ? said.split(/[（(]/)[0] : said;
   return `<a class="flow-fail" href="${editUrl(m.id, r.step_id ? `&step=${encodeURIComponent(r.step_id)}` : "")}">
     ${no ? `第 ${+no[1]} 步：` : ""}${escapeHtml(why || "没做成")} · 去看看 →</a>`;
+}
+
+// 开着自动运行的流程：卡片右上角说它在干什么（等你停手 / 正在读 / 最近一次读到几条新的 / 没读成）
+function autoState(a) {
+  if (a.state?.wait) return `<span class="run-state none">● 等你停手再读</span>`;
+  if (a.state) return `<span class="run-state ok">● 正在读…</span>`;
+  const r = a.last;
+  if (!r) return `<span class="run-state ok">● 自动运行中</span>`;
+  if (!r.ok) return `<span class="run-state bad">● ${when(r.at)} 没读成</span>`;
+  return `<span class="run-state ok">● ${when(r.at)} ${r.new ? `新 ${r.new} 条` : "没有新的"}</span>`;
+}
+const HOW = { signal: "有提示时", every: (a) => `每 ${a.every_minutes} 分钟`, live: "一直" };
+function autoBadge(a) {
+  const how = typeof HOW[a.when] === "function" ? HOW[a.when](a) : HOW[a.when];
+  const n = a.targets.length > 1 ? ` · 盯 ${a.targets.length} 个` : "";
+  return `<span class="badge watch" title="流程设置 › 自动运行">${icon("eye")}自动 · ${how}${n}${a.on ? "" : "（暂停）"}</span>`;
 }
 
 // 带放大镜的搜索框
@@ -112,73 +126,16 @@ function overviewHtml() {
 
 // ---------------- 应用首页 ----------------
 
-const FILTERS = [["all", "全部"], ["bad", "失败"], ["new", "没跑过"]];
-const keep = { all: () => true, bad: (m) => m.last?.bad, new: (m) => !m.last };
-const M_FILTERS = [["all", "全部"], ["fresh", "有新的"], ["error", "出错"], ["paused", "暂停"]];
-const mKeep = { all: () => true, fresh: (m) => m.today_new > 0, error: (m) => m.status === "error",
-  paused: (m) => m.status === "paused" };
-
-// 头部右边的「流程 / 监控」切换：同一个应用的两页，头部不变，只换下面
-function tabsHtml(a) {
-  const tab = tabParam();
-  return `<div class="seg app-tabs" role="tablist" aria-label="流程和监控">
-    <button type="button" role="tab" data-tab="flows" aria-selected="${tab === "flows"}" class="${tab === "flows" ? "on" : ""}">流程</button>
-    <button type="button" role="tab" data-tab="monitors" aria-selected="${tab === "monitors"}" class="${tab === "monitors" ? "on" : ""}">监控</button>
-  </div>`;
-}
-
-// 监控卡片：和流程卡片同一套（名字、一句说明、最新一条、底部状态 + 查看）
-function monitorCard(m) {
-  const how = m.every_seconds ? `每 ${m.every_seconds} 秒检查一次` : m.signal ? "有提示时检查" : `每 ${m.every_minutes} 分钟检查一次`;
-  const vars = Object.entries(m.inputs || {}).map(([k, v]) => `${k} = ${v}`).join("，");
-  const state = m.status === "paused" ? `<span class="run-state none">暂停</span>`
-    : m.status === "error" ? `<span class="run-state bad">● ${when(m.last.at)} 没检查成</span>`
-    : m.state?.wait ? `<span class="run-state none">● 等你停手再检查</span>`
-    : m.state ? `<span class="run-state ok">● 正在检查…</span>`
-    : `<span class="run-state ok">● 在看${m.last ? ` · ${when(m.last.at)} 检查过` : ""}</span>`;
-  return `
-    <article class="flow-card monitor-card ${m.status}" data-open="${monitorUrl(m.key)}">
-      <div class="flow-main">
-        <span class="flow-title">
-          <a class="flow-name" href="${monitorUrl(m.key)}">${escapeHtml(m.name)}</a>
-          <span class="grow"></span>${m.today_new ? `<span class="badge ok">新 ${m.today_new}</span>` : ""}
-        </span>
-        <span class="flow-desc-row"><span class="flow-desc" title="${escapeHtml(vars)}">${escapeHtml(how)}${vars ? `<span class="muted">　${escapeHtml(vars)}</span>` : ""}</span></span>
-        <span class="flow-meta">${m.status === "paused" ? "暂停时不检查" : m.latest ? `最新：${escapeHtml(m.latest)}` : "还没发现新的"}</span>
-      </div>
-      ${m.status === "error" ? `<a class="flow-fail" href="${monitorUrl(m.key)}">${escapeHtml(human(m.last.reason) || "没检查成")} · 去修改 →</a>` : ""}
-      <span class="flow-actions">${state}<span class="grow"></span><a class="btn sm" href="${monitorUrl(m.key)}">查看</a></span>
-    </article>`;
-}
-
-function monitorsHtml(a) {
-  const q = P.q.trim().toLowerCase();
-  const list = a.monitors || [];
-  const shown = list.filter(mKeep[P.mShow] || mKeep.all)
-    .filter((m) => !q || m.name.toLowerCase().includes(q) || (m.flow_name || "").toLowerCase().includes(q));
-  if (!list.length) {
-    return `<div class="empty"><div class="empty-ico watch">${icon("eye", "lg")}</div><h3>还没有监控</h3>
-      <p>让程序替你监控群消息、好友动态：有新的就记下来。只看不发。</p>
-      <a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("plus")}加一个监控</a></div>`;
-  }
-  return `
-    <div class="apps-tools">
-      <div class="seg" role="tablist" aria-label="筛选">${M_FILTERS.map(([k, label]) =>
-        `<button type="button" data-mshow="${k}" class="${(P.mShow || "all") === k ? "on" : ""}">${label} ${list.filter(mKeep[k]).length}</button>`).join("")}</div>
-      <span class="grow"></span>
-      ${findBox("apps-q", "搜索监控…", P.q)}
-    </div>
-    <div id="apps-results">${shown.length ? `<div class="flow-grid">${shown.map(monitorCard).join("")}</div>`
-      : `<p class="muted">没有符合条件的监控</p>`}</div>`;
-}
-
+const FILTERS = [["all", "全部"], ["auto", "自动运行"], ["bad", "失败"], ["new", "没跑过"]];
+const keep = { all: () => true, auto: (m) => m.auto?.on, bad: (m) => m.last?.bad || m.auto?.status === "error",
+  new: (m) => !m.last && !m.auto?.last };
 function appHtml(a) {
   const q = P.q.trim().toLowerCase();
   const shown = a.flows.filter(keep[P.show])
     .filter((m) => !q || m.name.toLowerCase().includes(q) || m.description.toLowerCase().includes(q));
   const t = a.today;
   const cards = shown.map((m) => `
-    <article class="flow-card ${m.last?.bad ? "bad" : ""}" data-open="${editUrl(m.id)}">
+    <article class="flow-card ${m.last?.bad ? "bad" : ""} ${m.auto?.on ? "auto" : ""}" data-open="${editUrl(m.id)}">
       <div class="flow-main">
         <span class="flow-title">
           <a class="flow-name" href="${editUrl(m.id)}">${escapeHtml(m.name)}</a>
@@ -188,8 +145,9 @@ function appHtml(a) {
         <span class="flow-desc-row">${m.description
           ? `<span class="flow-desc" title="${escapeHtml(m.description)}">${escapeHtml(m.description)}</span>
              <button type="button" class="pencil" data-edit="description" data-id="${escapeHtml(m.id)}" title="改说明" aria-label="编辑「${escapeHtml(m.name)}」的说明">${icon("pencil")}</button>`
+          : m.auto?.latest ? `<span class="flow-desc muted" title="${escapeHtml(m.auto.latest)}">最新：${escapeHtml(m.auto.latest)}</span>`
           : `<button type="button" class="add-desc" data-edit="description" data-id="${escapeHtml(m.id)}">＋ 加一句说明</button>`}</span>
-        <span class="flow-meta">${m.steps} 步 · 约 ${Math.round(m.seconds)} 秒${m.monitors ? `<button type="button" class="badge watch" data-tab="monitors" title="有监控用这个流程去检查">${icon("eye")}${m.monitors} 个监控在用</button>` : ""}${m.sends ? `<span class="badge send" title="这个流程会把东西发出去">会发送</span>` : ""}</span>
+        <span class="flow-meta">${m.steps} 步 · 约 ${Math.round(m.seconds)} 秒${m.auto ? autoBadge(m.auto) : ""}${m.sends ? `<span class="badge send" title="这个流程会把东西发出去">会发送</span>` : ""}</span>
       </div>
       ${failHtml(m)}
       <span class="flow-actions">
@@ -197,20 +155,15 @@ function appHtml(a) {
         <a class="btn sm" href="${editUrl(m.id, "&dry=1")}" title="打开这个流程，完整走一遍但不发送">${icon("flask")}空跑</a>
       </span>
     </article>`).join("");
-  const monitorsTab = tabParam() === "monitors";
-  const mons = a.monitors || [];
-  const fresh = mons.reduce((n, m) => n + m.today_new, 0);
+  const autos = a.flows.filter(keep.auto).length;
   return `
     <nav class="crumbs" aria-label="位置"><a href="/apps">应用</a><span>›</span><b>${escapeHtml(a.title)}</b></nav>
     <div class="apps-head">
       ${avatar(a.platform, "lg", a.title)}
-      <div><h1>${escapeHtml(a.title)}</h1><p class="muted">${monitorsTab
-        ? `${mons.length} 个监控${mons.length ? ` · 今天发现 ${fresh} 条新的` : ""}`
-        : `${a.flows.length} 个流程 · ${t.runs ? `今天运行 ${t.runs} 次${t.bad ? `，${t.bad} 次失败` : "，全部成功"}` : "今天还没运行"}`}</p></div>
+      <div><h1>${escapeHtml(a.title)}</h1><p class="muted">${
+        `${a.flows.length} 个流程${autos ? ` · ${autos} 个在自动运行` : ""} · ${t.runs ? `今天运行 ${t.runs} 次${t.bad ? `，${t.bad} 次失败` : "，全部成功"}` : "今天还没运行"}`}</p></div>
       <span class="grow"></span>
-      ${tabsHtml(a)}
-      ${monitorsTab ? `<a class="btn primary" href="/monitor?new=1&app=${encodeURIComponent(a.platform)}">${icon("plus")}加一个监控</a>`
-        : `<a class="btn primary" href="/?new=1&app=${encodeURIComponent(a.platform)}"><span class="rec-dot"></span>录一个新流程</a>`}
+      <a class="btn primary" href="/?new=1&app=${encodeURIComponent(a.platform)}"><span class="rec-dot"></span>录一个新流程</a>
       <span class="more-group">
         <button class="btn" data-act="more" aria-label="更多操作" aria-haspopup="menu" title="更多操作">${icon("more")}</button>
         <span class="menu app-menu" role="menu" hidden>
@@ -221,7 +174,7 @@ function appHtml(a) {
         </span>
       </span>
     </div>
-    ${monitorsTab ? monitorsHtml(a) : a.flows.length ? `
+    ${a.flows.length ? `
     <div class="apps-tools">
       <div class="seg" role="tablist" aria-label="筛选">${FILTERS.map(([k, label]) => {
         const n = a.flows.filter(keep[k]).length;
@@ -256,22 +209,6 @@ $("#apps-main").addEventListener("click", async (e) => {
     render();
     return;
   }
-  const tab = e.target.closest("[data-tab]");
-  if (tab) {
-    const u = new URL(location.href);
-    if (tab.dataset.tab === "monitors") u.searchParams.set("tab", "monitors");
-    else u.searchParams.delete("tab");
-    history.pushState(null, "", u);
-    P.q = "";
-    render();
-    return;
-  }
-  const mshow = e.target.closest("[data-mshow]");
-  if (mshow) {
-    P.mShow = mshow.dataset.mshow;
-    render();
-    return;
-  }
   const show = e.target.closest("[data-show]");
   if (show) {
     P.show = show.dataset.show;
@@ -290,7 +227,6 @@ $("#apps-main").addEventListener("click", async (e) => {
 });
 // 搜索：只换下面的结果，搜索框本身不动（换掉它的话，中文输入法正在打的拼音就断了，中文根本打不进去）；
 // 打拼音的过程中不筛，选好字再筛
-window.addEventListener("popstate", () => render());  // 后退 / 前进：标签跟着网址换
 
 function search(input) {
   if (input.id === "apps-q") P.q = input.value;
@@ -415,7 +351,7 @@ connectEvents((ev) => {
   if (ev.type === "settings") Settings.applyRemote(ev);
   if (ev.type === "run_state" && ev.state === "done") attempt(load);
   if (ev.type === "monitor_run") attempt(load);
-  // 监控卡片上的「等你停手再读 / 正在读」：只在换了一种状态时刷新（倒计时每秒都推，不跟着刷）
+  // 卡片上的「等你停手再读 / 正在读」：只在换了一种状态时刷新（倒计时每秒都推，不跟着刷）
   if (ev.type === "monitor_state") {
     const kind = ev.state ? (ev.state.wait ? "wait" : "busy") : "";
     if (monitorKinds[ev.key] !== kind) {

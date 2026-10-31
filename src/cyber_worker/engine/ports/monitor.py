@@ -1,6 +1,6 @@
 """监控用的接口：决策层只知道「有哪些监控、去读一次、读到了什么、以前读到哪了」，不知道窗口、截图、流程步骤。
 
-实现：adapters/monitors.py（监控设置、信号、跑读的流程）、infra/sqlite/monitor_store.py（读取记录）。
+实现：adapters/monitors.py（哪些流程开了自动运行、信号、跑读的流程）、infra/sqlite/monitor_store.py（读取记录）。
 """
 
 from __future__ import annotations

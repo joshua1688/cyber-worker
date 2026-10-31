@@ -242,6 +242,8 @@ class Stage {
       if (rect.w >= 4 && rect.h >= 4) {
         this.region = rect;
         this.h.onRegion?.(rect);
+      } else if (this.tapOk) {  // 只点了一下（点红点）：给点的位置，框多大由调用方定
+        this.h.onRegion?.({ x: round1(d.x0), y: round1(d.y0), w: 0, h: 0, tap: true });
       }
       this.draw();
     }
@@ -351,13 +353,27 @@ class Stage {
       ctx.strokeRect(sel.x * s, sel.y * s, sel.w * s, sel.h * s);
       ctx.font = `${12 * k}px sans-serif`;
       const ly = sel.y * s - 4 * k >= 14 * k ? sel.y * s - 4 * k : sel.y * s + 16 * k;
-      label(ctx, `读取区域 · ${sel.new_at === "any" ? "没见过的就算新的" : `新内容在${sel.new_at === "top" ? "上面" : "下面"}`}`, sel.x * s, ly, teal, k);
+      label(ctx, `监控区域 · ${sel.new_at === "any" ? "没见过的就算新的" : `新内容在${sel.new_at === "top" ? "上面" : "下面"}`}`, sel.x * s, ly, teal, k);
       ctx.setLineDash([]);
       ctx.lineWidth = 1.2 * k;
       for (const b of this.readBlocks || []) {
         ctx.globalAlpha = b.kind === "image" ? 0.9 : 0.6;
         ctx.strokeRect(b.x * s - 2 * k, b.y * s - 2 * k, b.w * s + 4 * k, b.h * s + 4 * k);
       }
+      ctx.restore();
+    }
+
+    // 自动运行的提示（红点、未读数）：橙色虚线框，这块变了才去读
+    const sig = this.signal;
+    if (sig && (sig.win || null) === (this.win || null)) {
+      const orange = css.getPropertyValue("--orange").trim();
+      ctx.save();
+      ctx.strokeStyle = orange;
+      ctx.lineWidth = 2 * k;
+      ctx.setLineDash([5 * k, 3 * k]);
+      ctx.strokeRect(sig.x * s, sig.y * s, sig.w * s, sig.h * s);
+      ctx.font = `${12 * k}px sans-serif`;
+      label(ctx, "提示：这块变了才去读", sig.x * s, sig.y * s - 4 * k >= 14 * k ? sig.y * s - 4 * k : sig.y * s + sig.h * s + 16 * k, orange, k);
       ctx.restore();
     }
 

@@ -7,11 +7,11 @@ import pytest
 from fakes import FakeIO
 from helpers import screen_with
 
-from cyber_worker.adapters.monitors import MonitorConfig, Region, ScreenWatch, list_monitors, new_id, save_monitor
+from cyber_worker.adapters.monitors import ScreenWatch, all_specs, flow_specs, parse_key
 from cyber_worker.engine.monitor import FAIL_GAP, MIN_GAP, MonitorLoop, align
 from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, Piece, Reading
 from cyber_worker.flow.runner import ReadResult, RunResult, RunStatus
-from cyber_worker.flow.schema import Click, Flow, Read, Window
+from cyber_worker.flow.schema import AutoRun, Click, Flow, Read, Region, Wait, Window
 from cyber_worker.flow.vision.read import Block
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
@@ -270,31 +270,44 @@ def test_sqlite_store():
 
 # ---- 监控设置和落地 ----
 
-def make_read_flow(platforms, stem="read", sends=False):
+def make_read_flow(platforms, stem="read", sends=False, auto=None):
     path = platforms / "qq" / "flows" / f"{stem}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     steps = [Read(id="s01", x=0, y=40, w=400, h=200)]
     if sends:
         steps.append(Click(id="s02", x=1, y=1, sends=True))
-    Flow(name="读群消息", window=Window(app="QQ", width=400, height=300), variables=["群名"], steps=steps).dump(path)
+    Flow(name="读群消息", window=Window(app="QQ", width=400, height=300), variables=["群名"], steps=steps,
+         auto=auto).dump(path)
 
 
-def test_config_files(tmp_path):
-    d = tmp_path / "qq"
-    mid = new_id(d, "周末徒步群 · 新消息")
-    save_monitor(d, mid, MonitorConfig(name="周末徒步群 · 新消息", flow="read", inputs={"群名": "周末徒步群"},
-                                       signal=Region(x=10, y=100, w=200, h=40)))
-    assert mid == "周末徒步群-新消息" and new_id(d, "周末徒步群 · 新消息") == "周末徒步群-新消息-2"
-    (d / "monitors" / "坏的.yaml").write_text("name: 1\nflow: [\n", encoding="utf-8")
-    [(app, got_id, cfg)] = list_monitors(tmp_path)
-    assert (app, got_id, cfg.inputs, cfg.every_minutes) == ("qq", mid, {"群名": "周末徒步群"}, 120)
+def test_flows_with_auto_run_are_monitors(tmp_path):
+    """开了自动运行、带「监控」步骤、不会发送的流程才是监控；盯几个群就几个，各有各的编号和变量。"""
+    platforms = tmp_path / "platforms"
+    make_read_flow(platforms, auto=AutoRun(when="signal", signal=Region(x=10, y=100, w=40, h=30), var="群名",
+                                           targets=["徒步群", "家人群"]))
+    make_read_flow(platforms, stem="off")  # 没开自动运行
+    make_read_flow(platforms, stem="send", sends=True, auto=AutoRun())  # 会发送：不能自动跑
+    (platforms / "qq" / "flows" / "坏的.yaml").write_text("name: [\n", encoding="utf-8")
+    specs = all_specs(platforms)
+    assert [(m.key, m.inputs, m.signal, m.paused) for m in specs] == [
+        ("qq/read#徒步群", {"群名": "徒步群"}, True, False), ("qq/read#家人群", {"群名": "家人群"}, True, False)]
+    assert parse_key("qq/read#家人群") == ("qq", "read", "家人群") and parse_key("qq/read") == ("qq", "read", None)
+
+
+def test_live_only_for_flows_that_dont_move_the_mouse():
+    w = Window(app="QQ", width=400, height=300)
+    read = Flow(name="r", window=w, steps=[Wait(id="d01", seconds=1), Read(id="s01", x=0, y=0, w=9, h=9)],
+                auto=AutoRun(when="live", every_seconds=20, on=False))
+    [m] = flow_specs("qq", "r", read)
+    assert (m.key, m.every_seconds, m.paused, m.inputs) == ("qq/r", 20, True, {})
+    opens = read.model_copy(update={"steps": [Click(id="s01", x=1, y=1), *read.steps]})
+    assert flow_specs("qq", "r", opens)[0].every_seconds is None  # 要先点开的：不能一直跑，按定时
 
 
 def watch_on(tmp_path, run_result, sends=False, signal=None, screen=None):
     platforms = tmp_path / "platforms"
-    make_read_flow(platforms, sends=sends)
-    save_monitor(platforms / "qq", "hiking", MonitorConfig(name="徒步群", flow="read", inputs={"群名": "徒步群"},
-                                                           signal=signal))
+    make_read_flow(platforms, auto=AutoRun(when="signal" if signal else "every", signal=signal, var="群名",
+                                           targets=["徒步群"]))
     calls = []
 
     def run(app, flow, inputs, dry, idle=None, on_wait=None):
@@ -303,7 +316,10 @@ def watch_on(tmp_path, run_result, sends=False, signal=None, screen=None):
 
     io = FakeIO(screen or (lambda: screen_with(None)))
     watch = ScreenWatch(platforms, io, run, tmp_path / "signals")
-    return watch, watch.monitors()[0], calls
+    m = watch.monitors()[0]
+    if sends:  # 加好以后又加了一步「发送」：读之前再看一眼，不跑
+        make_read_flow(platforms, sends=True, auto=AutoRun())
+    return watch, m, calls
 
 
 def test_watch_reads_with_the_flow(tmp_path):
@@ -311,15 +327,15 @@ def test_watch_reads_with_the_flow(tmp_path):
               Block("image", "[图片]", 0, 20, 1, 1), Block("text", "昨天 21:30", 0, 30, 1, 1)]
     result = RunResult("r9", RunStatus.OK, 1, reads=[ReadResult("s01", "bottom", blocks)])
     watch, m, calls = watch_on(tmp_path, result)
-    assert (m.key, m.flow, m.signal) == ("qq/hiking", "read", False)
+    assert (m.key, m.flow, m.signal) == ("qq/read#徒步群", "read", False)
     r = watch.read(m)
     assert calls == [("qq", "读群消息", {"群名": "徒步群"}, False)]
     assert r.ok and r.run_id == "r9" and [p.text for p in r.pieces] == ["阿紫：路线有吗", "[图片]"]  # 时间去掉了
 
 
 @pytest.mark.parametrize(("case", "expect"), [
-    ("sends", "会发送东西，监控不能用"),
-    ("no_read", "里没有「读取」步骤"),
+    ("sends", "会发送东西，不能自动运行"),
+    ("no_read", "里没有「监控」步骤"),
     ("failed", "找不到 QQ"),
 ])
 def test_watch_refuses_or_reports(tmp_path, case, expect):

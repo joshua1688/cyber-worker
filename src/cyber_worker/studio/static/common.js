@@ -384,7 +384,7 @@ function advise(e) {
   return null;
 }
 
-// 顶部的「在盯 N 个」：每页都有（有监控才显示），点一下全部暂停 / 继续，写进 config.toml，重启也记得
+// 顶部的「在盯 N 个」：每页都有（有流程开着自动运行才显示），点一下全部暂停 / 继续，写进 config.toml，重启也记得
 const WatchPill = {
   el: null,
   async refresh() {
@@ -401,17 +401,39 @@ const WatchPill = {
     this.paused = s.paused;
     this.el.hidden = !s.watching && !s.paused;
     this.el.classList.toggle("paused", s.paused);
-    this.el.innerHTML = `${icon("eye")}${s.paused ? "监控已全部暂停" : `在盯 ${s.watching} 个`}`;
-    this.el.title = s.paused ? "点一下继续盯着；恢复后第一次只记下现在的内容" : "点一下全部暂停";
+    this.el.innerHTML = `${icon("eye")}${s.paused ? "自动运行已全部暂停" : `在盯 ${s.watching} 个`}`;
+    this.el.title = s.paused ? "点一下继续自动运行；恢复后第一次只记下现在的内容" : "开着自动运行的流程在替你盯着；点一下全部暂停";
   },
   async toggle() {
     const s = await attempt(() => api("PUT", "/api/monitors/status", { paused: !this.paused }));
     if (s) {
-      toast(s.paused ? "监控已全部暂停" : "继续盯着", "info");
+      toast(s.paused ? "自动运行已全部暂停" : "继续盯着", "info");
       this.refresh();
     }
   },
 };
+
+// ---------------- 示意小图 ----------------
+// 复杂的选项配一张小图、一句话：一看就知道说的是什么（都用设计变量画，深浅色都对）
+const Pics = (() => {
+  const mini = (body) => `<span class="mini" aria-hidden="true">${body}</span>`;
+  const mwin = (body, cls = "", bodyCls = "") => `<span class="mini-win ${cls}"><i class="mini-title"></i><span class="mini-body ${bodyCls}">${body}</span></span>`;
+  const mline = (w, cls = "") => `<i class="mini-line ${cls}" style="width:${w}%"></i>`;
+  const mrow = (cls = "", extra = "") => `<i class="mini-row ${cls}"><i class="mini-av"></i>${mline(55)}${extra}</i>`;
+  const mptr = (x, y) => `<svg class="mini-ptr" style="left:${x}px;top:${y}px" viewBox="0 0 16 18"><path d="M2 1L2 14L5.5 10.5L8 16L10 15L7.5 9.8L12.5 9.8Z"/></svg>`;
+  const bubbles = mline(55) + mline(40) + mline(48, "me") + mline(35);
+  return {
+    part: () => mini(mwin(bubbles + `<i class="mini-input"></i>`) + `<i class="mini-frame" style="left:12px;right:12px;top:22px;bottom:24px"></i>`),
+    badge: () => mini(mwin(mrow() + mrow("", `<i class="mini-badge"></i>`) + mrow() + mrow()) + mptr(94, 34)),
+    timer: () => mini(`<span class="mini-ico big">${icon("clock")}</span>`),
+    live: () => mini(mwin(mline(50) + mline(65) + mline(40) + mline(58, "new"), "live", "end") + `<span class="mini-ico">${icon("refresh")}</span>`),
+    // 单选卡片：圆点 + 标题 + 一句话 + 右边的小图
+    choice: (on, attrs, title, line, pic = "", extra = "") => `<button type="button" class="choice ${pic ? "pic" : ""} ${on ? "on" : ""}" ${attrs}><span class="choice-dot"></span>
+      <span class="choice-text"><b>${title}</b>${line ? `<small>${line}</small>` : ""}${extra}</span>${pic}</button>`,
+    // 示意：要你在画面上框、点的地方，旁边放一张小图说该怎么做
+    example: (pic, title, line) => `<div class="example">${pic}<span><b>示意：${title}</b><small>${line}</small></span></div>`,
+  };
+})();
 
 document.addEventListener("DOMContentLoaded", () => {
   hydrateIcons();

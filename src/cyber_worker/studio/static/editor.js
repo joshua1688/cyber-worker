@@ -42,7 +42,7 @@ const TYPE = {
   drag: { icon: "move", name: "拖动" },
   hover: { icon: "mouse", name: "悬停" },
   wait_page: { icon: "page", name: "等待页面" },
-  read: { icon: "read", name: "读取" },
+  read: { icon: "read", name: "监控" },
 };
 
 const stage = new Stage($("#canvas"), {
@@ -53,6 +53,7 @@ const stage = new Stage($("#canvas"), {
     if (S.regionFor === "target") return saveTarget(r);
     if (S.regionFor === "textRegion") return setTextRegion(r);
     if (S.regionFor === "readRegion") return setReadRegion(r);
+    if (S.regionFor === "signal") return setSignal(r);
     $("#anchor-form").hidden = false;
     $("#anchor-hint").textContent = `已框选 ${r.w}×${r.h} 的区域，回车保存（名字可以不改）：`;
     const input = $("#anchor-page");
@@ -106,6 +107,9 @@ async function open(id) {
   applyDetail(d);
   S.win = null;
   S.frame = d.frames.reference.main ? "reference" : "latest";
+  S.auto = null;
+  S.autoShow = null;
+  loadAuto();
   await showFrame();
 }
 
@@ -349,6 +353,8 @@ function select(i) {
 function setTab(tab) {
   S.tab = tab;
   renderTabs();
+  syncStage();  // 自动运行的提示框只在「流程设置」里画
+  if (tab === "run") loadAuto();
 }
 
 // 自动保存：改完停一下就写回，没有「保存」按钮。撤销 / 重做照样在页面里
@@ -480,6 +486,9 @@ function syncStage() {
   if (!S.flow) return stage.setData([], {}, -1);
   const sel = S.flow.steps[S.selected];
   stage.readBlocks = sel?.action === "read" && S.readPreview?.id === sel.id ? S.readPreview.blocks : null;
+  const a = S.flow.auto;  // 自动运行的提示框（橙色）：在流程设置里、或者正在点红点时画出来
+  stage.signal = a?.when === "signal" && a.signal && (S.tab === "flow" || S.regionFor === "signal")
+    ? { ...a.signal, win: a.signal_win || null } : null;
   stage.setData([...S.flow.steps, ...S.recSteps], S.detail?.pages, S.selected, frameWin());
   syncTexts();
 }
@@ -669,7 +678,7 @@ function summary(s) {
     }
     case "wait": return `等待 ${s.seconds} 秒`;
     case "wait_page": return s.page ? `等待页面「${s.page}」出现（最多 ${s.timeout} 秒）` : "等待页面（还没选）";
-    case "read": return `读取 ${Math.round(s.w)}×${Math.round(s.h)} 的区域（${s.new_at === "any" ? "没见过的就算新的" : `新内容在${s.new_at === "top" ? "上面" : "下面"}`}）`;
+    case "read": return `监控「${readLabel(s)}」这块`;
   }
   return s.action;
 }
@@ -1046,6 +1055,7 @@ function renderFlowPane() {
         `<input type="text" class="input" data-s="note:${escapeHtml(v)}" value="${escapeHtml(sc.variable_notes?.[v] || "")}" placeholder="该填什么，比如：群的名字，和 QQ 里显示的一样" style="flex:1">`,
         "以后大模型用这个流程时，照这句话来填这个变量")).join("")}
     </div>
+    ${autoSection()}
     <div class="section-title" style="margin-top:22px">${icon("scan")}页面锚点</div>
     ${anchors ? `<div class="anchors">${anchors}</div>`
       : `<div class="callout">${icon("info")}<span>还没有锚点。让目标窗口停在要校验的页面，点画面右上角的「截图」，再点旁边的「框锚点」。</span></div>`}
@@ -1681,13 +1691,15 @@ function setAnchorMode(on, purpose = "anchor") {
   S.anchorMode = on;
   S.regionFor = on ? purpose : "anchor";
   stage.setAnchorMode(on);
+  stage.tapOk = on && purpose === "signal";  // 点红点：点一下就行，不用拖
   $("#btn-anchor-mode").classList.toggle("on", on && purpose === "anchor");
   $("#anchor-bar").hidden = !on;
   $("#anchor-form").hidden = true;
   $("#anchor-hint").textContent = purpose === "target"
     ? "在画面上框出这一步要点的东西（头像、按钮、文字），执行时会在窗口里找到它再点"
     : purpose === "textRegion" ? "框出要在哪一块里找这段字（比如整个会话列表）：只认这一块，快，也不会被别处同样的字带偏"
-    : purpose === "readRegion" ? "框出要读的那块（比如整个聊天记录区）：执行到这一步就把里面的字读出来，图片记成「[图片]」"
+    : purpose === "readRegion" ? "框出要盯的那块（比如整个聊天记录区）：执行到这一步就把里面的字读出来，图片记成「[图片]」"
+    : purpose === "signal" ? "在画面上点一下红点（有新消息时出现的小数字），或者拖出一小块：这块变了才去读。画面上没有红点的话，先点右上角「截图」"
     : "在画面上拖出一块这个页面独有、不会变化的区域（按钮、标题），别选头像和正文";
   $("#page-names").innerHTML = Object.keys(S.detail?.pages || {}).map((n) => `<option value="${escapeHtml(n)}">`).join("");
   if (on && S.frame === "shot") {
@@ -1808,7 +1820,7 @@ function readFields(s) {
       ? `<ol class="read-blocks">${tried.blocks.map((b) => `<li class="${b.kind}">${escapeHtml(b.text)}</li>`).join("")}</ol>`
       : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
     : tried ? `<span class="loc-status muted">正在读…</span>` : "";
-  return field("读哪块", `<span class="muted">${Math.round(s.w)}×${Math.round(s.h)} @ (${Math.round(s.x)}, ${Math.round(s.y)})</span>
+  return field("盯哪块", `<span class="muted">${Math.round(s.w)}×${Math.round(s.h)} @ (${Math.round(s.x)}, ${Math.round(s.y)})</span>
         <button type="button" class="btn sm" data-read-region>${icon("scan")}在画面上框</button>`,
       "框住会出现新内容的那块，比如整个聊天记录区；标题栏、输入框不要框进去")
     + field("新内容在", `<div class="seg" data-seg="new_at">
@@ -1818,7 +1830,8 @@ function readFields(s) {
       "聊天记录新的在下面；朋友圈、动态新的在上面；按热度排的评论新的会插在中间，选「不固定」：没见过的就算新的")
     + field("", `<button type="button" class="btn sm" data-read-try>${icon("read")}在当前画面试读</button>
         ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} 段</span>` : ""}`)
-    + (list ? `<div class="read-preview">${list}</div>` : "");
+    + (list ? `<div class="read-preview">${list}</div>` : "")
+    + Pics.example(Pics.part(), "只框聊天的地方", "上面的群名、下面的输入框不用框；框大一点，一屏消息都框进来");
 }
 
 // 试读：用画布上正显示的画面读一遍框出的那块
@@ -1842,6 +1855,236 @@ function setReadRegion(r) {
   S.readPreview = null;
   mutate((sc) => Object.assign(sc.steps[i], { x: r.x, y: r.y, w: r.w, h: r.h }));
 }
+
+// ---------------- 自动运行（流程设置 › 自动运行；「运行」里看每次读到了什么） ----------------
+// 带「监控」步骤、不会发送的流程可以自己隔一阵去看一次：读到的和上次比，多出来的就是新的。
+// 盯几个群：把「点开它」那一步按的字换成变量，每个群各跑各的、各记各读到哪
+
+const TAP_W = 44, TAP_H = 32;  // 在画面上点一下红点：以点的地方为中心框这么大一块
+const AUTO_DEFAULT = { on: true, when: "every", every_minutes: 60, every_seconds: 30, signal: null, signal_win: null, var: null, targets: [] };
+const autoOf = (a) => (a ? { ...AUTO_DEFAULT, ...a } : null);
+const hasRead = () => !!S.flow?.steps.some((s) => s.action === "read");
+const readOnlyFlow = () => !!S.flow?.steps.length && S.flow.steps.every((s) => s.action === "read" || s.action === "wait");
+// 后台用的编号前缀：「应用/流程文件名」（监控事件的 key 是它，盯几个群的后面再接「#群名」）
+const autoKey = () => {
+  const [platform, , ...rest] = (S.id || "").split("/");
+  return `${platform}/${rest.join("/").replace(/\.yaml$/, "")}`;
+};
+const ofThisFlow = (key) => !!S.id && (key === autoKey() || key.startsWith(`${autoKey()}#`));
+
+// 「点开它」那一步：「监控」前面最后一个按文字找的点击 / 悬停（点开哪个群）
+function openStep() {
+  const r = S.flow.steps.findIndex((s) => s.action === "read");
+  for (let i = r - 1; i >= 0; i--) {
+    const s = S.flow.steps[i];
+    if ((s.action === "click" || s.action === "hover") && locateMode(s) === "text" && s.text_target?.text) return i;
+  }
+  return -1;
+}
+
+// 「监控」步骤叫什么：点开的那个群（盯几个的写第一个「等 N 个」），没有点开的写窗口名
+function readLabel(s) {
+  const a = autoOf(S.flow?.auto);
+  if (a?.var && a.targets.length) return a.targets[0] + (a.targets.length > 1 ? `」等 ${a.targets.length} 个「` : "");
+  const i = S.flow ? openStep() : -1;
+  if (i >= 0 && !HAS_VAR.test(S.flow.steps[i].text_target.text)) return S.flow.steps[i].text_target.text;
+  return windowLabel(s.win || null);
+}
+
+function autoSection() {
+  if (!hasRead()) return "";
+  const head = `<div class="section-title" style="margin-top:22px">${icon("eye")}自动运行</div>`;
+  if (S.flow.steps.some((s) => s.sends)) {
+    return head + `<div class="callout">${icon("info")}<span>这个流程会发送东西，不能自动运行：自动跑的流程不能替你发。去掉「发送」那一步就能打开。</span></div>`;
+  }
+  const a = autoOf(S.flow.auto);
+  const last = S.auto?.summary?.last;
+  const sw = `<label class="auto-switch"><span class="switch"><input type="checkbox" data-auto="on" ${a?.on ? "checked" : ""}><span></span></span>
+    <span>${a?.on ? `开着${last ? ` <span class="muted">· ${atText(last.at)} 读过</span>` : ""}` : a ? "暂停中" : "关着：只在你点「执行」时跑"}</span></label>`;
+  if (!a) {
+    return head + `<div class="auto-box">${sw}<small class="muted">打开后，它会自己隔一阵去看一次，有新内容就记下来，在「运行」里看。</small></div>`;
+  }
+  // 盯哪些：「点开它」是按字找的才能换（按图找的换不了名字）
+  const oi = openStep();
+  let targets = "";
+  if (a.var || oi >= 0) {
+    const text = oi >= 0 ? S.flow.steps[oi].text_target.text : "";
+    const list = a.var ? a.targets : HAS_VAR.test(text) ? [] : [text];
+    targets = `<div class="auto-row"><span class="auto-label">盯哪些</span>
+      <div class="open-chips">${list.map((t, i) => `<span class="open-chip">${escapeHtml(t)}${a.var && list.length > 1
+        ? `<button type="button" class="chip-x" data-auto-del="${i}" aria-label="不盯「${escapeHtml(t)}」了">${icon("x")}</button>` : ""}</span>`).join("")}
+        <input class="input auto-add" data-auto-add placeholder="＋ 再加一个，回车" aria-label="再加一个要盯的名字"></div>
+      <small class="muted">${list.length ? "输入名字就行：怎么点开、盯哪块都照第一个来" : "填要盯的名字（和窗口里显示的一样）"}</small></div>`;
+  }
+  const ro = readOnlyFlow();
+  const below = (html) => `<div class="auto-below">${html}</div>`;
+  const choices = Pics.choice(a.when === "signal", 'data-auto-when="signal"', "有提示时", "红点、未读数变了才去读", Pics.badge(),
+      a.when === "signal" ? (a.signal ? `<small class="ok-text">提示在画面上的橙色框里</small>`
+        : `<small class="warn-text">还没选：在中间画面上点一下红点</small>`) : "")
+    + (a.when === "signal" ? below(`<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}${a.signal ? "重新点一下" : "在画面上点红点"}</button>`) : "")
+    + Pics.choice(a.when === "every", 'data-auto-when="every"', "每隔一段时间", `每 ${a.every_minutes} 分钟读一次`, Pics.timer())
+    + (a.when === "every" ? below(`每 <input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}"> 分钟`) : "")
+    + Pics.choice(a.when === "live", `data-auto-when="live" ${ro ? "" : 'disabled title="要先点开的流程会动鼠标，不能一直跑"'}`, "一直",
+      ro ? `每 ${a.every_seconds} 秒看一次，只截图不动鼠标` : "只给不用点开、一直开着的窗口", Pics.live())
+    + (a.when === "live" && ro ? below(`每 <input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"> 秒`) : "");
+  return head + `<div class="auto-box">${sw}${targets}<span class="auto-label">什么时候读</span>${choices}</div>`;
+}
+
+function setAuto(fn) {
+  mutate((sc) => {
+    const a = autoOf(sc.auto) || { ...AUTO_DEFAULT };
+    fn(a);
+    sc.auto = a;
+  });
+}
+
+// 再加一个要盯的：第一次加时把「点开它」那一步按的字换成变量 {名字}，原来的字当第一个
+function addTarget(name) {
+  name = name.trim();
+  const a = autoOf(S.flow.auto);
+  if (!name || !a) return;
+  if (a.var && a.targets.includes(name)) return toast(`已经在盯「${name}」了`, "info");
+  const oi = openStep();
+  mutate((sc) => {
+    const auto = autoOf(sc.auto);
+    if (!auto.var) {
+      const step = sc.steps[oi];
+      const text = step.text_target.text;
+      const had = HAS_VAR.exec(text);
+      let v = had ? had[0].slice(1, -1) : "名字";
+      for (let n = 2; !had && sc.variables.includes(v); n++) v = `名字${n}`;
+      if (!had) step.text_target.text = `{${v}}`;
+      if (!sc.variables.includes(v)) sc.variables.push(v);
+      auto.var = v;
+      auto.targets = had ? [] : [text];
+    }
+    auto.targets = [...auto.targets, name];
+    sc.auto = auto;
+  });
+}
+
+function setSignal(r) {
+  setAnchorMode(false);
+  const box = r.tap ? { x: Math.max(0, round1(r.x - TAP_W / 2)), y: Math.max(0, round1(r.y - TAP_H / 2)), w: TAP_W, h: TAP_H }
+    : { x: r.x, y: r.y, w: r.w, h: r.h };
+  const win = frameWin();
+  setAuto((a) => Object.assign(a, { signal: box, signal_win: win && win !== "main" ? win : null }));
+  toast("好了：这一块变了才去读", "info");
+}
+
+$("#pane-flow").addEventListener("change", (e) => {
+  const el = e.target.closest("[data-auto]");
+  if (!el) return;
+  const k = el.dataset.auto;
+  if (k === "on") {
+    if (!S.flow.auto) {
+      mutate((sc) => { sc.auto = { ...AUTO_DEFAULT }; });
+      toast("自动运行打开了：第一次只记下现在的内容，以后多出来的才算新的", "info");
+    } else setAuto((a) => { a.on = el.checked; });
+  } else {
+    const [lo, hi] = k === "every_minutes" ? [5, 1440] : [10, 600];
+    const v = Math.min(hi, Math.max(lo, Math.round(+el.value || lo)));
+    setAuto((a) => { a[k] = v; });
+  }
+});
+$("#pane-flow").addEventListener("click", (e) => {
+  const when = e.target.closest("[data-auto-when]");
+  if (when && !when.disabled) return setAuto((a) => { a.when = when.dataset.autoWhen; });
+  if (e.target.closest("[data-auto-signal]")) {
+    setAnchorMode(true, "signal");
+    syncStage();
+    return;
+  }
+  const del = e.target.closest("[data-auto-del]");
+  if (del) setAuto((a) => { a.targets = a.targets.filter((_, i) => i !== +del.dataset.autoDel); });
+});
+$("#pane-flow").addEventListener("keydown", (e) => {
+  if (e.target.matches("[data-auto-add]") && e.key === "Enter" && !e.isComposing) {
+    e.preventDefault();
+    addTarget(e.target.value);
+  }
+});
+
+// ---- 「运行」里：每次读到了什么 ----
+
+const atText = (at) => {
+  const today = new Date().toLocaleDateString("sv-SE");
+  return at.slice(0, 10) === today ? at.slice(11, 16) : `${at.slice(5, 10)} ${at.slice(11, 16)}`;
+};
+
+async function loadAuto() {
+  if (!S.id || !S.flow?.auto || !hasRead() || S.id.startsWith("_draft/")) {
+    S.auto = null;
+    return renderAuto();
+  }
+  const id = S.id;
+  const d = await api("GET", `/api/monitors/flow/${id}`).catch(() => null);
+  if (S.id !== id) return;
+  S.auto = d;
+  renderAuto();
+}
+
+function renderAuto() {
+  const box = $("#auto-box");
+  const a = autoOf(S.flow?.auto), d = S.auto;
+  box.hidden = !a || !d;
+  $("#run-hint").hidden = !box.hidden;  // 「先空跑再执行」是给会发送的流程说的；自动运行的只读不发
+  if (box.hidden) return;
+  const st = Object.values(d.states || {})[0];
+  const status = st?.wait ? `等你停手再读（还要 ${st.wait} 秒）` : st ? "正在读…"
+    : !a.on ? "自动运行暂停中" : d.paused_all ? "自动运行已全部暂停（点顶部「在盯」继续）"
+    : `自动运行中${d.summary?.last ? ` · ${atText(d.summary.last.at)} 读过` : ""}`;
+  const many = a.var && a.targets.length > 1;
+  const show = many && a.targets.includes(S.autoShow) ? S.autoShow : null;
+  const counts = Object.fromEntries(a.targets.map((t) => [t, d.runs.filter((r) => r.target === t && r.ok).reduce((n, r) => n + r.new.length, 0)]));
+  const runs = d.runs.filter((r) => !show || r.target === show).slice(0, 30);
+  const row = (r) => {
+    const right = !r.ok ? `<span class="bad-text">没读成：${escapeHtml(human(r.reason) || r.reason)}</span>`
+      : r.first ? `<span class="muted">第一次：记下现在的</span>`
+      : r.new.length ? `<span class="ok-text">新 ${r.new.length} 条</span>` : `<span class="muted">没有新的</span>`;
+    const why = r.ok && r.new.length && !r.first ? (r.matched ? `上次读到「${escapeHtml(r.matched)}」，后面这 ${r.new.length} 条是新的`
+      : r.gap ? "和上次对不上（可能一屏放不下了），这次看到的都算新的" : "") : "";
+    return `<li class="auto-run ${r.new.length && r.ok && !r.first ? "fresh" : ""}" ${r.screenshot ? `data-shot="${escapeHtml(r.screenshot)}" title="点一下，中间画面换成这次的截图"` : ""}>
+      <span class="auto-run-head"><b>${atText(r.at)}</b>${many && r.target ? `<span class="badge watch">${escapeHtml(r.target)}</span>` : ""}<span class="grow"></span>${right}</span>
+      ${r.ok && !r.first && r.new.length ? `<span class="auto-new">${r.new.map((p) => `<span>${escapeHtml(p.text)}</span>`).join("")}</span>` : ""}
+      ${why ? `<small class="muted">${why}</small>` : ""}</li>`;
+  };
+  box.innerHTML = `
+    <div class="auto-status"><span class="dot ${st ? "busy" : a.on && !d.paused_all ? "on" : ""}"></span><span class="grow">${status}</span>
+      ${st ? `<button type="button" class="btn sm" data-auto-act="cancel">${icon("x")}取消这次</button>`
+        : `<button type="button" class="btn sm" data-auto-act="read">${icon("eye")}现在读一次</button>`}</div>
+    ${many ? `<div class="seg auto-filter">${[null, ...a.targets].map((t) => `<button type="button" data-auto-show="${escapeHtml(t ?? "")}" class="${show === t ? "on" : ""}">${
+      t ? `${escapeHtml(t)}${counts[t] ? ` <span class="ok-text">${counts[t]}</span>` : ""}` : "全部"}</button>`).join("")}</div>` : ""}
+    ${runs.length ? `<ol class="auto-runs">${runs.map(row).join("")}</ol>`
+      : `<p class="muted small">还没读过。${a.on ? "到时间会自己去读，" : ""}也可以点「现在读一次」。</p>`}`;
+  hydrateIcons(box);
+}
+
+$("#auto-box").addEventListener("click", async (e) => {
+  const act = e.target.closest("[data-auto-act]")?.dataset.autoAct;
+  if (act === "read") {
+    if (!(await ensureSaved())) return;
+    const r = await attempt(() => api("POST", `/api/monitors/flow/${S.id}/read`, {}));
+    if (r) toast(r.queued > 1 ? `马上去读这 ${r.queued} 个，等你停手几秒就开始` : "马上去读，等你停手几秒就开始", "info");
+    return;
+  }
+  if (act === "cancel") {
+    await attempt(() => api("POST", `/api/monitors/flow/${S.id}/cancel`, {}));
+    return loadAuto();
+  }
+  const f = e.target.closest("[data-auto-show]");
+  if (f) {
+    S.autoShow = f.dataset.autoShow || null;
+    return renderAuto();
+  }
+  const li = e.target.closest("li[data-shot]");
+  if (li) {
+    S.shot = { url: li.dataset.shot, win: S.flow.steps.find((s) => s.action === "read")?.win || null };
+    S.win = S.shot.win;
+    S.frame = "shot";
+    showFrame();
+  }
+});
 
 function nextPageName() {
   const used = new Set(Object.keys(S.detail?.pages || {}));
@@ -2438,6 +2681,13 @@ connectEvents((ev) => {
     applyHotkeys(ev.items);
   } else if (ev.type === "settings") {
     Settings.applyRemote(ev);
+  } else if (ev.type === "monitor_run" && ofThisFlow(ev.key)) {
+    loadAuto();
+  } else if (ev.type === "monitor_state" && ofThisFlow(ev.key) && S.auto) {
+    const t = ev.key.split("#")[1] || "";
+    if (ev.state) S.auto.states = { ...S.auto.states, [t]: ev.state };
+    else delete S.auto.states?.[t];
+    renderAuto();
   } else if (ev.type === "run_wait" && ev.flow_id === S.id) {
     if (S.running === "waiting") onRunWait(ev);
   } else if (ev.type === "dry_run_request" && ev.page === PAGE_ID && ev.flow_id === S.id) {

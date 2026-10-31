@@ -15,7 +15,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 from cyber_worker.adapters import pack
-from cyber_worker.adapters.monitors import load_monitor, save_monitor
+from cyber_worker.adapters.monitors import flow_specs
 from cyber_worker.bootstrap import App
 from cyber_worker.flow.anchors import (
     anchors_dir,
@@ -213,6 +213,12 @@ class Studio:
         """流程改名后，审计里以前的记录跟着改名（只改这个应用的）。"""
         if old != new and hasattr(self.app.audit, "rename_flow"):
             self.app.audit.rename_flow(old, new, platform)
+
+    def forget_auto(self, path: Path, flow: Flow) -> None:
+        """忘掉这个流程（每个群）读到哪了：下次只记下现在的内容。"""
+        if self.app.monitor is not None:
+            for m in flow_specs(path.parent.parent.name, path.stem, flow):
+                self.app.monitor.store.forget(m.key)
 
     def _library(self) -> list[tuple[str, str, list[tuple[Path, Flow]]]]:
         """流程库里的每个应用：(平台目录名, 显示名, [(流程文件, 流程)])。显示名是主窗口标题里最常见的那个
@@ -435,19 +441,16 @@ class Studio:
                 raise HTTPException(400, f"导入失败，{e}{tail}") from None
             platform = manifest.platform
             dst = self.root / platform
-            ids, stems = [], {}
+            ids = []
             for src in sorted(staging.glob("flows/*.yaml")):
                 if src.name.endswith(".pages.yaml"):
                     continue
-                stem = stems[src.stem] = self.unique_stem(platform, src.stem)
-                ids.append(self.flow_id(relocate_flow(src, dst / "flows", stem)))
-            # 包里的监控：流程重名改了名的跟着改；本机已有同名监控的不覆盖
-            for src in sorted(staging.glob("monitors/*.yaml")):
-                if not (dst / "monitors" / src.name).exists():
-                    cfg = load_monitor(src)
-                    cfg.flow = stems.get(cfg.flow, cfg.flow)
-                    save_monitor(dst, src.stem, cfg)
-                src.unlink()
+                path = relocate_flow(src, dst / "flows", self.unique_stem(platform, src.stem))
+                flow = Flow.load(path)
+                if flow.auto and flow.auto.on:  # 别人的流程不在你电脑上自己跑起来：自动运行先关着，你看过再开
+                    flow.auto.on = False
+                    flow.dump(path)
+                ids.append(self.flow_id(path))
             # 流程自己的文件已经跟着搬走了；剩下的是平台级文件，本机已有的不覆盖
             for p in sorted(staging.rglob("*")):
                 target = dst / p.relative_to(staging)

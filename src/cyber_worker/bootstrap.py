@@ -76,7 +76,7 @@ class App:
 
     def _run_for(self, platform: str):
         """跑一个流程：和 studio 的「执行」一样进执行器排队（等你停手、急停照样管用），等它跑完。
-        只读不动的流程（只有「读取」）直接跑：它不碰鼠标键盘，你用着电脑也能读。
+        只读不动的流程（只有「监控」步骤）直接跑：它不碰鼠标键盘，你用着电脑也能读。
         idle：开始前等你停手几秒（None = 设置里的「空闲多久后继续」）；on_wait(还要等几秒)，开始时报 0。"""
         def run(flow: Flow, variables: dict[str, str], dry_run: bool, idle: float | None = None,
                 on_wait: Callable[[float], None] | None = None) -> RunResult:

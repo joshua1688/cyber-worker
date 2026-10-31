@@ -105,10 +105,6 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     def audit_page():
         return FileResponse(STATIC / "audit.html")
 
-    @api.get("/monitor")
-    def monitor_page():
-        return FileResponse(STATIC / "monitor.html")
-
     @api.get("/apps")
     def apps_page():
         return FileResponse(STATIC / "apps.html")

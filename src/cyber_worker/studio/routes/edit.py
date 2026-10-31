@@ -7,7 +7,6 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
-from cyber_worker.adapters.monitors import list_monitors
 from cyber_worker.flow.anchors import (
     add_anchor,
     auto_page,
@@ -170,7 +169,10 @@ async def save_flow(flow_id: str, request: Request):
     except ValidationError as e:
         raise HTTPException(422, [{"loc": err["loc"], "msg": err["msg"]} for err in e.errors()]) from e
     flow.renumber()  # 增删、挪动步骤后编号跟着位置走：界面、日志、审计里的「第 N 步」一致
-    st.rename_runs(Flow.load(path).name, flow.name, path.parent.parent.name)  # 在流程设置里改了名：以前的运行记录跟着改
+    old = Flow.load(path)
+    st.rename_runs(old.name, flow.name, path.parent.parent.name)  # 在流程设置里改了名：以前的运行记录跟着改
+    if flow.auto and flow.auto.on and not (old.auto and old.auto.on):
+        st.forget_auto(path, flow)  # 自动运行重新打开：读到哪了清掉，关着那阵的内容不算新的
     flow.dump(path)
     restore_pages(Flow.load(path))  # 撤销重新录制：旧步骤用到的页面被清出去了，放回来
     return st.describe(flow_id)
@@ -187,11 +189,6 @@ def delete_flow(flow_id: str, request: Request):
     st = studio(request)
     if st.recording and st.recording.flow_id == flow_id:
         raise HTTPException(409, "正在录制这个流程，先停止录制")
-    path = st.flow_path(flow_id)
-    users = [cfg.name for app, _, cfg in list_monitors(st.root) if app == path.parent.parent.name and cfg.flow == path.stem]
-    if users:  # 删了它，这些监控就读不了了
-        raise HTTPException(409, f"有 {len(users)} 个监控在用这个流程（{'、'.join(users)}）："
-                                 "先删这些监控，或者在监控设置里给它们换一个流程")
     st.delete(flow_id)
     return {"ok": True}
 
