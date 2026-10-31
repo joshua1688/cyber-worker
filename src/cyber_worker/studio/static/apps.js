@@ -59,7 +59,7 @@ function autoState(a) {
   if (!r.ok) return `<span class="run-state bad">● ${when(r.at)} 没读成</span>`;
   return `<span class="run-state ok">● ${when(r.at)} ${r.new ? `新 ${r.new} 条` : "没有新的"}</span>`;
 }
-const HOW = { signal: "有提示时", every: (a) => `每 ${a.every_minutes} 分钟`, live: "一直" };
+const HOW = { signal: "有变化时", every: (a) => `每 ${a.every_minutes} 分钟`, live: "一直" };
 function autoBadge(a) {
   const how = typeof HOW[a.when] === "function" ? HOW[a.when](a) : HOW[a.when];
   const n = a.targets.length > 1 ? ` · 盯 ${a.targets.length} 个` : "";

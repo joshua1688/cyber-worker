@@ -19,13 +19,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
+import numpy as np
+
 from cyber_worker.flow.act import keyboard, mouse
 from cyber_worker.flow.act import scroll as scroll_act
 from cyber_worker.flow.anchors import learn_look
 from cyber_worker.flow.audit.logger import AuditEntry, AuditSink, StepStatus
 from cyber_worker.flow.io.base import CalibrationError, ScreenIO, WindowGeometry
 from cyber_worker.flow.locator.icon import Located, locate_click
-from cyber_worker.flow.locator.text import locate_text, volatile
+from cyber_worker.flow.locator.named import find_name, title_has, title_strip
+from cyber_worker.flow.locator.text import closest_text, in_points, locate_text, volatile
 from cyber_worker.flow.schema import (
     MAIN,
     Click,
@@ -48,6 +51,7 @@ from cyber_worker.flow.vision.read import Block, read_region
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
 PAGE_WAIT = 5.0  # 输入 / 发送前页面还没出现时，最多等这么久（秒）
+OPEN_WAIT = 2.5  # 按名字点开以后，最多等这么久（秒）看标题变没变成它；没变就双击再等一次
 POLL = 0.3  # 等页面、等目标时多久重新截一次图
 
 
@@ -199,9 +203,15 @@ class Runner:
                     page_score = None
 
                 if isinstance(step, Read):  # 只看不动：空跑照样读
-                    shot = self.io.capture(geo)
                     if self.ocr is None:
                         raise OcrUnavailable("没有配置文字识别，不能读取")
+                    if step.find:  # 盯谁：先按名字点开它（正开着的就是它就不点）
+                        name = flow.render_text(step.find, variables)
+                        reason, shot_path = self._open_by_name(step, name, geo, gate)
+                        if reason:
+                            log(step.id, step.action, StepStatus.ABORTED, screenshot=shot_path, detail=reason)
+                            return RunResult(run_id, RunStatus.ABORTED, done, reason)
+                    shot = self.io.capture(geo)
                     blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read, skip=volatile)
                     reads.append(ReadResult(step.id, step.new_at, blocks))
                     images = sum(b.kind == "image" for b in blocks)
@@ -406,6 +416,41 @@ class Runner:
         if not last["loc"].found:
             path = str(self.storage.save(last["shot"], at=self.now(), step_id=step.id, action="find"))
         return last["loc"], path, last["shot"]
+
+    def _open_by_name(self, step: Read, name: str, geo: WindowGeometry, gate: Gate) -> tuple[str, str | None]:
+        """读之前点开「name」：标题已经是它就不点；不然在窗口里认字找到名字点一下，等标题变成它，
+        还不是就双击一次（有的列表要双击才打开）。返回 (没打开的原因, 那一刻的截图)；打开了原因是空的。"""
+        strip = title_strip((step.x, step.y, step.w, step.h))
+
+        def opened() -> tuple[bool, np.ndarray]:
+            shot = self.io.capture(geo)
+            if strip is None:
+                return False, shot
+            x, y, w, h = (int(v * geo.scale) for v in strip)
+            return title_has(self.ocr.read(shot[y:y + h, x:x + w]), name), shot
+
+        ok, shot = opened()
+        if ok:
+            return "", None
+        boxes = in_points(self.ocr.read(shot), geo.scale)
+        box = find_name(boxes, name)
+        if box is None:
+            seen = closest_text(boxes, name)
+            reason = (f"{step.id} 列表里没找到「{name}」（" + (f"画面里最像的是「{seen}」" if seen else "画面里没认出相近的字")
+                      + "）：把它所在的列表露出来，或者看看名字有没有写错")
+            return reason, str(self.storage.save(shot, at=self.now(), step_id=step.id, action="find"))
+        cx, cy = box.x + box.w / 2, box.y + box.h / 2
+        for count in (1, 2):
+            mouse.click(self.io, geo.to_screen(cx, cy), "left", self.rng, self.sleep, check=gate.check, count=count)
+            waited = 0.0
+            while waited < OPEN_WAIT:
+                self._pause(TICK * 3, gate.check)
+                waited += TICK * 3
+                ok, shot = opened()
+                if ok or strip is None:
+                    return "", None
+        reason = f"{step.id} 点了「{name}」，但打开的不是它（标题里没有这个名字）"
+        return reason, str(self.storage.save(shot, at=self.now(), step_id=step.id, action="find"))
 
     def _perform(self, step, geo: WindowGeometry, flow: Flow, variables, gate: Gate,
                  where: Located | None = None) -> None:

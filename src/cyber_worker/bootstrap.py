@@ -151,6 +151,7 @@ def build(config_path: str | Path = "config.toml") -> App:
     effects = EffectsIO(io, _platform_overlay(), sound=_platform_sound(), enabled=config.executor.show_effects,
                         sound_enabled=config.executor.play_sounds)
     storage = ScreenshotStorage(data / "screenshots")
+    ocr = Ocr()  # 执行时按文字找、自动运行看名字那一行，共用一个（模型只加载一次）
     conn = connect(data / "state.db")
     audit = SqliteAuditStore(conn)
     executor = Executor(
@@ -164,7 +165,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         activity=executor.activity,
         storage=storage,
         audit=audit,
-        runner=Runner(effects, storage, audit, ocr=Ocr()),  # 只有执行经过特效层；录制、截图直接用 io
+        runner=Runner(effects, storage, audit, ocr=ocr),  # 只有执行经过特效层；录制、截图直接用 io
         executor=executor,
         listen=lambda builder, stop: listen(builder, stop, io.input_to_points,
                                             locate=io.window_geometry_at, foreground=io.foreground,
@@ -178,7 +179,7 @@ def build(config_path: str | Path = "config.toml") -> App:
     watch = ScreenWatch(app.platforms_dir, io,
                         lambda platform, flow, inputs, dry, idle, on_wait: app._run_for(platform)(
                             flow, inputs, dry, idle, on_wait),
-                        data / "monitor_signals", idle_remaining=app.executor.idle_remaining)
+                        data / "monitor_signals", idle_remaining=app.executor.idle_remaining, ocr=ocr)
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
     app.monitor.paused = config.monitor.paused
     return app

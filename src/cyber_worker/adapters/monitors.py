@@ -1,6 +1,6 @@
 """监控的落地：带「监控」步骤、开了「自动运行」的流程就是监控（「监控」步骤下面的「自动运行」，存在流程文件的 auto 里）。
 盯几个群的，每个群一个监控（键「应用/流程文件名#群名」），各记各读到哪。
-信号靠截图比对（不动鼠标）；读靠跑流程拿「监控」步骤读到的东西：要动鼠标的进执行器排队，只读不动的（一直开着的窗口）直接读。
+有变化时靠截图比对（不动鼠标）：跟着名字找列表里那一行，或者正开着的监控区域；读靠跑流程拿「监控」步骤读到的东西：要动鼠标的进执行器排队，只读不动的（一直开着的窗口）直接读。
 决策层通过 engine/ports/monitor.WatchPort 用它。
 """
 
@@ -9,20 +9,27 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from cyber_worker.adapters.loader import load_packs
 from cyber_worker.engine.ports.monitor import MonitorSpec, Piece, Reading, WaitReport
 from cyber_worker.flow.io.base import CalibrationError, ScreenIO
-from cyber_worker.flow.locator.text import volatile
+from cyber_worker.flow.locator.named import find_name, row_of, title_has, title_strip
+from cyber_worker.flow.locator.text import in_points, volatile
 from cyber_worker.flow.runner import RunResult, RunStatus
 from cyber_worker.flow.schema import Flow, Read
 from cyber_worker.flow.screenshot.storage import read_image, write_image
 from cyber_worker.flow.vision.detect import changed_pixels
+from cyber_worker.flow.vision.ocr import Ocr
+from cyber_worker.flow.vision.read import separators
 
 # 信号那一块变了多少个像素（缩到一半以后）才算变了：一两个字、一个未读数红点都过得去，光标闪一下（十来个）不算。
 # 按个数不按比例：框得大的时候，多一行字只占一点点，按比例就看不出来了
 SIGNAL_PIXELS = 40
+# 名字那一行小：一个小红点（8 点见方）也要看得出来；整个窗口先粗看一眼，一点没变就不用认字
+ROW_PIXELS = 10
+FRAME_PIXELS = 6
 
 
 def monitor_key(app: str, stem: str, target: str | None = None) -> str:
@@ -49,7 +56,7 @@ def flow_specs(app: str, stem: str, flow: Flow) -> list[MonitorSpec]:
     targets: list[str | None] = list(auto.targets) if auto.var else [None]
     live = auto.when == "live" and flow.read_only  # 「一直」只给不动鼠标的流程
     return [MonitorSpec(monitor_key(app, stem, t), app, flow.name + (f" · {t}" if t else ""), stem,
-                        {auto.var: t} if auto.var and t else {}, auto.when == "signal" and auto.signal is not None,
+                        {auto.var: t} if auto.var and t else {}, auto.when == "signal",
                         auto.every_minutes, not auto.on, auto.every_seconds if live else None)
             for t in targets]
 
@@ -73,8 +80,10 @@ class ScreenWatch:
     """WatchPort 的实现。io 只用来截图（找窗口、不切前台）；读交给 run（执行器排队）。"""
 
     def __init__(self, platforms_dir: Path, io: ScreenIO, run: RunFlow, signal_dir: Path,
-                 idle_remaining: Callable[[], float] = lambda: 0.0) -> None:
+                 idle_remaining: Callable[[], float] = lambda: 0.0, ocr: Ocr | None = None) -> None:
         self.platforms_dir = platforms_dir
+        self.ocr = ocr  # 跟着名字找那一行、看标题是不是它；没有就只比监控区域
+        self._frames: dict[str, np.ndarray] = {}  # 上一次看到的整个窗口：没变就不用认字
         self.io = io
         self.run = run
         self.signal_dir = signal_dir
@@ -93,34 +102,72 @@ class ScreenWatch:
         _, flow = self._flow(m.key)
         return 0.0 if flow is None or flow.read_only else self.idle_remaining()  # 只截图的不用等
 
-    def _signal_shot(self, key: str) -> np.ndarray | None:
+    def _looks(self, key: str, all_kinds: bool = False) -> dict[str, np.ndarray]:
+        """这一刻要比的几块（只截图，不动鼠标）：
+        fixed = 你点过的固定提示位置（图标上的红点）；
+        area = 正开着的就是它（标题里有名字）、或者没指定盯谁时：监控区域本身；
+        row = 列表里名字那一行（跟着名字找，行上下挪了也跟得上）。
+        all_kinds：读完记样子时，开着的聊天和名字那一行都记下来。"""
+        target = parse_key(key)[2]
         _, flow = self._flow(key)
-        auto = flow.auto if flow else None
-        if auto is None or auto.signal is None:
-            return None
+        read = next((s for s in flow.steps if isinstance(s, Read)), None) if flow else None
+        if flow is None or flow.auto is None or read is None:
+            return {}
+        auto = flow.auto
+        win = auto.signal_win if auto.signal else read.win
         try:
-            geo = self.io.locate_window(flow.window_for(auto.signal_win), avoid=flow.other_titles(auto.signal_win))
+            geo = self.io.locate_window(flow.window_for(win), avoid=flow.other_titles(win))
             shot = self.io.capture(geo)
-        except (CalibrationError, ValueError):  # 窗口没开、最小化了：看不到信号，等它出来
-            return None
-        r, s = auto.signal, geo.scale
-        crop = shot[int(r.y * s):int((r.y + r.h) * s), int(r.x * s):int((r.x + r.w) * s)]
-        return crop if crop.size else None
+        except (CalibrationError, ValueError):  # 窗口没开、最小化了：看不到，等它出来
+            return {}
+        s = geo.scale
 
-    def _baseline(self, key: str) -> Path:
-        return self.signal_dir / f"{key}.png"
+        def crop(x: float, y: float, w: float, h: float) -> np.ndarray:
+            c = shot[int(y * s):int((y + h) * s), int(x * s):int((x + w) * s)]
+            return c.copy() if c.size else np.zeros((1, 1, 3), np.uint8)
+
+        if auto.signal:
+            r = auto.signal
+            return {"fixed": crop(r.x, r.y, r.w, r.h)}
+        region = (read.x, read.y, read.w, read.h)
+        name = target or (read.find if read.find and "{" not in read.find else None)
+        if not name or self.ocr is None:
+            return {"area": crop(*region)}
+        prev = self._frames.get(key)
+        self._frames[key] = shot
+        if not all_kinds and prev is not None and prev.shape == shot.shape and changed_pixels(prev, shot) < FRAME_PIXELS:
+            return {}  # 整个窗口都没变：不用认字
+        out = {}
+        strip = title_strip(region)
+        if strip is not None and title_has(self.ocr.read(crop(*strip)), name):
+            out["area"] = crop(*region)
+            if not all_kinds:
+                return out
+        boxes = in_points(self.ocr.read(shot), s)
+        box = find_name(boxes, name)
+        if box is not None:
+            cuts = [c / s for c in separators(shot, s)]
+            out["row"] = crop(*row_of(box, cuts, shot.shape[1] / s))
+        return out
+
+    def _baseline(self, key: str, kind: str) -> Path:
+        return self.signal_dir / f"{key}.{kind}.png"
 
     def signal_changed(self, m: MonitorSpec) -> bool:
-        now = self._signal_shot(m.key)
-        if now is None:
-            return False
-        base = self._baseline(m.key)
-        return not base.exists() or changed_pixels(read_image(base), now) >= SIGNAL_PIXELS
+        for kind, now in self._looks(m.key).items():
+            base = self._baseline(m.key, kind)
+            if not base.exists():
+                return True
+            old = read_image(base)
+            if old.shape[:2] != now.shape[:2]:  # 名字那一行高矮差一两个像素：缩成一样大再比
+                now = cv2.resize(now, (old.shape[1], old.shape[0]))
+            if changed_pixels(old, now) >= (ROW_PIXELS if kind == "row" else SIGNAL_PIXELS):
+                return True
+        return False
 
     def settle(self, m: MonitorSpec) -> None:
-        now = self._signal_shot(m.key)
-        if now is not None:
-            write_image(self._baseline(m.key), now)
+        for kind, now in self._looks(m.key, all_kinds=True).items():
+            write_image(self._baseline(m.key, kind), now)
 
     def read(self, m: MonitorSpec, idle: float | None = None, on_wait: WaitReport | None = None) -> Reading:
         app, flow = self._flow(m.key)

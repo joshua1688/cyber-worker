@@ -42,7 +42,7 @@ const TYPE = {
   drag: { icon: "move", name: "拖动" },
   hover: { icon: "mouse", name: "悬停" },
   wait_page: { icon: "page", name: "等待页面" },
-  read: { icon: "read", name: "监控" },
+  read: { icon: "eye", name: "监控" },
 };
 
 const stage = new Stage($("#canvas"), {
@@ -677,7 +677,7 @@ function summary(s) {
     }
     case "wait": return `等待 ${s.seconds} 秒`;
     case "wait_page": return s.page ? `等待页面「${s.page}」出现（最多 ${s.timeout} 秒）` : "等待页面（还没选）";
-    case "read": return `监控「${readLabel(s)}」这块`;
+    case "read": return readSummary(s);
   }
   return s.action;
 }
@@ -907,6 +907,13 @@ function toggle(name, checked, text) {
   return `<label class="toggle-row"><input type="checkbox" data-f="${name}" data-t="bool" ${checked ? "checked" : ""}> ${text}</label>`;
 }
 
+let monitorTourChecked = false;
+function maybeMonitorTour() {
+  if (monitorTourChecked || S.flow?.steps[S.selected]?.action !== "read") return;
+  monitorTourChecked = true;
+  if (!Tour.seen("cw.tour.monitor")) requestAnimationFrame(startMonitorTour);
+}
+
 function renderStepPane() {
   const pane = $("#pane-step");
   const s = S.flow?.steps[S.selected];
@@ -970,6 +977,7 @@ function renderStepPane() {
     body += field("秒数", num("seconds", s.seconds, 0.1));
   } else if (s.action === "read") {
     body += readFields(s);
+    more.push(...readMore());
   } else if (s.action === "wait_page") {
     const names = Object.keys(S.detail?.pages || {});
     if (s.page && !names.includes(s.page)) names.push(s.page);
@@ -1006,6 +1014,7 @@ function renderStepPane() {
       <summary>${icon("chevron")}更多：${more.map((m) => m[0]).join("、")}</summary>
       <div class="fields">${more.map((m) => field(...m)).join("")}</div>
     </details>` : ""}`;
+  if (s.action === "read" && S.tab === "step") maybeMonitorTour();
 }
 
 function problemHtml(p) {
@@ -1811,7 +1820,8 @@ function textTarget(s, more) {
     + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);
 }
 
-// 「读取」步骤：读哪块（在画面上框）、新内容在上面还是下面、在当前画面试读
+// 「监控」步骤只有 4 行：盯谁、监控区域、新的在、什么时候看；不常用的（多久看一次、固定提示位置）收进「更多」，
+// 说明放 ⓘ 和新手引导里
 function readFields(s) {
   const tried = S.readPreview?.id === s.id ? S.readPreview : null;
   const list = tried?.error ? `<span class="loc-status warn">${escapeHtml(tried.error)}</span>`
@@ -1819,18 +1829,44 @@ function readFields(s) {
       ? `<ol class="read-blocks">${tried.blocks.map((b) => `<li class="${b.kind}">${escapeHtml(b.text)}</li>`).join("")}</ol>`
       : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
     : tried ? `<span class="loc-status muted">正在读…</span>` : "";
-  return field("盯哪块", `<span class="muted">${Math.round(s.w)}×${Math.round(s.h)} @ (${Math.round(s.x)}, ${Math.round(s.y)})</span>
-        <button type="button" class="btn sm" data-read-region>${icon("scan")}在画面上框</button>`,
-      "框住会出现新内容的那块，比如整个聊天记录区；标题栏、输入框不要框进去")
-    + field("新内容在", `<div class="seg" data-seg="new_at">
-        <button type="button" data-v="top" class="${s.new_at === "top" ? "on" : ""}">上面</button>
+  const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
+  const names = whoList();
+  const seg = (key, items) => `<div class="seg">${items.map(([v, t, off]) => `<button type="button" data-auto-when="${v}"
+      class="${a.when === v ? "on" : ""}" ${off ? `disabled title="${off}"` : ""}>${t}</button>`).join("")}</div>`;
+  return field("盯谁", `<div class="open-chips">${names.map((t, i) => `<span class="open-chip">${escapeHtml(t)}<button type="button"
+        class="chip-x" data-who-del="${i}" aria-label="不盯「${escapeHtml(t)}」了">${icon("x")}</button></span>`).join("")}
+      <input class="auto-add" data-who-add placeholder="${names.length ? "＋ 再加一个" : "＋ 输入名字"}" aria-label="输入要盯的名字，回车"></div>`,
+      "输入群名或人名，回车；读之前会先点开它。不填就盯画面上开着的那块")
+    + field("监控区域", `<span class="muted">已框好</span>
+        <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框</button>`,
+      "框住会出新内容的地方，比如聊天区、动态列表、评论区")
+    + field("新的在", `<div class="seg" data-seg="new_at">
         <button type="button" data-v="bottom" class="${s.new_at !== "top" && s.new_at !== "any" ? "on" : ""}">下面</button>
+        <button type="button" data-v="top" class="${s.new_at === "top" ? "on" : ""}">上面</button>
         <button type="button" data-v="any" class="${s.new_at === "any" ? "on" : ""}">不固定</button></div>`,
-      "聊天记录新的在下面；朋友圈、动态新的在上面；按热度排的评论新的会插在中间，选「不固定」：没见过的就算新的")
-    + field("", `<button type="button" class="btn sm" data-read-try>${icon("read")}在当前画面试读</button>
+      "聊天记录：下面；朋友圈、动态：上面；按热度排的评论：不固定")
+    + field("什么时候看", seg("when", [["signal", "有变化时"], ["every", "定时"],
+        ["live", "一直", readOnlyFlow() ? "" : "要先点开的会动鼠标，不能一直看"]]),
+      "有变化时：名字那一行、或者开着的监控区域变了就去看")
+    + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}在当前画面试一下</button>
         ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} 段</span>` : ""}`)
-    + (list ? `<div class="read-preview">${list}</div>` : "")
-    + Pics.example(Pics.part(), "只框聊天的地方", "上面的群名、下面的输入框不用框；框大一点，一屏消息都框进来");
+    + (list ? `<div class="read-preview">${list}</div>` : "");
+}
+
+// 「更多」里的：多久看一次（定时 / 有变化时的保底 / 一直）、固定的提示位置
+function readMore() {
+  const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
+  const minutes = `<input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}">`;
+  return [
+    a.when === "live" ? ["多久看一次", `每 <input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"> 秒`]
+      : a.when === "every" ? ["多久看一次", `每 ${minutes} 分钟`]
+      : ["没变化也看", `每 ${minutes} 分钟`, "一直没看出变化，到时间也去看一次"],
+    ...(a.when === "signal" ? [["提示位置", a.signal
+      ? `<span class="muted">画面上橙色框</span><button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点</button>
+         <button type="button" class="btn sm" data-auto-signal-clear>不用了</button>`
+      : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上点红点</button>`,
+      "可选：提示在固定的地方（比如图标上的红点）时点一下；不点就看名字那一行"]] : []),
+  ];
 }
 
 // 试读：用画布上正显示的画面读一遍框出的那块
@@ -1860,7 +1896,7 @@ function setReadRegion(r) {
 // 盯几个群：把「点开它」那一步按的字换成变量，每个群各跑各的、各记各读到哪
 
 const TAP_W = 44, TAP_H = 32;  // 在画面上点一下红点：以点的地方为中心框这么大一块
-const AUTO_DEFAULT = { on: true, when: "every", every_minutes: 60, every_seconds: 30, signal: null, signal_win: null, var: null, targets: [] };
+const AUTO_DEFAULT = { on: true, when: "signal", every_minutes: 30, every_seconds: 30, signal: null, signal_win: null, var: null, targets: [] };
 const autoOf = (a) => (a ? { ...AUTO_DEFAULT, ...a } : null);
 const hasRead = () => !!S.flow?.steps.some((s) => s.action === "read");
 const readOnlyFlow = () => !!S.flow?.steps.length && S.flow.steps.every((s) => s.action === "read" || s.action === "wait");
@@ -1881,63 +1917,35 @@ function openStep() {
   return -1;
 }
 
-// 「监控」步骤叫什么：点开的那个群（盯几个的写第一个「等 N 个」），没有点开的写窗口名
-function readLabel(s) {
+// 盯谁：盯几个的是自动运行里的名字；只盯一个的，是「监控」这一步按名字点开的那个，或者前面那一步点开的
+function whoList() {
   const a = autoOf(S.flow?.auto);
-  if (a?.var && a.targets.length) return a.targets[0] + (a.targets.length > 1 ? `」等 ${a.targets.length} 个「` : "");
+  if (a?.var) return a.targets;
+  const read = S.flow?.steps.find((s) => s.action === "read");
+  if (read?.find && !HAS_VAR.test(read.find)) return [read.find];
   const i = S.flow ? openStep() : -1;
-  if (i >= 0 && !HAS_VAR.test(S.flow.steps[i].text_target.text)) return S.flow.steps[i].text_target.text;
-  return windowLabel(s.win || null);
+  return i >= 0 && !HAS_VAR.test(S.flow.steps[i].text_target.text) ? [S.flow.steps[i].text_target.text] : [];
 }
 
-// 「监控」步骤下面的「自动运行」卡片：头上是开关和现在的情况，下面盯哪些、什么时候读（每个选项一张小图）
+// 「监控」步骤叫什么：盯的那个（几个的写「等 N 个」），没有就写窗口名
+function readSummary(s) {
+  const names = whoList();
+  return names.length ? `监控「${names[0]}」${names.length > 1 ? `等 ${names.length} 个` : ""}` : `监控「${windowLabel(s.win || null)}」这块`;
+}
+
+// 「监控」步骤下面的自动运行开关：一行，图标、名字、现在的情况、开关
 function autoSection() {
   if (!hasRead()) return "";
   const a = autoOf(S.flow.auto);
   const sends = S.flow.steps.some((s) => s.sends);
   const last = S.auto?.summary?.last;
   const status = sends ? "会发送东西的流程不能自动运行"
-    : a?.on ? `开着${last ? ` · ${atText(last.at)} 读过` : " · 还没读过"}` : a ? "暂停中" : "关着：只在你点「执行」时跑";
-  const head = `<header class="auto-head">
-      <span class="auto-ico">${icon("eye")}</span>
+    : a?.on ? `开着${last ? ` · ${atText(last.at)} 看过` : " · 还没看过"}` : a ? "暂停中" : "关着：只在你点「执行」时跑";
+  return `<div class="auto-bar ${a?.on ? "on" : ""}">
+      <span class="auto-ico">${icon("auto")}</span>
       <span class="auto-title"><b>自动运行</b><small>${status}</small></span>
       <label class="switch" title="${a?.on ? "关掉 = 暂停" : "打开：自己隔一阵去看一次"}"><input type="checkbox" data-auto="on" ${a?.on ? "checked" : ""} ${sends ? "disabled" : ""} aria-label="自动运行"><span></span></label>
-    </header>`;
-  if (sends) {
-    return `<section class="auto-card">${head}<p class="auto-note">${icon("info")}自动跑的流程不能替你发东西：去掉「发送」那一步就能打开。</p></section>`;
-  }
-  if (!a) {
-    return `<section class="auto-card">${head}<p class="auto-note">打开后，它会自己隔一阵去看一次，有新内容就记下来，在「运行」里看。</p></section>`;
-  }
-  // 盯哪些：「点开它」是按字找的才能换（按图找的换不了名字）
-  const oi = openStep();
-  let targets = "";
-  if (a.var || oi >= 0) {
-    const text = oi >= 0 ? S.flow.steps[oi].text_target.text : "";
-    const list = a.var ? a.targets : HAS_VAR.test(text) ? [] : [text];
-    targets = `<div class="auto-group"><span class="auto-label">盯哪些</span>
-      <div class="open-chips">${list.map((t, i) => `<span class="open-chip">${escapeHtml(t)}${a.var && list.length > 1
-        ? `<button type="button" class="chip-x" data-auto-del="${i}" aria-label="不盯「${escapeHtml(t)}」了">${icon("x")}</button>` : ""}</span>`).join("")}
-        <input class="auto-add" data-auto-add placeholder="＋ 再加一个" aria-label="再加一个要盯的名字，输入后回车"></div>
-      <small class="muted">${list.length ? "输入名字回车就行：怎么点开、盯哪块都照第一个来" : "填要盯的名字（和窗口里显示的一样），回车"}</small></div>`;
-  }
-  const ro = readOnlyFlow();
-  // 一个选项：上面是能点的一行（圆点、标题、一句话、小图），选中时下面接着放它自己的设置，和上面连成一张卡片
-  const opt = (when, title, line, pic, extra = "", off = "") => `<div class="auto-opt ${a.when === when ? "on" : ""} ${off ? "off" : ""}">
-      <button type="button" class="auto-opt-main" data-auto-when="${when}" ${off ? `disabled title="${off}"` : ""} aria-pressed="${a.when === when}">
-        <span class="choice-dot"></span><span class="auto-opt-text"><b>${title}</b><small>${line}</small></span><span class="auto-pic">${pic}</span>
-      </button>${a.when === when && extra ? `<div class="auto-opt-extra">${extra}</div>` : ""}</div>`;
-  const signal = a.signal ? `<span class="ok-text">${icon("check")}已选好，画面上橙色框里</span>
-      <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点一下</button>`
-    : `<span class="warn-text">还没选提示在哪</span><button type="button" class="btn sm primary" data-auto-signal>${icon("pointer")}在画面上点红点</button>`;
-  const opts = opt("signal", "有提示时", "红点、未读数变了才去读", Pics.badge(), signal)
-    + opt("every", "每隔一段时间", `每 ${a.every_minutes} 分钟读一次`, Pics.timer(),
-      `<span>每</span><input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}"><span>分钟读一次</span>`)
-    + opt("live", "一直", ro ? `每 ${a.every_seconds} 秒看一次，不动鼠标` : "只给一直开着、不用点开的窗口", Pics.live(),
-      ro ? `<span>每</span><input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"><span>秒看一次</span>` : "",
-      ro ? "" : "要先点开的流程会动鼠标，不能一直跑");
-  return `<section class="auto-card ${a.on ? "on" : ""}">${head}<div class="auto-body">${targets}
-      <div class="auto-group"><span class="auto-label">什么时候读</span><div class="auto-opts">${opts}</div></div></div></section>`;
+    </div>`;
 }
 
 function setAuto(fn) {
@@ -1948,28 +1956,49 @@ function setAuto(fn) {
   });
 }
 
-// 再加一个要盯的：第一次加时把「点开它」那一步按的字换成变量 {名字}，原来的字当第一个
-function addTarget(name) {
+// 再加一个要盯的。一个都没有：「监控」这一步按名字点开它（前面有点开的那一步就改那一步的字）；
+// 第二个开始：把那段字换成变量 {名字}，名字都记在自动运行里，每个各跑各的
+function addWho(name) {
   name = name.trim();
-  const a = autoOf(S.flow.auto);
-  if (!name || !a) return;
-  if (a.var && a.targets.includes(name)) return toast(`已经在盯「${name}」了`, "info");
+  if (!name) return;
+  const names = whoList();
+  if (names.includes(name)) return toast(`已经在盯「${name}」了`, "info");
   const oi = openStep();
   mutate((sc) => {
+    const read = sc.steps.find((s) => s.action === "read");
     const auto = autoOf(sc.auto);
-    if (!auto.var) {
-      const step = sc.steps[oi];
-      const text = step.text_target.text;
-      const had = HAS_VAR.exec(text);
-      let v = had ? had[0].slice(1, -1) : "名字";
-      for (let n = 2; !had && sc.variables.includes(v); n++) v = `名字${n}`;
-      if (!had) step.text_target.text = `{${v}}`;
-      if (!sc.variables.includes(v)) sc.variables.push(v);
-      auto.var = v;
-      auto.targets = had ? [] : [text];
+    if (auto?.var) {
+      auto.targets = [...auto.targets, name];
+      sc.auto = auto;
+      return;
     }
-    auto.targets = [...auto.targets, name];
-    sc.auto = auto;
+    const at = oi >= 0 ? sc.steps[oi].text_target : null;
+    if (!names.length) {  // 第一个：直接写名字
+      if (at && HAS_VAR.test(at.text)) at.text = name;
+      else if (!at) read.find = name;
+      else at.text = name;
+      return;
+    }
+    let v = "名字";
+    for (let n = 2; sc.variables.includes(v); n++) v = `名字${n}`;
+    if (at) at.text = `{${v}}`;
+    else read.find = `{${v}}`;
+    sc.variables.push(v);
+    sc.auto = { ...(auto || { ...AUTO_DEFAULT, on: false }), var: v, targets: [...names, name] };
+  });
+}
+
+function removeWho(i) {
+  const names = whoList();
+  mutate((sc) => {
+    const auto = autoOf(sc.auto);
+    if (auto?.var) {
+      auto.targets = auto.targets.filter((_, j) => j !== i);
+      sc.auto = auto;
+      return;
+    }
+    const read = sc.steps.find((s) => s.action === "read");
+    if (read?.find === names[i]) delete read.find;
   });
 }
 
@@ -2005,13 +2034,14 @@ $("#pane-step").addEventListener("click", (e) => {
     syncStage();
     return;
   }
-  const del = e.target.closest("[data-auto-del]");
-  if (del) setAuto((a) => { a.targets = a.targets.filter((_, i) => i !== +del.dataset.autoDel); });
+  if (e.target.closest("[data-auto-signal-clear]")) return setAuto((a) => Object.assign(a, { signal: null, signal_win: null }));
+  const del = e.target.closest("[data-who-del]");
+  if (del) removeWho(+del.dataset.whoDel);
 });
 $("#pane-step").addEventListener("keydown", (e) => {
-  if (e.target.matches("[data-auto-add]") && e.key === "Enter" && !e.isComposing) {
+  if (e.target.matches("[data-who-add]") && e.key === "Enter" && !e.isComposing) {
     e.preventDefault();
-    addTarget(e.target.value);
+    addWho(e.target.value);
   }
 });
 
@@ -2832,7 +2862,17 @@ function startTour() {
 function recKbd() {
   return `<kbd>${escapeHtml(prettyKey(S.recHotkey) || "Alt+R")}</kbd>`;
 }
-$("#btn-tour").addEventListener("click", startTour);
+$("#btn-tour").addEventListener("click", () => (S.flow?.steps[S.selected]?.action === "read" ? startMonitorTour() : startTour()));
+
+// 「监控」这一步的新手引导：第一次选中它时自动开始。每张只有标题、一句话、一张小图
+function startMonitorTour() {
+  Tour.start([
+    { el: "#pane-step [data-who-add]", title: "盯谁", body: "输入名字，回车", pic: Pics.who() },
+    { el: "#pane-step [data-read-region]", title: "监控区域", body: "在画面上框住会出新内容的地方", pic: Pics.area() },
+    { el: '#pane-step [data-seg="new_at"]', title: "新的在", body: "选新内容出现在哪", pic: Pics.newAt() },
+    { el: '#pane-step [data-auto-when="signal"]', title: "什么时候看", body: "选「有变化时」就行", pic: Pics.when() },
+  ], "cw.tour.monitor");
+}
 
 (async () => {
   const st = await attempt(() => api("GET", "/api/status"));

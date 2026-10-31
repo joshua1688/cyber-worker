@@ -141,8 +141,8 @@ class MonitorLoop:
             return elapsed >= FAIL_GAP
         if m.every_seconds:  # 「一直读」：只截图不动鼠标，可以读得很勤
             return elapsed >= timedelta(seconds=m.every_seconds)
-        if m.signal:
-            return elapsed >= MIN_GAP and self.watch.signal_changed(m)
+        if m.signal:  # 有变化时：变了就去；一直没看出变化，every_minutes 到了也去看一次（保底）
+            return elapsed >= MIN_GAP and (elapsed >= timedelta(minutes=m.every_minutes) or self.watch.signal_changed(m))
         return elapsed >= timedelta(minutes=m.every_minutes)
 
     def tick(self) -> list[tuple[str, MonitorRun]]:

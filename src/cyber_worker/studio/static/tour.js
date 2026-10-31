@@ -9,7 +9,7 @@ const Tour = {
   els: null,
   onEnd: null,
 
-  // steps: [{ el: "#selector", title, body, before?: () => void }]
+  // steps: [{ el: "#selector", title, body, pic?: 小示意图 html, before?: () => void }]
   start(steps, key, onEnd) {
     this.stop(false);
     this.steps = steps.filter((s) => !s.when || s.when());
@@ -65,6 +65,7 @@ const Tour = {
       <div class="step-no">${i + 1} / ${this.steps.length}</div>
       <h4>${s.title}</h4>
       <p>${s.body}</p>
+      ${s.pic ? `<div class="tour-pic">${s.pic}</div>` : ""}
       <div class="tour-dots">${this.steps.map((st, j) =>
           `<button type="button" class="${j === i ? "on" : ""}" data-tour="go" data-step="${j}"
              title="${j + 1}. ${escapeHtml(st.title)}" aria-label="第 ${j + 1} 步：${escapeHtml(st.title)}"

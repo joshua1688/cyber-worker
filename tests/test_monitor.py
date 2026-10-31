@@ -12,6 +12,7 @@ from cyber_worker.engine.monitor import FAIL_GAP, MIN_GAP, MonitorLoop, align
 from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, Piece, Reading
 from cyber_worker.flow.runner import ReadResult, RunResult, RunStatus
 from cyber_worker.flow.schema import AutoRun, Click, Flow, Read, Region, Wait, Window
+from cyber_worker.flow.vision.ocr import TextBox
 from cyber_worker.flow.vision.read import Block
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
@@ -396,3 +397,55 @@ def test_read_you_asked_for_reports_the_wait_and_can_be_cancelled():
     watch.readings = [reading("a", "b")]
     loop.on_state = lambda key, state: state and state.get("wait") and loop.cancel(key)
     assert loop.read_now(spec(), idle=2) is None and store.last("qq/hiking").first  # 取消了：没记下这次
+
+
+def test_no_change_still_looks_once_in_a_while():
+    """有变化时：一直没看出变化，到了 every_minutes 也去看一次（保底），界面上不用说。"""
+    loop, watch, _, clock, _ = loop_with(spec(every=30))
+    watch.readings = [reading("a"), reading("a", "b")]
+    loop.tick()
+    clock.t += timedelta(minutes=29)
+    assert loop.tick() == []
+    clock.t += timedelta(minutes=2)
+    assert texts(loop.tick()[0][1]) == ["b"]
+
+
+class RowOcr:
+    """列表里「家庭群」在第 row 行；标题那一条是别的群（没开着它）。"""
+
+    def __init__(self):
+        self.row = 2
+
+    def read(self, crop):
+        if crop.shape[0] <= 64:
+            return [TextBox("工作群", 10, 10, 60, 16, 1)]
+        return [TextBox("家庭群", 60, 20 + 50 * self.row, 50, 16, 1)]
+
+
+def test_hint_follows_the_name_up_and_down(tmp_path):
+    """群在列表里上下跳：比的是名字那一行的样子，挪了位置不算变；那一行冒出红点才算。"""
+    platforms = tmp_path / "platforms"
+    path = platforms / "qq" / "flows" / "read.yaml"
+    path.parent.mkdir(parents=True)
+    Flow(name="盯家庭群", window=Window(app="QQ", width=400, height=300),
+         steps=[Read(id="s01", x=200, y=100, w=190, h=190, find="家庭群")], auto=AutoRun()).dump(path)
+    ocr, frame = RowOcr(), {}
+
+    def draw(row, badge=False):
+        img = screen_with(None)
+        img[20 + 50 * row - 8:20 + 50 * row + 40, 10:190] = 235  # 这一行（头像、名字、预览）
+        img[20 + 50 * row:20 + 50 * row + 16, 60:110] = 40  # 名字的笔画
+        if badge:
+            img[20 + 50 * row + 2:20 + 50 * row + 14, 160:172] = np.array([60, 60, 230], np.uint8)
+        frame["img"] = img
+
+    draw(2)
+    watch = ScreenWatch(platforms, FakeIO(lambda: frame["img"]), lambda *a: None, tmp_path / "signals", ocr=ocr)
+    [m] = watch.monitors()
+    assert m.signal and watch.signal_changed(m)  # 还没记过样子：算变了
+    watch.settle(m)
+    ocr.row = 0
+    draw(0)  # 别的群来消息，它被挤到了第 1 行
+    assert not watch.signal_changed(m)
+    draw(0, badge=True)  # 它自己冒出了红点
+    assert watch.signal_changed(m)

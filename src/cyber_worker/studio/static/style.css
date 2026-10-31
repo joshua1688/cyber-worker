@@ -1563,20 +1563,7 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .watch-pill .icon { width: 14px; height: 14px; }
 .watch-pill.paused { background: var(--surface-2); color: var(--text-3); }
 .watch-pill[hidden] { display: none; }
-.choice {
-  display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 14px; text-align: left;
-  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer;
-}
-.choice:disabled { opacity: .5; cursor: not-allowed; }
-.choice.on { border-color: var(--teal); background: var(--teal-soft); }
-.choice-dot { flex: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; border: 2px solid var(--border-strong); box-sizing: border-box; }
-.choice.on .choice-dot { border: 4px solid var(--teal); }
-.choice-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.choice-text small { color: var(--text-2); line-height: 1.5; }
 /* 选项右边的小图：一看就知道这个选项说的是什么（小窗口、高亮的一行、红点、虚线框…） */
-.choice.pic { align-items: center; }
-.choice.pic .choice-dot { margin-top: 0; }
-.choice.pic .choice-text { flex: 1; }
 .mini { flex: none; position: relative; width: 120px; height: 80px; border-radius: 8px; overflow: hidden;
   background: var(--canvas-bg); box-shadow: inset 0 0 0 1px var(--border); }
 .mini i, .mini b { font-style: normal; }
@@ -1615,12 +1602,6 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 
 
 /* ---------------- 自动运行（流程设置、运行页） ---------------- */
-.example { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border-strong);
-  border-radius: var(--radius); background: var(--surface-2); }
-.example > span:last-child { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; min-width: 0; }
-.example small { color: var(--text-2); line-height: 1.5; }
-.example .mini { width: 96px; height: 64px; }
-.input.num { width: 70px; height: 28px; }
 .warn-text { color: var(--orange); }
 .auto-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
 .auto-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
@@ -1638,49 +1619,34 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .auto-new { display: flex; flex-direction: column; gap: 4px; }
 .auto-new span { padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); white-space: pre-line; }
 
-/* 「监控」步骤下面的「自动运行」卡片：头上开关，下面盯哪些、什么时候读；选中的选项和它自己的设置连成一张卡片 */
-.auto-card { margin-top: 18px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
-  overflow: hidden; transition: border-color .15s; }
-.auto-card.on { border-color: color-mix(in srgb, var(--teal) 55%, var(--border)); }
-.auto-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--surface-2); }
-.auto-card.on .auto-head { background: var(--teal-soft); }
+/* 「监控」步骤下面的自动运行开关：一行，图标、名字、现在的情况、开关 */
+.auto-bar { margin-top: 16px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-lg);
+  background: var(--surface-2); border: 1px solid var(--border); transition: border-color .15s, background .15s; }
+.auto-bar.on { background: var(--teal-soft); border-color: color-mix(in srgb, var(--teal) 55%, var(--border)); }
 .auto-ico { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
   background: var(--surface); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--border); }
-.auto-card.on .auto-ico { color: var(--teal); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 40%, transparent); }
-.auto-ico .icon { width: 16px; height: 16px; }
+.auto-bar.on .auto-ico { color: var(--teal); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 40%, transparent); }
+.auto-ico .icon { width: 17px; height: 17px; }
 .auto-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .auto-title b { font-size: 13.5px; }
 .auto-title small { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.auto-card.on .auto-title small { color: var(--teal); }
-.auto-note { margin: 0; padding: 12px 14px; font-size: 12.5px; color: var(--text-2); line-height: 1.6;
-  display: flex; gap: 8px; align-items: flex-start; border-top: 1px solid var(--border); }
-.auto-note .icon { width: 14px; height: 14px; flex: none; margin-top: 3px; }
-.auto-body { display: flex; flex-direction: column; gap: 16px; padding: 14px; border-top: 1px solid var(--border); }
-.auto-group { display: flex; flex-direction: column; gap: 8px; }
-.auto-group > small { font-size: 11.5px; }
-.auto-label { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
+.auto-bar.on .auto-title small { color: var(--teal); }
+.input.num { width: 70px; height: 28px; }
 .auto-add { height: 26px; width: 96px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-strong);
   background: transparent; color: var(--text); font: inherit; font-size: 12px; outline: none; transition: width .15s, border-color .15s; }
 .auto-add::placeholder { color: var(--text-3); }
 .auto-add:focus { width: 150px; border-style: solid; border-color: var(--teal); }
-.auto-opts { display: flex; flex-direction: column; gap: 8px; }
-.auto-opt { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow: hidden;
-  transition: border-color .15s, background .15s; }
-.auto-opt:not(.off):hover { border-color: var(--border-strong); }
-.auto-opt.on { border-color: var(--teal); background: var(--teal-soft); }
-.auto-opt.off { opacity: .55; }
-.auto-opt-main { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border: 0;
-  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.auto-opt-main:disabled { cursor: not-allowed; }
-.auto-opt-main .choice-dot { margin-top: 0; }
-.auto-opt.on .choice-dot { border: 4px solid var(--teal); }
-.auto-opt-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.auto-opt-text b { font-size: 13px; }
-.auto-opt-text small { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
-.auto-pic { display: block; flex: none; width: 72px; height: 48px; border-radius: 6px; overflow: hidden; }
-.auto-pic .mini { display: block; transform: scale(.6); transform-origin: top left; }
-.auto-opt-extra { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px 10px 36px; font-size: 12.5px;
-  color: var(--text-2); border-top: 1px dashed color-mix(in srgb, var(--teal) 40%, transparent); }
-.auto-opt-extra .btn { margin-left: auto; }
-.auto-opt-extra .icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; }
-.auto-opt-extra .input.num { width: 64px; height: 28px; }
+
+/* 新手引导里的小示意图：一行几张，下面一个字 */
+.tour-pic { display: flex; justify-content: center; gap: 10px; margin: 12px 0 2px; }
+.tour-pic figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.tour-pic .mini { width: 96px; height: 64px; }
+.tour-pic .mini > * { zoom: .8; }
+.tour-pic figcaption { font-size: 12px; color: var(--text-2); }
+.tour-pic .good figcaption { color: var(--accent); }
+.tour-pic .bad figcaption { color: var(--danger); }
+.tour-chips { display: flex; gap: 6px; align-items: center; padding: 12px 14px; border-radius: 8px; background: var(--canvas-bg); }
+.tour-add { width: 24px; height: 24px; border-radius: 50%; border: 1px dashed var(--border-strong); display: grid; place-items: center;
+  color: var(--text-3); font-size: 13px; }
+.mini-row.me .mini-line { background: var(--teal); }
+.mini-row.ring { box-shadow: 0 0 0 1.5px var(--orange); border-radius: 3px; }

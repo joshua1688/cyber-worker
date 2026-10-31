@@ -223,6 +223,8 @@ class Read(_StepBase):
     h: float = Field(gt=0)
     # 新内容出现在哪：下面（聊天记录）/ 上面（动态、朋友圈）/ 不固定（按热度排的评论：没见过的就算新的）
     new_at: Literal["top", "bottom", "any"] = "bottom"
+    # 盯谁：读之前按名字点开它（可以带 {变量}，盯几个群时换着填）；正开着的就是它就不点。没有 = 前面的步骤负责点开
+    find: str | None = None
     delay_after: float = 0.0
 
 
@@ -234,10 +236,11 @@ class AutoRun(BaseModel):
     盯几个群：targets 是变量 var 的几个值，每个值各跑各的、各记各读到哪。"""
 
     on: bool = True  # 关掉 = 暂停；再打开时读到哪了清掉，暂停期间的不算新的
-    when: Literal["signal", "every", "live"] = "every"  # 有提示时 / 每隔一段时间 / 一直（只给不动鼠标的流程）
-    every_minutes: int = Field(60, ge=5, le=24 * 60)
+    # 有变化时（名字那一行、正开着的监控区域、或者 signal 那一块变了才去看）/ 定时 / 一直（只给不动鼠标的流程）
+    when: Literal["signal", "every", "live"] = "signal"
+    every_minutes: int = Field(30, ge=5, le=24 * 60)  # 定时：多久看一次；有变化时：保底多久也看一次
     every_seconds: int = Field(30, ge=10, le=600)  # 「一直」：多久看一次
-    signal: Region | None = None  # 提示（红点、未读数）在哪：变了才去读
+    signal: Region | None = None  # 可选：固定位置的提示（图标上的红点）；没有就看名字那一行 / 监控区域
     signal_win: str | None = None  # 提示在哪个窗口（None = 主窗口）
     var: str | None = None  # targets 填进哪个变量
     targets: list[str] = []
@@ -294,7 +297,7 @@ class Flow(BaseModel):
     @property
     def read_only(self) -> bool:
         """只读不动：只有「读取」和延时，不碰鼠标键盘（监控读一直开着的窗口）。"""
-        return bool(self.steps) and all(isinstance(s, (Read, Wait)) for s in self.steps)
+        return bool(self.steps) and all(isinstance(s, Wait) or (isinstance(s, Read) and not s.find) for s in self.steps)
 
     def other_titles(self, key: str | None) -> tuple[str, ...]:
         """流程里除了 key 以外的窗口的标题：找 key 这个窗口时要避开它们。"""

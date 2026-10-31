@@ -30,6 +30,7 @@ const ICON_PATHS = {
   scan: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
   play: '<path d="M7 4l13 8-13 8z"/>',
   read: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  auto: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 3v4.5h4.5"/><path d="M12 8v4l3 2"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   flask: '<path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/>',
   alert: '<path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
@@ -414,24 +415,22 @@ const WatchPill = {
 };
 
 // ---------------- 示意小图 ----------------
-// 复杂的选项配一张小图、一句话：一看就知道说的是什么（都用设计变量画，深浅色都对）
+// 新手引导里一句话配一张小图：一看就知道要做什么（都用设计变量画，深浅色都对）
 const Pics = (() => {
   const mini = (body) => `<span class="mini" aria-hidden="true">${body}</span>`;
-  const mwin = (body, cls = "", bodyCls = "") => `<span class="mini-win ${cls}"><i class="mini-title"></i><span class="mini-body ${bodyCls}">${body}</span></span>`;
+  const mwin = (body, bodyCls = "") => `<span class="mini-win"><i class="mini-title"></i><span class="mini-body ${bodyCls}">${body}</span></span>`;
   const mline = (w, cls = "") => `<i class="mini-line ${cls}" style="width:${w}%"></i>`;
   const mrow = (cls = "", extra = "") => `<i class="mini-row ${cls}"><i class="mini-av"></i>${mline(55)}${extra}</i>`;
-  const mptr = (x, y) => `<svg class="mini-ptr" style="left:${x}px;top:${y}px" viewBox="0 0 16 18"><path d="M2 1L2 14L5.5 10.5L8 16L10 15L7.5 9.8L12.5 9.8Z"/></svg>`;
-  const bubbles = mline(55) + mline(40) + mline(48, "me") + mline(35);
+  const fig = (body, cap = "", cls = "") => `<figure class="${cls}">${body}${cap ? `<figcaption>${cap}</figcaption>` : ""}</figure>`;
+  const chat = mline(55) + mline(40) + mline(48, "me") + mline(35) + `<i class="mini-input"></i>`;
+  const frame = (top, bottom) => `<i class="mini-frame" style="left:12px;right:12px;top:${top}px;bottom:${bottom}px"></i>`;
   return {
-    part: () => mini(mwin(bubbles + `<i class="mini-input"></i>`) + `<i class="mini-frame" style="left:12px;right:12px;top:22px;bottom:24px"></i>`),
-    badge: () => mini(mwin(mrow() + mrow("", `<i class="mini-badge"></i>`) + mrow() + mrow()) + mptr(94, 34)),
-    timer: () => mini(`<span class="mini-ico big">${icon("clock")}</span>`),
-    live: () => mini(mwin(mline(50) + mline(65) + mline(40) + mline(58, "new"), "live", "end") + `<span class="mini-ico">${icon("refresh")}</span>`),
-    // 单选卡片：圆点 + 标题 + 一句话 + 右边的小图
-    choice: (on, attrs, title, line, pic = "", extra = "") => `<button type="button" class="choice ${pic ? "pic" : ""} ${on ? "on" : ""}" ${attrs}><span class="choice-dot"></span>
-      <span class="choice-text"><b>${title}</b>${line ? `<small>${line}</small>` : ""}${extra}</span>${pic}</button>`,
-    // 示意：要你在画面上框、点的地方，旁边放一张小图说该怎么做
-    example: (pic, title, line) => `<div class="example">${pic}<span><b>示意：${title}</b><small>${line}</small></span></div>`,
+    who: () => fig(`<span class="tour-chips"><span class="open-chip">家庭群</span><span class="open-chip">周末徒步群</span><span class="tour-add">＋</span></span>`),
+    area: () => fig(mini(mwin(chat) + frame(22, 24)), "✓ 框住整片", "good") + fig(mini(mwin(chat) + frame(52, 24)), "✗ 只框一小条", "bad"),
+    newAt: () => fig(mini(mwin(mline(55) + mline(42) + mline(50) + mline(60, "new"), "end")), "下面")
+      + fig(mini(mwin(mline(60, "new") + mline(55) + mline(42) + mline(50))), "上面")
+      + fig(mini(mwin(mline(55) + mline(60, "new") + mline(42) + mline(58, "new"))), "不固定"),
+    when: () => fig(mini(mwin(mrow() + mrow("me ring", `<i class="mini-badge"></i>`) + mrow() + mrow()))),
   };
 })();
 
