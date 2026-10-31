@@ -63,7 +63,7 @@ const HOW = { signal: "有提示时", every: (a) => `每 ${a.every_minutes} 分�
 function autoBadge(a) {
   const how = typeof HOW[a.when] === "function" ? HOW[a.when](a) : HOW[a.when];
   const n = a.targets.length > 1 ? ` · 盯 ${a.targets.length} 个` : "";
-  return `<span class="badge watch" title="流程设置 › 自动运行">${icon("eye")}自动 · ${how}${n}${a.on ? "" : "（暂停）"}</span>`;
+  return `<span class="badge watch" title="在「监控」这一步下面的「自动运行」里改">${icon("eye")}自动 · ${how}${n}${a.on ? "" : "（暂停）"}</span>`;
 }
 
 // 带放大镜的搜索框

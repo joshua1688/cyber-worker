@@ -1,4 +1,4 @@
-"""自动运行（监控）：流程设置 › 自动运行存在流程文件里，跟着流程一起保存；这里只管它跑起来以后的事：
+"""自动运行（监控）：「监控」步骤下面的自动运行存在流程文件里，跟着流程一起保存；这里只管它跑起来以后的事：
 每次读到了什么（编辑器「运行」页）、现在读一次、取消这次、顶部「在盯 N 个」和全部暂停。
 盯着、对齐归 engine/monitor，哪些流程在自动运行归 adapters/monitors；这里只展示和提交。"""
 
@@ -111,7 +111,7 @@ def read_now(flow_id: str, body: Target, request: Request):
     loop = _loop(st)
     specs = [m for m in _specs(st, path, flow) if body.target in (None, parse_key(m.key)[2])]
     if not specs:
-        raise HTTPException(400, "这个流程还没开自动运行：先在「流程设置 › 自动运行」里打开")
+        raise HTTPException(400, "这个流程还没开自动运行：先选中「监控」这一步，在下面的「自动运行」里打开")
 
     def go() -> None:
         for m in specs:

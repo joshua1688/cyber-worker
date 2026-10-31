@@ -1553,7 +1553,7 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .flow-meta .badge { margin-left: 8px; }
 .flow-card.auto { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
 
-/* ---------------- 选项卡片、示意小图（流程设置 › 自动运行、监控步骤） ---------------- */
+/* ---------------- 选项卡片、示意小图（「监控」步骤和它下面的自动运行） ---------------- */
 
 /* 顶部「在盯 N 个」 */
 .watch-pill {
@@ -1620,17 +1620,8 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .example > span:last-child { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; min-width: 0; }
 .example small { color: var(--text-2); line-height: 1.5; }
 .example .mini { width: 96px; height: 64px; }
-.auto-box { display: flex; flex-direction: column; gap: 10px; }
-.auto-switch { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-.auto-row { display: flex; flex-direction: column; gap: 6px; }
-.auto-label { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
-.auto-add { width: 150px; height: 26px; font-size: 12px; }
-.auto-below { display: flex; align-items: center; gap: 6px; margin: -4px 0 2px 26px; font-size: 12.5px; color: var(--text-2); }
 .input.num { width: 70px; height: 28px; }
 .warn-text { color: var(--orange); }
-.choice-text small.ok-text, .choice-text small.warn-text { color: inherit; }
-.choice-text small.ok-text { color: var(--accent); }
-.choice-text small.warn-text { color: var(--orange); }
 .auto-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
 .auto-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .auto-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
@@ -1646,3 +1637,50 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .auto-run-head { display: flex; align-items: center; gap: 8px; }
 .auto-new { display: flex; flex-direction: column; gap: 4px; }
 .auto-new span { padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); white-space: pre-line; }
+
+/* 「监控」步骤下面的「自动运行」卡片：头上开关，下面盯哪些、什么时候读；选中的选项和它自己的设置连成一张卡片 */
+.auto-card { margin-top: 18px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface);
+  overflow: hidden; transition: border-color .15s; }
+.auto-card.on { border-color: color-mix(in srgb, var(--teal) 55%, var(--border)); }
+.auto-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--surface-2); }
+.auto-card.on .auto-head { background: var(--teal-soft); }
+.auto-ico { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--surface); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--border); }
+.auto-card.on .auto-ico { color: var(--teal); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 40%, transparent); }
+.auto-ico .icon { width: 16px; height: 16px; }
+.auto-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.auto-title b { font-size: 13.5px; }
+.auto-title small { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.auto-card.on .auto-title small { color: var(--teal); }
+.auto-note { margin: 0; padding: 12px 14px; font-size: 12.5px; color: var(--text-2); line-height: 1.6;
+  display: flex; gap: 8px; align-items: flex-start; border-top: 1px solid var(--border); }
+.auto-note .icon { width: 14px; height: 14px; flex: none; margin-top: 3px; }
+.auto-body { display: flex; flex-direction: column; gap: 16px; padding: 14px; border-top: 1px solid var(--border); }
+.auto-group { display: flex; flex-direction: column; gap: 8px; }
+.auto-group > small { font-size: 11.5px; }
+.auto-label { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
+.auto-add { height: 26px; width: 96px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-strong);
+  background: transparent; color: var(--text); font: inherit; font-size: 12px; outline: none; transition: width .15s, border-color .15s; }
+.auto-add::placeholder { color: var(--text-3); }
+.auto-add:focus { width: 150px; border-style: solid; border-color: var(--teal); }
+.auto-opts { display: flex; flex-direction: column; gap: 8px; }
+.auto-opt { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow: hidden;
+  transition: border-color .15s, background .15s; }
+.auto-opt:not(.off):hover { border-color: var(--border-strong); }
+.auto-opt.on { border-color: var(--teal); background: var(--teal-soft); }
+.auto-opt.off { opacity: .55; }
+.auto-opt-main { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.auto-opt-main:disabled { cursor: not-allowed; }
+.auto-opt-main .choice-dot { margin-top: 0; }
+.auto-opt.on .choice-dot { border: 4px solid var(--teal); }
+.auto-opt-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.auto-opt-text b { font-size: 13px; }
+.auto-opt-text small { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
+.auto-pic { display: block; flex: none; width: 72px; height: 48px; border-radius: 6px; overflow: hidden; }
+.auto-pic .mini { display: block; transform: scale(.6); transform-origin: top left; }
+.auto-opt-extra { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px 10px 36px; font-size: 12.5px;
+  color: var(--text-2); border-top: 1px dashed color-mix(in srgb, var(--teal) 40%, transparent); }
+.auto-opt-extra .btn { margin-left: auto; }
+.auto-opt-extra .icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; }
+.auto-opt-extra .input.num { width: 64px; height: 28px; }

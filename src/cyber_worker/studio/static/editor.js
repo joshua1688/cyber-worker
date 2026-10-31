@@ -353,7 +353,6 @@ function select(i) {
 function setTab(tab) {
   S.tab = tab;
   renderTabs();
-  syncStage();  // 自动运行的提示框只在「流程设置」里画
   if (tab === "run") loadAuto();
 }
 
@@ -486,8 +485,8 @@ function syncStage() {
   if (!S.flow) return stage.setData([], {}, -1);
   const sel = S.flow.steps[S.selected];
   stage.readBlocks = sel?.action === "read" && S.readPreview?.id === sel.id ? S.readPreview.blocks : null;
-  const a = S.flow.auto;  // 自动运行的提示框（橙色）：在流程设置里、或者正在点红点时画出来
-  stage.signal = a?.when === "signal" && a.signal && (S.tab === "flow" || S.regionFor === "signal")
+  const a = S.flow.auto;  // 自动运行的提示框（橙色）：选中「监控」步骤、或者正在点红点时画出来
+  stage.signal = a?.when === "signal" && a.signal && (sel?.action === "read" || S.regionFor === "signal")
     ? { ...a.signal, win: a.signal_win || null } : null;
   stage.setData([...S.flow.steps, ...S.recSteps], S.detail?.pages, S.selected, frameWin());
   syncTexts();
@@ -1002,6 +1001,7 @@ function renderStepPane() {
     ${probs.map(problemHtml).join("")}
     ${focusNote(s, S.selected)}
     <div class="fields">${body}</div>
+    ${s.action === "read" ? autoSection() : ""}
     ${more.length ? `<details class="more" ${S.moreOpen ? "open" : ""}>
       <summary>${icon("chevron")}更多：${more.map((m) => m[0]).join("、")}</summary>
       <div class="fields">${more.map((m) => field(...m)).join("")}</div>
@@ -1055,7 +1055,6 @@ function renderFlowPane() {
         `<input type="text" class="input" data-s="note:${escapeHtml(v)}" value="${escapeHtml(sc.variable_notes?.[v] || "")}" placeholder="该填什么，比如：群的名字，和 QQ 里显示的一样" style="flex:1">`,
         "以后大模型用这个流程时，照这句话来填这个变量")).join("")}
     </div>
-    ${autoSection()}
     <div class="section-title" style="margin-top:22px">${icon("scan")}页面锚点</div>
     ${anchors ? `<div class="anchors">${anchors}</div>`
       : `<div class="callout">${icon("info")}<span>还没有锚点。让目标窗口停在要校验的页面，点画面右上角的「截图」，再点旁边的「框锚点」。</span></div>`}
@@ -1856,7 +1855,7 @@ function setReadRegion(r) {
   mutate((sc) => Object.assign(sc.steps[i], { x: r.x, y: r.y, w: r.w, h: r.h }));
 }
 
-// ---------------- 自动运行（流程设置 › 自动运行；「运行」里看每次读到了什么） ----------------
+// ---------------- 自动运行（「监控」这一步下面的卡片；「运行」里看每次读到了什么） ----------------
 // 带「监控」步骤、不会发送的流程可以自己隔一阵去看一次：读到的和上次比，多出来的就是新的。
 // 盯几个群：把「点开它」那一步按的字换成变量，每个群各跑各的、各记各读到哪
 
@@ -1891,18 +1890,24 @@ function readLabel(s) {
   return windowLabel(s.win || null);
 }
 
+// 「监控」步骤下面的「自动运行」卡片：头上是开关和现在的情况，下面盯哪些、什么时候读（每个选项一张小图）
 function autoSection() {
   if (!hasRead()) return "";
-  const head = `<div class="section-title" style="margin-top:22px">${icon("eye")}自动运行</div>`;
-  if (S.flow.steps.some((s) => s.sends)) {
-    return head + `<div class="callout">${icon("info")}<span>这个流程会发送东西，不能自动运行：自动跑的流程不能替你发。去掉「发送」那一步就能打开。</span></div>`;
-  }
   const a = autoOf(S.flow.auto);
+  const sends = S.flow.steps.some((s) => s.sends);
   const last = S.auto?.summary?.last;
-  const sw = `<label class="auto-switch"><span class="switch"><input type="checkbox" data-auto="on" ${a?.on ? "checked" : ""}><span></span></span>
-    <span>${a?.on ? `开着${last ? ` <span class="muted">· ${atText(last.at)} 读过</span>` : ""}` : a ? "暂停中" : "关着：只在你点「执行」时跑"}</span></label>`;
+  const status = sends ? "会发送东西的流程不能自动运行"
+    : a?.on ? `开着${last ? ` · ${atText(last.at)} 读过` : " · 还没读过"}` : a ? "暂停中" : "关着：只在你点「执行」时跑";
+  const head = `<header class="auto-head">
+      <span class="auto-ico">${icon("eye")}</span>
+      <span class="auto-title"><b>自动运行</b><small>${status}</small></span>
+      <label class="switch" title="${a?.on ? "关掉 = 暂停" : "打开：自己隔一阵去看一次"}"><input type="checkbox" data-auto="on" ${a?.on ? "checked" : ""} ${sends ? "disabled" : ""} aria-label="自动运行"><span></span></label>
+    </header>`;
+  if (sends) {
+    return `<section class="auto-card">${head}<p class="auto-note">${icon("info")}自动跑的流程不能替你发东西：去掉「发送」那一步就能打开。</p></section>`;
+  }
   if (!a) {
-    return head + `<div class="auto-box">${sw}<small class="muted">打开后，它会自己隔一阵去看一次，有新内容就记下来，在「运行」里看。</small></div>`;
+    return `<section class="auto-card">${head}<p class="auto-note">打开后，它会自己隔一阵去看一次，有新内容就记下来，在「运行」里看。</p></section>`;
   }
   // 盯哪些：「点开它」是按字找的才能换（按图找的换不了名字）
   const oi = openStep();
@@ -1910,24 +1915,29 @@ function autoSection() {
   if (a.var || oi >= 0) {
     const text = oi >= 0 ? S.flow.steps[oi].text_target.text : "";
     const list = a.var ? a.targets : HAS_VAR.test(text) ? [] : [text];
-    targets = `<div class="auto-row"><span class="auto-label">盯哪些</span>
+    targets = `<div class="auto-group"><span class="auto-label">盯哪些</span>
       <div class="open-chips">${list.map((t, i) => `<span class="open-chip">${escapeHtml(t)}${a.var && list.length > 1
         ? `<button type="button" class="chip-x" data-auto-del="${i}" aria-label="不盯「${escapeHtml(t)}」了">${icon("x")}</button>` : ""}</span>`).join("")}
-        <input class="input auto-add" data-auto-add placeholder="＋ 再加一个，回车" aria-label="再加一个要盯的名字"></div>
-      <small class="muted">${list.length ? "输入名字就行：怎么点开、盯哪块都照第一个来" : "填要盯的名字（和窗口里显示的一样）"}</small></div>`;
+        <input class="auto-add" data-auto-add placeholder="＋ 再加一个" aria-label="再加一个要盯的名字，输入后回车"></div>
+      <small class="muted">${list.length ? "输入名字回车就行：怎么点开、盯哪块都照第一个来" : "填要盯的名字（和窗口里显示的一样），回车"}</small></div>`;
   }
   const ro = readOnlyFlow();
-  const below = (html) => `<div class="auto-below">${html}</div>`;
-  const choices = Pics.choice(a.when === "signal", 'data-auto-when="signal"', "有提示时", "红点、未读数变了才去读", Pics.badge(),
-      a.when === "signal" ? (a.signal ? `<small class="ok-text">提示在画面上的橙色框里</small>`
-        : `<small class="warn-text">还没选：在中间画面上点一下红点</small>`) : "")
-    + (a.when === "signal" ? below(`<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}${a.signal ? "重新点一下" : "在画面上点红点"}</button>`) : "")
-    + Pics.choice(a.when === "every", 'data-auto-when="every"', "每隔一段时间", `每 ${a.every_minutes} 分钟读一次`, Pics.timer())
-    + (a.when === "every" ? below(`每 <input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}"> 分钟`) : "")
-    + Pics.choice(a.when === "live", `data-auto-when="live" ${ro ? "" : 'disabled title="要先点开的流程会动鼠标，不能一直跑"'}`, "一直",
-      ro ? `每 ${a.every_seconds} 秒看一次，只截图不动鼠标` : "只给不用点开、一直开着的窗口", Pics.live())
-    + (a.when === "live" && ro ? below(`每 <input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"> 秒`) : "");
-  return head + `<div class="auto-box">${sw}${targets}<span class="auto-label">什么时候读</span>${choices}</div>`;
+  // 一个选项：上面是能点的一行（圆点、标题、一句话、小图），选中时下面接着放它自己的设置，和上面连成一张卡片
+  const opt = (when, title, line, pic, extra = "", off = "") => `<div class="auto-opt ${a.when === when ? "on" : ""} ${off ? "off" : ""}">
+      <button type="button" class="auto-opt-main" data-auto-when="${when}" ${off ? `disabled title="${off}"` : ""} aria-pressed="${a.when === when}">
+        <span class="choice-dot"></span><span class="auto-opt-text"><b>${title}</b><small>${line}</small></span><span class="auto-pic">${pic}</span>
+      </button>${a.when === when && extra ? `<div class="auto-opt-extra">${extra}</div>` : ""}</div>`;
+  const signal = a.signal ? `<span class="ok-text">${icon("check")}已选好，画面上橙色框里</span>
+      <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点一下</button>`
+    : `<span class="warn-text">还没选提示在哪</span><button type="button" class="btn sm primary" data-auto-signal>${icon("pointer")}在画面上点红点</button>`;
+  const opts = opt("signal", "有提示时", "红点、未读数变了才去读", Pics.badge(), signal)
+    + opt("every", "每隔一段时间", `每 ${a.every_minutes} 分钟读一次`, Pics.timer(),
+      `<span>每</span><input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}"><span>分钟读一次</span>`)
+    + opt("live", "一直", ro ? `每 ${a.every_seconds} 秒看一次，不动鼠标` : "只给一直开着、不用点开的窗口", Pics.live(),
+      ro ? `<span>每</span><input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"><span>秒看一次</span>` : "",
+      ro ? "" : "要先点开的流程会动鼠标，不能一直跑");
+  return `<section class="auto-card ${a.on ? "on" : ""}">${head}<div class="auto-body">${targets}
+      <div class="auto-group"><span class="auto-label">什么时候读</span><div class="auto-opts">${opts}</div></div></div></section>`;
 }
 
 function setAuto(fn) {
@@ -1972,7 +1982,7 @@ function setSignal(r) {
   toast("好了：这一块变了才去读", "info");
 }
 
-$("#pane-flow").addEventListener("change", (e) => {
+$("#pane-step").addEventListener("change", (e) => {
   const el = e.target.closest("[data-auto]");
   if (!el) return;
   const k = el.dataset.auto;
@@ -1987,7 +1997,7 @@ $("#pane-flow").addEventListener("change", (e) => {
     setAuto((a) => { a[k] = v; });
   }
 });
-$("#pane-flow").addEventListener("click", (e) => {
+$("#pane-step").addEventListener("click", (e) => {
   const when = e.target.closest("[data-auto-when]");
   if (when && !when.disabled) return setAuto((a) => { a.when = when.dataset.autoWhen; });
   if (e.target.closest("[data-auto-signal]")) {
@@ -1998,7 +2008,7 @@ $("#pane-flow").addEventListener("click", (e) => {
   const del = e.target.closest("[data-auto-del]");
   if (del) setAuto((a) => { a.targets = a.targets.filter((_, i) => i !== +del.dataset.autoDel); });
 });
-$("#pane-flow").addEventListener("keydown", (e) => {
+$("#pane-step").addEventListener("keydown", (e) => {
   if (e.target.matches("[data-auto-add]") && e.key === "Enter" && !e.isComposing) {
     e.preventDefault();
     addTarget(e.target.value);
