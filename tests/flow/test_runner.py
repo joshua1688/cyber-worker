@@ -228,3 +228,26 @@ def test_type_step_on_a_shifted_page_runs_and_notes_it(env):
     assert r.status is RunStatus.OK and io.typed() == "好看"
     typed = next(e for e in audit.entries if e.step_id == "s02")
     assert "页面锚点挪了位置（+200, +0）" in typed.detail
+
+
+def test_key_without_page_waits_for_the_window_to_settle(tmp_path):
+    """没设页面的按键：窗口还在变（刚打开、动画没走完）就等它停稳再按，替代以前单独加的「等待页面」。"""
+    import numpy as np
+
+    rng = np.random.default_rng(3)
+    shots = []
+
+    def screen():
+        shots.append(1)
+        if len(shots) <= 4:  # 前几张一直在变
+            return rng.integers(0, 256, size=(300, 400, 3), dtype=np.uint8)
+        return np.full((300, 400, 3), 240, np.uint8)
+
+    io = FakeIO(screen)
+    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=random.Random(0), sleep=lambda s: None,
+                    now=lambda: datetime(2026, 10, 30, 9, 0))
+    f = Flow.model_validate({"name": "按回车", "window": {"app": "QQ", "width": 400, "height": 300},
+                             "steps": [{"id": "s01", "action": "key", "combo": "esc"}]})
+    assert runner.run(f).status is RunStatus.OK
+    assert len(shots) >= 5  # 一直截到停稳了才按
+    assert any(c[0] in ("key_down", "combo") for c in io.calls)

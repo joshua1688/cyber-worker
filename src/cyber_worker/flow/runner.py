@@ -44,6 +44,7 @@ from cyber_worker.flow.schema import (
     needs_page_check,
 )
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage, read_image
+from cyber_worker.flow.vision.detect import frame_changed
 from cyber_worker.flow.vision.fingerprint import PageBook, match_page
 from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
 from cyber_worker.flow.vision.read import IMAGE, Block, read_region
@@ -53,6 +54,7 @@ WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒�
 PAGE_WAIT = 5.0  # 输入 / 发送前页面还没出现时，最多等这么久（秒）
 OPEN_WAIT = 2.5  # 按名字点开以后，最多等这么久（秒）看标题变没变成它；没变就双击再等一次
 POLL = 0.3  # 等页面、等目标时多久重新截一次图
+SETTLE_WAIT = 3.0  # 读之前、按键之前等窗口画面停稳最多这么久（秒）：刚打开的聊天还在加载、动画没走完
 
 
 class Cancelled(Exception):
@@ -210,7 +212,7 @@ class Runner:
                         if reason:
                             log(step.id, step.action, StepStatus.ABORTED, screenshot=shot_path, detail=reason)
                             return RunResult(run_id, RunStatus.ABORTED, done, reason)
-                    shot = self.io.capture(geo)
+                    shot = self._settled(geo, gate, (step.x, step.y, step.w, step.h))  # 聊天还在加载就读，会读到半截
                     blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read, skip=volatile,
                                          read_line=getattr(self.ocr, "read_line", None))
                     reads.append(ReadResult(step.id, blocks))
@@ -256,6 +258,8 @@ class Runner:
                         detail="空跑：跳过发送")
                     return RunResult(run_id, RunStatus.DRY_RUN_STOPPED, done, reads=reads)
 
+                if isinstance(step, Key) and step.expected_page is None:
+                    self._settled(geo, gate)  # 没设页面的按键：等窗口停稳再按（替代以前的「等待页面」）
                 if before is None and isinstance(step, (Click, Drag, Key)):
                     before = self._before_shot(geo)
                 self._perform(step, geo, flow, variables, gate, where)
@@ -496,6 +500,27 @@ class Runner:
         else:  # pragma: no cover
             raise TypeError(f"未知步骤：{step!r}")
 
+
+    def _settled(self, geo: WindowGeometry, gate: Gate,
+                 region: tuple[float, float, float, float] | None = None) -> np.ndarray:
+        """等窗口画面停稳（region 那一块前后两次截图没变化），最多 SETTLE_WAIT 秒；返回最后一张（整个窗口）。
+        停不下来（一直在播动图）也照样返回，不算失败。"""
+        def part(img: np.ndarray) -> np.ndarray:
+            if region is None:
+                return img
+            x, y, w, h = (int(v * geo.scale) for v in region)
+            return img[max(0, y):y + h, max(0, x):x + w]
+
+        shot = self.io.capture(geo)
+        waited = 0.0
+        while waited < SETTLE_WAIT:
+            self._pause(POLL, gate.check)
+            waited += POLL
+            again = self.io.capture(geo)
+            if part(again).shape == part(shot).shape and not frame_changed(part(shot), part(again)):
+                return again
+            shot = again
+        return shot
 
     def _pause(self, seconds: float, check: Callable[[], None]) -> None:
         """等 seconds 秒，切成 TICK 一段，每段之前 check()：延迟设得再长，按急停也是马上停。"""
