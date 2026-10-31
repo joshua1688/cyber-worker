@@ -57,6 +57,22 @@ def test_avatar_read_as_a_character_is_dropped():
     assert [b.text for b in blocks] == ["张三\n好\n明天见"]  # 挨得近、左边对齐：合成一段
 
 
+def test_icons_read_as_a_character_are_dropped_by_where_they_sit():
+    """放大镜认成「Q」（把握 0.99）、侧边栏图标「白」「#」：孤零零的单字不要；
+    同一行挨着字的（「G 编辑个性签名」）、和上下的字对齐的（成员「a」、右边气泡里的「好」）留着。"""
+    def read(crop):
+        return [TextBox("群聊成员 683", 10, 10, 90, 17, 0.99), TextBox("Q", 180, 10, 17, 17, 0.99),
+                TextBox("白", 300, 10, 20, 20, 0.99), TextBox("#", 300, 40, 20, 20, 0.77),
+                TextBox("远程客服", 40, 60, 60, 17, 0.99), TextBox("a", 40, 92, 11, 12, 0.99),
+                TextBox("G", 10, 150, 12, 17, 0.99), TextBox("编辑个性签名", 30, 150, 90, 17, 0.99),
+                TextBox("明天见见", 200, 200, 70, 17, 0.99), TextBox("好", 254, 240, 16, 17, 0.99)]
+
+    blocks = read_region(np.zeros((400, 400, 3), np.uint8), 1.0, (0, 0, 400, 400), read)
+    texts = {t for b in blocks for t in b.text.split("\n")}
+    assert not texts & {"Q", "白", "#"}
+    assert {"a", "G", "好"} <= texts
+
+
 def test_region_offsets_and_order():
     """区域里认出的位置换回窗口坐标（点）；Retina 2 倍；从上到下排。"""
     shot = np.full((600, 800, 3), 245, np.uint8)

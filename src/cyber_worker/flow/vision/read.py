@@ -76,6 +76,30 @@ def separators(crop: np.ndarray, scale: float) -> list[int]:
     return [x for x, a, b in zip(out, edges, edges[2:], strict=False) if x - a >= wide and b - x >= wide]
 
 
+LONE_ALIGN = 0.3  # 单个字和别的字左边（或右边）差不到这么多个字高：排在同一列里，是字
+LONE_REACH = 3  # 上下这么多个字高以内找同一列的字
+
+
+def lone_icon(b: TextBox, boxes: list[TextBox], line: float) -> bool:
+    """只有一个字、周围又没有字：多半是图标被认成了字（放大镜认成「Q」、菜单认成「三」、加号「+」）。
+    认字的把握分不开（「Q」有 0.99），看位置：同一行紧挨着别的字（「G 编辑个性签名」的「G」），
+    或者和上下的字左边 / 右边对齐（成员列表里叫「a」的人、右边气泡里的「好」）的才算字。
+    只认两个字以上的邻居：侧边栏一列图标（「白」「#」）互相对齐，不能互相作证。"""
+    if len(b.text.strip()) != 1:
+        return False
+    for c in boxes:
+        if c is b or len(c.text.strip()) < 2:
+            continue
+        dx = max(0.0, max(b.x, c.x) - min(b.x + b.w, c.x + c.w))
+        dy = max(0.0, max(b.y, c.y) - min(b.y + b.h, c.y + c.h))
+        if abs((c.y + c.h / 2) - (b.y + b.h / 2)) <= line / 2 and dx <= line:
+            return False
+        aligned = min(abs(c.x - b.x), abs((c.x + c.w) - (b.x + b.w))) <= LONE_ALIGN * line
+        if aligned and dy <= LONE_REACH * line:
+            return False
+    return True
+
+
 def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, float, float],
                 read: Callable[[np.ndarray], list[TextBox]], skip: Callable[[str], bool] | None = None) -> list[Block]:
     """region：窗口内的区域（点）。read：认字（Ocr.read）。skip：不要的字（会变的时间，合段之前去掉：
@@ -89,6 +113,7 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     # 只有一个字、又比一般的字行高出一大截的：多半是头像、图标被认成了字（圆角头像常认成「0」）
     line = float(np.median([b.h for b in boxes])) if boxes else 0
     boxes = [b for b in boxes if not (len(b.text.strip()) <= 1 and b.h > 1.5 * line)]
+    boxes = [b for b in boxes if not lone_icon(b, boxes, line)]
     images = find_images(crop, [(b.x, b.y, b.w, b.h) for b in boxes], scale)  # 时间也不算图片里的字之前先找
     if skip is not None:
         boxes = [b for b in boxes if not skip(b.text)]
