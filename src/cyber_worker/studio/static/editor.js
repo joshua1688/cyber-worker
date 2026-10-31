@@ -1700,6 +1700,7 @@ function setAnchorMode(on, purpose = "anchor") {
   S.regionFor = on ? purpose : "anchor";
   stage.setAnchorMode(on);
   stage.tapOk = on && purpose === "signal";  // 点红点：点一下就行，不用拖
+  $("#anchor-reset").hidden = !(on && purpose === "signal" && S.flow?.auto?.signal);  // 已经点过：可以重置成不用
   $("#btn-anchor-mode").classList.toggle("on", on && purpose === "anchor");
   $("#anchor-bar").hidden = !on;
   $("#anchor-form").hidden = true;
@@ -1715,6 +1716,11 @@ function setAnchorMode(on, purpose = "anchor") {
     showFrame();
   }
 }
+$("#anchor-reset").addEventListener("click", () => {
+  setAnchorMode(false);
+  setAuto((a) => Object.assign(a, { signal: null, signal_win: null }));
+  toast("提示位置去掉了：跟着名字找那一行", "info");
+});
 $("#anchor-cancel").addEventListener("click", () => {
   S.anchorFor = null;
   setAnchorMode(false);
