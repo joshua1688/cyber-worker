@@ -41,7 +41,7 @@ def auto_summary(st, path: Path, flow: Flow, today: date) -> dict | None:
     return {
         "on": a.on, "when": a.when, "every_minutes": a.every_minutes, "targets": a.targets if a.var else [],
         "status": "paused" if not a.on else "error" if last is not None and not last.ok else "watching",
-        "latest": next((p.text for r in runs if r.ok for p in reversed(r.new)), ""),
+        "latest": next((p.line() for r in runs if r.ok for p in reversed(r.new)), ""),
         "today_new": sum(len(r.new) for r in runs if r.ok and r.at[:10] == today.isoformat()),
         "last": last and {"at": last.at, "ok": last.ok, "reason": last.reason, "new": len(last.new)},
         "state": next((s for k in keys if loop and (s := loop.states.get(k))), None),

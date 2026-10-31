@@ -43,8 +43,10 @@ log = logging.getLogger(__name__)
 
 
 def token(p: Piece) -> str:
-    """对齐时比较的样子：图片都一样；字去掉空格、不分大小写（认字时空格认得不稳）。"""
-    return "[图片]" if p.kind == "image" else "".join(p.text.split()).casefold()
+    """对齐时比较的样子：谁 + 说了什么（张三说「好的」和李四说「好的」是两条）；图片都一样；
+    字去掉空格、不分大小写（认字时空格认得不稳）。"""
+    said = "[图片]" if p.kind == "image" else "".join(p.text.split()).casefold()
+    return f"{''.join(p.who.split()).casefold()}：{said}" if p.who else said
 
 
 def similar(a: str, b: str) -> bool:
@@ -90,12 +92,12 @@ def align(tail: list[str] | None, reading: Reading, at: str) -> MonitorRun:
                 p += 1
             else:
                 break
-        return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].text,
+        return MonitorRun(at, True, run_id=reading.run_id, new=pieces[p:], matched=pieces[p - 1].line(),
                           tail=tokens[-TAIL:])
     # 中间对不上，再看开头是不是正好接着上次的结尾（旧的滚出去了大半，只剩两三段）：位置卡在开头，比中间找两段可靠
     for k in range(min(len(tail), len(tokens)), 1, -1):
         if tokens[:k] == tail[-k:]:
-            return MonitorRun(at, True, run_id=reading.run_id, new=pieces[k:], matched=pieces[k - 1].text,
+            return MonitorRun(at, True, run_id=reading.run_id, new=pieces[k:], matched=pieces[k - 1].line(),
                               tail=tokens[-TAIL:])
     # 和上次一段都对不上：多半是新的太多，一屏装不下了。看得见的都算新的，标一下前面可能漏了
     return MonitorRun(at, True, run_id=reading.run_id, new=pieces, gap=True, tail=tokens[-TAIL:])

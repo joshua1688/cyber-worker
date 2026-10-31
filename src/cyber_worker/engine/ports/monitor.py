@@ -12,10 +12,15 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class Piece:
-    """读到的一段：一行字，或者一张图片的占位。"""
+    """读到的一条：谁说了什么（who + text）；没有头像的地方（群公告）只有字，who 为空。"""
 
     kind: str  # text / image
     text: str
+    who: str | None = None
+
+    def line(self) -> str:
+        """给人看的一行：「龙卷风：里面加了钢筋」。"""
+        return f"{self.who}：{self.text}" if self.who else self.text
 
 
 @dataclass(frozen=True)

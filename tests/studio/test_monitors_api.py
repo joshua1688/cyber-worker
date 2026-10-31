@@ -84,7 +84,7 @@ def test_runs_of_every_target_in_the_editor(env):
     d = c.get(f"/api/monitors/flow/{READ_ID}").json()
     assert [(r["at"][11:16], r["target"], r["ok"]) for r in d["runs"]] == [
         ("10:05", "家人群", False), ("10:00", "徒步群", True), ("09:00", "徒步群", True)]
-    assert d["runs"][1]["new"] == [{"kind": "text", "text": "阿紫：路线有吗"}] and d["runs"][1]["matched"] == "a"
+    assert d["runs"][1]["new"] == [{"kind": "text", "text": "阿紫：路线有吗", "who": None}] and d["runs"][1]["matched"] == "a"
     assert c.get("/api/monitors/flow/qq/flows/nope.yaml").status_code == 404
 
 

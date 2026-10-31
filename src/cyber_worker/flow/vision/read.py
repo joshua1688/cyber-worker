@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import functools
 import itertools
 import re
 from collections.abc import Callable
@@ -30,25 +31,40 @@ MERGE_GAP = 0.8  # 上下两行间距不到这么多个字高，又左边对齐�
 NAME_GAP = 1.6  # 底板上的人名到他的气泡里的第一行：深色主题下隔得远一点（QQ 隔了 0.9 个字高）
 BUBBLE_GAP = 2.5  # 同一个气泡里（中间一直是气泡色）：引用框和正文之间隔得再远也是一条消息
 ALIGN = 1.5  # 左边差不到这么多个字高算对齐
-SEPARATOR = 0.6  # 一条竖线在这么多行上都是明显的边（面板边框、底色交界）：算分栏线
-CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$")
+SEPARATOR = 0.8  # 一条竖线在这么多行上都是明显的边（面板边框、底色交界）：算分栏线。
+# 面板边框从上贯穿到下（QQ 实测 85%–94%）；占满大半个区域的长气泡，它的左边也有七成（不能把头像和消息切开）
+COLON_SAID = re.compile(r"^([^\s:：]{1,16})\s*[:：]\s*(\S.*)$")  # 一行「名字：内容」：朋友圈评论、楼中楼回复
+CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$"
+                    r"|^(共|展开|查看)\s*\d+\s*条回复")  # 浮着的按钮、评论区「共 8 条回复，点击查看」：不是谁说的话
+META = re.compile(r"^\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}|^\d+\s*(秒|分钟|小时|天)前")  # 内容下面的发布时间那一行
 MIN_COLUMN = 40  # 分出来的一栏至少这么宽（点），太窄的是滚动条、细边框，不算一栏
 
 
 @dataclass(frozen=True)
 class Block:
+    """读到的一条：有头像的地方是「谁说了什么」（who + text），没有头像的地方（群公告）是一段字，who 为空。"""
+
     kind: Literal["text", "image"]
-    text: str  # 认出的字；图片是「[图片]」
+    text: str  # 说了什么（几行用换行连起来）；图片是「[图片]」，图片上印着字就跟在后面
     x: float  # 窗口内，点
     y: float
     w: float
     h: float
+    who: str | None = None  # 谁说的：名字；自己发的是「我」，私聊里没写名字的是「对方」
 
 
 def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float]], scale: float) -> list[tuple]:
     """区域里的图片（像素框）：边缘多、够大、里面基本没有字、不是整块区域本身。"""
     g = cv2.cvtColor(crop[:, :, :3], cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-    edges = cv2.dilate(cv2.Canny(g, 40, 120), np.ones((5, 5), np.uint8))
+    edges = cv2.Canny(g, 40, 120)
+    for tx, ty, tw, th in text_px:
+        # 坐在空白底上的字（图片正上方的名字）不算边：会和图片连成一块，图片框就把名字包进去了。
+        # 图片里印着的字不抹：抹掉一横条会把图片切成两半
+        x0, x1, top = max(0, int(tx)), int(tx + tw), max(0, int(ty) - 4)
+        above = edges[top:max(top, int(ty) - 1), x0:x1]
+        if above.size == 0 or above.mean() < 0.1 * 255:
+            edges[max(0, int(ty) - 1):int(ty + th) + 2, max(0, x0 - 1):x1 + 2] = 0
+    edges = cv2.dilate(edges, np.ones((5, 5), np.uint8))
     contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     side, area = MIN_IMAGE * scale, crop.shape[0] * crop.shape[1]
     out = []
@@ -80,6 +96,183 @@ def separators(crop: np.ndarray, scale: float) -> list[int]:
     return [x for x, a, b in zip(out, edges, edges[2:], strict=False) if x - a >= wide and b - x >= wide]
 
 
+AVATAR_MIN, AVATAR_MAX = 1.1, 4.5  # 头像边长是一行字高的几倍：各家、各种分辨率的截图都按字的大小比
+# （QQ 群成员 1.25 倍、聊天 2.1 倍、会话列表 2.6 倍，朋友圈 2.7 倍）；行内表情靠「排成一列、旁边有字」排除
+INK = 24  # 和底板差这么多色阶：是东西（头像、名字的笔画），不是底板
+AVATAR_REACH = 3  # 一条消息的字、图离它的头像不超过这么多个字高（横向）：居中的系统提示、时间不算谁的消息
+STICKER = "[表情]"  # 只发了一个小表情：不够图片大，也没有字
+TIME_TAIL = re.compile(r"[\s\d/:年月日-]*\d{1,2}:\d{2}(:\d{2})?$")  # 名字末尾的日期、时间
+ME = "我"  # 右边头像发的消息（自己发的）前面写这个
+THEM = "对方"  # 左边头像旁边没有名字（私聊不显示名字）时写这个：每条消息都有名字
+
+
+def find_avatars(crop: np.ndarray, line: float) -> list[tuple]:
+    """可能是头像的块（像素框）：差不多正方形、头像大小。头像里可以有字（群头像上的「杰科」）；
+    短消息的方气泡（「好」）也会混进来，要再看位置（avatar_column）才算头像。"""
+    g = cv2.cvtColor(crop[:, :, :3], cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    edges = cv2.dilate(cv2.Canny(g, 40, 120), np.ones((3, 3), np.uint8))
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)  # 不只要最外层：整块被框住时头像在里层
+    lo, hi = AVATAR_MIN * line, AVATAR_MAX * line  # line：一行字高（像素）
+    found = []
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        cut = x <= 1 or x + w >= crop.shape[1] - 1  # 贴着左右边、被框（截图）切掉一截的头像：高度对就算
+        square = lo <= w <= hi and 0.8 <= w / h <= 1.25
+        if lo <= h <= hi and (square or (cut and 0.4 * h <= w <= 1.25 * h)):
+            found.append((x, y, w, h))
+
+    def within(a: tuple, b: tuple) -> bool:
+        return a != b and b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
+
+    found = [a for a in dict.fromkeys(found) if not any(within(a, b) for b in found)]  # 圆框的内圈、头像里的花纹不要
+
+    def twin(a: tuple, b: tuple) -> bool:  # 左右紧挨着一个一样大的方块：九宫格里的照片，头像旁边不会这样
+        return (a != b and abs(a[1] - b[1]) <= 0.1 * a[3] and abs(a[2] - b[2]) <= 0.1 * a[2]
+                and min(abs(b[0] - (a[0] + a[2])), abs(a[0] - (b[0] + b[2]))) <= 0.3 * a[2])
+
+    return [a for a in found if not any(twin(a, b) for b in found)]
+
+
+def avatar_column(cands: list[Block], blocks: list[Block], lo: float, hi: float, lh: float) -> list[tuple[Block, str]]:
+    """一栏里真正的头像和它在哪边（left / right）：旁边紧挨着有字或图（它的名字、消息），
+    同一边的头像左边（右边的看右边）排成一列；排得最齐的那一列才是，别的方块（行内表情、图标）不算。"""
+    mid = (lo + hi) / 2
+
+    def beside(a: Block, side: str) -> bool:
+        for b in blocks:
+            if b.y > a.y + a.h + lh or b.y + b.h < a.y - lh:
+                continue
+            if side == "left" and a.x + a.w - lh / 2 <= b.x <= a.x + a.w + AVATAR_REACH * lh:
+                return True
+            if side == "right" and a.x - AVATAR_REACH * lh <= b.x + b.w <= a.x + lh / 2:
+                return True
+        return False
+
+    out: list[tuple[Block, str]] = []
+    main: list[tuple[Block, str]] = []  # 主头像列（不算楼中楼的小头像）：两边比大小只拿它们比
+    for side in ("left", "right"):
+        group = [a for a in cands if (a.x + a.w / 2 < mid) == (side == "left") and beside(a, side)]
+        edge = (lambda a: a.x) if side == "left" else (lambda a: a.x + a.w)
+        # 头像总在最外侧：左边的在最左、右边的在最右。九宫格里的照片也是一列列正方形、还更多，不能按多少挑
+        # 被区域边切掉一截的方块只在这一边没有完整头像时才算（截图边上的头像）；不然区域边上的一条窄缝会成了「最外侧」
+        whole = [a for a in group if a.h <= a.w * 1.25]
+        pool = whole or group
+        outermost = None if not pool else min(pool, key=edge) if side == "left" else max(pool, key=edge)
+        best = [b for b in group if abs(edge(b) - edge(outermost)) <= lh / 2] if outermost else []
+        if not best:
+            continue
+        size = float(np.median([a.h for a in best]))  # 按高度比：贴边被切掉一截的头像，宽度变了、高度没变
+        # 同一列里旁边没认出字的头像（名字只有一个「*」）也是头像：它上面的字不能漏出来。
+        # 大小要和这一列的头像差不多：输入框上的小图标、未读数的小圆块不算
+        col = [a for a in cands if (a.x + a.w / 2 < mid) == (side == "left") and abs(edge(a) - edge(best[0])) <= lh / 2
+               and 0.75 <= a.h / size <= 1.33]
+        out += [(a, side) for a in col]
+        main += [(a, side) for a in col]
+        # 缩进一级的小头像：评论区的楼中楼回复，头像对着主评论名字的起点，比主头像小
+        inner = edge(best[0]) + size if side == "left" else edge(best[0]) - size
+        nested = [a for a in group if a not in col and 0.3 * size <= a.h <= 0.85 * size
+                  and (0 <= edge(a) - inner <= 1.5 * lh if side == "left" else 0 <= inner - edge(a) <= 1.5 * lh)]
+        if nested:
+            ref = min(nested, key=edge) if side == "left" else max(nested, key=edge)
+            out += [(a, side) for a in nested if abs(edge(a) - edge(ref)) <= lh / 2]
+    sizes = {side: float(np.median([a.h for a, s in main if s == side])) for side in ("left", "right")
+             if any(s == side for _, s in main)}
+    if len(sizes) == 2 and not 0.75 <= sizes["right"] / sizes["left"] <= 1.33:  # 两边的头像一样大；对不上的那边是别的东西
+        out = [t for t in out if t[1] == max(sizes, key=lambda k: sum(s == k for _, s in main))]
+    return sorted(out, key=lambda t: t[0].y)
+
+
+def name_slot(b: Block, a: Block, side: str, lh: float) -> bool:
+    """b 在头像 a 的名字位置上：紧挨着头像（左边头像在它右边，右边头像在它左边），和头像顶部齐平。"""
+    if not a.y - lh / 2 <= b.y + b.h / 2 <= a.y + max(a.h / 2, lh):  # 小头像（楼中楼）旁边的名字中线可能比头像中线还低
+        return False
+    if side == "left":
+        return a.x + a.w - lh / 2 <= b.x <= a.x + a.w + 1.5 * lh
+    return a.x - 1.5 * lh <= b.x + b.w <= a.x + lh / 2
+
+
+def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
+             bare: Callable[[Block, Block, str], bool] | None = None,
+             drawn: Callable[[Block, str, float, float], bool] | None = None,
+             tag: Callable[[Block], bool] | None = None) -> tuple[list[Block], list[Block]]:
+    """按头像分消息：一个头像是一条消息的开头，到下一个头像（哪边都算）之前、排在它旁边的字和图都是这一条
+    （名字、气泡里的每一行、图片）。右边的头像是自己：前面写「我」。头像上认出的字不要。
+    返回（消息，不属于任何头像的段）。"""
+    owned: dict[int, list[Block]] = {i: [] for i in range(len(avatars))}
+    loose: list[Block] = []
+    # 一行一行、从左到右：图片下面的字要等图片先归了这条才算挨着；「管理员」标签后面的名字要等标签先归了这条
+    for b in reading_order(blocks):
+        cx, cy = b.x + b.w / 2, b.y + b.h / 2
+        if any(a.x <= cx <= a.x + a.w and a.y <= cy <= a.y + a.h for a, _ in avatars):
+            continue
+        i = max((k for k, (a, _) in enumerate(avatars) if a.y - lh <= b.y), default=None)
+        if i is not None:
+            a, side = avatars[i]
+            ok = (a.x + a.w - lh / 2 <= b.x <= a.x + a.w + AVATAR_REACH * lh if side == "left"
+                  else a.x - AVATAR_REACH * lh <= b.x + b.w <= a.x + lh / 2)
+            # 动态、评论的版式：名字在头像右边，正文和图片在头像正下方、和头像左边（右边的头像看右边）对齐
+            below = b.y >= a.y + a.h - lh / 2
+            ok = ok or (below and (abs(b.x - a.x) <= lh if side == "left" else abs(b.x + b.w - a.x - a.w) <= lh))
+            # 和这条消息里的字在同一行、排在它外侧的（名字后面的「管理员」标签）也是这一条的
+            ok = ok or any(abs((p.y + p.h / 2) - (b.y + b.h / 2)) <= lh / 2
+                           and (b.x >= p.x + p.w if side == "left" else b.x + b.w <= p.x) for p in owned[i])
+            # 离这条消息上一块太远的不算（最后一个头像不能把下面隔得老远的东西都吞进来）
+            if ok and (not owned[i] or b.y - max(p.y + p.h for p in owned[i]) <= BUBBLE_GAP * lh):
+                owned[i].append(b)
+                continue
+        loose.append(b)
+    out = []
+    for i, (a, side) in enumerate(avatars):
+        parts = reading_order(owned[i])
+        if not parts:
+            continue
+        # 每条都是「名字 + 内容」，名字一定有：右边是自己，一律「我」（显示了自己的昵称也换成「我」）；
+        # 左边是头像旁边名字位置上的字，那里没有字（微信私聊不显示名字）就写「对方」
+        # bare(字, 头像, 哪边)：字直接写在底上（名字），不是在气泡里（微信私聊的气泡顶和头像顶齐平，第一句话也在名字的位置上）
+        # 名字行：和头像顶部齐平、从名字的位置开始的那一行。行里直接写在底上的字是名字；
+        # 带底色的小标签（「管理员」「群主」、等级）是头衔，不算名字也不算内容
+        row: list[Block] = []
+        if parts[0].kind == "text" and name_slot(parts[0], a, side, lh):
+            mid = parts[0].y + parts[0].h / 2
+            row = [p for p in parts if p.kind == "text" and abs(p.y + p.h / 2 - mid) <= lh / 2]
+        titles = [p for p in row if tag is not None and tag(p)]
+        names = [p for p in row if p not in titles and (bare is None or bare(p, a, side))]
+        # 名字只取最前面紧挨着的那一段：B站回复「名字 [LV5] 内容」写在一行，标签、空档后面的是内容
+        lead: list[Block] = []
+        for p in sorted(row, key=lambda p: p.x if side == "left" else -p.x):
+            if p in titles or p not in names or (lead and abs(p.x - (lead[-1].x + lead[-1].w)) > lh):
+                if lead:
+                    break
+                continue
+            lead.append(p)
+        said_on_row = [p for p in row if p not in lead and p not in titles and lead
+                       and (p.x > lead[-1].x if side == "left" else p.x < lead[-1].x)]
+        names = lead
+        row = [p for p in row if p not in said_on_row]
+        if not names and row and titles and len(titles) == len(row):
+            names = row  # 名字栏里只有头衔、没写名字（空白昵称只显示「LV32」）：拿头衔当名字，每条都有名字、同一个人每次一样
+        named = bool(names)
+        body = [p for p in parts if p not in row] if named else parts
+        body = [p for p in body if p.kind == "image" or not META.match(p.text.strip())]  # 发布时间、点赞数那一行
+        if len(body) > 1:  # 内容里单独一个字的行：引用框角上的图标认成的「不」
+            body = [p for p in body if p.kind == "image" or len(p.text.strip()) > 1] or body
+        if not body and named and drawn is not None:
+            # 名字下面有东西、却没认出字也不够图片大：只发了一个表情。drawn(头像, 哪边, 上, 下)：那块里有没有画东西
+            top = max(p.y + p.h for p in row)
+            later = [b.y for b, _ in avatars[i + 1:] if b.y > top]
+            if drawn(a, side, top, min(later) if later else top + 4 * lh):
+                body = [Block("image", STICKER, row[0].x, round(top, 1), round(2 * lh, 1), round(2 * lh, 1))]
+        if not body:  # 只有名字、没有内容（消息被区域边切掉了）：不成一条
+            continue
+        who = ME if side == "right" else " ".join(p.text for p in sorted(names, key=lambda p: p.x)) if named else THEM
+        who = TIME_TAIL.sub("", who).strip() or who  # 名字后面跟着的发送时间（「李四 10-31 18:14:24」）
+        kind = "image" if len(body) == 1 and body[0].kind == "image" else "text"
+        x, y = min(p.x for p in parts), min(p.y for p in parts)
+        right, bottom = max(p.x + p.w for p in parts), max(p.y + p.h for p in parts)
+        out.append(Block(kind, "\n".join(p.text for p in body), x, y, round(right - x, 1), round(bottom - y, 1), who))
+    return out, loose
+
+
 LONE_ALIGN = 0.3  # 单个字和别的字左边（或右边）差不到这么多个字高：排在同一列里，是字
 LONE_REACH = 3  # 上下这么多个字高以内找同一列的字
 
@@ -105,7 +298,8 @@ def lone_icon(b: TextBox, boxes: list[TextBox], line: float) -> bool:
 
 
 def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, float, float],
-                read: Callable[[np.ndarray], list[TextBox]], skip: Callable[[str], bool] | None = None) -> list[Block]:
+                read: Callable[[np.ndarray], list[TextBox]], skip: Callable[[str], bool] | None = None,
+                read_line: Callable[[np.ndarray], str] | None = None) -> list[Block]:
     """region：窗口内的区域（点）。read：认字（Ocr.read）。skip：不要的字（会变的时间，合段之前去掉：
     「3 分钟前」变了不能把整段变成新的）。返回分栏、合段以后的段：一栏读完再读下一栏，栏里从上到下。"""
     rx, ry, rw, rh = region
@@ -117,20 +311,57 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     # 只有一个字、又比一般的字行高出一大截的：多半是头像、图标被认成了字（圆角头像常认成「0」）
     line = float(np.median([b.h for b in boxes])) if boxes else 0
     boxes = [b for b in boxes if not (len(b.text.strip()) <= 1 and b.h > 1.5 * line)]
-    boxes = [b for b in boxes if not lone_icon(b, boxes, line)]
-    images = find_images(crop, [(b.x, b.y, b.w, b.h) for b in boxes], scale)  # 时间也不算图片里的字之前先找
-    boxes = [b for b in boxes if not CHROME.match(b.text.strip())]  # 「153条新消息」这种浮着的按钮不是消息
-    if skip is not None:
-        boxes = [b for b in boxes if not skip(b.text)]
+    # 「153条新消息」这种浮着的按钮不是消息。先去掉它再看单字：按钮前面的箭头图标（认成「人」）挨着它，会被当成字留下
+    boxes = [b for b in boxes if not CHROME.match(b.text.strip())]
+    # 会变的字（时间、未读数「87」）也先拿掉再看单字：「↓87」按钮的箭头（认成「V」）挨着「87」，会被当成字留下
+    changing = [b for b in boxes if skip is not None and skip(b.text)]
+    boxes = [b for b in boxes if b not in changing]
+    # 先放一边，不是扔掉：在头像旁边名字位置上的是名字（单字「G」、认成「80」的「∞」），不是图标、计数
+    lone = [b for b in boxes if lone_icon(b, boxes, line)] + changing
+    boxes = [b for b in boxes if b not in lone]
+    text_px = [(b.x, b.y, b.w, b.h) for b in boxes]
+    images = find_images(crop, text_px + [(b.x, b.y, b.w, b.h) for b in lone], scale)  # 时间也不算图片里的字之前先找
+
+    def in_image(a: tuple) -> bool:
+        """图片里的花纹不是头像；和图片框一样大的是它本身（大截图里的头像也够图片的大小），留给头像去挑。"""
+        return any(x <= a[0] and y <= a[1] and a[0] + a[2] <= x + w and a[1] + a[3] <= y + h and w * h > 1.5 * a[2] * a[3]
+                   for x, y, w, h in images)
+
+    faces = [Block("image", "", round((x0 + x) / scale, 1), round((y0 + y) / scale, 1), round(w / scale, 1),
+                   round(h / scale, 1)) for x, y, w, h in find_avatars(crop, line or 16 * scale) if not in_image((x, y, w, h))]
+
+    def inside(b: TextBox, img: tuple) -> bool:  # 整行都在图片里：只是压着图片边的（图片正上方的名字）不算
+        x, y, w, h = img
+        return x - 2 <= b.x and b.x + b.w <= x + w + 2 and y - 2 <= b.y and b.y + b.h <= y + h + 2
+
+    # 图片里印着的字（表情包上的「哈哈哈」）是图片的一部分：跟在「[图片]」后面，不单独算一段
     blocks = [Block("text", b.text, round((x0 + b.x) / scale, 1), round((y0 + b.y) / scale, 1),
-                    round(b.w / scale, 1), round(b.h / scale, 1)) for b in boxes]
-    for x, y, w, h in images:
-        blocks.append(Block("image", IMAGE, round((x0 + x) / scale, 1), round((y0 + y) / scale, 1),
-                            round(w / scale, 1), round(h / scale, 1)))
+                    round(b.w / scale, 1), round(b.h / scale, 1)) for b in boxes if not any(inside(b, i) for i in images)]
+    for img in images:
+        x, y, w, h = img
+        words = " ".join(b.text.strip() for b in boxes if inside(b, img))
+        blocks.append(Block("image", f"{IMAGE} {words}" if words else IMAGE, round((x0 + x) / scale, 1),
+                            round((y0 + y) / scale, 1), round(w / scale, 1), round(h / scale, 1)))
     cuts = [(x0 + x) / scale for x in separators(crop, scale)]
+    # 切出来的一栏一个字都没有（只剩一列头像）：这条不是分栏线，是长气泡的边。头像和它的名字、消息不能分开
+    while True:
+        edges_pt = [rx, *cuts, rx + rw]
+        empty = [k for k, (a, b) in enumerate(itertools.pairwise(edges_pt))
+                 if not any(a <= (x0 + t.x + t.w / 2) / scale < b for t in boxes)]
+        if not empty or not cuts:
+            break
+        k = empty[0]
+        cuts.pop(k if k < len(cuts) else k - 1)
     columns: list[list[Block]] = [[] for _ in range(len(cuts) + 1)]
     for b in blocks:
         columns[sum(b.x + b.w / 2 >= c for c in cuts)].append(b)
+    column_faces: list[list[Block]] = [[] for _ in columns]
+    for f in faces:
+        column_faces[sum(f.x + f.w / 2 >= c for c in cuts)].append(f)
+    singles = [Block("text", b.text, round((x0 + b.x) / scale, 1), round((y0 + b.y) / scale, 1),
+                     round(b.w / scale, 1), round(b.h / scale, 1)) for b in lone]
+    bounds = list(itertools.pairwise([rx, *cuts, rx + rw]))
+    lh = float(np.median([b.h for b in blocks if b.kind == "text"])) if any(b.kind == "text" for b in blocks) else 20.0
 
     def ground(b: Block) -> np.ndarray:  # 字背后的底色：字框里的中位色（笔画只占一小部分）；气泡里是气泡色，名字是底板色
         px, py = int(b.x * scale) - x0, int(b.y * scale) - y0
@@ -149,7 +380,250 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     # 每一栏自己的底板颜色（这一栏里最多的那种）：会话列表的底色和聊天区不一样，拿整块的算会把列表当成一个大气泡
     edges = [0, *(int(c * scale) - x0 for c in cuts), crop.shape[1]]
     panels = [np.median(crop[:, a:b].reshape(-1, crop.shape[-1]), axis=0) for a, b in itertools.pairwise(edges)]
-    return [p for col, panel in zip(columns, panels, strict=True) for p in paragraphs(reading_order(col), ground, panel, filled)]
+    def ink(x: float, y: float, w: float, h: float, panel: np.ndarray, level: float = INK) -> np.ndarray:
+        """(x, y, w, h)（点）这块里哪些像素不是底板色：深色头像的头发和底板差不多，脸、轮廓总和底板不一样。"""
+        px, py = max(0, int(x * scale) - x0), max(0, int(y * scale) - y0)
+        area = crop[py:max(py, int((y + h) * scale) - y0), px:max(px, int((x + w) * scale) - x0)].astype(np.int16)
+        return np.abs(area - panel).max(axis=2) > level if area.size else np.zeros((0, 0), bool)
+
+    def more_faces(avatars: list[tuple[Block, str]], panel: np.ndarray) -> list[tuple[Block, str]]:
+        """顺着头像那一列往下找：深色头像和底板分不清边，轮廓拼不成一块，但它在这一列、这么大、和底板不一样。"""
+        found = list(avatars)
+        for side in ("left", "right"):
+            mine = [a for a, s in avatars if s == side]
+            if not mine:
+                continue
+            size, ax = float(np.median([a.w for a in mine])), mine[0].x
+            rows = ink(ax, ry, size, rh, panel).mean(axis=1) > 0.05 if size > 0 else np.zeros(0, bool)
+            gap = int(3 * scale)  # 深色头发那几行几乎和底板一样：断开两三行还算同一个头像
+            filled = rows.copy()
+            on_at = np.flatnonzero(rows)
+            for a, b in itertools.pairwise(on_at):
+                if 1 < b - a <= gap:
+                    filled[a:b] = True
+            start = None
+            for k, on in enumerate([*filled, False]):
+                if on and start is None:
+                    start = k
+                elif not on and start is not None:
+                    top, h = ry + start / scale, (k - start) / scale
+                    start = None
+                    edge = top <= ry + 1 or top + h >= ry + rh - 1  # 被区域边切掉一半的头像
+                    if not (0.6 * size <= h <= 1.4 * size or (edge and h >= 0.3 * size)):
+                        continue
+                    face = Block("image", "", ax, round(top, 1), size, round(h, 1))
+                    if not any(f.y < face.y + face.h and face.y < f.y + f.h for f, s in found if s == side):
+                        found.append((face, side))
+        return sorted(found, key=lambda t: t[0].y)
+
+    def read_name(a: Block, side: str, panel: np.ndarray) -> Block | None:
+        """头像旁边名字的位置上有笔画、却没认出字：把那一行单独拿出来认（整窗认时漏掉的「∞」）。"""
+        top, h = a.y - lh / 2, 2 * lh
+        if side == "left":
+            left, width = a.x + a.w + 1, min(12 * lh, rx + rw - a.x - a.w - 1)
+        else:
+            width = min(12 * lh, a.x - rx - 1)
+            left = a.x - 1 - width
+        m = ink(left, top, width, h, panel)
+        if m.size == 0:
+            return None
+        on = [k for k, r in enumerate(m.any(axis=1)) if r]
+        if not on:
+            return None
+        first = on[0]
+        last = first
+        while last + 1 < len(m) and m[last + 1].any():
+            last += 1
+        if (last - first + 1) / scale > 1.3 * lh or last + 1 >= len(m):  # 比一行字高、一直连到下面：是气泡、图片，不是名字
+            return None
+        cols = [k for k, c in enumerate(m[first:last + 1].any(axis=0)) if c]
+        near = cols[0] if side == "left" else cols[-1]
+        if abs((near if side == "left" else len(m[0]) - near) / scale) > 1.5 * lh:  # 不挨着头像：不在名字的位置上
+            return None
+        keep = [cols[0]]  # 名字后面隔得老远的（时间、标签）不要
+        for c in cols[1:]:
+            if c - keep[-1] > 2 * lh * scale:
+                break
+            keep.append(c)
+        bx, by = left + keep[0] / scale, top + first / scale
+        bw, bh = (keep[-1] - keep[0] + 1) / scale, (last - first + 1) / scale
+        px, py = int(bx * scale) - x0, int(by * scale) - y0
+        piece = crop[max(0, py - 2):py + int(bh * scale) + 2, max(0, px - 2):px + int(bw * scale) + 2]
+        if piece.size == 0:
+            return None
+        f = max(1, round(48 / max(piece.shape[0], 1)))  # 放大到一行字四五十像素高再认
+        piece = cv2.copyMakeBorder(cv2.resize(piece, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC),
+                                   16, 16, 16, 16, cv2.BORDER_REPLICATE)
+        text = read_line(piece) if read_line is not None else ""
+        return Block("text", text, round(bx, 1), round(by, 1), round(bw, 1), round(bh, 1)) if text else None
+
+    def bare(b: Block, a: Block, side: str) -> bool:
+        """b 直接写在底上：字背后的颜色和紧贴着头像边的那一小条一样（底板，或者会话列表里选中那一行的高亮）。
+        气泡离头像总还隔着几点底板：气泡里的字背后是气泡色，对不上。"""
+        left = a.x + a.w + 1 if side == "left" else a.x - 4
+        px, py = max(0, int(left * scale) - x0), max(0, int(b.y * scale) - y0)
+        gap = crop[py:py + max(1, int(b.h * scale)), px:px + max(1, int(3 * scale))]
+        if gap.size == 0:
+            return True
+        # 字背后的颜色：把字框往外放一圈再取中位色（「∞」这种小字，字框里几乎全是笔画）
+        pad = lh / 3
+        px, py = max(0, int((b.x - pad) * scale) - x0), max(0, int((b.y - pad) * scale) - y0)
+        around = crop[py:int((b.y + b.h + pad) * scale) - y0, px:int((b.x + b.w + pad) * scale) - x0]
+        if around.size == 0:
+            return True
+        back = np.median(around.reshape(-1, around.shape[-1]), axis=0)
+        # 浅色主题里白气泡和浅灰底只差十来个色阶：按「同一块底」的标准比，差一点就不是写在底上的名字
+        return float(np.abs(np.median(gap.reshape(-1, gap.shape[-1]), axis=0) - back).max()) <= SAME_GROUND
+
+    def reread(px0: int, px1: int, py: int, h: int) -> str:
+        piece = crop[max(0, py - 2):py + h + 2, max(0, px0 - 2):px1 + 2]
+        if piece.size == 0 or read_line is None:
+            return ""
+        f = max(1, round(48 / max(piece.shape[0], 1)))
+        piece = cv2.copyMakeBorder(cv2.resize(piece, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC),
+                                   16, 16, 16, 16, cv2.BORDER_REPLICATE)
+        return read_line(piece).strip()
+
+    def split_row(b: Block) -> list[Block]:
+        """名字行被认成了一整块：「名字 [LV5] 内容」（B站回复）、「名字 [LV5]」。中间那个等级图标是个带框或底色的小方块
+        （最上面、最下面一排几乎是满的，字的笔画不会这样）：它前面是名字，后面是内容，各自单独再认一次。没有这种小方块就不切
+        （「边伯贤 baekhyun」名字里本来就有空格）。"""
+        px, py = max(0, int(b.x * scale) - x0), max(0, int(b.y * scale) - y0)
+        ph, pw = max(1, int(b.h * scale)), max(1, int(b.w * scale))
+        area = crop[py:py + ph, px:px + pw].astype(np.int16)
+        if area.size == 0 or read_line is None:
+            return [b]
+        back = np.median(area.reshape(-1, area.shape[-1]), axis=0)
+        mark = np.abs(area - back).max(axis=2) > 40
+        segs: list[list[int]] = []
+        for x in np.flatnonzero(mark.any(axis=0)):
+            if segs and x - segs[-1][1] <= 0.15 * lh * scale:
+                segs[-1][1] = int(x)
+            else:
+                segs.append([int(x), int(x)])
+
+        def boxy(seg: list[int]) -> bool:
+            m = mark[:, seg[0]:seg[1] + 1]
+            rows = np.flatnonzero(m.any(axis=1))
+            if len(rows) < 3 or seg[1] - seg[0] + 1 > 2 * lh * scale:
+                return False
+            fill = m[rows[0]:rows[-1] + 1].mean(axis=1)
+            k = max(1, len(fill) // 4)
+            wide = seg[1] - seg[0] + 1 >= 1.3 * len(fill)  # 图标是横长的；「日」「街」这种方方正正的字不是
+            return wide and fill[:k].max() >= 0.7 and fill[-k:].max() >= 0.7
+        badges = [k for k, seg in enumerate(segs) if k > 0 and boxy(seg)]
+        if not badges:
+            return [b]
+        first = badges[0]
+        last = first
+        while last + 1 < len(segs) and last + 1 in badges:
+            last += 1
+        name = reread(px + segs[0][0], px + segs[first - 1][1] + 1, py, ph)
+        if not name:
+            return [b]
+        out = [Block("text", name, b.x, b.y, round((segs[first - 1][1] + 1) / scale, 1), b.h)]
+        if last + 1 < len(segs):
+            a0, a1 = segs[last + 1][0], segs[-1][1]
+            said = reread(px + a0, px + a1 + 1, py, ph)
+            if said:
+                out.append(Block("text", said, round(b.x + a0 / scale, 1), b.y, round((a1 - a0 + 1) / scale, 1), b.h))
+        return out
+
+    def drop_title(b: Block, panel: np.ndarray) -> Block:
+        """名字行开头连着一块带底色的标签（「LV6 青铜」和名字被认成了一块）：标签是头衔，去掉，后面的单独认成名字。
+        一列一列看底色（列里的中位色：笔画只占一小部分），从左边起连着不是底板色的那段就是标签。"""
+        px, py = max(0, int(b.x * scale) - x0), max(0, int(b.y * scale) - y0)
+        area = crop[py:py + max(1, int(b.h * scale)), px:px + max(1, int(b.w * scale))].astype(np.int16)
+        if area.size == 0 or read_line is None:
+            return b
+        pill = np.abs(np.median(area, axis=0) - panel).max(axis=1) > 2 * SAME_GROUND  # 等级标签是暗灰底，只差二十来个色阶
+        if not pill[: max(1, int(0.6 * lh * scale))].any():  # 认出的字框常比标签边宽出一两个像素
+            return b
+        end = 0
+        while end < len(pill) and (pill[end] or pill[end:end + int(2 * scale)].any()):
+            end += 1
+        if end < 1.5 * lh * scale or end > len(pill) - lh * scale:  # 太窄不是标签；占了整行就没有名字了
+            return b
+        piece = crop[py:py + area.shape[0], px + end:px + area.shape[1]]
+        f = max(1, round(48 / max(piece.shape[0], 1)))
+        piece = cv2.copyMakeBorder(cv2.resize(piece, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC),
+                                   16, 16, 16, 16, cv2.BORDER_REPLICATE)
+        text = read_line(piece).strip()
+        if not text:
+            return b
+        return Block("text", text, b.x, b.y, b.w, b.h)  # 位置照旧占着整行开头：它还是这一行的名字
+
+    def drawn(a: Block, side: str, top: float, bottom: float, panel: np.ndarray) -> bool:
+        """头像旁边、名字下面这一块（到下一个头像为止）有没有画着东西（气泡、表情）。"""
+        left = a.x + a.w + 1 if side == "left" else a.x - 1 - 6 * lh
+        m = ink(left, top + 2, 6 * lh, max(0.0, bottom - top - 4), panel, 2 * SAME_GROUND)  # 深灰气泡只比底板亮二十来个色阶
+        return m.size > 0 and m.mean() > 0.05
+
+    def badge(b: Block) -> bool:
+        """b 是个横长的小图标（等级「LV6」）：不比两个字宽、宽比高大，最上面和最下面一排几乎是满的（边框），字的笔画不会这样。"""
+        if b.w > 2.2 * lh or b.w < 1.2 * b.h:
+            return False
+        px, py = max(0, int(b.x * scale) - x0), max(0, int(b.y * scale) - y0)
+        area = crop[py:py + max(1, int(b.h * scale)), px:px + max(1, int(b.w * scale))].astype(np.int16)
+        if area.size == 0:
+            return False
+        m = np.abs(area - np.median(area.reshape(-1, area.shape[-1]), axis=0)).max(axis=2) > 40
+        rows = np.flatnonzero(m.any(axis=1))
+        if len(rows) < 3:
+            return False
+        fill = m[rows[0]:rows[-1] + 1].mean(axis=1)
+        k = max(1, len(fill) // 4)
+        return bool(fill[:k].max() >= 0.7 and fill[-k:].max() >= 0.7)
+
+    def tag(b: Block, panel: np.ndarray) -> bool:
+        """b 是带底色的小标签（头衔「LV35」「管理员」）：字框里铺满了不是底板的颜色（名字只是细笔画写在底板上），
+        而且这块底色和字差不多高；气泡的底色块上下还各留着一圈边，比字高出一大截。"""
+        if badge(b):  # 横长、描了边的小框（B站的「LV6」）
+            return True
+        inside = ink(b.x + 2 / scale, b.y + 1 / scale, b.w - 4 / scale, b.h - 2 / scale, panel, SAME_GROUND)
+        if inside.size == 0 or inside.mean() < 0.75:
+            return False
+        band = ink(b.x + b.w * 0.2, b.y - lh, b.w * 0.6, b.h + 2 * lh, panel, SAME_GROUND).mean(axis=1) > 0.5
+        mid = len(band) // 2
+        top = mid
+        while top > 0 and band[top - 1]:
+            top -= 1
+        bottom = mid
+        while bottom < len(band) and band[bottom]:
+            bottom += 1
+        return (bottom - top) / scale <= 1.35 * b.h
+
+    said_all: list[Block] = []
+    plain: list[Block] = []
+    for col, panel, mine, (lo, hi) in zip(columns, panels, column_faces, bounds, strict=True):
+        # 以头像为准：先找头像，再在头像旁边找名字，再找名字下面的内容。
+        # 没有头像的（群公告、居中的系统提示）按字的位置合段
+        avatars = more_faces(avatar_column(mine, col, lo, hi, lh), panel)
+        col = col + [b for b in singles if lo <= b.x + b.w / 2 < hi and any(name_slot(b, a, side, lh) for a, side in avatars)]
+        for a, side in avatars:
+            if read_line is not None and not any(name_slot(b, a, side, lh) for b in col):
+                name = read_name(a, side, panel)
+                if name is not None:
+                    col.append(name)
+        col = [drop_title(b, panel) if b.kind == "text" and any(name_slot(b, a, side, lh) for a, side in avatars) else b
+               for b in col]
+        col = [p for b in col for p in (split_row(b) if b.kind == "text" and any(name_slot(b, a, side, lh)
+                                                                                for a, side in avatars) else [b])]
+        said, loose = messages(col, avatars, lh, bare, functools.partial(drawn, panel=panel),
+                               functools.partial(tag, panel=panel))
+        said_all += said
+        plain += paragraphs(reading_order(loose), ground, panel, filled)
+    # 区域里有头像（聊天、评论、会话列表）：只要「谁说了什么」，名字、内容缺一样就不成一条，
+    # 不归任何人的（按钮、图标认成的「人」「V」「不」、撤回提示、时间）都不要。
+    # 整块一个头像都没有（专门框了群公告）：照常按位置合段，单独一个字的段不要
+    # 没有头像、一行写成「名字：内容」的（朋友圈评论区）也是谁说了什么
+    for b in plain:
+        m = COLON_SAID.match(b.text.strip()) if b.kind == "text" and "\n" not in b.text.strip() else None
+        if m and re.search(r"[^\W\d_]", m.group(1)):  # 名字里至少有一个字母或汉字：「5:48 PM」是时间
+            said_all.append(Block("text", m.group(2).strip(), b.x, b.y, b.w, b.h, m.group(1)))
+    if said_all:
+        return sorted(said_all, key=lambda b: (b.y, b.x))
+    return [b for b in plain if b.kind == "image" or len(b.text.strip()) > 1]
 
 
 SAME_GROUND = 5  # 两行字的底色差不到这么多：同一块底（同一个气泡）。浅色的气泡和底板只差十来个色阶
@@ -158,7 +632,8 @@ SAME_GROUND = 5  # 两行字的底色差不到这么多：同一块底（同一�
 def paragraphs(blocks: list[Block], ground: Callable[[Block], np.ndarray] | None = None,
                panel: np.ndarray | None = None, filled: Callable[[Block, Block], bool] | None = None) -> list[Block]:
     """一栏里按读的顺序合段：上下挨得近、左边对齐、底色一样（或者上面是底板上的人名、下面是气泡里他的消息）的字合成一段
-    （换行连起来），图片自己一段。接到最近的、正好在它上面的那一段后面；都接不上就另起一段。
+    （换行连起来）；图片接在正上方底板上的人名后面，没有人名就自己一段，图片下面的字不接到图片后面。
+    接到最近的、正好在它上面的那一段后面；都接不上就另起一段。
     ground：一行字的底色，panel：这一栏底板的颜色（不给就不看底色）；
     filled(上, 下)：两行之间是不是一直是下面那行的底色（同一个气泡）。"""
     def same(a: np.ndarray, b: np.ndarray) -> bool:
@@ -191,6 +666,13 @@ def paragraphs(blocks: list[Block], ground: Callable[[Block], np.ndarray] | None
                     break
                 if gap > BUBBLE_GAP * lh:  # 更上面的只会更远
                     break
+        elif out and ground is not None and panel is not None:  # 图片：正上方是只有一行的人名（在底板上），接在名字后面
+            para = out[-1]
+            last = para[-1]
+            gap = b.y - (last.y + last.h)
+            if (len(para) == 1 and last.kind == "text" and same(ground(last), panel) and -lh / 2 <= gap <= NAME_GAP * lh
+                    and abs(b.x - last.x) <= ALIGN * lh):
+                host = para
         if host is None:
             out.append([b])
         else:

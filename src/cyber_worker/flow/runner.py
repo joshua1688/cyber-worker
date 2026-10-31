@@ -46,7 +46,7 @@ from cyber_worker.flow.schema import (
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage, read_image
 from cyber_worker.flow.vision.fingerprint import PageBook, match_page
 from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
-from cyber_worker.flow.vision.read import Block, read_region
+from cyber_worker.flow.vision.read import IMAGE, Block, read_region
 
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
@@ -212,10 +212,16 @@ class Runner:
                             log(step.id, step.action, StepStatus.ABORTED, screenshot=shot_path, detail=reason)
                             return RunResult(run_id, RunStatus.ABORTED, done, reason)
                     shot = self.io.capture(geo)
-                    blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read, skip=volatile)
+                    blocks = read_region(shot, geo.scale, (step.x, step.y, step.w, step.h), self.ocr.read, skip=volatile,
+                                         read_line=getattr(self.ocr, "read_line", None))
                     reads.append(ReadResult(step.id, step.new_at, blocks))
-                    images = sum(b.kind == "image" for b in blocks)
-                    detail = f"读到 {len(blocks) - images} 段字" + (f"、{images} 张图" if images else "")
+                    said = sum(b.who is not None for b in blocks)
+                    if said:  # 谁说了什么
+                        detail = f"读到 {said} 条消息"
+                    else:
+                        images = sum(b.text.count(IMAGE) for b in blocks)
+                        texts = sum(b.kind == "text" for b in blocks)
+                        detail = f"读到 {texts} 段字" + (f"、{images} 张图" if images else "")
                     path = str(self.storage.save(shot, at=self.now(), step_id=step.id, action=step.action))
                     log(step.id, step.action, StepStatus.OK, screenshot=path, expected_page=step.expected_page,
                         page_score=page_score, detail="，".join(x for x in (detail, page_note) if x))

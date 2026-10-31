@@ -1595,6 +1595,11 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .chip-x:hover { background: var(--hover); color: var(--text); }
 .chip-x svg { width: 10px; height: 10px; }
 .read-blocks li.text { white-space: pre-line; }
+/* 谁说了什么：名字在上、内容在下 */
+.read-blocks li.said { flex-direction: column; gap: 2px; }
+.read-blocks li.said .text { white-space: pre-line; }
+.read-blocks li.said .image { color: var(--text-3); }
+.read-blocks .who, .auto-new .who { font-weight: 600; color: var(--text); }
 @media (max-width: 560px) {
   .mini { width: 96px; height: 64px; }
 }

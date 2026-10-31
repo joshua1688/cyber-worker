@@ -360,7 +360,8 @@ def read_preview(flow_id: str, body: ReadPreview, request: Request):
     if ocr is None:
         raise HTTPException(503, "没有配置文字识别")
     try:
-        blocks = read_region(img, scale, (body.x, body.y, body.w, body.h), ocr.read, skip=volatile)
+        blocks = read_region(img, scale, (body.x, body.y, body.w, body.h), ocr.read, skip=volatile,
+                             read_line=getattr(ocr, "read_line", None))
     except OcrUnavailable as e:
         raise HTTPException(503, str(e)) from e
     return {"win": win or MAIN, "blocks": [b.__dict__ for b in blocks]}

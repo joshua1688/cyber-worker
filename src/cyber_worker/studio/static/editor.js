@@ -1841,11 +1841,17 @@ function textTarget(s, more) {
 
 // 「监控」步骤只有 4 行：盯谁、监控区域、新的在、什么时候看；不常用的（多久看一次、固定提示位置）收进「更多」，
 // 说明放 ⓘ 和新手引导里
+// 读到的一条：谁说了什么（名字在上、内容在下）；没有头像的地方（群公告）只有字
+function readItem(b) {
+  if (!b.who) return `<li class="${b.kind}">${escapeHtml(b.text)}</li>`;
+  return `<li class="said"><b class="who">${escapeHtml(b.who)}</b><span class="${b.kind}">${escapeHtml(b.text)}</span></li>`;
+}
+
 function readFields(s) {
   const tried = S.readPreview?.id === s.id ? S.readPreview : null;
   const list = tried?.error ? `<span class="loc-status warn">${escapeHtml(tried.error)}</span>`
     : tried?.blocks ? (tried.blocks.length
-      ? `<ol class="read-blocks">${tried.blocks.map((b) => `<li class="${b.kind}">${escapeHtml(b.text)}</li>`).join("")}</ol>`
+      ? `<ol class="read-blocks">${tried.blocks.map(readItem).join("")}</ol>`
       : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
     : tried ? `<span class="loc-status muted">正在读…</span>` : "";
   const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
@@ -1867,8 +1873,8 @@ function readFields(s) {
     + field("什么时候看", seg("when", [["signal", "有变化时"], ["every", "定时"],
         ["live", "一直", readOnlyFlow() ? "" : "要先点开的会动鼠标，不能一直看"]]),
       "有变化时：名字那一行、或者开着的监控区域变了就去看")
-    + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}在当前画面试一下</button>
-        ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} 段</span>` : ""}`)
+    + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}读一下当前画面</button>
+        ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} ${tried.blocks.some((b) => b.who) ? "条消息" : "段"}</span>` : ""}`)
     + (list ? `<div class="read-preview">${list}</div>` : "");
 }
 
@@ -2105,7 +2111,7 @@ function renderAuto() {
       : r.gap ? "和上次对不上（可能一屏放不下了），这次看到的都算新的" : "") : "";
     return `<li class="auto-run ${r.new.length && r.ok && !r.first ? "fresh" : ""}" ${r.screenshot ? `data-shot="${escapeHtml(r.screenshot)}" title="点一下，中间画面换成这次的截图"` : ""}>
       <span class="auto-run-head"><b>${atText(r.at)}</b>${many && r.target ? `<span class="badge watch">${escapeHtml(r.target)}</span>` : ""}<span class="grow"></span>${right}</span>
-      ${r.ok && !r.first && r.new.length ? `<span class="auto-new">${r.new.map((p) => `<span>${escapeHtml(p.text)}</span>`).join("")}</span>` : ""}
+      ${r.ok && !r.first && r.new.length ? `<span class="auto-new">${r.new.map((p) => `<span>${p.who ? `<b class="who">${escapeHtml(p.who)}</b>：` : ""}${escapeHtml(p.text)}</span>`).join("")}</span>` : ""}
       ${why ? `<small class="muted">${why}</small>` : ""}</li>`;
   };
   box.innerHTML = `
