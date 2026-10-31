@@ -1632,7 +1632,13 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .auto-title small { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .auto-bar.on .auto-title small { color: var(--teal); }
 .input.num { width: 70px; height: 28px; }
-.sig-chip { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 45%, transparent); background: var(--orange-soft); }
+/* 已框好（青色，对着画面上的监控区域框）/ 已选好（橙色，对着画面上的提示框）：颜色、虚线边和图标都跟画面上的框一样 */
+.state-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px dashed currentColor; font-size: 12.5px; }
+.state-chip .icon { width: 13px; height: 13px; }
+.state-chip .chip-x { margin-right: -4px; color: inherit; opacity: .7; }
+.state-chip.area { color: var(--teal); background: var(--teal-soft); }
+.state-chip.sig { color: var(--orange); background: var(--orange-soft); padding-right: 6px; }
 .auto-add { height: 26px; width: 96px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-strong);
   background: transparent; color: var(--text); font: inherit; font-size: 12px; outline: none; transition: width .15s, border-color .15s; }
 .auto-add::placeholder { color: var(--text-3); }

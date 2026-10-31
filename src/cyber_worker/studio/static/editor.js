@@ -1837,7 +1837,7 @@ function readFields(s) {
         class="chip-x" data-who-del="${i}" aria-label="不盯「${escapeHtml(t)}」了">${icon("x")}</button></span>`).join("")}
       <input class="auto-add" data-who-add placeholder="${names.length ? "＋ 再加一个" : "＋ 输入名字"}" aria-label="输入要盯的名字，回车"></div>`,
       "输入群名或人名，回车；读之前会先点开它。不填就盯画面上开着的那块")
-    + field("监控区域", `<span class="muted">已框好</span>
+    + field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已框好</span>
         <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框</button>`,
       "框住会出新内容的地方，比如聊天区、动态列表、评论区")
     + field("新的在", `<div class="seg" data-seg="new_at">
@@ -1862,7 +1862,7 @@ function readMore() {
       : a.when === "every" ? ["多久看一次", `每 ${minutes} 分钟`]
       : ["没变化也看", `每 ${minutes} 分钟`, "一直没看出变化，到时间也去看一次"],
     ...(a.when === "signal" ? [["提示位置", a.signal
-      ? `<span class="open-chip sig-chip">已选好<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用提示位置了">${icon("x")}</button></span>
+      ? `<span class="state-chip sig" title="画面上橙色虚线框">${icon("pointer")}已选好<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用提示位置了">${icon("x")}</button></span>
          <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点</button>`
       : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上点红点</button>`,
       "可选：提示在固定的地方（比如图标上的红点）时点一下；不点就看名字那一行"]] : []),
