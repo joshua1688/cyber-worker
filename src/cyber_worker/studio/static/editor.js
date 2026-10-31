@@ -2519,7 +2519,7 @@ function openSub(kind, anchor) {
   MENU.sub = kind;
   $$("#step-menu [data-sub]").forEach((b) => b.classList.toggle("on", b.dataset.sub === kind));
   const sub = $("#step-submenu");
-  sub.innerHTML = `<div class="menu-title">${SUB_TITLE[kind]}</div>`
+  sub.innerHTML = `<div class="menu-title menu-head">${icon(kind === "change" ? "swap" : "plus")}${SUB_TITLE[kind]}</div>`
     + typeItems(kind === "change" ? S.flow.steps[MENU.i]?.action : null);
   sub.hidden = false;
   const r = anchor.getBoundingClientRect();
@@ -2532,7 +2532,7 @@ function openEndMenu(anchor, x, y) {
   $("#step-menu").hidden = true;
   MENU.sub = "end";
   const sub = $("#step-submenu");
-  sub.innerHTML = `<div class="menu-title">${SUB_TITLE.end}</div>${typeItems(null)}`;
+  sub.innerHTML = `<div class="menu-title menu-head">${icon("plus")}${SUB_TITLE.end}</div>${typeItems(null)}`;
   if (anchor) {
     const r = anchor.getBoundingClientRect();
     placeMenu(sub, r.left, r.bottom + 4);
