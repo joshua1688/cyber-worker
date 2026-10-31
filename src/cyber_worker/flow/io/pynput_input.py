@@ -16,29 +16,49 @@ def _lock_objc_lazy_imports() -> None:
     """pyobjc 的系统函数是第一次用到时才加载的，这一步没加锁：几个监听线程同时第一次用同一个函数
     （AXIsProcessTrusted、CGEventGetLocation……），有一个会 KeyError，那个监听就死了
     （启动时丢了热键 / 输入监听，录制时丢了鼠标，一步都录不到）。给每个懒加载模块的取属性包一把锁；
-    加载完的会缓存在模块里，以后不再经过这里，不影响速度。"""
+    加载完的会缓存在模块里，以后不再经过这里，不影响速度。
+
+    列名字（__dir__ / __all__）是另一个入口：它一口气清空待加载的函数表、再挪到别处。别的线程恰好这时来取
+    AXIsProcessTrusted，表空了、新地方还没放好，就 AttributeError（启动时偶尔报这个，键盘监听死掉）。
+    所以 __dir__ 也锁上；锁里还取不到，再看一眼模块里是不是已经放好了。"""
     import objc
     import objc._lazyimport as lazy
 
     lock = threading.RLock()  # 可重入：取 Quartz.X 时会再去它依赖的模块里取
-    lazy_getattr = "createFrameworkDirAndGetattr.<locals>.__getattr__"
 
-    def locked(getattr_):
+    def locked(getattr_, globals_dict):
         def inner(name):
             with lock:
-                return getattr_(name)
+                try:
+                    return getattr_(name)
+                except AttributeError:
+                    if globals_dict is not None and name in globals_dict:
+                        return globals_dict[name]
+                    raise
         inner.locked = True
         return inner
 
+    def locked_dir(dir_):
+        def inner():
+            with lock:
+                return dir_()
+        inner.locked = True
+        return inner
+
+    lazy_getattr = "createFrameworkDirAndGetattr.<locals>.__getattr__"
+    lazy_dir = "createFrameworkDirAndGetattr.<locals>.__dir__"
     for module in list(sys.modules.values()):  # 已经导入了的（Quartz、HIServices……）
-        getattr_ = getattr(module, "__dict__", {}).get("__getattr__")
+        names = getattr(module, "__dict__", {})
+        getattr_, dir_ = names.get("__getattr__"), names.get("__dir__")
         if getattr(getattr_, "__qualname__", "") == lazy_getattr:
-            module.__getattr__ = locked(getattr_)
+            module.__getattr__ = locked(getattr_, names)
+        if getattr(dir_, "__qualname__", "") == lazy_dir:
+            module.__dir__ = locked_dir(dir_)
     create = lazy.createFrameworkDirAndGetattr  # 以后才导入的：框架的 __init__ 用 objc.createFrameworkDirAndGetattr 生成
     if not getattr(create, "locked", False):
         def locked_create(*args, **kwargs):
             dir_, getattr_ = create(*args, **kwargs)
-            return dir_, locked(getattr_)
+            return locked_dir(dir_), locked(getattr_, kwargs.get("globals_dict"))
         locked_create.locked = True
         lazy.createFrameworkDirAndGetattr = objc.createFrameworkDirAndGetattr = locked_create
 
