@@ -438,6 +438,14 @@ function localProblems() {
   return out;
 }
 
+// 序号跟着定位走：换了要找的图 / 字（或者切到按图找 / 按文字找）时，点击位置不在它上面就移到它正中间；
+// 本来就在上面的不动（录制时点在按钮偏左的地方，照旧点那里）。规则同服务端 routes/edit.follow_target
+function followTarget(st, box) {
+  if (!box || box.w == null) return;
+  const inside = box.x <= st.x && st.x <= box.x + box.w && box.y <= st.y && st.y <= box.y + box.h;
+  if (!inside) Object.assign(st, { x: Math.round((box.x + box.w / 2) * 10) / 10, y: Math.round((box.y + box.h / 2) * 10) / 10 });
+}
+
 // 按图找的点击 / 悬停：点击位置离目标框太远，执行时会点到目标外面（规则同服务端 state.off_target）
 const OFF_TARGET = ["点击位置不在目标图上", "执行时会先找到目标图，再偏出去这么远点下去，会点到目标外面。"
   + "点「移回目标中心」，或者把画面上的编号标记拖回橙色框里。", [["移回目标中心", "snap-target"]]];
@@ -598,7 +606,10 @@ async function textsNow(s) {
 // 切到「按文字找」：已经有要找的字就直接切；没有就用点击处的那段字；点击处没有字就让人在画面上点一段
 async function useText() {
   const i = S.selected, s = S.flow.steps[i];
-  if (s.text_target) return mutate((sc) => (sc.steps[i].locate = "text"));
+  if (s.text_target) return mutate((sc) => {
+    sc.steps[i].locate = "text";
+    followTarget(sc.steps[i], sc.steps[i].text_target);
+  });
   S.pickText = i;
   render();
   const d = await textsNow(s);
@@ -617,6 +628,7 @@ function pickText(box) {
     const st = sc.steps[i];
     st.text_target = targetOf(box, st.text_target || {});
     st.locate = "text";
+    followTarget(st, st.text_target);
   });
 }
 
@@ -1451,6 +1463,7 @@ $("#pane-step").addEventListener("click", (e) => {
       const st = sc.steps[S.selected];
       delete st.locate;  // 按图 / 固定坐标照旧看 use_target；要找的字留着，切回来不用重新选
       st.use_target = v === "image";
+      if (v === "image") followTarget(st, st.target);
     });
     return;
   }

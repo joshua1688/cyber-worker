@@ -623,6 +623,13 @@ def test_recording_click_gets_target_image(client, tmp_path):
                     json={"step_id": "s01", "x": 50, "y": 40, "w": 40, "h": 30, "frame": "latest"}).json()
     t = r["flow"]["steps"][0]["target"]
     assert (t["x"], t["y"], t["w"], t["h"], t["timeout"]) == (50, 40, 40, 30, 9)
+    assert (r["flow"]["steps"][0]["x"], r["flow"]["steps"][0]["y"]) == (70, 55)  # 点击位置本来就在框里：不动
+    # 框到别处：序号跟着定位走，移到新框的正中间
+    r = client.post(f"/api/flows/{d['id']}/targets",
+                    json={"step_id": "s01", "x": 10, "y": 10, "w": 20, "h": 16, "frame": "latest"}).json()
+    assert (r["flow"]["steps"][0]["x"], r["flow"]["steps"][0]["y"]) == (20, 18)
+    r = client.post(f"/api/flows/{d['id']}/targets",
+                    json={"step_id": "s01", "x": 50, "y": 40, "w": 40, "h": 30, "frame": "latest"}).json()
     bad = client.post(f"/api/flows/{d['id']}/targets", json={"step_id": "s02", "x": 0, "y": 0, "w": 2, "h": 2})
     assert bad.status_code == 400
 

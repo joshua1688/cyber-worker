@@ -19,7 +19,7 @@ from cyber_worker.flow.anchors import (
 from cyber_worker.flow.io.base import CalibrationError
 from cyber_worker.flow.locator.text import in_points, matches, usable, volatile
 from cyber_worker.flow.recorder import is_studio_title
-from cyber_worker.flow.schema import MAIN, Click, Flow, Hover, Window
+from cyber_worker.flow.schema import MAIN, Click, Flow, Hover, Target, Window
 from cyber_worker.flow.screenshot.storage import read_image, write_image
 from cyber_worker.flow.vision.ocr import OcrUnavailable
 from cyber_worker.flow.vision.read import read_region, suggest_region
@@ -289,6 +289,13 @@ def create_auto_page(flow_id: str, body: AutoPage, request: Request):
     return {**st.describe(flow_id), "auto_page": got}
 
 
+def follow_target(step: Click | Hover, box: Target) -> None:
+    """序号跟着定位走：重新框了目标图，点击位置不在框里就移到框的正中间（在框里的不动，保留录制时点的位置）。
+    规则同编辑器 followTarget。"""
+    if not (box.x <= step.x <= box.x + box.w and box.y <= step.y <= box.y + box.h):
+        step.x, step.y = round(box.x + box.w / 2, 1), round(box.y + box.h / 2, 1)
+
+
 @router.post("/flows/{flow_id:path}/targets")
 def set_target(flow_id: str, body: NewTarget, request: Request):
     """在画面上框一块，作为这个点击 / 悬停步骤「按图找」的目标图（重新框选、或者给固定坐标的补一张）。"""
@@ -308,6 +315,7 @@ def set_target(flow_id: str, body: NewTarget, request: Request):
     if step.target is not None:  # 保留用户调过的等待时间和灵敏度
         target.timeout, target.threshold = step.target.timeout, step.target.threshold
     step.target, step.use_target = target, True
+    follow_target(step, target)
     flow.dump(path)
     return st.describe(flow_id)
 
