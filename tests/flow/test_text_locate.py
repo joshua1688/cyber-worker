@@ -310,7 +310,7 @@ class FakeEngine:
     def __init__(self):
         self.calls = 0
 
-    def __call__(self, img):
+    def __call__(self, img, **kw):
         self.calls += 1
         return SimpleNamespace(boxes=np.array([[[0, 0], [10, 0], [10, 8], [0, 8]], [[0, 9], [9, 9], [9, 12], [0, 12]]]),
                                txts=("张三", "■"), scores=(0.9, 0.3))
@@ -329,7 +329,7 @@ def test_engine_output_to_boxes_and_same_frame_read_once():
 
 
 def test_nothing_recognised():
-    o = Ocr(lambda: lambda img: SimpleNamespace(boxes=None, txts=None, scores=None))
+    o = Ocr(lambda: lambda img, **kw: SimpleNamespace(boxes=None, txts=None, scores=None))
     assert o.read(np.zeros((20, 20, 4), np.uint8)) == []
 
 
@@ -354,3 +354,20 @@ def test_real_ocr_reads_a_chat_list():
     step = click(box_at=(90, 20, 60, 30), at=(100, 35))
     loc = locate_text(step, "张三丰", shot, 1.0, ocr.read)
     assert loc.found and loc.count == 1 and abs(loc.y - 95) < 6
+
+
+def test_tall_screenshot_is_read_in_overlapping_strips():
+    """长截图（几千像素高）整张送进去会被缩小、字就糊了：切成一段段认，位置换回整张图；重叠处的字只算一次。"""
+    calls = []
+
+    def engine(img, **kw):
+        calls.append(img.shape[0])
+        y = img.shape[0] / 2  # 每段正中间一行字
+        return SimpleNamespace(boxes=[np.array([[10, y - 8], [90, y - 8], [90, y + 8], [10, y + 8]])],
+                               txts=[f"第{len(calls)}段"], scores=[0.99])
+
+    o = Ocr(lambda: engine)
+    boxes = o.read(np.zeros((3000, 400, 3), np.uint8))
+    assert len(calls) == 3 and max(calls) <= 1200
+    assert [b.text for b in boxes] == ["第1段", "第2段", "第3段"]
+    assert boxes[1].y == 1040 + 600 - 8  # 第二段从 1040 开始

@@ -14,6 +14,8 @@ import numpy as np
 
 MIN_SCORE = 0.5  # 识别置信度低于这个的当没认出来
 CACHE = 4  # 记住最近几张图的结果：执行时附近一小块、整个窗口交替着认
+# 比这高的图（长截图）切成一段段认：整张送进去会先缩小，字就糊了；上下重叠一截，切口处的字总有一段是完整的
+TILE, OVERLAP = 1200, 160
 
 
 class OcrUnavailable(RuntimeError):
@@ -70,6 +72,14 @@ class Ocr:
             except Exception as e:  # 装得不全时报什么的都有，统一成一句能照着做的话
                 raise OcrUnavailable(f"文字识别没装好（{type(e).__name__}）：在项目目录运行 uv sync，再重启 studio") from e
 
+    def read_line(self, img: np.ndarray) -> str:
+        """只认一行字（不先找字在哪）：头像旁边名字那一小块，整窗认的时候常常漏掉（深色底上的「∞」），单独认得出。"""
+        self.load()
+        with self._lock:
+            res = self._engine(np.ascontiguousarray(_bgr(img)), use_det=False, use_cls=False, use_rec=True)
+        texts = [t for t, sc in zip(res.txts or (), res.scores or (), strict=False) if sc >= MIN_SCORE and t.strip()]
+        return texts[0].strip() if texts else ""
+
     def read(self, img: np.ndarray) -> list[TextBox]:
         """图里所有认得出的字（一行一个框），从上到下、从左到右。"""
         self.load()
@@ -79,12 +89,20 @@ class Ocr:
         with self._lock:
             if key in self._cache:
                 return list(self._cache[key])
-            res = self._engine(img)
+            h = img.shape[0]
             out = []
-            for quad, text, score in zip(res.boxes if res.boxes is not None else [], res.txts or (), res.scores or ()):
-                (x0, y0), (x1, y1) = np.asarray(quad).min(axis=0), np.asarray(quad).max(axis=0)
-                if score >= MIN_SCORE and text.strip():
-                    out.append(TextBox(text, float(x0), float(y0), float(x1 - x0), float(y1 - y0), float(score)))
+            starts = list(range(0, max(1, h - OVERLAP), TILE - OVERLAP)) if h > TILE else [0]
+            for k, top in enumerate(starts):
+                bottom = min(h, top + TILE) if h > TILE else h
+                # 每段只要中心落在自己这一截里的字：重叠处的字归上面那段还是下面那段，只算一次
+                lo = 0 if k == 0 else top + OVERLAP / 2
+                hi = h if k == len(starts) - 1 else bottom - OVERLAP / 2
+                res = self._engine(np.ascontiguousarray(img[top:bottom]), use_det=True, use_cls=False, use_rec=True)
+                for quad, text, score in zip(res.boxes if res.boxes is not None else [], res.txts or (), res.scores or ()):
+                    (x0, y0), (x1, y1) = np.asarray(quad).min(axis=0), np.asarray(quad).max(axis=0)
+                    cy = top + (y0 + y1) / 2
+                    if score >= MIN_SCORE and text.strip() and lo <= cy < hi:
+                        out.append(TextBox(text, float(x0), float(top + y0), float(x1 - x0), float(y1 - y0), float(score)))
             out.sort(key=lambda b: (b.y, b.x))
             self._cache[key] = out
             while len(self._cache) > CACHE:
