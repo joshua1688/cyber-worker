@@ -1,0 +1,51 @@
+"""「设置 › 模型服务」里能选的服务商：只放最常用的几家，其余走「自定义（OpenAI 兼容）」。
+
+本地的要填 API 地址（默认地址只是起点，一般要把 localhost 换成本地服务器的 IP）；
+云端的地址固定用官方的，只填 API 密钥。都走兼容 OpenAI 的接口（infra/llm/client.py）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class Provider:
+    id: str
+    name: str
+    kind: Literal["local", "cloud", "custom"]
+    base_url: str  # 默认地址（到 /v1 为止）
+    logo: str | None = None  # studio/static/providers/<logo>.svg
+    key_url: str | None = None  # 去哪儿拿 API 密钥
+    models: list[str] = field(default_factory=list)  # 列不出模型时（有的云端不给列）用这几个
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+PROVIDERS: list[Provider] = [
+    Provider("ollama", "Ollama", "local", "http://localhost:11434/v1", "ollama"),
+    Provider("llamacpp", "llama.cpp", "local", "http://localhost:8080/v1", "llamacpp"),
+    Provider("vllm", "vLLM", "local", "http://localhost:8000/v1", "vllm"),
+    Provider("deepseek", "DeepSeek", "cloud", "https://api.deepseek.com/v1", "deepseek",
+             "https://platform.deepseek.com/api_keys", ["deepseek-chat", "deepseek-reasoner"]),
+    Provider("qwen", "通义千问", "cloud", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen",
+             "https://bailian.console.aliyun.com/?apiKey=1", ["qwen-plus", "qwen-max", "qwen-turbo"]),
+    Provider("kimi", "Kimi", "cloud", "https://api.moonshot.cn/v1", "kimi",
+             "https://platform.moonshot.cn/console/api-keys"),
+    Provider("openai", "OpenAI", "cloud", "https://api.openai.com/v1", "openai",
+             "https://platform.openai.com/api-keys"),
+    Provider("claude", "Claude", "cloud", "https://api.anthropic.com/v1", "claude",
+             "https://console.anthropic.com/settings/keys", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]),
+    Provider("gemini", "Gemini", "cloud", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini",
+             "https://aistudio.google.com/apikey"),
+    Provider("custom", "自定义", "custom", "http://localhost:8000/v1"),
+]
+
+BY_ID = {p.id: p for p in PROVIDERS}
+
+
+def get(provider_id: str) -> Provider:
+    """不认识的（老配置里的 local 等）算「自定义」。"""
+    return BY_ID.get(provider_id, BY_ID["custom"])

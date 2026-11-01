@@ -1,0 +1,171 @@
+"""设置 › 模型服务：换服务商、填地址 / 密钥、自动连上并选好模型。"""
+
+from __future__ import annotations
+
+import json
+import random
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import ClassVar
+
+import pytest
+from fakes import FakeHotkeys, FakeIO
+from fastapi.testclient import TestClient
+
+from cyber_worker.bootstrap import App
+from cyber_worker.config import Config, PathsConfig, save_env
+from cyber_worker.flow.executor import Executor
+from cyber_worker.flow.io.hotkeys import HotkeyManager
+from cyber_worker.flow.runner import Runner
+from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
+from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.studio.server import create_app
+
+
+class _Models(BaseHTTPRequestHandler):
+    models: ClassVar[list] = ["qwen3-27b"]
+    status: ClassVar[int] = 200
+    auth: ClassVar[list] = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        type(self).auth.append(self.headers.get("Authorization"))
+        raw = json.dumps({"data": [{"id": m} for m in type(self).models]}).encode()
+        self.send_response(type(self).status)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+@pytest.fixture
+def server():
+    _Models.models, _Models.status, _Models.auth = ["qwen3-27b"], 200, []
+    srv = HTTPServer(("127.0.0.1", 0), _Models)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/v1"
+    srv.shutdown()
+
+
+class _Idle:
+    def idle_seconds(self):
+        return 999.0
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    data = tmp_path / "user_data"
+    io = FakeIO()
+    conn = connect(data / "state.db")
+    audit = SqliteAuditStore(conn)
+    storage = ScreenshotStorage(data / "screenshots")
+    executor = Executor(_Idle(), poll_interval=0.01)
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text("[llm]\nprovider = \"local\"\n", encoding="utf-8")
+    app = App(config=Config.load(cfg_path).model_copy(update={"paths": PathsConfig(user_data=data)}), io=io,
+              activity=executor.activity, storage=storage, audit=audit,
+              runner=Runner(io, storage, audit, rng=random.Random(0), sleep=lambda s: None),
+              executor=executor, listen=lambda b, s: s.wait(), wait_click=lambda t: None,
+              hotkeys=HotkeyManager(FakeHotkeys()), config_path=cfg_path)
+    with TestClient(create_app(app, run_idle_sec=0), base_url="http://127.0.0.1:9999") as c:
+        yield c, app, tmp_path
+    executor.shutdown()
+
+
+def test_old_provider_reads_as_custom_and_lists_providers(env):
+    c, *_ = env
+    r = c.get("/api/llm").json()
+    assert r["provider"] == "custom" and not r["has_key"]
+    ids = [p["id"] for p in r["providers"]]
+    assert ids[:3] == ["ollama", "llamacpp", "vllm"] and ids[-1] == "custom"
+
+
+def test_switching_provider_takes_its_default_address(env):
+    c, app, tmp = env
+    r = c.patch("/api/llm", json={"provider": "llamacpp"}).json()
+    assert r["provider"] == "llamacpp" and r["base_url"] == "http://localhost:8080/v1" and r["model"] == ""
+    saved = (tmp / "config.toml").read_text(encoding="utf-8")
+    assert 'provider = "llamacpp"' in saved and 'base_url = "http://localhost:8080/v1"' in saved
+    assert app.llm.base_url == "http://localhost:8080/v1"  # 立即生效
+    assert c.patch("/api/llm", json={"provider": "nope"}).status_code == 400
+
+
+def test_address_is_checked(env):
+    c, *_ = env
+    assert c.patch("/api/llm", json={"base_url": "192.168.1.20:8080/v1"}).status_code == 400
+    r = c.patch("/api/llm", json={"base_url": " http://192.168.1.20:8080/v1/ "}).json()
+    assert r["base_url"] == "http://192.168.1.20:8080/v1"
+
+
+def test_key_goes_to_env_file_not_config(env):
+    c, app, tmp = env
+    r = c.patch("/api/llm", json={"api_key": "sk-abcdef123456"}).json()
+    assert r["has_key"] and r["key_tail"] == "3456" and "api_key" not in r
+    assert "LLM_API_KEY=sk-abcdef123456" in (tmp / ".env").read_text(encoding="utf-8")
+    assert "sk-abc" not in (tmp / "config.toml").read_text(encoding="utf-8")
+    assert app.llm.api_key == "sk-abcdef123456"
+    assert c.patch("/api/llm", json={"api_key": "sk bad"}).status_code == 400
+
+
+def test_check_connects_and_picks_the_only_model(env, server):
+    c, app, tmp = env
+    c.patch("/api/llm", json={"base_url": server})
+    r = c.post("/api/llm/check").json()
+    assert r["ok"] and r["models"] == ["qwen3-27b"] and r["model"] == "qwen3-27b"
+    assert app.config.llm.model == "qwen3-27b" and app.llm.model == "qwen3-27b"
+    assert 'model = "qwen3-27b"' in (tmp / "config.toml").read_text(encoding="utf-8")
+
+
+def test_check_keeps_a_chosen_model(env, server):
+    c, *_ = env
+    _Models.models = ["a", "b"]
+    c.patch("/api/llm", json={"base_url": server, "model": "b"})
+    assert c.post("/api/llm/check").json()["model"] == "b"
+
+
+def test_check_unreachable_says_what_to_do(env):
+    c, *_ = env
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    c.patch("/api/llm", json={"base_url": f"http://127.0.0.1:{port}/v1"})
+    r = c.post("/api/llm/check").json()
+    assert not r["ok"] and "地址和端口" in r["error"]
+
+
+def test_cloud_needs_key_then_wrong_key_is_named(env, server):
+    c, app, _ = env
+    c.patch("/api/llm", json={"provider": "deepseek"})
+    r = c.post("/api/llm/check").json()
+    assert not r["ok"] and r["need_key"]
+    app.config.llm.base_url = server  # 假装官方地址是本机的假服务
+    c.patch("/api/llm", json={"api_key": "sk-wrong-key-123"})
+    _Models.status = 401
+    r = c.post("/api/llm/check").json()
+    assert not r["ok"] and "密钥不对" in r["error"]
+    assert _Models.auth[-1] == "Bearer sk-wrong-key-123"
+
+
+def test_save_env_keeps_other_lines(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("# 只放密钥\nOTHER=1\n", encoding="utf-8")
+    save_env(env, "LLM_API_KEY", "k1")
+    save_env(env, "LLM_API_KEY", "k2")
+    assert env.read_text(encoding="utf-8") == "# 只放密钥\nOTHER=1\nLLM_API_KEY=k2\n"
+    save_env(env, "LLM_API_KEY", "")
+    assert env.read_text(encoding="utf-8") == "# 只放密钥\nOTHER=1\n"
+
+
+def test_default_is_ollama():
+    cfg = Config().llm
+    assert cfg.provider == "ollama" and cfg.base_url == "http://localhost:11434/v1"

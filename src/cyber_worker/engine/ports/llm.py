@@ -1,0 +1,34 @@
+"""大模型接口：决策层只知道「发几句话，拿回一段字」，不知道是本地模型还是云端、走什么协议。
+
+实现：infra/llm/client.py（兼容 OpenAI 的 /v1/chat/completions：Ollama、LM Studio、vLLM、云端厂商都能用）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+
+@dataclass(frozen=True)
+class Message:
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+class LLMUnavailable(RuntimeError):
+    """连不上（地址不对、本地服务器没开、超时）：稍后再试，别当成模型说了什么。"""
+
+
+class LLMError(RuntimeError):
+    """连上了但出错（模型名不对、服务报错、回的东西读不懂）。status：服务回的 HTTP 状态码（401 = 密钥不对）。"""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class LLM(Protocol):
+    def chat(self, messages: list[Message], *, max_tokens: int | None = None,
+             temperature: float | None = None) -> str:
+        """返回模型的正式回答（思考过程已去掉）。连不上抛 LLMUnavailable，其余错误抛 LLMError。"""
+        ...

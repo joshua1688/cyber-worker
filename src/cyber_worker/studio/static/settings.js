@@ -1,4 +1,4 @@
-// 设置：齿轮 ⚙ 打开。左边分类（通用 / 快捷键 / 录制与执行 / 关于），右边设置项；改了立即生效并写进 config.toml。
+// 设置：齿轮 ⚙ 打开。左边分类（通用 / 快捷键 / 录制与执行 / 模型服务 / 关于），右边设置项；改了立即生效并写进 config.toml。
 // 页面加载时跟服务端对一次（服务端的配置为准），并在 document 上派发 "settings" 事件（detail 是全部设置）。
 // 快捷键改了派发 "hotkeys" 事件（detail 是最新的快捷键列表）。
 "use strict";
@@ -12,6 +12,7 @@ const Settings = (() => {
     ["general", "sliders", "通用"],
     ["hotkeys", "keyboard", "快捷键"],
     ["run", "play", "录制与执行"],
+    ["model", "sparkles", "模型服务"],
     ["about", "info", "关于"],
   ];
   const OLD_SERVER = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";
@@ -20,6 +21,8 @@ const Settings = (() => {
   let dlg = null;
   let section = "general";
   const hk = { items: [], msgs: {}, capturing: null };
+  // 模型服务：data = GET /api/llm；check = 最近一次连接的结果；open = 展开着的下拉（provider / model）
+  const llm = { data: null, check: null, open: null, seq: 0 };
 
   // ---------------- 同步 ----------------
 
@@ -75,6 +78,7 @@ const Settings = (() => {
     dlg.addEventListener("close", stopCapture);
     dlg.addEventListener("cancel", (e) => {
       if (hk.capturing) e.preventDefault(); // 录键时 Esc 只取消录键，不关窗口
+      if (llm.open) { e.preventDefault(); llm.open = null; render(); } // 下拉开着：Esc 只收起下拉
     });
     const body = dlg.querySelector("#set-body");
     body.addEventListener("click", onBodyClick);
@@ -96,19 +100,22 @@ const Settings = (() => {
     await loadHotkeys();
     section = sec;
     render();
+    if (sec === "model") loadLlm();
     if (!dlg.open) dlg.showModal();
   }
 
   function show(sec) {
     stopCapture();
+    llm.open = null;
     section = sec;
     render();
+    if (sec === "model") loadLlm();
   }
 
   function render() {
     dlg.querySelectorAll("[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === section));
     dlg.querySelector("#set-title").textContent = SECTIONS.find((x) => x[0] === section)[2];
-    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, about }[section]();
+    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, model, about }[section]();
   }
 
   const row = (title, desc, control, cls = "") => `
@@ -311,6 +318,96 @@ const Settings = (() => {
       </div>`;
   }
 
+
+  // ---------------- 模型服务 ----------------
+  // 只做两件事：选服务商、填地址（本地）或密钥（云端）。填完自动连，模型自动列出、自动选上（只有一个就一项）
+
+  const LINK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7H6a5 5 0 0 0 0 10h3M15 7h3a5 5 0 0 1 0 10h-3M8 12h8"/></svg>`;
+  const GROUPS = [["local", "本地"], ["cloud", "云端"], ["custom", "其他"]];
+
+  async function loadLlm() {
+    const r = await api("GET", "/api/llm").catch(() => null);
+    if (!r) return toast(OLD_SERVER, true);
+    llm.data = r;
+    if (section === "model" && dlg?.open) render();
+    checkLlm();
+  }
+
+  async function checkLlm() {
+    const seq = ++llm.seq; // 连着改了几次：只认最后一次的结果
+    llm.check = { state: "checking" };
+    if (section === "model") render();
+    const r = await api("POST", "/api/llm/check").catch((e) => ({ ok: false, error: e.message, models: [] }));
+    if (seq !== llm.seq) return;
+    llm.check = { state: r.ok ? "ok" : r.need_key ? "need_key" : "error", ...r };
+    if (r.ok && llm.data) llm.data.model = r.model;
+    if (section === "model" && dlg?.open) render();
+  }
+
+  async function patchLlm(body) {
+    try {
+      llm.data = await api("PATCH", "/api/llm", body);
+    } catch (e) {
+      toast(e.message, true);
+      return render();
+    }
+    llm.open = null;
+    render();
+    checkLlm();
+  }
+
+  function provLogo(p) {
+    return p.logo ? `<span class="prov-logo"><img src="/static/providers/${p.logo}.svg" alt=""></span>`
+      : `<span class="prov-logo plain">${LINK_ICON}</span>`;
+  }
+
+  function provSub(p) {
+    return p.kind === "custom" ? "任何 OpenAI 兼容的地址" : "";
+  }
+
+  function model() {
+    const d = llm.data;
+    if (!d) return `<div class="set-group"><span class="muted">正在读取…</span></div>`;
+    const p = d.providers.find((x) => x.id === d.provider);
+    const c = llm.check || {};
+    const item = (x) => `
+      <button type="button" class="ctx-item dd-item ${x.id === p.id ? "on" : ""}" role="option" data-llm-provider="${x.id}">
+        ${provLogo(x)}<span class="prov-name">${escapeHtml(x.name)}${provSub(x) ? `<small>${provSub(x)}</small>` : ""}</span>
+        ${x.id === p.id ? icon("check") : ""}</button>`;
+    const provMenu = GROUPS.map(([kind, title]) => {
+      const xs = d.providers.filter((x) => x.kind === kind);
+      return xs.length ? `<div class="llm-group">${title}</div>${xs.map(item).join("")}` : "";
+    }).join("");
+    const status = {
+      checking: `<span class="llm-stat muted">正在连接…</span>`,
+      ok: `<span class="llm-stat ok">已连上 · 用时 ${(c.ms || 0) < 100 ? "不到 0.1" : ((c.ms || 0) / 1000).toFixed(1)} 秒</span>`,
+      need_key: `<span class="llm-stat muted">${escapeHtml(c.error || "")}</span>`,
+      error: `<span class="llm-stat bad">${icon("alert")}${escapeHtml(c.error || "")}</span>`,
+    }[c.state] || "";
+    const models = c.state === "ok" ? c.models : [];
+    const modelMenu = models.map((m) => `
+      <button type="button" class="ctx-item dd-item ${m === d.model ? "on" : ""}" role="option" data-llm-model="${escapeHtml(m)}">
+        <span class="mono">${escapeHtml(m)}</span>${m === d.model ? icon("check") : ""}</button>`).join("");
+    const keyPh = d.has_key ? `已保存${d.key_tail ? `（尾号 ${escapeHtml(d.key_tail)}）` : ""}，要换就贴新的` : "sk-…";
+    const field = (label, html) => `<div class="llm-f"><label>${label}</label>${html}</div>`;
+    return `
+      <div class="set-group llm">
+        ${field("服务商", `<div class="dd">
+          <button type="button" class="dd-trigger" data-llm-dd="provider" aria-haspopup="listbox"
+            aria-expanded="${llm.open === "provider"}">${provLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
+          <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "provider" ? "" : "hidden"}>${provMenu}</div></div>`)}
+        ${p.kind !== "cloud" ? field("API 地址", `<input class="input" data-llm="base_url" value="${escapeHtml(d.base_url)}"
+            spellcheck="false" autocomplete="off" placeholder="${escapeHtml(p.base_url)}">${p.kind === "local" ? status : ""}`) : ""}
+        ${p.kind !== "local" ? field(`API 密钥${p.key_url ? ` <a href="${escapeHtml(p.key_url)}" target="_blank" rel="noopener">去 ${escapeHtml(p.name)} 官网获取 ›</a>` : ""}`,
+            `<input class="input" type="password" data-llm="api_key" placeholder="${keyPh}" autocomplete="off">${status}`)
+          : ""}
+        ${field("模型", `<div class="dd">
+          <button type="button" class="dd-trigger" data-llm-dd="model" aria-haspopup="listbox" aria-expanded="${llm.open === "model"}"
+            ${models.length ? "" : "disabled"}><span class="${models.length ? "mono" : "muted"}">${models.length ? escapeHtml(d.model) : "连上以后自动列出"}</span>${icon("chevron")}</button>
+          <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "model" ? "" : "hidden"}>${modelMenu}</div></div>`)}
+      </div>`;
+  }
+
   // ---------------- 关于 ----------------
 
   function about() {
@@ -333,6 +430,19 @@ const Settings = (() => {
   // ---------------- 交互 ----------------
 
   function onBodyClick(e) {
+    const dd = e.target.closest("[data-llm-dd]");
+    if (dd) {
+      llm.open = llm.open === dd.dataset.llmDd ? null : dd.dataset.llmDd;
+      return render();
+    }
+    const prov = e.target.closest("[data-llm-provider]");
+    if (prov) {
+      if (prov.dataset.llmProvider === llm.data?.provider) { llm.open = null; return render(); }
+      return patchLlm({ provider: prov.dataset.llmProvider });
+    }
+    const m = e.target.closest("[data-llm-model]");
+    if (m) return patchLlm({ model: m.dataset.llmModel });
+    if (llm.open && !e.target.closest(".llm-pop")) { llm.open = null; render(); }
     const theme = e.target.closest("[data-theme-pref]");
     if (theme) {
       Theme.set(theme.dataset.themePref); // 先换上，不等服务端
@@ -353,6 +463,9 @@ const Settings = (() => {
   }
 
   function onBodyChange(e) {
+    const lk = e.target.dataset.llm;
+    if (lk === "base_url") return patchLlm({ base_url: e.target.value });
+    if (lk === "api_key") return e.target.value.trim() ? patchLlm({ api_key: e.target.value }) : null;
     const key = e.target.dataset.set;
     if (!key) return;
     if (e.target.type === "checkbox") return update({ [key]: e.target.checked });

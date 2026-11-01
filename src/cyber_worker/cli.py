@@ -158,6 +158,42 @@ def cmd_ocr(args) -> int:
     return 0 if want is None or hits else 1
 
 
+def cmd_llm(args) -> int:
+    import time
+
+    from cyber_worker.config import Config
+    from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable, Message
+    from cyber_worker.infra.llm.client import from_config
+
+    cfg = Config.load(args.config).llm
+    llm = from_config(cfg, Path(args.config).parent / ".env")
+    print(f"地址：{cfg.base_url}")
+    try:
+        names = llm.models()
+    except LLMUnavailable as e:
+        print(f"{e}\n检查 config.toml 的 [llm] base_url，以及本地服务器上的模型服务开着没有")
+        return 1
+    except LLMError as e:
+        names = []
+        print(f"列不出模型（{e}），接着试对话")
+    if names:
+        print("服务上的模型：" + "、".join(names))
+    if args.model:
+        llm.model = args.model
+    if not llm.model:
+        print("config.toml 的 [llm] 里还没填 model：从上面挑一个填上")
+        return 1
+    print(f"模型：{llm.model}\n问：{args.prompt}")
+    start = time.monotonic()
+    try:
+        reply = llm.chat([Message("user", args.prompt)])
+    except (LLMUnavailable, LLMError) as e:
+        print(e)
+        return 1
+    print(f"答（{time.monotonic() - start:.1f} 秒）：{reply}")
+    return 0
+
+
 def cmd_do(args) -> int:
     from cyber_worker.bootstrap import build
 
@@ -221,6 +257,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--find", help="要找的文字：标出对得上的那几处")
     p.add_argument("--contains", action="store_true", help="包含就算（默认要整段一样）")
     p.set_defaults(func=cmd_ocr)
+
+    p = sub.add_parser("llm", help="试连大模型：列出服务上的模型，问一句话")
+    p.add_argument("prompt", nargs="?", default="用一句话介绍你自己")
+    p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
+    p.set_defaults(func=cmd_llm)
 
     args = parser.parse_args(argv)
     try:

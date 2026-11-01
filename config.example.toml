@@ -39,7 +39,10 @@ dry_run = false                 # 空跑：完整执行但跳过最后的「发�
 # paused = false                # 全部暂停：所有监控都先别读（studio 顶部「在盯 N 个」点一下切换）
 
 [llm]
-provider = "local"          # local / 云端厂商名；云端需要在 .env 填 API Key
+provider = "ollama"         # 服务商（默认 Ollama）：ollama / llamacpp / vllm / deepseek / qwen / kimi / openai / claude / gemini / custom（studio ⚙ 设置 › 模型服务里选）
+base_url = "http://localhost:11434/v1"  # 模型服务的地址和端口，到 /v1 为止（Ollama 默认 :11434/v1，llama.cpp :8080/v1，vLLM :8000/v1）
+model = ""                  # 服务上的模型名，例如千问；试连：uv run cyber-worker llm
+# timeout = 60              # 一次请求最多等几秒
 
 [paths]
 user_data = "user_data"

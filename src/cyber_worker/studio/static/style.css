@@ -1660,3 +1660,28 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .tour-pic .bad figcaption { color: var(--danger); }
 .mini-row.me .mini-line { background: var(--teal); }
 .mini-row.ring { box-shadow: 0 0 0 1.5px var(--orange); border-radius: 3px; }
+
+/* 设置 › 模型服务：服务商（带官方 logo）、地址或密钥、模型，都是一列往下 */
+.llm { display: grid; gap: 16px; max-width: 520px; }
+.llm-f { display: grid; gap: 6px; }
+.llm-f > label { font-size: 13px; color: var(--text-2); display: flex; gap: 8px; align-items: baseline; }
+.llm-f > label a { color: var(--accent); font-size: 12px; text-decoration: none; }
+.llm-f > label a:hover { text-decoration: underline; }
+.llm-f > .input { height: 34px; width: 100%; box-sizing: border-box; }
+.llm .dd-trigger { height: 36px; }
+.llm .dd-trigger:disabled { cursor: default; opacity: .6; }
+.llm .dd-pop { right: 0; min-width: 0; max-height: min(420px, 60vh); }
+.llm-group { padding: 8px 10px 4px; font-size: 11px; color: var(--text-3); }
+.llm .prov-logo { width: 22px; height: 22px; flex: none !important; padding: 0; display: grid; place-items: center; border-radius: 6px;
+  background: #fff; border: 1px solid var(--border); }
+.llm .prov-logo img { width: 16px; height: 16px; display: block; }
+.llm .prov-logo.plain { background: var(--surface-2); color: var(--text-2); }
+.llm .prov-logo.plain svg { width: 15px; height: 15px; }
+.prov-name { display: flex; flex-direction: column; align-items: flex-start !important; gap: 1px !important; }
+.prov-name small { color: var(--text-3); font-size: 11px; }
+.llm .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+.llm-stat { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+.llm-stat.ok { color: var(--accent); }
+.llm-stat.ok::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.llm-stat.bad { color: var(--danger); }
+.llm-stat .icon { width: 14px; height: 14px; }

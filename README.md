@@ -284,7 +284,9 @@ panic_hotkey = "ctrl+alt+cmd+." # panic stop: abort current action and clear que
 dry_run = false               # dry run: execute fully but skip the final "send"
 
 [llm]
-provider = "local"            # local / a cloud provider name; cloud needs an API key in .env
+provider = "llamacpp"         # easier in studio ⚙ Settings › Model service (local: an address, cloud: a key, kept only in .env)
+base_url = "http://192.168.1.20:8080/v1"
+model = "qwen3-27b"
 ```
 
 </details>

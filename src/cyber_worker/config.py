@@ -43,6 +43,13 @@ class MonitorSettings(BaseModel):
     paused: bool = False  # 全部暂停：所有监控都先别读（顶部「在盯 N 个」旁边切换）
 
 
+class LLMConfig(BaseModel):
+    provider: str = "ollama"  # 设置里选的服务商（infra/llm/providers.py 的 id）；都走兼容 OpenAI 的接口
+    base_url: str = "http://localhost:11434/v1"  # 本地服务器的地址和端口，到 /v1 为止（默认是 Ollama 的）
+    model: str = ""  # 服务上的模型名；空 = 还没配，用到大模型的地方会提示
+    timeout: float = 60  # 一次请求最多等几秒（本地大模型写长回答可能要几十秒）
+
+
 class PathsConfig(BaseModel):
     user_data: Path = Path("user_data")
 
@@ -52,6 +59,7 @@ class Config(BaseModel, extra="allow"):
     studio: StudioConfig = StudioConfig()
     audit: AuditConfig = AuditConfig()
     monitor: MonitorSettings = MonitorSettings()
+    llm: LLMConfig = LLMConfig()
     paths: PathsConfig = PathsConfig()
 
     @classmethod
@@ -94,3 +102,18 @@ def save_value(path: str | Path, section: str, key: str, value: str | bool | flo
             comment = body.split("#", 1)[1].strip() if "#" in body else ""
             lines[hit] = f"{new}  # {comment}" if comment else new
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def save_env(path: str | Path, key: str, value: str) -> None:
+    """改 .env 里的一项（只放密钥）；没有就补上，空值 = 删掉这一行。其余行原样保留。"""
+    path = Path(path)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    hit = next((i for i, ln in enumerate(lines) if ln.partition("=")[0].strip() == key), None)
+    if not value:
+        if hit is not None:
+            del lines[hit]
+    elif hit is None:
+        lines.append(f"{key}={value}")
+    else:
+        lines[hit] = f"{key}={value}"
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")

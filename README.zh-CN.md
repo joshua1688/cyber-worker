@@ -284,7 +284,9 @@ panic_hotkey = "ctrl+alt+cmd+." # 急停：中止当前动作并清空队列
 dry_run = false               # 空跑：完整执行但跳过最后的「发送」
 
 [llm]
-provider = "local"            # local / 云端厂商名；云端需要在 .env 填 API Key
+provider = "llamacpp"         # 服务商；在 studio ⚙ 设置 › 模型服务里选更方便（本地填地址，云端填密钥，密钥只存 .env）
+base_url = "http://192.168.1.20:8080/v1"
+model = "qwen3-27b"
 ```
 
 </details>

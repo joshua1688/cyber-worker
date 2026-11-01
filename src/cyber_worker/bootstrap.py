@@ -15,6 +15,7 @@ from cyber_worker.adapters.monitors import ScreenWatch
 from cyber_worker.adapters.screen_adapter import ScreenAdapter
 from cyber_worker.config import Config
 from cyber_worker.engine.monitor import MonitorLoop
+from cyber_worker.engine.ports.llm import LLM
 from cyber_worker.flow.executor import Executor
 from cyber_worker.flow.io.base import ActivityMonitor, ScreenIO
 from cyber_worker.flow.io.effects import EffectsIO, NullOverlay, Overlay
@@ -26,6 +27,7 @@ from cyber_worker.flow.schema import Flow
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.flow.vision.ocr import Ocr
+from cyber_worker.infra.llm.client import from_config as llm_from_config
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
@@ -55,6 +57,8 @@ class App:
     effects: EffectsIO | None = None
     # 监控：后台盯着各应用的新内容（studio 启动时开始转）。None = 没有监控（测试）
     monitor: MonitorLoop | None = None
+    # 大模型（按 config.toml 的 [llm]，用到时才连）。None = 没有（测试）
+    llm: LLM | None = None
 
     @property
     def user_data(self) -> Path:
@@ -174,6 +178,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         hotkeys=HotkeyManager(platform_backend()),
         config_path=Path(config_path),
         effects=effects,
+        llm=llm_from_config(config.llm, Path(config_path).parent / ".env"),
     )
     # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
     watch = ScreenWatch(app.platforms_dir, io,
