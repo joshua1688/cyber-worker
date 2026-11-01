@@ -1011,7 +1011,7 @@ function renderStepPane() {
     // 输入、发送必须核对页面，放在外面；其他步骤可选，收进「更多」
     if (NEEDS_PAGE(s) || s.expected_page) body += field("所在页面", ...page);
     else more.push(["所在页面", ...page]);
-    more.push(["截图等待", `${num("delay_after", s.delay_after ?? 0.5, 0.1)}<span class="muted">秒后截图</span>`,
+    more.push(["截图前等待", `${num("delay_after", s.delay_after ?? 0.5, 0.1)}<span class="muted">秒后截图</span>`,
       "动作做完等多久再截图留证"],
       ["备注", `<input type="text" class="input" data-f="note" value="${escapeHtml(s.note || "")}" placeholder="可选" style="flex:1">`]);
   }
@@ -1727,7 +1727,7 @@ function setAnchorMode(on, purpose = "anchor") {
 $("#anchor-reset").addEventListener("click", () => {
   setAnchorMode(false);
   setAuto((a) => Object.assign(a, { signal: null, signal_win: null }));
-  toast("提示位置去掉了：跟着名字找那一行", "info");
+  toast("触发区域去掉了：跟着名字找那一行", "info");
 });
 $("#anchor-cancel").addEventListener("click", () => {
   S.anchorFor = null;
@@ -1834,7 +1834,7 @@ function textTarget(s, more) {
     + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);
 }
 
-// 「监控」步骤只有 3 行：盯谁、监控区域、什么时候看（新内容在哪不用选：没见过的就是新的）；不常用的（多久看一次、固定提示位置）收进「更多」，
+// 「监控」步骤只有 3 行：盯谁、监控区域、触发方式（新内容在哪不用选：没见过的就是新的）；不常用的（检查间隔、触发区域）收进「更多」，
 // 说明放 ⓘ 和新手引导里
 // 读到的一条：谁说了什么（名字在上、内容在下）；没有头像的地方（群公告）只有字
 function readItem(b) {
@@ -1852,30 +1852,30 @@ function readFields(s) {
   const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
   const seg = (key, items) => `<div class="seg">${items.map(([v, t, off]) => `<button type="button" data-auto-when="${v}"
       class="${a.when === v ? "on" : ""}" ${off ? `disabled title="${off}"` : ""}>${t}</button>`).join("")}</div>`;
-  return field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已框好</span>
-        <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框</button>`,
+  return field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已设置</span>
+        <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框选</button>`,
       "框住会出新内容的地方，比如聊天区、动态列表、评论区")
-    + field("什么时候看", seg("when", [["signal", "有变化时"], ["every", "定时"],
-        ["live", "一直", readOnlyFlow() ? "" : "要先点开的会动鼠标，不能一直看"]]),
-      "有变化时：监控区域变了就去看")
-    + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}读一下当前画面</button>
+    + field("触发方式", seg("when", [["signal", "画面变化"], ["every", "定时"],
+        ["live", "实时", readOnlyFlow() ? "" : "需要先点开的流程会动鼠标，不能实时"]]),
+      "画面变化：监控区域有变化时识别；定时：按间隔识别；实时：每隔几秒识别一次")
+    + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}测试识别</button>
         ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} ${tried.blocks.some((b) => b.who) ? "条消息" : "段"}</span>` : ""}`)
     + (list ? `<div class="read-preview">${list}</div>` : "");
 }
 
-// 「更多」里的：多久看一次（定时 / 有变化时的保底 / 一直）、固定的提示位置
+// 「更多」里的：检查间隔（定时 / 实时）或保底检查（画面变化）、触发区域
 function readMore() {
   const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
   const minutes = `<input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}">`;
   return [
-    a.when === "live" ? ["多久看一次", `每 <input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"> 秒`]
-      : a.when === "every" ? ["多久看一次", `每 ${minutes} 分钟`]
-      : ["没变化也看", `每 ${minutes} 分钟`, "一直没看出变化，到时间也去看一次"],
-    ...(a.when === "signal" ? [["提示位置", a.signal
-      ? `<span class="state-chip sig" title="画面上橙色虚线框">${icon("pointer")}已选好<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用提示位置了">${icon("x")}</button></span>
-         <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新点</button>`
-      : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上点红点</button>`,
-      "可选：提示在固定的地方（比如图标上的红点）时点一下；不点就看监控区域"]] : []),
+    a.when === "live" ? ["检查间隔", `每 <input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"> 秒`]
+      : a.when === "every" ? ["检查间隔", `每 ${minutes} 分钟`]
+      : ["保底检查", `每 ${minutes} 分钟`, "画面一直没有变化时，也按这个间隔识别一次"],
+    ...(a.when === "signal" ? [["触发区域", a.signal
+      ? `<span class="state-chip sig" title="画面上橙色虚线框">${icon("pointer")}已设置<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用触发区域了">${icon("x")}</button></span>
+         <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新选择</button>`
+      : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上选择</button>`,
+      "可选：新消息提示在固定位置（比如图标上的红点）时设置；不设置就看监控区域"]] : []),
   ];
 }
 
@@ -2835,7 +2835,7 @@ $("#btn-tour").addEventListener("click", () => (S.flow?.steps[S.selected]?.actio
 function startMonitorTour() {
   Tour.start([
     { el: "#pane-step [data-read-region]", title: "监控区域", body: "在画面上框住会出新内容的地方", pic: Pics.area() },
-    { el: '#pane-step [data-auto-when="signal"]', title: "什么时候看", body: "选「有变化时」就行", pic: Pics.when() },
+    { el: '#pane-step [data-auto-when="signal"]', title: "触发方式", body: "选「画面变化」就行", pic: Pics.when() },
   ], "cw.tour.monitor");
 }
 
