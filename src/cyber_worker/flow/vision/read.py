@@ -75,13 +75,45 @@ def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float
         x, y, w, h = cv2.boundingRect(c)
         if w < side or h < side or w * h > 0.8 * area or g[y:y + h, x:x + w].std() < 12:
             continue
+        # 横跨整个区域：是区域边上切断的半条消息（头像、名字、引用框连成一片），聊天里的图片左边总有头像那一列
+        if w >= 0.95 * crop.shape[1]:
+            continue
         covered = sum(max(0, min(x + w, tx + tw) - max(x, tx)) * max(0, min(y + h, ty + th) - max(y, ty))
                       for tx, ty, tw, th in text_px)
-        if covered < 0.15 * w * h:  # 字占得多的是气泡、卡片，不是图片
+        if covered < 0.15 * w * h and not fancy_bubble(g, (x, y, w, h), text_px):  # 字占得多的是气泡、卡片，不是图片
             out.append((x, y, w, h))
     return out
 
 
+def fancy_bubble(g: np.ndarray, box: tuple, text_px: list[tuple]) -> bool:
+    """带花纹的个性气泡（QQ 会员的黄色气泡）：边上的花纹让它边缘多、字又只占一小块，像张图片。
+    分法（用户的观察）：气泡里是正常大小、连成长句的字，字背后是一整片纯色；照片、拍屏幕的图字背后有明暗。"""
+    x, y, w, h = box
+    hs = [th for _, _, _, th in text_px]
+    if not hs:
+        return False
+    line = float(np.median(hs))
+    long = [t for t in text_px if x <= t[0] and t[0] + t[2] <= x + w and y <= t[1] and t[1] + t[3] <= y + h
+            and t[3] >= SMALL_PRINT * line and t[2] >= LONG_LINE * t[3]]
+    if len(long) < 2:  # 一行字可能是视频封面、海报上的标题：只有一句长话的带花纹气泡还是当图片
+        return False
+    x0, y0 = int(min(t[0] for t in long)), int(min(t[1] for t in long))
+    x1, y1 = int(max(t[0] + t[2] for t in long)), int(max(t[1] + t[3] for t in long))
+    fill = float(np.median(g[y0:y1, x0:x1]))  # 几句话所在的那一片的主色：气泡里是气泡的底色（字的笔画只占一小部分）
+    for tx, ty, tw, th in long:  # 每一句字的上下各一条（字和字之间的空白）：纯色、又是整个框的主色，就是气泡
+        pad = max(2, int(0.25 * th))
+        strips = [g[max(0, int(ty) - 2 * pad):max(0, int(ty) - pad), int(tx):int(tx + tw)],
+                  g[int(ty + th) + pad:int(ty + th) + 2 * pad, int(tx):int(tx + tw)]]
+        strips = [st for st in strips if st.size]
+        if not strips or max(float(st.std()) for st in strips) > FLAT:
+            return False
+        if any(abs(float(st.mean()) - fill) > 3 * FLAT for st in strips):  # 和这一片主色不同：画面上的一条色带
+            return False
+    return True
+
+
+LONG_LINE = 8  # 一句字比字高长这么多倍：是连成句子的一行（气泡里的话），不是图里的零碎字
+FLAT = 6  # 字上下那一条的明暗起伏（灰度标准差）不超过这么多：是纯色的底（气泡），照片里有起伏
 SMALL_PRINT = 0.8  # 比一般字行矮这么多的字：截图里印着的字（文档、表格、统计页），聊天的字不会这么小
 SMALL_LINES = 3  # 连着这么多行才算一张截图：一两行小字可能是名字、时间、注脚
 SHORT_PIECE = 12  # 并排的几段字都不比这么多个字高宽：表格的格子、统计页的「标签  数值」
@@ -331,6 +363,20 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
                 owned[i].append(b)
                 continue
         loose.append(b)
+    # 名字前面有头衔（QQ「LV26 AI人才 狐冷冷」）：名字被挤得离头像远，出了名字的位置。和这条消息名字行上的字同一行、
+    # 紧挨在后面的，还是这条的（不然头衔没人陪着，被当成名字，真名字丢了）
+    for b in list(loose):
+        if tag is None or tag(b):  # 只认领名字（没有底色的）；头衔、图标认成的字（「è」）不认领
+            continue
+        for i, (a, side) in enumerate(avatars):
+            mid = b.y + b.h / 2
+            if (bare is None or bare(b, a, side)) and any(
+                    tag(p) and abs(p.y + p.h / 2 - mid) <= lh / 2 and p.y <= a.y + a.h / 2
+                   and (-lh / 2 <= b.x - (p.x + p.w) <= lh if side == "left" else -lh / 2 <= p.x - (b.x + b.w) <= lh)
+                   for p in owned[i]):  # 贴着头衔（字框还会重叠一两个像素）也算
+                owned[i].append(b)
+                loose.remove(b)
+                break
     out = []
     for i, (a, side) in enumerate(avatars):
         parts = reading_order(owned[i])
@@ -372,7 +418,7 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
             # drawn(头像, 哪边, 上, 下) = 画着的东西多高（点）
             top = max(p.y + p.h for p in row)
             later = [b.y for b, _ in avatars[i + 1:] if b.y > top]
-            tall = drawn(a, side, top, min(later) if later else top + 4 * lh)
+            tall = drawn(a, side, top, min(later) if later else top + 20 * lh)  # 最后一条：量到区域底边（画面外的切掉了）
             if tall:
                 big = tall >= STICKER_MAX * lh
                 body = [Block("image", IMAGE if big else STICKER, row[0].x, round(top, 1),

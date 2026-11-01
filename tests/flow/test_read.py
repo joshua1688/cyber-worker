@@ -4,6 +4,7 @@ import random
 from datetime import datetime
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from fakes import FakeIO, MemoryAudit
@@ -622,3 +623,40 @@ def test_a_white_card_split_by_bolder_lines_is_still_one_picture():
     dark[50:330, 60:360] = 24  # 深色面板，和背景几乎一样
     x, y, w, h = small_print(top, line, [], dark)[0]
     assert y > 60 and y + h < 125  # 没往外长：还是那几行小字的框
+
+
+def test_a_name_pushed_far_right_by_a_title_still_belongs_to_its_avatar():
+    """QQ「LV26 AI人才 狐冷冷」：头衔在前，名字被挤得离头像远（出了名字的位置），又比头衔高一个像素先被排到，
+    以前没人认领，头衔被当成名字、真名字丢了。贴在头衔后面、同一行的字还是这条的名字；头衔不列出来。"""
+    lh = 15.0
+    avatar = Block("image", "", 0, 0, 34, 34)
+    title = Block("text", "LV26 AI人才", 42, 3, 64, 14)
+    name = Block("text", "狐冷冷", 105.6, 1, 42, 16)
+    said = Block("text", "有点小了", 45, 28, 60, 19)
+    out, _ = messages([title, name, said], [(avatar, "left")], lh, bare=lambda b, a, side: not b.text.startswith("LV"),
+                      tag=lambda b: b.text.startswith("LV"))
+    assert [(b.who, b.text) for b in out] == [("狐冷冷", "有点小了")]
+
+
+def test_a_box_across_the_whole_region_is_not_a_picture():
+    """区域底边切断的半条消息（头像、名字、引用框连成一片）找出来横跨整个区域：不是图片，聊天里的图片左边总有头像那一列。"""
+    shot = np.full((300, 400, 3), 31, np.uint8)
+    shot[240:300, 0:400] = noise(400, 60, 3)
+    assert find_images(shot, [], 1.0) == []
+
+
+def test_a_fancy_bubble_with_sentences_is_not_a_picture():
+    """QQ 会员的黄色个性气泡：边上一圈花纹，边缘多、字只占一小块，像张图片。里面是两句正常大小的长话、字背后是一整片
+    纯色（用户的观察）：是气泡，不是图片。照片里的长句子背后有明暗，还是图片。"""
+    from cyber_worker.flow.vision.read import fancy_bubble
+    shot = np.full((300, 500, 3), 31, np.uint8)
+    shot[40:200, 40:460] = (60, 180, 240)  # 黄色气泡
+    shot[40:52, 40:460] = noise(420, 12, 1)  # 上下的花纹
+    shot[188:200, 40:460] = noise(420, 12, 2)
+    lines = [(60, 90, 300, 16), (60, 130, 360, 16)]
+    g = cv2.cvtColor(shot, cv2.COLOR_BGR2GRAY)
+    assert fancy_bubble(g, (40, 40, 420, 160), lines)
+    photo = shot.copy()
+    photo[40:200, 40:460] = noise(420, 160, 5)
+    assert not fancy_bubble(cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), (40, 40, 420, 160), lines)
+    assert not fancy_bubble(g, (40, 40, 420, 160), lines[:1])  # 只有一行：可能是视频封面上的标题
