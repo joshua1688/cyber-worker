@@ -12,7 +12,7 @@ from cyber_worker.flow.runner import Runner, RunStatus
 from cyber_worker.flow.schema import Flow
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.flow.vision.ocr import Ocr, TextBox
-from cyber_worker.flow.vision.read import IMAGE, find_images, read_region
+from cyber_worker.flow.vision.read import IMAGE, Block, find_images, messages, read_region
 
 FONTS = ["/System/Library/Fonts/STHeiti Medium.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf"]
 
@@ -481,6 +481,17 @@ def test_sticker_only_message_and_time_after_the_name():
     assert [(b.who, b.text) for b in blocks] == [("王五", "[表情]"), ("李四", "好的")]
 
 
+@pytest.mark.parametrize("tall, want", [(20.0, "[表情]"), (60.0, "[表情]"), (200.0, "[图片]")])
+def test_unread_thing_under_a_name_is_a_sticker_or_picture_by_size(tall, want):
+    """名字下面画着东西、却没认出字也没认出图片：按大小分（用户的规则）。很小是「[表情]」；
+    大张的是「[图片]」（拍的文档：照片里印满了字，字盖住大半，被当成气泡不算图片，以前一律记成表情）。"""
+    lh = 16.0
+    avatar = Block("image", "", 14, 20, 32, 32)
+    name = Block("text", "望", 54, 20, 16, 16)
+    said, _ = messages([name], [(avatar, "left")], lh, drawn=lambda a, side, top, bottom: tall)
+    assert [(b.who, b.text) for b in said] == [("望", want)]
+
+
 def test_name_row_with_only_a_title_uses_the_title():
     """空白昵称：名字栏里只有一个「LV32」等级标签。标签是满底色、和字一样高的小块（气泡比字高一圈）；
     没有别的名字时拿它当名字，同一个人每次都一样。"""
@@ -561,3 +572,53 @@ def test_monitor_waits_for_the_chat_to_settle_before_reading(tmp_path):
                                 "steps": [{"id": "s01", "action": "read", "x": 0, "y": 40, "w": 400, "h": 200}]})
     assert runner.run(flow, dry_run=True).status is RunStatus.OK
     assert seen and all(int(c.std()) == 0 for c in seen)  # 读的是停稳以后的那张（空白），不是还在变的
+
+
+def test_text_screenshots_are_found_by_how_their_words_look():
+    """文字截图（文档、表格、统计页）：字多、深色的还找不出边，find_images 不认。按字的样子认（用户的观察）：
+    认出来是一小段一小段的：字比聊天的小一圈，或者一行里并排好几段短字。聊天是一行一大段，名字和消息交替，不算。"""
+    from cyber_worker.flow.vision.read import small_print
+    line = 17.0
+    small = [TextBox(f"第{i}行写着小字", 70, 100 + 12 * i, 200, 10, 0.9) for i in range(5)]
+    table = [TextBox(t, x, 300 + 18 * i, 30, 15, 0.9) for i in range(4) for t, x in (("标签", 70), ("12M", 240))]
+    chat = [TextBox(t, 54, 500 + 40 * i, 60 + 150 * (i % 2), 17, 0.9)
+            for i, t in enumerate(["张三", "周末一起去爬山吧，天气好像不错", "李四", "好呀几点集合"])]
+    found = small_print(small + table + chat, line, [])
+    assert len(found) == 2
+    assert found[0][1] < 100 < found[0][1] + found[0][3] and found[1][1] < 300 < found[1][1] + found[1][3]
+    assert small_print(chat, line, []) == []
+    assert small_print(small, line, [(60, 90, 260, 80)]) == []  # 已经按边找到的图片里的字不再算
+
+
+def test_a_card_screenshot_with_normal_sized_words_is_found_by_its_two_columns():
+    """「Plan usage limits」卡片截图：字是正常大小，右边一列还挺长；中间空出一大块（左右两列）就是截图。
+    聊天的一行被认成两段（夹着表情）时两段挨着，不算。"""
+    from cyber_worker.flow.vision.read import small_print
+    line = 17.0
+    card = [TextBox("Plan usage limits", 65, 238, 131, 16, 0.9), TextBox("See all", 309, 238, 52, 15, 0.9),
+            TextBox("5-hour limit", 65, 266, 72, 17, 0.9), TextBox("Resets at 3:50 PM 74%", 228, 267, 132, 15, 0.9),
+            TextBox("Weekly all models", 66, 300, 110, 16, 0.9), TextBox("Resets Mon 8:00 PM 92%", 213, 301, 147, 14, 0.9)]
+    assert len(small_print(card, line, [])) == 1
+    emoji_split = [TextBox(t, x, 400 + 40 * i, w, 17, 0.9) for i in range(3)
+                   for t, x, w in (("最近经常kyc", 60, 90), ("考虑清楚就上", 160, 100))]
+    assert small_print(emoji_split, line, []) == []
+
+
+def test_a_white_card_split_by_bolder_lines_is_still_one_picture():
+    """一张白底文字截图，中间几行小标题字大一点，小字被隔成上下两块：顺着白底长到卡片边上，两块合成一张图。
+    图外面（深色底）的名字、下面的说明不收进来；深色截图贴在深色面板上（底色分不开）不长，免得吞掉旁边的消息。"""
+    from cyber_worker.flow.vision.read import small_print
+    line = 17.0
+    shot = np.full((700, 600, 3), 31, np.uint8)  # 聊天背景占大半（卡片只是其中一条消息）
+    shot[50:330, 60:360] = 250  # 白卡片
+    top = [TextBox(f"小字{i}", 90, 70 + 12 * i, 150, 10, 0.9) for i in range(4)]
+    bold = [TextBox("弓床弩：", 80, 125, 60, 16, 0.9)]
+    bottom = [TextBox(f"小字{i}", 90, 150 + 12 * i, 150, 10, 0.9) for i in range(4)]
+    found = small_print(top + bold + bottom, line, [], shot)
+    assert len(found) == 1
+    x, y, w, h = found[0]
+    assert x <= 61 and y <= 51 and x + w >= 359 and y + h >= 329 and y + h <= 331  # 正好是卡片
+    dark = np.full((700, 600, 3), 31, np.uint8)
+    dark[50:330, 60:360] = 24  # 深色面板，和背景几乎一样
+    x, y, w, h = small_print(top, line, [], dark)[0]
+    assert y > 60 and y + h < 125  # 没往外长：还是那几行小字的框

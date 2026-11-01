@@ -35,7 +35,8 @@ SEPARATOR = 0.8  # 一条竖线在这么多行上都是明显的边（面板边�
 # 面板边框从上贯穿到下（QQ 实测 85%–94%）；占满大半个区域的长气泡，它的左边也有七成（不能把头像和消息切开）
 COLON_SAID = re.compile(r"^([^\s:：]{1,16})\s*[:：]\s*(\S.*)$")  # 一行「名字：内容」：朋友圈评论、楼中楼回复
 CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$"
-                    r"|^(共|展开|查看)\s*\d+\s*条回复")  # 浮着的按钮、评论区「共 8 条回复，点击查看」：不是谁说的话
+                    r"|^(共|查看)\s*\d+\s*条回复")  # 浮着的按钮、评论区「共 8 条回复，点击查看」：不是谁说的话。
+# 「展开 2 条回复」留着（用户要的）：跟在那条评论后面，看得出下面还有没展开的回复
 # 内容下面的发布时间那一行（「2026-10-11 20:51」「6天前」「昨天 15:13 重庆 回复」「4月5日」）
 META = re.compile(r"^\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}|^\d+\s*(秒|分钟|小时|天|周)前"
                   r"|^(昨天|前天|今天|刚刚)|^\d{1,2}\s*月\s*\d{1,2}\s*日|^\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}")
@@ -81,6 +82,109 @@ def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float
     return out
 
 
+SMALL_PRINT = 0.8  # 比一般字行矮这么多的字：截图里印着的字（文档、表格、统计页），聊天的字不会这么小
+SMALL_LINES = 3  # 连着这么多行才算一张截图：一两行小字可能是名字、时间、注脚
+SHORT_PIECE = 12  # 并排的几段字都不比这么多个字高宽：表格的格子、统计页的「标签  数值」
+COLUMN_GAP = 2  # 并排的两段字中间空出这么多个字高：分成左右两列（「5-hour limit      Resets at 3:50 PM」）。
+# 聊天的一行被认成两段（中间夹着表情）时两段是挨着的
+
+
+BOARD_NEAR = 14  # 和图的底色差这么多色阶以内：还是这张图的底板
+BOARD_FILL = 0.5  # 一行（一列）里这么多像素是底板色：还在图里（有字的那几行也有一大半是底色）
+
+
+def grow(r: list[float], crop: np.ndarray, line: float, panel: np.ndarray | None = None) -> list[float]:
+    """把图框 r（像素 [左, 上, 右, 下]）顺着它的底色往外长到底板的边上。底色和聊天背景 panel 分不开时不长。"""
+    h, w = crop.shape[:2]
+    x0, y0, x1, y1 = max(0, int(r[0])), max(0, int(r[1])), min(w, int(r[2]) + 1), min(h, int(r[3]) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return r
+    px = crop[y0:y1, x0:x1, :3].reshape(-1, 3).astype(np.int16)
+    board = np.median(px, axis=0)
+    if panel is not None and np.abs(board - panel).max() <= 3 * BOARD_NEAR:
+        return r
+
+    def fill(a: np.ndarray) -> float:
+        return float((np.abs(a[..., :3].astype(np.int16) - board).max(axis=-1) <= BOARD_NEAR).mean()) if a.size else 0.0
+
+    limit = int(30 * line)
+    for _ in range(limit):
+        grew = False
+        if y0 > 0 and fill(crop[y0 - 1, x0:x1]) >= BOARD_FILL:
+            y0, grew = y0 - 1, True
+        if y1 < h and fill(crop[y1, x0:x1]) >= BOARD_FILL:
+            y1, grew = y1 + 1, True
+        if x0 > 0 and fill(crop[y0:y1, x0 - 1]) >= BOARD_FILL:
+            x0, grew = x0 - 1, True
+        if x1 < w and fill(crop[y0:y1, x1]) >= BOARD_FILL:
+            x1, grew = x1 + 1, True
+        if not grew:
+            break
+    return [float(x0), float(y0), float(x1), float(y1)]
+
+
+def small_print(boxes: list, line: float, images: list[tuple], crop: np.ndarray | None = None) -> list[tuple]:
+    """按字的样子找文字截图（像素框）：find_images 找不到它们（图里字多，像气泡；深色截图贴在深色气泡上连边都找不出来）。
+    截图里的字认出来是一小段一小段的（用户的观察）：字比聊天的小一圈，或者一行里并排好几段短字（表格、统计页）；
+    聊天气泡里是连成一大段的长句，一行只有一段。连着几行都是这样、中间没夹着正常的字，围起来就是一张图。"""
+    if not line:
+        return []
+
+    def taken(b) -> bool:
+        return any(x - 2 <= b.x and b.x + b.w <= x + w + 2 and y - 2 <= b.y and b.y + b.h <= y + h + 2
+                   for x, y, w, h in images)
+
+    free = [b for b in boxes if not taken(b)]
+    rows: list[list] = []  # 同一行（中线差不到半行）的几段
+    for b in sorted(free, key=lambda b: b.y + b.h / 2):
+        if rows and abs((b.y + b.h / 2) - (rows[-1][0].y + rows[-1][0].h / 2)) <= 0.5 * line:
+            rows[-1].append(b)
+        else:
+            rows.append([b])
+    def columns(r: list) -> bool:
+        r = sorted(r, key=lambda b: b.x)
+        gaps = [b.x - (a.x + a.w) for a, b in itertools.pairwise(r)]
+        return len(r) >= 2 and max(gaps) >= COLUMN_GAP * line and all(b.w < SHORT_PIECE * line for b in r)
+
+    side_by_side = {id(b) for r in rows if columns(r) for b in r}
+    pieces = sorted((b for b in free if b.h < SMALL_PRINT * line or id(b) in side_by_side), key=lambda b: b.y)
+    normal = [b for b in free if not (b.h < SMALL_PRINT * line or id(b) in side_by_side)]
+    groups: list[list] = []
+    for b in pieces:
+        g = groups[-1] if groups else None
+        if g:
+            bottom = max(c.y + c.h for c in g)
+            left, right = min(c.x for c in g), max(c.x + c.w for c in g)
+            between = any(bottom <= n.y + n.h / 2 <= b.y and n.x < right and n.x + n.w > left for n in normal)
+            near = b.x < right + 12 * line and b.x + b.w > left - 12 * line  # 并排的几列也是同一张图
+            if b.y - bottom <= 2.5 * line and not between and near:
+                g.append(b)
+                continue
+        groups.append([b])
+    pad = 0.3 * line
+    out = []
+    for g in groups:
+        if len({round(c.y / (0.5 * line)) for c in g}) < SMALL_LINES:  # 同一行认成几段的只算一行
+            continue
+        x, y = min(c.x for c in g) - pad, min(c.y for c in g) - pad
+        out.append([max(0.0, x), max(0.0, y), max(c.x + c.w for c in g) + pad, max(c.y + c.h for c in g) + pad])
+
+    # 字只找到了图的一部分（中间几行加粗的小标题字稍大、最上面的标题），图本身是一块底色统一的板子（白卡片、深色面板）：
+    # 顺着同样的底色往外长，碰到气泡、聊天背景就停；长完重叠的是同一张图，合起来
+    if crop is not None and crop.size:
+        # 底板和聊天背景差不多（深色截图贴在深色面板上）：长出去就把旁边的消息也吞了，不长
+        panel = np.median(crop[::4, ::4, :3].reshape(-1, 3).astype(np.int16), axis=0)
+        out = [grow(r, crop, line, panel) for r in out]
+    merged: list[list[float]] = []
+    for r in sorted(out, key=lambda r: r[1]):
+        m = next((m for m in merged if min(m[2], r[2]) > max(m[0], r[0]) and min(m[3], r[3]) > max(m[1], r[1])), None)
+        if m:
+            m[:] = [min(m[0], r[0]), min(m[1], r[1]), max(m[2], r[2]), max(m[3], r[3])]
+        else:
+            merged.append(r)
+    return [(x0, y0, x1 - x0, y1 - y0) for x0, y0, x1, y1 in merged]
+
+
 def separators(crop: np.ndarray, scale: float) -> list[int]:
     """分栏线的 x（像素）：这一列和左边一列在大半行上都差得明显（面板边框、两块底色的交界）。
     气泡、头像的边只占几行，不算。挨着的几列算一条。"""
@@ -102,7 +206,11 @@ AVATAR_MIN, AVATAR_MAX = 1.1, 4.5  # 头像边长是一行字高的几倍：各�
 # （QQ 群成员 1.25 倍、聊天 2.1 倍、会话列表 2.6 倍，朋友圈 2.7 倍）；行内表情靠「排成一列、旁边有字」排除
 INK = 24  # 和底板差这么多色阶：是东西（头像、名字的笔画），不是底板
 AVATAR_REACH = 3  # 一条消息的字、图离它的头像不超过这么多个字高（横向）：居中的系统提示、时间不算谁的消息
+CJK = re.compile(r"[\u4e00-\u9fff]")  # 汉字
+FRAMED = 0.75  # 小方块最外面一圈这么多是满的：有底色或边框的头衔、等级
+BADGE_CHARS = 3  # 等级图标单独认出来最多这么几个字符（LV5、Lv12 认成「LV1」）
 STICKER = "[表情]"  # 只发了一个小表情：不够图片大，也没有字
+STICKER_MAX = 5  # 名字下面画着的东西没认出字时按大小分：不到这么多个字高是表情，再大就是图片（带字的照片、大图）
 TIME_TAIL = re.compile(r"[\s\d/:年月日-]*\d{1,2}:\d{2}(:\d{2})?$")  # 名字末尾的日期、时间
 ME = "我"  # 右边头像发的消息（自己发的）前面写这个
 THEM = "对方"  # 左边头像旁边没有名字（私聊不显示名字）时写这个：每条消息都有名字
@@ -195,7 +303,7 @@ def name_slot(b: Block, a: Block, side: str, lh: float) -> bool:
 
 def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
              bare: Callable[[Block, Block, str], bool] | None = None,
-             drawn: Callable[[Block, str, float, float], bool] | None = None,
+             drawn: Callable[[Block, str, float, float], float] | None = None,
              tag: Callable[[Block], bool] | None = None) -> tuple[list[Block], list[Block]]:
     """按头像分消息：一个头像是一条消息的开头，到下一个头像（哪边都算）之前、排在它旁边的字和图都是这一条
     （名字、气泡里的每一行、图片）。右边的头像是自己：前面写「我」。头像上认出的字不要。
@@ -259,11 +367,16 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
         if len(body) > 1:  # 内容里单独一个字的行：引用框角上的图标认成的「不」
             body = [p for p in body if p.kind == "image" or len(p.text.strip()) > 1] or body
         if not body and named and drawn is not None:
-            # 名字下面有东西、却没认出字也不够图片大：只发了一个表情。drawn(头像, 哪边, 上, 下)：那块里有没有画东西
+            # 名字下面画着东西、却没认出字也没认出图片：按大小分（用户的规则：表情很小，图片大得多，内容上分不出来）。
+            # 照片里印满了字（拍的文档）时，字盖住大半，find_images 当成气泡不算图片，就走到这里。
+            # drawn(头像, 哪边, 上, 下) = 画着的东西多高（点）
             top = max(p.y + p.h for p in row)
             later = [b.y for b, _ in avatars[i + 1:] if b.y > top]
-            if drawn(a, side, top, min(later) if later else top + 4 * lh):
-                body = [Block("image", STICKER, row[0].x, round(top, 1), round(2 * lh, 1), round(2 * lh, 1))]
+            tall = drawn(a, side, top, min(later) if later else top + 4 * lh)
+            if tall:
+                big = tall >= STICKER_MAX * lh
+                body = [Block("image", IMAGE if big else STICKER, row[0].x, round(top, 1),
+                              round((tall if big else 2 * lh), 1), round((tall if big else 2 * lh), 1))]
         if not body:  # 只有名字、没有内容（消息被区域边切掉了）：不成一条
             continue
         who = ME if side == "right" else " ".join(p.text for p in sorted(names, key=lambda p: p.x)) if named else THEM
@@ -323,6 +436,8 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     boxes = [b for b in boxes if b not in lone]
     text_px = [(b.x, b.y, b.w, b.h) for b in boxes]
     images = find_images(crop, text_px + [(b.x, b.y, b.w, b.h) for b in lone], scale)  # 时间也不算图片里的字之前先找
+    found = list(images)  # 按边找到的：行高照以前一样算（文字截图里的小字也算进去）
+    images += small_print(boxes, line, images, crop)  # 文字截图：找不出边，但字小、或者分成左右几列
 
     def in_image(a: tuple) -> bool:
         """图片里的花纹不是头像；和图片框一样大的是它本身（大截图里的头像也够图片的大小），留给头像去挑。"""
@@ -363,7 +478,10 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     singles = [Block("text", b.text, round((x0 + b.x) / scale, 1), round((y0 + b.y) / scale, 1),
                      round(b.w / scale, 1), round(b.h / scale, 1)) for b in lone]
     bounds = list(itertools.pairwise([rx, *cuts, rx + rw]))
-    lh = float(np.median([b.h for b in blocks if b.kind == "text"])) if any(b.kind == "text" for b in blocks) else 20.0
+    # 一行字多高：文字截图里的字也算（收进图片以前就是这么算的）。只拿掉它们，行高变大，名字、表情的尺子跟着变，
+    # 别处的消息会读成另一个样子（拍屏幕的照片从「[图片]」变成了一行字）
+    heights = [b.h / scale for b in boxes if not any(inside(b, i) for i in found)]
+    lh = float(np.median(heights)) if heights else 20.0
 
     def ground(b: Block) -> np.ndarray:  # 字背后的底色：字框里的中位色（笔画只占一小部分）；气泡里是气泡色，名字是底板色
         px, py = int(b.x * scale) - x0, int(b.y * scale) - y0
@@ -513,7 +631,24 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
             k = max(1, len(fill) // 4)
             wide = seg[1] - seg[0] + 1 >= 1.3 * len(fill)  # 图标是横长的；「日」「街」这种方方正正的字不是
             return wide and fill[:k].max() >= 0.7 and fill[-k:].max() >= 0.7
-        badges = [k for k, seg in enumerate(segs) if k > 0 and boxy(seg)]
+
+        def framed(seg: list[int]) -> bool:
+            """最外面一圈（上下左右四条边）大多是满的：一个有底色或者有边框的小方块，是头衔、等级（用户的观察：它们有底色，
+            名字没有）。字的外圈只有零星几笔（「红薯」29%，B站等级图标 82%）；「口」「国」外圈也满，但它们不横长，前面就排除了"""
+            m = mark[:, seg[0]:seg[1] + 1]
+            rows = np.flatnonzero(m.any(axis=1))
+            m = m[rows[0]:rows[-1] + 1]
+            return float(np.mean([m[0].mean(), m[-1].mean(), m[:, 0].mean(), m[:, -1].mean()])) >= FRAMED
+
+        def words(seg: list[int]) -> bool:
+            """这一段单独认出来是正经的字：是名字里连着写的几个字（「小红薯67EB4659」的「红薯」：薯顶上一横、
+            红底下一横；「EBE7」：E 上下都是一横，形状都像个框），不是等级图标。等级、头衔都很短（用户的观察）：
+            认出来是「LV5」「LVG」这种两三个字母数字，或者什么也认不出；有汉字、或者更长的，是名字里的字"""
+            if framed(seg):
+                return False  # 小方块就是头衔、等级：上面印着汉字（「作者」），或者小得认成了汉字（B站「LV6」认成「四」）也是
+            text = re.sub(r"\s", "", reread(px + seg[0], px + seg[1] + 1, py, ph) or "")
+            return bool(CJK.search(text)) or len(text) > BADGE_CHARS
+        badges = [k for k, seg in enumerate(segs) if k > 0 and boxy(seg) and not words(seg)]
         if not badges:
             return [b]
         first = badges[0]
@@ -555,11 +690,14 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
             return b
         return Block("text", text, b.x, b.y, b.w, b.h)  # 位置照旧占着整行开头：它还是这一行的名字
 
-    def drawn(a: Block, side: str, top: float, bottom: float, panel: np.ndarray) -> bool:
-        """头像旁边、名字下面这一块（到下一个头像为止）有没有画着东西（气泡、表情）。"""
+    def drawn(a: Block, side: str, top: float, bottom: float, panel: np.ndarray) -> float:
+        """头像旁边、名字下面这一块（到下一个头像为止）画着的东西（气泡、表情、图片）有多高（点）；没画东西 = 0。"""
         left = a.x + a.w + 1 if side == "left" else a.x - 1 - 6 * lh
         m = ink(left, top + 2, 6 * lh, max(0.0, bottom - top - 4), panel, 2 * SAME_GROUND)  # 深灰气泡只比底板亮二十来个色阶
-        return m.size > 0 and m.mean() > 0.05
+        if m.size == 0 or m.mean() <= 0.05:
+            return 0.0
+        rows = np.flatnonzero(m.mean(axis=1) > 0.05)
+        return float((rows[-1] - rows[0] + 1) / scale) if len(rows) else 0.0
 
     def badge(b: Block) -> bool:
         """b 是个横长的小图标（等级「LV6」）：不比两个字宽、宽比高大，最上面和最下面一排几乎是满的（边框），字的笔画不会这样。"""
