@@ -105,7 +105,10 @@ const Tour = {
     const clampX = (x) => Math.min(Math.max(12, x), vw - pw - 12);
     const clampY = (y) => Math.min(Math.max(12, y), vh - ph - 12);
     let left, top;
-    if (vh - box.bottom >= ph + gap) { top = box.bottom + gap; left = clampX(box.left); }
+    const tall = box.bottom - box.top > vh / 2;  // 框很高：放上下会盖住别的内容，优先放旁边
+    if (tall && vw - box.right >= pw + gap) { left = box.right + gap; top = clampY(box.top); }
+    else if (tall && box.left >= pw + gap) { left = box.left - pw - gap; top = clampY(box.top); }
+    else if (vh - box.bottom >= ph + gap) { top = box.bottom + gap; left = clampX(box.left); }
     else if (box.top >= ph + gap) { top = box.top - ph - gap; left = clampX(box.left); }
     else if (vw - box.right >= pw + gap) { left = box.right + gap; top = clampY(box.top); }
     else if (box.left >= pw + gap) { left = box.left - pw - gap; top = clampY(box.top); }
