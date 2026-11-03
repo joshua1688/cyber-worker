@@ -77,3 +77,33 @@ def test_unknown_sound_is_rejected(env):
     c, _, sound = env
     assert c.post("/api/assistant/sound", json={"kind": "boom"}).status_code == 422
     assert sound.played == []
+
+
+def test_run_without_a_virtual_display_says_why(env):
+    c, *_ = env
+    assert c.get("/api/assistant/state").json() == {"supported": False, "run": None}
+    r = c.post("/api/assistant/run", json={"text": "算 2+3"})
+    assert r.status_code == 400 and "macOS" in r.json()["detail"]
+    assert c.post("/api/assistant/stop").json() == {"stopped": False}
+
+
+def test_live_stream_sends_state_and_ends_when_the_page_leaves(env):
+    c, *_ = env
+    with c.websocket_connect("ws://127.0.0.1:9999/api/assistant/live") as ws:
+        assert ws.receive_text() == "null"  # 还没有任务
+    # 走到这里说明页面断开后服务端循环结束了，没有卡住
+
+
+def test_schedule_and_review_pages_open(env):
+    c, *_ = env
+    for url, word in (("/schedule", "定时"), ("/review", "审核")):
+        r = c.get(url)
+        assert r.status_code == 200 and word in r.text
+
+
+def test_assistant_lives_on_the_apps_page_only(env):
+    c, *_ = env
+    assert "assistant.js" in c.get("/apps").text
+    for url in ("/?new=1", "/schedule", "/review", "/audit"):
+        assert "assistant.js" not in c.get(url).text, url
+    assert "/apps?assistant=" in c.get("/static/schedule.js").text
