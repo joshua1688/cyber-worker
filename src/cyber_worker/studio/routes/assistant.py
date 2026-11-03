@@ -1,21 +1,31 @@
-"""助手窗 / 直播窗：现在只有音效（直播窗开着时才由页面发来）。接上模型和虚拟屏后，任务也从这里走。"""
+"""助手窗 / 直播窗：发起任务、停下、推真实画面和进度。任务本身在 flow/live.py。"""
 
 from __future__ import annotations
 
+import asyncio
+import json
+import sys
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from cyber_worker.flow.live import LiveBusy, LiveError
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/assistant")
+
+PUSH_GAP = 1 / 25  # 多久看一次有没有新东西
 
 
 class SoundEvent(BaseModel):
     kind: Literal["click", "key", "type"]
     label: str = ""
     text: str = ""
+
+
+class RunRequest(BaseModel):
+    text: str
 
 
 @router.post("/sound")
@@ -26,3 +36,62 @@ def sound(ev: SoundEvent, request: Request):
         return {"played": False}
     effects.sound.play(ev.kind, label=ev.label, text=ev.text, button="left")
     return {"played": True}
+
+
+@router.get("/cursor")
+def cursor():
+    """Agent 的光标就用系统现在的箭头。取不到（非 macOS）就 404，页面自己画一个。"""
+    if sys.platform != "darwin":
+        raise HTTPException(404)
+    from cyber_worker.flow.io.mac_live import system_cursor
+
+    got = system_cursor()
+    if got is None:
+        raise HTTPException(404)
+    png, hx, hy = got
+    return Response(png, media_type="image/png", headers={"X-Hotspot": f"{hx},{hy}"})
+
+
+@router.get("/state")
+def state(request: Request):
+    live = studio(request).live
+    return {"supported": live.supported, "run": live.state()}
+
+
+@router.post("/run")
+def run(body: RunRequest, request: Request):
+    try:
+        return {"id": studio(request).live.start(body.text)}
+    except LiveBusy as e:
+        raise HTTPException(409, "上一个任务还在做，先等它做完或点「停下」") from e
+    except LiveError as e:
+        raise HTTPException(400, f"{e} {e.hint}".strip()) from e
+
+
+@router.post("/stop")
+def stop(request: Request):
+    return {"stopped": studio(request).live.cancel()}
+
+
+@router.websocket("/live")
+async def live_stream(socket: WebSocket):
+    """文字帧是进度（JSON），二进制帧是画面（JPEG）。"""
+    live = socket.app.state.studio.live
+    await socket.accept()
+    gone = asyncio.create_task(socket.receive())  # 页面关了、工作室要退出时收到这个，不然循环一直不结束，Ctrl+C 也退不掉
+    seen, seen_frame = -1, -1
+    try:
+        while not gone.done():
+            if live.version != seen:
+                seen = live.version
+                await socket.send_text(json.dumps(live.state(), ensure_ascii=False))
+            if live.frame_version != seen_frame:
+                seen_frame = live.frame_version
+                shot = live.frame()
+                if shot:
+                    await socket.send_bytes(shot)
+            await asyncio.sleep(PUSH_GAP)
+    except (WebSocketDisconnect, RuntimeError):
+        pass  # 页面关了或刷新了
+    finally:
+        gone.cancel()

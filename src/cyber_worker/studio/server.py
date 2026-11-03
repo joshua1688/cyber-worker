@@ -13,7 +13,10 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from cyber_worker.bootstrap import App
+from cyber_worker.flow.live import LiveRunner
+from cyber_worker.flow.runner import Cancelled
 from cyber_worker.studio.guard import LocalOnly
+from cyber_worker.studio.library import StudioLibrary
 from cyber_worker.studio.routes import (
     apps,
     assistant,
@@ -85,6 +88,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     studio_cfg = app.config.studio
     api.state.studio = Studio(app, run_idle_sec=studio_cfg.run_idle_sec if run_idle_sec is None else run_idle_sec,
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
+    api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled)
     app.prune_audit(date.today())  # 保留期以前的审计记录和截图
     api.state.studio.migrate_layout()  # 以前的 templates/ 挪成 flows/
     api.state.studio.collect_garbage()  # 流程目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）

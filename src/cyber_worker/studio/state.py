@@ -25,6 +25,7 @@ from cyber_worker.flow.anchors import (
     targets_dir,
 )
 from cyber_worker.flow.io.base import stable_title
+from cyber_worker.flow.live import LiveRunner
 from cyber_worker.flow.recorder import RecordingBuilder
 from cyber_worker.flow.schema import (
     MAIN,
@@ -134,6 +135,7 @@ class Studio:
     run_idle_sec: float = 2.0  # 设置里可改（[studio] run_idle_sec）
     latest: dict[str, dict[str, Frame]] = field(default_factory=dict)  # 流程 → 窗口键 → 这个窗口最新的一帧
     recording: Recording | None = None
+    live: LiveRunner = field(default_factory=lambda: LiveRunner(None))  # 直播任务（create_app 换成真的）
     current_id: str | None = None  # 界面上当前打开的流程：按录制 / 空跑快捷键时用的就是它
     current_vars: dict[str, str] = field(default_factory=dict)  # 界面上给它填的变量（空跑快捷键用）
     # 报告当前流程的那个页面（每个标签页一个随机编号）、它有没有没保存的修改：

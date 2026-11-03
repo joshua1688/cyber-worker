@@ -117,6 +117,7 @@ def start_run(st, flow_id: str, *, dry_run: bool, variables: dict[str, str]) -> 
 @router.post("/panic")
 def panic(request: Request):
     st = studio(request)
+    st.live.cancel()  # 急停对直播里的任务也有效
     return {"cancelled_queued": st.app.executor.panic()}
 
 

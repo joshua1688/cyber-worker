@@ -59,6 +59,8 @@ class App:
     monitor: MonitorLoop | None = None
     # 大模型（按 config.toml 的 [llm]，用到时才连）。None = 没有（测试）
     llm: LLM | None = None
+    # 直播：建虚拟屏 + 被操作的程序。None = 这个平台还不支持（Windows、测试）
+    live: Callable[[], tuple] | None = None
 
     @property
     def user_data(self) -> Path:
@@ -144,6 +146,17 @@ def _platform_sound() -> Sound:
     return NullSound()
 
 
+def _platform_live(io):
+    if sys.platform == "darwin":
+        def make():
+            from cyber_worker.flow.io.mac_live import MacCalculator, MacVirtualDisplay  # 只在用到时才加载私有接口
+
+            return MacVirtualDisplay(), MacCalculator(io.capture)
+
+        return make
+    return None
+
+
 def build(config_path: str | Path = "config.toml") -> App:
     from cyber_worker.flow.io.hotkeys import platform_backend
     from cyber_worker.flow.io.pynput_input import InputActivityMonitor, wait_for_click
@@ -179,6 +192,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         config_path=Path(config_path),
         effects=effects,
         llm=llm_from_config(config.llm, Path(config_path).parent / ".env"),
+        live=_platform_live(io),
     )
     # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
     watch = ScreenWatch(app.platforms_dir, io,

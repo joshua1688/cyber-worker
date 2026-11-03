@@ -30,6 +30,7 @@ def bind(st) -> None:
 
     def panic():
         n = st.app.executor.panic()
+        st.live.cancel()  # 急停对直播里的任务也有效
         # 只在这里提示一次：跑到一半的那次运行结束时不再弹「急停」
         st.hub.publish({"type": "toast", "kind": "info",
                         "text": f"已急停，另外取消了 {n} 个排队中的任务" if n else "已急停"})

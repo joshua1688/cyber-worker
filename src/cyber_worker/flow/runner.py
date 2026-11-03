@@ -108,8 +108,10 @@ class Runner:
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = datetime.now,
         ocr: Ocr | None = None,
+        typo_prob: float = 0.02,
     ) -> None:
         self.io = io
+        self.typo_prob = typo_prob  # 打字时模拟手误的概率；后台输入设 0（按的是控件，没有退格可按）
         self.ocr = ocr  # 按文字找用；没有就不能跑按文字找的步骤
         self.storage = storage
         self.audit = audit
@@ -484,7 +486,7 @@ class Runner:
                 gate.check()
                 self.io.clear_field()
                 self.sleep(keyboard.interval(self.rng))
-            keyboard.type_text(self.io, text, self.rng, self.sleep, check=gate.check)
+            keyboard.type_text(self.io, text, self.rng, self.sleep, typo_prob=self.typo_prob, check=gate.check)
         elif isinstance(step, Key):
             for i in range(step.times):
                 gate.check()
