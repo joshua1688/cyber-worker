@@ -12,7 +12,7 @@ const Settings = (() => {
     ["general", "sliders", "通用"],
     ["hotkeys", "keyboard", "快捷键"],
     ["run", "play", "录制与执行"],
-    ["model", "sparkles", "模型服务"],
+    ["model", "brain", "模型服务"],
     ["about", "info", "关于"],
   ];
   const OLD_SERVER = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";

@@ -184,7 +184,7 @@ function appHtml(a) {
       ${findBox("apps-q", "搜索流程…", P.q)}
     </div>
     <div id="apps-results">${shown.length ? `<div class="flow-grid">${cards}</div>` : `<p class="muted">没有符合条件的流程</p>`}</div>`
-    : `<div class="empty"><div class="empty-ico">${icon("sparkles", "lg")}</div><h3>还没有流程</h3>
+    : `<div class="empty"><div class="empty-ico">${icon("flow", "lg")}</div><h3>还没有流程</h3>
        <p>点右上角「录一个新流程」，再去 ${escapeHtml(a.title)} 里像平时一样操作一遍就行。</p></div>`}`;
 }
 

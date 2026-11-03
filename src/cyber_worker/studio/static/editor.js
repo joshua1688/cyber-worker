@@ -765,7 +765,7 @@ function renderSteps() {
   list.hidden = isEmpty;
   if (isEmpty) {
     empty.innerHTML = S.flow ? `
-      <div class="empty-ico">${icon("sparkles", "lg")}</div>
+      <div class="empty-ico">${icon("flow", "lg")}</div>
       <h3>还没有步骤</h3>
       <p>录一遍你在目标窗口里的操作就行，其余的会自动处理。</p>
       <div class="actions">
