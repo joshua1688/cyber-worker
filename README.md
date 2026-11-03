@@ -152,6 +152,29 @@ Who owns each step:
 
 **Decisions use rules** (relationship lists, frequency caps, random threshold); **drafting uses an LLM** (with context and your past comments). Each of your three actions teaches something different: **approve** reinforces the style, an **edit**'s diff is the strongest signal, and **reject** either adjusts the decision ("shouldn't comment") or penalizes the phrasing ("not like me"), depending on the reason.
 
+## 🤖 Instruction assistant (planned)
+
+The assistant's main job is **building flows for you automatically**: instead of recording each one by hand, say one sentence in the assistant panel at the bottom right, e.g. "check the family group every day for anyone looking for me". The LLM (with vision, local or cloud, connected in ⚙ Settings › Model service) first looks for an existing flow; if there is none it builds one step by step from what it sees on screen, verifies it with a dry run and saves it. Next time the same job is a plain replay, no LLM needed.
+
+```mermaid
+flowchart TD
+    U["You say one sentence<br/>assistant window, bottom right"] --> M{"A verified flow<br/>already exists?"}
+    M -->|yes| RUN["Run it<br/>plain replay, no LLM"]
+    M -->|no| BUILD["Build while looking<br/>screenshot → decide → call an action<br/>each action becomes a step (find by text / image)"]
+    BUILD --> TEST["Dry run"]
+    TEST -->|fails| FIX["LLM fixes the failing step<br/>(limited retries)"]
+    FIX --> TEST
+    TEST -->|passes| SAVE["Save as verified"]
+    SAVE --> RUN
+    RUN -->|fails one day<br/>UI changed| FIX
+    RUN --> DONE["Result + audit screenshots"]
+```
+
+The assistant window is fixed at the bottom right (it collapses to a ✦ button) and is the place you talk to the Agent: each instruction gets a thinking chain inside the chat, the numbered steps the Agent plans, matching the 1, 2, 3 markers in the Live window: while working it is open, titled "Planning…" (Chinese UI: 正在规划……), with elapsed seconds, finished steps ticked, the current one spinning, one line of what the model is thinking and a Stop button. When done it folds to one line ("4 steps, 41 s") you can expand, above the result with a link to the flow, and you can keep talking ("make it every two hours"). A floating "Live" window (Chinese UI: 直播) opens while it works, large and centred on the page; it can shrink to sit beside the assistant at the same height; it can be dragged within the page, never outside the browser, and is only for watching, using the existing click effects, sounds, step markers and flowing lines.
+
+- **The LLM only appears while building or fixing a flow**: normal runs are plain replays, fast, cheap and easy to audit.
+- **Building always dry-runs**: a flow that sends needs your confirmation before its first real run; steps, time and retries are capped; the panic hotkey always works.
+
 ## 🔧 Tech stack
 
 | Layer | Choice | Purpose |
@@ -504,6 +527,9 @@ cyber-worker/
 | ✅ | `studio/` app pages (app overview, each app's flow cards: description, last run) + flow editor (create + record + edit + anchors + find-by-image clicks + dry run / run + dark / light appearance + settings center + onboarding tour; every problem comes with a one-click fix) |
 | ✅ | Platform pack export / import (one-click `.cwpack` export, drop onto the page to import, easy to share with others) |
 | ✅ | Find-by-text clicks (OCR, `locator/text.py` + `vision/ocr.py`): picked automatically at record stop when an image can't tell the click apart; switch and pick text on the canvas in studio |
+| ✅ | LLM connection: ⚙ Settings › Model service (local Ollama / llama.cpp / vLLM, cloud DeepSeek, Qwen and more; fill in an address or key and it connects) |
+| ⬜ | Assistant window (fixed bottom right, the place to talk to the Agent): one sentence lets the LLM find / build / debug / reuse flows, with a live thinking chain |
+| ⬜ | Live window (to the left of the assistant, draggable within the page): watch the Agent work, with the existing click effects, sounds, step markers and flowing lines |
 | ⬜ | Platform pack format + generic `ScreenAdapter`, validated on WeChat Moments |
 | ⬜ | Bilibili / Douyin (new platform packs only, no code changes) |
 | ⬜ | `engine/` persona parsing + decision engine + watching |
