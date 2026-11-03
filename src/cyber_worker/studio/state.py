@@ -40,6 +40,7 @@ from cyber_worker.flow.schema import (
 )
 from cyber_worker.flow.screenshot.storage import write_image
 from cyber_worker.flow.vision.fingerprint import PageBook
+from cyber_worker.studio import app_icons
 from cyber_worker.studio.ws import Hub
 
 _NAME = re.compile(r"^[\w\-]+$")
@@ -127,15 +128,18 @@ class Recording:
     append: bool = False  # 录到的步骤接在已有步骤后面（否则替换）
 
 
+CUSTOM_ICON = "icon.png"  # 你自己换的
+PROGRAM_ICON = "icon-program.png"  # 从程序里读出来的
+
 @dataclass
 class Studio:
     app: App
     hub: Hub = field(default_factory=Hub)
+    live: LiveRunner = field(default_factory=lambda: LiveRunner(None))  # 直播任务（create_app 换成真的）
     # studio 里手动点「执行」后只需空闲这么久就开始（默认配置是 120 秒，面向无人值守）
     run_idle_sec: float = 2.0  # 设置里可改（[studio] run_idle_sec）
     latest: dict[str, dict[str, Frame]] = field(default_factory=dict)  # 流程 → 窗口键 → 这个窗口最新的一帧
     recording: Recording | None = None
-    live: LiveRunner = field(default_factory=lambda: LiveRunner(None))  # 直播任务（create_app 换成真的）
     current_id: str | None = None  # 界面上当前打开的流程：按录制 / 空跑快捷键时用的就是它
     current_vars: dict[str, str] = field(default_factory=dict)  # 界面上给它填的变量（空跑快捷键用）
     # 报告当前流程的那个页面（每个标签页一个随机编号）、它有没有没保存的修改：
@@ -282,6 +286,7 @@ class Studio:
             mine = [r for r in today_runs if r["platform"] == platform]
             runs_at = [m["last"]["at"] for m in flows if m["last"]]
             out.append({"platform": platform, "title": title,
+                        "icon_custom": (self.root / platform / CUSTOM_ICON).is_file(),
                         "flows": flows, "last_at": max(runs_at, default=None),  # 「最近用过」排序用
                         "today": {"runs": len(mine), "bad": sum(r["bad"] for r in mine)}})
         return out
@@ -324,6 +329,46 @@ class Studio:
     @property
     def trash(self) -> Path:
         return self.user_data / ".trash"
+
+    def app_icon(self, platform: str) -> bytes | None:
+        """这个应用的图标（PNG）：你换的 → 程序自带（读一次存起来，导出应用包时跟着走）→ 内置图标表 → 没有。"""
+        d = self.app_dir(platform)
+        for name in (CUSTOM_ICON, PROGRAM_ICON):
+            if (d / name).is_file():
+                return (d / name).read_bytes()
+        apps, titles = Counter(), Counter()
+        for p in sorted(d.glob("flows/*.yaml")):
+            if p.name.endswith(".pages.yaml"):
+                continue
+            try:
+                s = Flow.load(p)
+            except Exception:  # noqa: BLE001, S112 —— 一个流程读不出来，别的照样看
+                continue
+            apps[s.window.app] += 1
+            if s.window.title:
+                titles[s.window.title] += 1
+        programs = [a for a, _ in apps.most_common()]
+        reader = getattr(self.app.io, "app_icon", None)
+        for app in programs:
+            if reader and not app_icons.is_browser(app):
+                try:
+                    data = reader(app)
+                    if data:
+                        icon = app_icons.tidy(data)
+                        (d / PROGRAM_ICON).write_bytes(icon)
+                        return icon
+                except (OSError, ValueError):
+                    pass  # 读不到程序图标不算错，往下找
+        names = [t for t, _ in titles.most_common()]
+        names += [t.split(" - ")[0] for t in names if " - " in t]  # 浏览器标题「小红书 - Google Chrome」
+        found = app_icons.find([*names, platform, *programs])
+        return app_icons.bundled(found) if found else None
+
+    def set_app_icon(self, platform: str, data: bytes) -> None:
+        (self.app_dir(platform) / CUSTOM_ICON).write_bytes(app_icons.tidy(data))
+
+    def reset_app_icon(self, platform: str) -> None:
+        (self.app_dir(platform) / CUSTOM_ICON).unlink(missing_ok=True)
 
     def app_dir(self, platform: str) -> Path:
         d = (self.root / platform).resolve()

@@ -48,6 +48,9 @@ class FakeIO:
     def held_modifiers(self):
         return set()
 
+    def app_icon(self, app):
+        return self.icons.get(app) if hasattr(self, "icons") else None
+
     def chime(self, kind):
         self.calls.append(("chime", kind))
 

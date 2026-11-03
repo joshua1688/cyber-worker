@@ -358,6 +358,20 @@ class MacScreenIO(PynputInput):
 
         return held_from_flags(Quartz.CGEventSourceFlagsState(Quartz.kCGEventSourceStateHIDSystemState))
 
+    def app_icon(self, app: str) -> bytes | None:
+        import AppKit
+
+        ws = AppKit.NSWorkspace.sharedWorkspace()
+        path = ws.fullPathForApplication_(app)
+        if not path:
+            return None
+        data = ws.iconForFile_(path).TIFFRepresentation()
+        if data == ws.iconForFileType_("app").TIFFRepresentation():
+            return None  # 只是系统给的默认图标
+        rep = AppKit.NSBitmapImageRep.imageRepWithData_(data)
+        png = rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {})
+        return bytes(png) if png else None
+
     def chime(self, kind: str) -> None:
         from cyber_worker.flow.io.chime import NOTES, chime_file
 

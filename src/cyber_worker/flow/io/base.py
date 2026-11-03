@@ -101,6 +101,10 @@ class ScreenIO(Protocol):
         监听看不到它按下，不问一下就会把后面的字母当成普通输入录进去。"""
         ...
 
+    def app_icon(self, app: str) -> bytes | None:
+        """程序自带的图标（图片文件内容）；找不到或只有系统默认图标时返回 None。"""
+        ...
+
     def chime(self, kind: str) -> None:
         """提示音，不阻塞。kind：start（开始录制）/ stop（停止录制）。人在目标窗口里也能知道快捷键生效了。"""
         ...

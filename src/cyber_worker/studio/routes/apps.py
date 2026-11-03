@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from cyber_worker.flow.schema import Flow
+from cyber_worker.studio.app_icons import MAX_BYTES
 from cyber_worker.studio.routes.edit import studio
 from cyber_worker.studio.routes.monitors import auto_summary
 
@@ -31,6 +32,34 @@ def list_apps(request: Request):
             except Exception:  # noqa: BLE001 —— 读不出来的流程不显示自动运行
                 f["auto"] = None
     return apps
+
+
+@router.get("/app-icon/{platform}")
+def app_icon(platform: str, request: Request):
+    """没有图标就 404，页面上留着文字头像。"""
+    data = studio(request).app_icon(platform)
+    if data is None:
+        raise HTTPException(404, "这个应用还没有图标")
+    return Response(data, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+@router.put("/app-icon/{platform}")
+async def set_app_icon(platform: str, request: Request):
+    """请求体就是图片文件（和导入应用包一样，不用 multipart）。"""
+    data = await request.body()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(400, "图片太大了：换一张 5 MB 以内的")
+    try:
+        studio(request).set_app_icon(platform, data)
+    except ValueError as e:
+        raise HTTPException(400, "这个文件打不开：换一张 PNG 或 JPG 图片") from e
+    return {"ok": True}
+
+
+@router.delete("/app-icon/{platform}")
+def reset_app_icon(platform: str, request: Request):
+    studio(request).reset_app_icon(platform)
+    return {"ok": True}
 
 
 @router.delete("/apps/{platform}")

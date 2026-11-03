@@ -258,8 +258,10 @@ function hueOf(text) {
 
 // 颜色按应用目录名（不会变）；字取显示的名字的头一个字（钉钉 → 钉，不是目录名 dingtalk 的 D）
 function avatar(platform, cls = "", label = platform) {
-  return `<span class="mp-avatar ${cls}" style="--h:${hueOf(platform)}">${escapeHtml(([...(label || "?")][0] || "?").toUpperCase())}</span>`;
+  return `<span class="mp-avatar ${cls}" style="--h:${hueOf(platform)}">${escapeHtml(([...(label || "?")][0] || "?").toUpperCase())}<img class="app-icon" src="/api/app-icon/${encodeURIComponent(platform)}" alt="" draggable="false"></span>`;
 }
+// 没有图标（404）就去掉图片，露出下面的文字头像。error 不冒泡，要在捕获阶段听
+document.addEventListener("error", (e) => { if (e.target.classList?.contains("app-icon")) e.target.remove(); }, true);
 
 // 导出一个应用的全部流程（.cwpack）：流程设计页、应用页共用
 async function exportPack(platform) {

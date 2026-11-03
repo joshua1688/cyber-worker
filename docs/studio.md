@@ -225,3 +225,7 @@ uv run cyber-worker studio          # http://127.0.0.1:9999
 | GET | `/api/audit/days` | 有记录的日子（保留期内），新的在前：`[{day, runs, bad}]` |
 | DELETE | `/api/audit/days/{YYYY-MM-DD}` | 清空这一天：记录和截图一起删，返回删了几条 |
 | WS | `/ws` | `record`、`record_state`、`record_done`、`run_entry`、`run_state`、`hotkeys`、`settings`、`toast` 事件 |
+
+## 应用图标
+
+应用卡片会自动显示图标：先读程序自带的（目前只有 macOS），再查内置图标表（按名字和别名完全对上才算），都没有就显示文字头像。鼠标放到图标上点「换图标」可以换一张自己的图片；换过之后，应用页 ⋯ 菜单里有「恢复默认图标」。

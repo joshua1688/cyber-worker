@@ -1,0 +1,5493 @@
+[
+{
+"name": "通义",
+"title": "千问 - 阿里AI助手",
+"seller": "Shanghai Zhixin Puhui Technology Co., Ltd.",
+"bundle": "com.aliyun.ios.tongyi",
+"icon": "6466733523.webp",
+"domains": [
+"tongyi.aliyun.com",
+"qianwen.com"
+],
+"aka": [
+"千问",
+"通义千问"
+],
+"group": "AI",
+"hand": true
+},
+{
+"name": "汽水音乐",
+"title": "汽水音乐 - 随时听好歌",
+"seller": "Beijing Douyin Technology Co., Ltd.",
+"bundle": "com.soda.music",
+"icon": "1605585211.webp",
+"domains": [
+"qishui.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "剪映",
+"title": "剪映 - 抖音官方AI创作神器",
+"seller": "深圳市脸萌科技有限公司",
+"bundle": "com.lemon.lv",
+"icon": "1458072671.webp",
+"domains": [
+"capcut.cn",
+"jianying.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "交管12123",
+"title": "交管12123",
+"seller": "公安部交通管理科学研究所",
+"bundle": "com.tmri.12123",
+"icon": "1039727169.webp",
+"domains": [
+"122.gov.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "高德地图",
+"title": "高德地图-高德打车,导航公交地铁出行",
+"seller": "AutoNavi Information Technology Co. Ltd.",
+"bundle": "com.autonavi.amap",
+"icon": "461703208.webp",
+"domains": [
+"amap.com"
+],
+"aka": [
+"高德"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "铁路12306",
+"title": "铁路12306",
+"seller": "中国铁道科学研究院集团有限公司",
+"bundle": "cn.12306.rails12306",
+"icon": "564818797.webp",
+"domains": [
+"12306.cn"
+],
+"aka": [
+"12306"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "企业微信",
+"title": "企业微信",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.ww",
+"icon": "1087897068.webp",
+"domains": [
+"work.weixin.qq.com"
+],
+"aka": [
+"WeCom"
+],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "小红书",
+"title": "小红书 - 你的生活兴趣社区",
+"seller": "Xingin",
+"bundle": "com.xingin.discover",
+"icon": "741292507.webp",
+"domains": [
+"xiaohongshu.com",
+"xhslink.com"
+],
+"aka": [
+"RED",
+"rednote"
+],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "得物",
+"title": "得物 - 得到美好事物",
+"seller": "Shanghai Dewu Information Group Co., Ltd.",
+"bundle": "com.siwuai.duapp",
+"icon": "1012871328.webp",
+"domains": [
+"dewu.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 64
+},
+{
+"name": "番茄小说",
+"title": "番茄小说 - 热门漫剧全本小说电子书阅读器",
+"seller": "Beijing Zhending Technology Co., Ltd.",
+"bundle": "com.dragon.read",
+"icon": "1468454200.webp",
+"domains": [
+"fanqienovel.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "盒马",
+"title": "盒马 - 鲜美生活",
+"seller": "Shanghai Heli Network Technical Service Co., Ltd.",
+"bundle": "com.wdk.hmxs",
+"icon": "1063183999.webp",
+"domains": [
+"freshippo.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true
+},
+{
+"name": "王者荣耀",
+"title": "王者荣耀",
+"seller": "Shenzhen Tencent Tianyou Technology Ltd",
+"bundle": "com.tencent.smoba",
+"icon": "989673964.webp",
+"domains": [
+"pvp.qq.com"
+],
+"aka": [],
+"group": "游戏",
+"hand": true
+},
+{
+"name": "豆包",
+"title": "豆包 - 生活工作 AI 助手",
+"seller": "Beijing Chuntian Zhiyun Technology Co., Ltd.",
+"bundle": "com.bot.doubao",
+"icon": "6459478672.webp",
+"domains": [
+"doubao.com"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "中国移动",
+"title": "中国移动（手机营业厅）",
+"seller": "中移在线",
+"bundle": "cn.10086.app",
+"icon": "583700738.webp",
+"domains": [
+"10086.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "云闪付",
+"title": "云闪付-银行业统一移动支付App",
+"seller": "中国银联",
+"bundle": "com.unionpay.chsp",
+"icon": "600273928.webp",
+"domains": [
+"95516.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "BOSS直聘",
+"title": "BOSS直聘-招聘求职找工作招人",
+"seller": "北京华品博睿网络技术有限公司",
+"bundle": "com.hpbr.bosszhipin",
+"icon": "887314963.webp",
+"domains": [
+"zhipin.com"
+],
+"aka": [
+"Boss直聘"
+],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "美团",
+"title": "美团-问美团，都安排",
+"seller": "美团",
+"bundle": "com.meituan.imeituan",
+"icon": "423084029.webp",
+"domains": [
+"meituan.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true
+},
+{
+"name": "QQ",
+"title": "QQ",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.mqq",
+"icon": "444934666.webp",
+"domains": [
+"im.qq.com",
+"qzone.qq.com"
+],
+"aka": [
+"QQ空间",
+"腾讯QQ"
+],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "网易云音乐",
+"title": "网易云音乐-数亿音乐畅听",
+"seller": "杭州网易云音乐科技有限公司",
+"bundle": "com.netease.cloudmusic",
+"icon": "590338362.webp",
+"domains": [
+"music.163.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "滴滴出行",
+"title": "滴滴-打车骑车顺风车火车票租车代驾送货",
+"seller": "滴滴出行(北京)网络平台技术有限公司",
+"bundle": "com.xiaojukeji.didi",
+"icon": "554499054.webp",
+"domains": [
+"didiglobal.com",
+"xiaojukeji.com"
+],
+"aka": [
+"滴滴"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "多邻国",
+"title": "多邻国Duolingo英语日语法语",
+"seller": "Duolingo",
+"bundle": "com.duolingo.DuolingoMobile",
+"icon": "570060128.webp",
+"domains": [
+"duolingo.cn",
+"duolingo.com"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "小象超市",
+"title": "小象超市",
+"seller": "Beijing Baobao Eat Better Food and Dining Management Co., Ltd.",
+"bundle": "com.baobaoaichi.imaicai",
+"icon": "1444411068.webp",
+"domains": [],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "腾讯地图",
+"title": "腾讯地图-AI路线规划,导航公交打车地铁出行",
+"seller": "Tencent Mobile Games",
+"bundle": "com.tencent.sosomap",
+"icon": "481623196.webp",
+"domains": [
+"map.qq.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "华为运动健康",
+"title": "华为运动健康",
+"seller": "Huawei Software Technologies Co., Ltd.",
+"bundle": "com.huawei.iossporthealth",
+"icon": "1325481372.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "喜马拉雅",
+"title": "喜马拉雅「听书社区」电台有声小说相声评书",
+"seller": "Xi Da (Shanghai) Network Technology Co., Ltd.",
+"bundle": "com.gemd.iting",
+"icon": "876336838.webp",
+"domains": [
+"ximalaya.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "闲鱼",
+"title": "闲鱼 - 上闲鱼，赚一笔 !",
+"seller": "浙江阿里巴巴闲鱼网络科技有限公司",
+"bundle": "com.taobao.fleamarket",
+"icon": "510909506.webp",
+"domains": [
+"goofish.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true
+},
+{
+"name": "百度网盘",
+"title": "百度网盘",
+"seller": "Beijing Duyou Science and Technology Co.,Ltd.",
+"bundle": "com.baidu.netdisk",
+"icon": "547166701.webp",
+"domains": [
+"pan.baidu.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "中国农业银行",
+"title": "中国农业银行",
+"seller": "中国农业银行",
+"bundle": "com.bankabc.iphonerelease",
+"icon": "515651240.webp",
+"domains": [
+"abchina.com"
+],
+"aka": [
+"农业银行"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "腾讯会议",
+"title": "腾讯会议-多人实时视频会议软件",
+"seller": "Tencent Technology (Shanghai) Company Limited",
+"bundle": "com.tencent.meeting",
+"icon": "1484048379.webp",
+"domains": [
+"meeting.tencent.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "快手极速版",
+"title": "快手极速版",
+"seller": "华艺汇龙",
+"bundle": "com.kuaishou.nebula",
+"icon": "1472502819.webp",
+"domains": [],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "支付宝",
+"title": "支付宝-你的AI生活伙伴",
+"seller": "Alipay (Hangzhou) Technology Co., Ltd.",
+"bundle": "com.alipay.iphoneclient",
+"icon": "333206289.webp",
+"domains": [
+"alipay.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "芒果TV",
+"title": "芒果TV",
+"seller": "快乐阳光",
+"bundle": "com.hunantv.imgotv",
+"icon": "629774477.webp",
+"domains": [
+"mgtv.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "同程旅行",
+"title": "同程旅行-订酒店机票火车票,低价打车",
+"seller": "Tongcheng Network Technology Co., Ltd.",
+"bundle": "com.tongcheng.iphone",
+"icon": "475966832.webp",
+"domains": [
+"ly.com"
+],
+"aka": [
+"同程"
+],
+"group": "生活出行",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "QQ音乐",
+"title": "QQ音乐 - 听我想听",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.QQMusic",
+"icon": "414603431.webp",
+"domains": [
+"y.qq.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "百度地图",
+"title": "百度地图-想出门，先问百度地图",
+"seller": "Beijing Baidu Netcom Science & Technology Co.,Ltd",
+"bundle": "com.baidu.map",
+"icon": "452186370.webp",
+"domains": [
+"map.baidu.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "美柚",
+"title": "美柚 - 经期·备孕·怀孕·育儿&亲友版",
+"seller": "Xiamen Meet You Co., Ltd.",
+"bundle": "com.linggan.xiyou",
+"icon": "634896669.webp",
+"domains": [
+"meiyou.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "京东",
+"title": "京东-又好又便宜",
+"seller": "Beijing Jingdong Century Trading Co., Ltd.",
+"bundle": "com.360buy.jdmobile",
+"icon": "414245413.webp",
+"domains": [
+"jd.com"
+],
+"aka": [
+"JD"
+],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 512
+},
+{
+"name": "中国电信",
+"title": "中国电信-全国统一官方服务平台",
+"seller": "CHINA TELECOM Corporation Ltd.",
+"bundle": "CtClient",
+"icon": "513836029.webp",
+"domains": [
+"189.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "中国工商银行",
+"title": "中国工商银行",
+"seller": "Industrial and Commercial Bank of China",
+"bundle": "com.icbc.iphoneclient",
+"icon": "423514795.webp",
+"domains": [
+"icbc.com.cn"
+],
+"aka": [
+"工商银行"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "WPS Office",
+"title": "WPS Office - 智能AI办公助手",
+"seller": "金山办公软件",
+"bundle": "com.kingsoft.www.office.wpsoffice",
+"icon": "599852710.webp",
+"domains": [
+"wps.cn",
+"kdocs.cn"
+],
+"aka": [
+"WPS",
+"金山文档"
+],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "快手",
+"title": "快手",
+"seller": "Beijing Kwai Technology Co., Ltd.",
+"bundle": "com.jiangjia.gif",
+"icon": "440948110.webp",
+"domains": [
+"kuaishou.com"
+],
+"aka": [
+"Kuaishou"
+],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "哔哩哔哩",
+"title": "哔哩哔哩-弹幕番剧直播高清视频",
+"seller": "bilibili",
+"bundle": "tv.danmaku.bilianime",
+"icon": "736536022.webp",
+"domains": [
+"bilibili.com",
+"b23.tv"
+],
+"aka": [
+"B站",
+"bilibili"
+],
+"group": "社交社区",
+"hand": true,
+"source": "网站",
+"px": 512
+},
+{
+"name": "大众点评",
+"title": "大众点评 - 吃喝玩乐指南",
+"seller": "Hanhai Information Technology (Shanghai) Co.Ltd",
+"bundle": "com.dianping.dpscope",
+"icon": "351091731.webp",
+"domains": [
+"dianping.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true
+},
+{
+"name": "钉钉",
+"title": "钉钉",
+"seller": "DingTalk Technology Co., Ltd.",
+"bundle": "com.laiwang.DingTalk",
+"icon": "930368978.webp",
+"domains": [
+"dingtalk.com"
+],
+"aka": [
+"DingTalk"
+],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "微信",
+"title": "微信",
+"seller": "WeChat",
+"bundle": "com.tencent.xin",
+"icon": "414478124.webp",
+"domains": [
+"weixin.qq.com",
+"wx.qq.com",
+"mp.weixin.qq.com",
+"channels.weixin.qq.com"
+],
+"aka": [
+"WeChat",
+"公众号",
+"视频号"
+],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "携程旅行",
+"title": "携程旅行-订酒店机票火车票",
+"seller": "Shanghai Ctrip Commerce Co.,Ltd",
+"bundle": "ctrip.com",
+"icon": "379395415.webp",
+"domains": [
+"ctrip.com",
+"trip.com"
+],
+"aka": [
+"携程"
+],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "酷狗音乐",
+"title": "酷狗音乐 - 就是歌多",
+"seller": "Guangzhou KuGou Technology CO. , LTD",
+"bundle": "com.kugou.kugou1002",
+"icon": "472208016.webp",
+"domains": [
+"kugou.com"
+],
+"aka": [
+"酷狗"
+],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "作业帮",
+"title": "作业帮-中小学家长作业检查和AI伴学辅导工具",
+"seller": "Guangzhou Polar Future Culture Technology Co., Ltd",
+"bundle": "com.baidu.homework",
+"icon": "803781859.webp",
+"domains": [
+"zuoyebang.com"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "Keep",
+"title": "Keep - AI 运动教练",
+"seller": "Keep",
+"bundle": "com.gotokeep.keep",
+"icon": "952694580.webp",
+"domains": [
+"gotokeep.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "七猫免费小说",
+"title": "七猫小说-看小说电子书的阅读神器",
+"seller": "Shanghai Seven-Cat Culture Media Co.,Ltd.",
+"bundle": "com.yueyou.cyreader",
+"icon": "1387717110.webp",
+"domains": [
+"qimao.com"
+],
+"aka": [
+"七猫"
+],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "淘宝闪购",
+"title": "淘宝闪购-点外卖更优惠",
+"seller": "Shanghai Rajax Information Technology Co., Ltd.",
+"bundle": "me.ele.ios.eleme",
+"icon": "507161324.webp",
+"domains": [
+"ele.me",
+"taobao-shangou.com"
+],
+"aka": [
+"饿了么"
+],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "虎扑",
+"title": "虎扑-评分篮球足球游戏影视",
+"seller": "Shanghai Kuanghui Network Technology Co., LTD",
+"bundle": "com.hupu.games.pro",
+"icon": "906632439.webp",
+"domains": [
+"hupu.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "夸克",
+"title": "夸克-AI旗舰应用",
+"seller": "广州市动悦信息技术有限公司",
+"bundle": "com.quark.browser",
+"icon": "1160172628.webp",
+"domains": [
+"quark.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "拼多多",
+"title": "拼多多 - 多多买菜，百亿补贴",
+"seller": "上海寻梦信息技术有限公司",
+"bundle": "com.xunmeng.pinduoduo",
+"icon": "1044283059.webp",
+"domains": [
+"pinduoduo.com",
+"yangkeduo.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 48
+},
+{
+"name": "QQ邮箱",
+"title": "QQ邮箱",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.qqmail",
+"icon": "473225145.webp",
+"domains": [
+"mail.qq.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "中国建设银行",
+"title": "中国建设银行",
+"seller": "中国建设银行",
+"bundle": "com.ccb.ccbDemo",
+"icon": "391965015.webp",
+"domains": [
+"ccb.com"
+],
+"aka": [
+"建设银行"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "醒图",
+"title": "醒图 - 全能修图神器",
+"seller": "深圳市脸萌科技有限公司",
+"bundle": "com.xt.retouch",
+"icon": "1500526240.webp",
+"domains": [],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "飞书",
+"title": "飞书 - 字节跳动旗下 AI 工作平台",
+"seller": "Beijing Feishu Technology Co., Ltd.",
+"bundle": "com.bytedance.ee.lark",
+"icon": "1401729613.webp",
+"domains": [
+"feishu.cn",
+"larksuite.com"
+],
+"aka": [
+"Lark"
+],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "58同城",
+"title": "58同城-招聘求职找工作家政租房二手房二手车",
+"seller": "北京城市网邻信息技术有限公司",
+"bundle": "com.taofang.iphone",
+"icon": "480079300.webp",
+"domains": [
+"58.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "微博",
+"title": "微博",
+"seller": "SINA Corporation",
+"bundle": "com.sina.weibo",
+"icon": "350962117.webp",
+"domains": [
+"weibo.com",
+"weibo.cn"
+],
+"aka": [
+"新浪微博",
+"Weibo"
+],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "航旅纵横",
+"title": "航旅纵横-民航官方直销平台",
+"seller": "China Travelsky Technology Limited",
+"bundle": "com.travelsky.umetrip",
+"icon": "480161784.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "薄荷健康",
+"title": "薄荷健康-AI减肥健身轻断食体重管理平台",
+"seller": "BOOHEE TECHNOLOGY",
+"bundle": "com.boohee.food",
+"icon": "457856023.webp",
+"domains": [
+"boohee.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "微信读书",
+"title": "微信读书",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.weread",
+"icon": "952059546.webp",
+"domains": [
+"weread.qq.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "和平精英",
+"title": "和平精英",
+"seller": "Shenzhen Tencent Tianyou Technology Ltd",
+"bundle": "com.tencent.tmgp.pubgmhd",
+"icon": "1321803705.webp",
+"domains": [
+"gp.qq.com"
+],
+"aka": [],
+"group": "游戏",
+"hand": true
+},
+{
+"name": "中国联通",
+"title": "中国联通",
+"seller": "China United Network Communications Corporation Limited",
+"bundle": "com.chinaunicom.mobilebusiness",
+"icon": "416457422.webp",
+"domains": [
+"10010.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "转转",
+"title": "转转-二手官方验",
+"seller": "Zhuanzhuan Co.,Ltd.",
+"bundle": "com.wuba.zhuanzhuan",
+"icon": "1002355194.webp",
+"domains": [
+"zhuanzhuan.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "个人所得税",
+"title": "个人所得税",
+"seller": "State Administration of Taxation",
+"bundle": "cn.gov.tax.its",
+"icon": "1436002627.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "抖音",
+"title": "抖音",
+"seller": "Beijing Douyin Technology Co., Ltd.",
+"bundle": "com.ss.iphone.ugc.Aweme",
+"icon": "1142110895.webp",
+"domains": [
+"douyin.com"
+],
+"aka": [
+"Douyin"
+],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "Soul",
+"title": "Soul-年轻人的社交元宇宙",
+"seller": "Shanghai Soul Gate Technology Limited Corporation",
+"bundle": "com.soulapp.cn",
+"icon": "1032287195.webp",
+"domains": [
+"soulapp.cn"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "去哪儿旅行",
+"title": "去哪儿旅行-订酒店机票火车票",
+"seller": "Beijing Qunar Information Technology Company Limit",
+"bundle": "com.qunar.iphoneclient8",
+"icon": "395096736.webp",
+"domains": [
+"qunar.com"
+],
+"aka": [
+"去哪儿"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "学习通",
+"title": "学习通",
+"seller": "Beijing Chaoxing Digital Library Information Technology Co., Ltd.",
+"bundle": "com.ssreader.ChaoXingStudy",
+"icon": "977946724.webp",
+"domains": [
+"chaoxing.com"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "美团外卖",
+"title": "美团外卖-外卖订餐,送啥都快",
+"seller": "美团",
+"bundle": "com.meituan.itakeaway",
+"icon": "737310995.webp",
+"domains": [
+"waimai.meituan.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true
+},
+{
+"name": "智联招聘",
+"title": "智联招聘-招聘找工作求职招人软件",
+"seller": "北京智联三珂人才服务有限公司",
+"bundle": "cn.com.zhaopin.zhilianzhaopin",
+"icon": "488033535.webp",
+"domains": [
+"zhaopin.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true,
+"source": "网站",
+"px": 48
+},
+{
+"name": "淘宝",
+"title": "淘宝-万能的淘宝！",
+"seller": "浙江淘宝网络有限公司",
+"bundle": "com.taobao.taobao4iphone",
+"icon": "387682726.webp",
+"domains": [
+"taobao.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 114
+},
+{
+"name": "迅雷",
+"title": "迅雷-高速传输,网盘,4K原画",
+"seller": "深圳市迅雷网络技术有限公司",
+"bundle": "com.xunlei.mvideo",
+"icon": "1503466530.webp",
+"domains": [
+"xunlei.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "UC浏览器",
+"title": "UC浏览器-随心搜·畅快看",
+"seller": "UCWeb Mobile Private Limited",
+"bundle": "com.ucweb.iphone.lowversion",
+"icon": "586871187.webp",
+"domains": [
+"uc.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "京东金融",
+"title": "京东金融-黄金基金理财借贷保险一站式平台",
+"seller": "Beijing Jingdong Financial Technology Holdings Co., Ltd.",
+"bundle": "com.jd.jinrong",
+"icon": "895682747.webp",
+"domains": [
+"jr.jd.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true,
+"source": "网站",
+"px": 64
+},
+{
+"name": "腾讯视频",
+"title": "腾讯视频-《尚公主》上头爽嗑",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.live4iphone",
+"icon": "458318329.webp",
+"domains": [
+"v.qq.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true,
+"source": "网站",
+"px": 192
+},
+{
+"name": "美图秀秀",
+"title": "美图秀秀:视频/图片/Live人像精修工具",
+"seller": "Meitu Technology Co., Ltd.",
+"bundle": "com.meitu.mtxx",
+"icon": "416048305.webp",
+"domains": [
+"meitu.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "TapTap",
+"title": "TapTap - 发现好游戏",
+"seller": "易玩(上海)网络科技有限公司",
+"bundle": "com.easyplay.taptap.now",
+"icon": "1444595166.webp",
+"domains": [
+"taptap.cn",
+"taptap.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "哈啰",
+"title": "哈啰-骑车顺风车打车租车",
+"seller": "上海哈啰普惠科技有限公司",
+"bundle": "com.jingyao.EasyBike",
+"icon": "1165227346.webp",
+"domains": [
+"hellobike.com"
+],
+"aka": [
+"哈啰出行"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "小宇宙",
+"title": "小宇宙·一起听播客",
+"seller": "Ningbo Zhuiguang Network Technology Co., Ltd",
+"bundle": "app.podcast.cosmos",
+"icon": "1488894313.webp",
+"domains": [
+"xiaoyuzhoufm.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "QQ阅读",
+"title": "QQ阅读",
+"seller": "Tencent Mobile Games",
+"bundle": "com.tencent.qqreaderiphone",
+"icon": "487608658.webp",
+"domains": [
+"book.qq.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "阿里巴巴",
+"title": "阿里巴巴(1688)-货源批发采购进货市场",
+"seller": "杭州阿里巴巴广告有限公司",
+"bundle": "com.alibaba.wireless",
+"icon": "507097717.webp",
+"domains": [
+"1688.com"
+],
+"aka": [
+"1688"
+],
+"group": "电商",
+"hand": true
+},
+{
+"name": "DeepSeek",
+"title": "DeepSeek - AI 智能助手",
+"seller": "杭州深度求索人工智能基础技术研究有限公司",
+"bundle": "com.deepseek.chat",
+"icon": "6737597349.webp",
+"domains": [
+"deepseek.com"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "中国银行",
+"title": "中国银行",
+"seller": "中国银行股份有限公司",
+"bundle": "com.boc.BOCMBCI",
+"icon": "399608199.webp",
+"domains": [
+"boc.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "优酷视频",
+"title": "优酷视频-《谷雨》全网独播",
+"seller": "Youku.com Inc.",
+"bundle": "com.youku.YouKu",
+"icon": "336141475.webp",
+"domains": [
+"youku.com"
+],
+"aka": [
+"优酷"
+],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "懂车帝",
+"title": "懂车帝-选买新车二手车",
+"seller": "Chongqing Vientiane UCAR Technology Co.Ltd.",
+"bundle": "com.ss.ios.auto",
+"icon": "1232131998.webp",
+"domains": [
+"dongchedi.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "飞猪旅行",
+"title": "飞猪旅行-机票酒店火车票门票轻松预订",
+"seller": "Hangzhou Taomei Aviation Service Co., Ltd.",
+"bundle": "com.taobao.travel",
+"icon": "453691481.webp",
+"domains": [
+"fliggy.com"
+],
+"aka": [
+"飞猪"
+],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "百词斩",
+"title": "百词斩-背单词、学英语日语韩语法语",
+"seller": "成都超爱学习科技有限公司",
+"bundle": "com.chaoui.jiongji100CN",
+"icon": "557545298.webp",
+"domains": [
+"baicizhan.com"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "起点读书",
+"title": "起点读书-看小说听书的阅读神器",
+"seller": "起点中文网",
+"bundle": "m.qidian.QDReaderAppStore",
+"icon": "534174796.webp",
+"domains": [
+"qidian.com"
+],
+"aka": [
+"起点"
+],
+"group": "影音阅读",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "蛋仔派对",
+"title": "蛋仔派对-捣蛋领福利",
+"seller": "网易移动游戏",
+"bundle": "com.netease.party",
+"icon": "1544884479.webp",
+"domains": [
+"danzai.163.com"
+],
+"aka": [],
+"group": "游戏",
+"hand": true
+},
+{
+"name": "QQ浏览器",
+"title": "QQ浏览器-腾讯AI浏览器",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.mttlite",
+"icon": "370139302.webp",
+"domains": [
+"browser.qq.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "可灵",
+"title": "可灵AI - AI图片&视频创作工具",
+"seller": "Beijing Kwai Technology Co., Ltd.",
+"bundle": "com.kwai.kling",
+"icon": "6670396916.webp",
+"domains": [
+"klingai.com",
+"klingai.kuaishou.com"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "安居客",
+"title": "安居客-买卖二手房新房租房房价装修",
+"seller": "Anjuke Inc.",
+"bundle": "com.anjuke.anjuke",
+"icon": "415606289.webp",
+"domains": [
+"anjuke.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "招商银行",
+"title": "招商银行",
+"seller": "招商银行",
+"bundle": "com.cmbchina.MPBBank",
+"icon": "392899425.webp",
+"domains": [
+"cmbchina.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "唯品会",
+"title": "唯品会",
+"seller": "Guangzhou Vipshop E-Commerce Co.,Ltd.",
+"bundle": "com.vipshop.iphone",
+"icon": "417200582.webp",
+"domains": [
+"vip.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "即梦",
+"title": "即梦AI - 抖音旗下AI图片和视频工具",
+"seller": "深圳市脸萌科技有限公司",
+"bundle": "com.bytedance.dreamina",
+"icon": "6503676563.webp",
+"domains": [
+"jimeng.jianying.com"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "爱奇艺",
+"title": "爱奇艺-《小城良方》肖战领衔全网独播",
+"seller": "iQiYi",
+"bundle": "com.qiyi.iphone",
+"icon": "393765873.webp",
+"domains": [
+"iqiyi.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "知乎",
+"title": "知乎",
+"seller": "Beijing Zhizhetianxia Technology Co., Ltd.",
+"bundle": "com.zhihu.ios",
+"icon": "432274380.webp",
+"domains": [
+"zhihu.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "朴朴超市",
+"title": "朴朴超市-30分钟快送",
+"seller": "福州朴朴电子商务有限公司",
+"bundle": "com.pupumall.customer",
+"icon": "1144025167.webp",
+"domains": [],
+"aka": [
+"朴朴"
+],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "前程无忧",
+"title": "前程无忧51Job-求职招聘找工作",
+"seller": "前程无忧(51job.com)",
+"bundle": "com.51job.ios51job",
+"icon": "415443644.webp",
+"domains": [
+"51job.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "好大夫在线",
+"title": "好大夫在线",
+"seller": "Beijing Xinyi Qiangguo Technology Co., Limited",
+"bundle": "com.haodf.newPatient",
+"icon": "919502358.webp",
+"domains": [
+"haodf.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "百度",
+"title": "百度-AI智能搜索",
+"seller": "Beijing Baidu Netcom Science & Technology Co.,Ltd",
+"bundle": "com.baidu.BaiduMobile",
+"icon": "382201985.webp",
+"domains": [
+"baidu.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "天猫",
+"title": "天猫 - 大牌折上折，下单返2%",
+"seller": "浙江天猫网络有限公司",
+"bundle": "com.taobao.tmall",
+"icon": "518966501.webp",
+"domains": [
+"tmall.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "贝壳找房",
+"title": "贝壳找房-买房装修新房二手房租房平台",
+"seller": "Tianjin Xiaowu Information technology co., Ltd.",
+"bundle": "com.lianjia.beike",
+"icon": "1347663353.webp",
+"domains": [
+"ke.com"
+],
+"aka": [
+"贝壳"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "抖音极速版",
+"title": "抖音极速版",
+"seller": "Beijing Douyin Technology Co., Ltd.",
+"bundle": "com.ss.iphone.ugc.aweme.lite",
+"icon": "1477031443.webp",
+"domains": [],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "腾讯元宝",
+"title": "元宝-腾讯全能AI助手",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.hunyuan.app.chat",
+"icon": "6480446430.webp",
+"domains": [
+"yuanbao.tencent.com"
+],
+"aka": [
+"元宝"
+],
+"group": "AI",
+"hand": true
+},
+{
+"name": "帆书",
+"title": "帆书-「原樊登读书」精选好书，轻松阅读",
+"seller": "Shanghai Soybean Network Technology Co., Ltd.",
+"bundle": "com.kebida.dushu",
+"icon": "963152777.webp",
+"domains": [],
+"aka": [
+"樊登读书"
+],
+"group": "学习",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "美颜相机",
+"title": "美颜相机",
+"seller": "Meitu Technology Co., Ltd.",
+"bundle": "com.meitu.myxj",
+"icon": "592331499.webp",
+"domains": [],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "抖店",
+"title": "抖店-抖音电商商家版",
+"seller": "Shanghai Gewu Zhipin Network Technology Co., Ltd.",
+"bundle": "com.ss.ios.merchant",
+"icon": "1512943167.webp",
+"domains": [
+"fxg.jinritemai.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true
+},
+{
+"name": "山姆会员商店",
+"title": "山姆会员商店",
+"seller": "沃尔玛(中国)投资有限公司",
+"bundle": "cn.samsclub.iphone",
+"icon": "818237113.webp",
+"domains": [
+"samsclub.cn"
+],
+"aka": [
+"山姆"
+],
+"group": "电商",
+"hand": true
+},
+{
+"name": "掌上生活",
+"title": "掌上生活-招商银行信用卡",
+"seller": "招商银行",
+"bundle": "com.cmbchina.cmblife",
+"icon": "398453262.webp",
+"domains": [
+"cmbchina.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "花小猪打车",
+"title": "花小猪打车-打车顺风车代驾都便宜",
+"seller": "Beijing HongYiBo Technology Co., Ltd",
+"bundle": "com.huaxiaozhu.rider",
+"icon": "1496121983.webp",
+"domains": [],
+"aka": [
+"花小猪"
+],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "叮咚买菜",
+"title": "叮咚买菜——品质之爱",
+"seller": "Shanghai 100 meters Network Technology Co., Ltd.",
+"bundle": "com.mmbang.neighborhood",
+"icon": "768082524.webp",
+"domains": [
+"100.me"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "小黑盒",
+"title": "小黑盒 - 八千万游戏玩家社区",
+"seller": "Qingfeng(Beijing)Technology Co., Ltd.",
+"bundle": "com.max.xiaoheihe",
+"icon": "1244505010.webp",
+"domains": [
+"xiaoheihe.cn"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "猎聘",
+"title": "猎聘-专业招聘App",
+"seller": "同道精英(天津)信息技术有限公司",
+"bundle": "com.lietou.insw-c-ios-iphone",
+"icon": "540996859.webp",
+"domains": [
+"liepin.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "Kimi",
+"title": "Kimi",
+"seller": "Moonshot AI",
+"bundle": "com.moonshot.kimichat",
+"icon": "6474233312.webp",
+"domains": [
+"kimi.com",
+"kimi.moonshot.cn"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "同花顺",
+"title": "同花顺-炒股、股票",
+"seller": "Zhejiang Royalflush Cloud Software Co., Ltd.",
+"bundle": "cn.com.10jqka.IHexin",
+"icon": "303191318.webp",
+"domains": [
+"10jqka.com.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "百度贴吧",
+"title": "百度贴吧",
+"seller": "Beijing Baidu Netcom Science & Technology Co.,Ltd",
+"bundle": "com.baidu.tieba",
+"icon": "477927812.webp",
+"domains": [
+"tieba.baidu.com"
+],
+"aka": [
+"贴吧"
+],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "全民K歌",
+"title": "全民K歌-你其实很会唱歌",
+"seller": "Tencent Technology (Shanghai) Company Limited",
+"bundle": "com.tencent.QQKSong",
+"icon": "910513149.webp",
+"domains": [
+"kg.qq.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "菜鸟",
+"title": "菜鸟—快递物流轻松查寄取",
+"seller": "杭州菜鸟物流信息科技有限公司",
+"bundle": "com.cainiao.cnwireless",
+"icon": "951610982.webp",
+"domains": [
+"cainiao.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "交通银行",
+"title": "交通银行",
+"seller": "交通银行",
+"bundle": "com.bankcomm.Bankcomm",
+"icon": "337876534.webp",
+"domains": [
+"bankcomm.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "粉笔",
+"title": "粉笔-大学生及在职考编考证神器",
+"seller": "北京粉笔蓝天科技有限公司",
+"bundle": "com.fenbi.ape.gwy",
+"icon": "584660358.webp",
+"domains": [
+"fenbi.com"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "识货",
+"title": "识货-购物之前要识货",
+"seller": "Shanghai Shizhi Information Technology Co., Ltd.",
+"bundle": "com.hupu.shihuo",
+"icon": "875177200.webp",
+"domains": [
+"shihuo.cn"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 135
+},
+{
+"name": "网易邮箱大师",
+"title": "网易邮箱大师-AI智能邮件助理",
+"seller": "NetEase (Hangzhou) Network Co., Ltd.",
+"bundle": "com.netease.mailmaster",
+"icon": "897003024.webp",
+"domains": [
+"mail.163.com"
+],
+"aka": [
+"网易邮箱"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "蚂蚁财富",
+"title": "蚂蚁财富-基金、股票",
+"seller": "Ant Wealth (Shanghai) Technology Co., Ltd.",
+"bundle": "com.antfortune.wealth",
+"icon": "1025628019.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "酷我音乐",
+"title": "酷我音乐-好音质用酷我",
+"seller": "Kuwo Tianjin Co., Ltd.",
+"bundle": "com.yeelion.kwplayer",
+"icon": "588673713.webp",
+"domains": [
+"kuwo.cn"
+],
+"aka": [
+"酷我"
+],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "豆瓣",
+"title": "豆瓣",
+"seller": "Beijing Douwang Technology Company Limited",
+"bundle": "com.douban.frodo",
+"icon": "907002334.webp",
+"domains": [
+"douban.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "国家反诈中心",
+"title": "国家反诈中心",
+"seller": "criminal investigation department ministry of public security",
+"bundle": "com.AppStore.NationalFraudCenterHicore",
+"icon": "1552823102.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "咪咕视频",
+"title": "咪咕视频-上咪咕看CBA",
+"seller": "咪咕视讯科技有限公司",
+"bundle": "com.wondertek.hecmccmobile",
+"icon": "787130974.webp",
+"domains": [
+"miguvideo.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true,
+"source": "网站",
+"px": 48
+},
+{
+"name": "学习强国",
+"title": "学习强国",
+"seller": "The Publicity and Public Opinion Research Center",
+"bundle": "cn.xuexi.qg",
+"icon": "1426355645.webp",
+"domains": [
+"xuexi.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "下厨房",
+"title": "下厨房-美食菜谱",
+"seller": "下厨房",
+"bundle": "com.xiachufang.recipe",
+"icon": "460979760.webp",
+"domains": [
+"xiachufang.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "丁香医生",
+"title": "丁香医生 - 三甲医生在线问",
+"seller": "杭州丁香健康管理有限公司",
+"bundle": "cn.dxy.aspirinpro",
+"icon": "911261462.webp",
+"domains": [
+"dxy.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "爱回收",
+"title": "爱回收-上市公司上门啥都收",
+"seller": "上海万物新生信息科技集团有限公司",
+"bundle": "com.aihuishou.AiHuiShouApp",
+"icon": "1059930957.webp",
+"domains": [
+"aihuishou.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 192
+},
+{
+"name": "探探",
+"title": "探探－探索精彩探索爱",
+"seller": "Tantan Cultural Development (Beijing) Co., Ltd.",
+"bundle": "com.yaymedialabs.putong",
+"icon": "861891048.webp",
+"domains": [
+"tantanapp.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "虎牙",
+"title": "虎牙直播-游戏互动直播平台",
+"seller": "广州虎牙信息科技有限公司",
+"bundle": "com.yy.kiwi",
+"icon": "871095743.webp",
+"domains": [
+"huya.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "得到",
+"title": "得到-课程听书电子书",
+"seller": "luojilab",
+"bundle": "com.luojilab.LuoJiFM-IOS",
+"icon": "1016323413.webp",
+"domains": [
+"dedao.cn"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "汽车之家",
+"title": "汽车之家-5亿人都在用的汽车App",
+"seller": "Autohome",
+"bundle": "com.autohome",
+"icon": "385919493.webp",
+"domains": [
+"autohome.com.cn"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "千牛",
+"title": "千牛",
+"seller": "浙江淘宝网络有限公司",
+"bundle": "com.taobao.sellerplatform",
+"icon": "590217303.webp",
+"domains": [
+"myseller.taobao.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 288
+},
+{
+"name": "LOFTER",
+"title": "网易LOFTER",
+"seller": "Hangzhou NetEase Yuanqi Technology Co., Ltd.",
+"bundle": "com.netease.lofter",
+"icon": "494514224.webp",
+"domains": [
+"lofter.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "斗鱼",
+"title": "斗鱼-超高清游戏直播视频娱乐平台",
+"seller": "Wuhan Ouyue Online TV Co.,Ltd.",
+"bundle": "tv.douyu.live",
+"icon": "863882795.webp",
+"domains": [
+"douyu.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"source": "网站",
+"px": 48
+},
+{
+"name": "蜻蜓FM",
+"title": "蜻蜓FM「听小说新闻广播电台收音机」相声评书",
+"seller": "Shanghai MarkPhone Culture Media Co., Ltd.",
+"bundle": "com.Qting.QTTour",
+"icon": "506685538.webp",
+"domains": [
+"qingting.fm"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "掌阅",
+"title": "掌阅 - 引领品质阅读",
+"seller": "IReader Technology Co., Ltd.",
+"bundle": "com.zhangyue.zyiReader.iReader",
+"icon": "463150061.webp",
+"domains": [
+"ireader.com"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "什么值得买",
+"title": "什么值得买",
+"seller": "Beijing Zhidemai Technology Co., Ltd.",
+"bundle": "com.smzdm.client.ios",
+"icon": "518213356.webp",
+"domains": [
+"smzdm.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "腾讯文档",
+"title": "腾讯文档",
+"seller": "Tencent Technology (Shenzhen) Company Limited",
+"bundle": "com.tencent.txdocs",
+"icon": "1370780836.webp",
+"domains": [
+"docs.qq.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "脉脉",
+"title": "脉脉-AI时代的求职招聘平台",
+"seller": "Taou",
+"bundle": "com.taou.NeiTui",
+"icon": "718659370.webp",
+"domains": [
+"maimai.cn"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "苏宁易购",
+"title": "苏宁易购",
+"seller": "Suning Commerce Group Co.,Ltd.",
+"bundle": "SuningEMall",
+"icon": "424598114.webp",
+"domains": [
+"suning.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "扇贝单词",
+"title": "扇贝单词英语版-四六级背单词、考研单词必备",
+"seller": "Nanjing Beiwan Information & Tech Ltd.",
+"bundle": "com.beeblio.sentence",
+"icon": "698013609.webp",
+"domains": [
+"shanbay.com"
+],
+"aka": [
+"扇贝"
+],
+"group": "学习",
+"hand": true
+},
+{
+"name": "西瓜视频",
+"title": "西瓜视频",
+"seller": "Beijing Douyin Information Service Co., Ltd.",
+"bundle": "com.ss.iphone.article.Video",
+"icon": "1134496215.webp",
+"domains": [
+"ixigua.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "顺丰速运",
+"title": "顺丰速运-快递查寄收 不止是快",
+"seller": "顺丰",
+"bundle": "com.sf-express.waybillcn",
+"icon": "899529698.webp",
+"domains": [
+"sf-express.com"
+],
+"aka": [
+"顺丰"
+],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "比心",
+"title": "比心-找游戏陪练上比心APP就够了",
+"seller": "Shanghai Yepu Network Technology Co.,Ltd.",
+"bundle": "com.yitan.bixin",
+"icon": "1286964732.webp",
+"domains": [],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "中国大学MOOC",
+"title": "中国大学MOOC（慕课）",
+"seller": "Hangzhou Wangyi Critical Point Education Technology Co., Ltd.",
+"bundle": "com.netease.edumooc",
+"icon": "977883304.webp",
+"domains": [
+"icourse163.org"
+],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "途家",
+"title": "途家民宿-民宿客栈和短租预订平台",
+"seller": "Tujia Online Information Technology (Beijing) Co., Ltd.",
+"bundle": "com.tujia.tujia",
+"icon": "582934943.webp",
+"domains": [
+"tujia.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "有道翻译官",
+"title": "有道翻译官-107种语言翻译",
+"seller": "Beijing NetEase Youdao Computer System Co.,Ltd",
+"bundle": "youdao.trans",
+"icon": "576337924.webp",
+"domains": [
+"dict.youdao.com",
+"youdao.com"
+],
+"aka": [
+"有道"
+],
+"group": "学习",
+"hand": true
+},
+{
+"name": "轻颜",
+"title": "轻颜 - 记录美一刻",
+"seller": "深圳市脸萌科技有限公司",
+"bundle": "com.light.beauty",
+"icon": "1375390276.webp",
+"domains": [],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "阿里云盘",
+"title": "阿里云盘",
+"seller": "Hangzhou DuanquNetwork Media Technology Co., Ltd.",
+"bundle": "com.alicloud.smartdrive",
+"icon": "1494661473.webp",
+"domains": [
+"alipan.com",
+"aliyundrive.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "东方财富",
+"title": "东方财富-股票、炒股、理财",
+"seller": "东方财富信息股份有限公司",
+"bundle": "com.eastmoney.iphone",
+"icon": "423525686.webp",
+"domains": [
+"eastmoney.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "小猿搜题",
+"title": "小猿搜题-32亿题库，作业解析全",
+"seller": "Beijing Yuanli Science and Technology Co., Ltd.",
+"bundle": "com.fenbi.solar",
+"icon": "906995758.webp",
+"domains": [],
+"aka": [],
+"group": "学习",
+"hand": true
+},
+{
+"name": "荔枝",
+"title": "荔枝-人人都是播客",
+"seller": "Guangzhou Lizhi Network Technology Company Limited",
+"bundle": "com.lizhi.lizhifm",
+"icon": "1093693053.webp",
+"domains": [
+"lizhi.fm"
+],
+"aka": [],
+"group": "影音阅读",
+"hand": true
+},
+{
+"name": "米游社",
+"title": "米游社",
+"seller": "姬米花",
+"bundle": "com.miHoYo.mhybbs",
+"icon": "1470182559.webp",
+"domains": [
+"miyoushe.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "唱吧",
+"title": "唱吧-海量曲库专业K歌",
+"seller": "Beijing Kuzhi Tech ltd",
+"bundle": "com.changba.ktv",
+"icon": "509885060.webp",
+"domains": [
+"changba.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "原神",
+"title": "原神-6周年",
+"seller": "miHoYo Games",
+"bundle": "com.miHoYo.Yuanshen",
+"icon": "1467190251.webp",
+"domains": [
+"ys.mihoyo.com"
+],
+"aka": [],
+"group": "游戏",
+"hand": true
+},
+{
+"name": "YY",
+"title": "YY-直播交友软件",
+"seller": "Guangzhou Jinhong Network Media Co., Ltd.",
+"bundle": "yyvoice",
+"icon": "427941017.webp",
+"domains": [
+"yy.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true,
+"social": true
+},
+{
+"name": "实习僧",
+"title": "实习僧—大学生求职招聘找工作平台",
+"seller": "Mshare Network Technology Co., Ltd.",
+"bundle": "com.mshare.sxsiosapp",
+"icon": null,
+"domains": [
+"shixiseng.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "当当",
+"title": "当当-买书当然是当当",
+"seller": "Beijing DangDangWang Information Technology Co., Ltd",
+"bundle": "com.dangdang.iphone",
+"icon": "445573854.webp",
+"domains": [
+"dangdang.com"
+],
+"aka": [],
+"group": "电商",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "WiFi万能钥匙",
+"title": "WiFi万能钥匙极速版 - 安全wi-fi无线上网管家",
+"seller": "Nanjing LinkWiFi Network Technology Co., Ltd.",
+"bundle": "com.linkwifi.wifikey",
+"icon": "1544429501.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "曹操出行",
+"title": "曹操出行-打车网约车专车顺风车平台",
+"seller": "杭州优行科技有限公司",
+"bundle": "com.caocao.customer",
+"icon": "1034208598.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "文心",
+"title": "文心 - 百度旗下全能AI助手",
+"seller": "Beijing Baidu Netcom Science & Technology Co.,Ltd",
+"bundle": "com.baidu.baidunewapp",
+"icon": "6446882473.webp",
+"domains": [
+"yiyan.baidu.com"
+],
+"aka": [
+"文心一言",
+"文小言"
+],
+"group": "AI",
+"hand": true
+},
+{
+"name": "T3出行",
+"title": "T3出行-高品质打车平台",
+"seller": "Nanjing Leading Technology Co., Ltd.",
+"bundle": "com.t3go.passenger",
+"icon": "1460554848.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "腾讯微云",
+"title": "腾讯微云-智能网盘",
+"seller": "Tencent Technology (Shanghai) Company Limited",
+"bundle": "com.tencent.weiyun",
+"icon": "522700349.webp",
+"domains": [
+"weiyun.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "链家",
+"title": "链家",
+"seller": "Beitatong Technology(Beijing)Co., Ltd.",
+"bundle": "com.exmart.HomeLink",
+"icon": "405882753.webp",
+"domains": [
+"lianjia.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "智谱清言",
+"title": "智谱清言 - 一站式解放AI生产力",
+"seller": "Beijing Knowledge Atlas Technology Joint Stock Company Limited",
+"bundle": "com.zhipu.chatglm",
+"icon": "6450893458.webp",
+"domains": [
+"chatglm.cn"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "快递100",
+"title": "快递100",
+"seller": "深圳前海百递网络有限公司",
+"bundle": "com.youshang.kuaidi100",
+"icon": "458270120.webp",
+"domains": [
+"kuaidi100.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "皮皮虾",
+"title": "皮皮虾 - 年轻人聚集的内容互动社区",
+"seller": "Fujian PiPi Dance Technology Co., Ltd.",
+"bundle": "com.bd.iphone.super",
+"icon": "1393912676.webp",
+"domains": [
+"pipix.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "马蜂窝",
+"title": "马蜂窝-全球旅游攻略,旅行度假酒店预订",
+"seller": "马蜂窝旅游网",
+"bundle": "cn.mafengwo.www",
+"icon": "406596432.webp",
+"domains": [
+"mafengwo.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "自如",
+"title": "自如",
+"seller": "北京自如信息科技有限公司",
+"bundle": "com.ziroom.ZiroomProject",
+"icon": "685872176.webp",
+"domains": [
+"ziroom.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "中华万年历",
+"title": "中华万年历-日历万年历天气记事工具",
+"seller": "Etouch",
+"bundle": "cn.etouch.ecalendar.ipad",
+"icon": "505424979.webp",
+"domains": [],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "即刻",
+"title": "即刻App",
+"seller": "Shanghai Ruoyou Network Technology Co., Ltd.",
+"bundle": "com.ruguoapp.jike",
+"icon": "966129812.webp",
+"domains": [
+"okjike.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "陌陌",
+"title": "陌陌极速版—直播交友视频聊天软件",
+"seller": "Beijing Momo Technology Group Co., Ltd.",
+"bundle": "com.wemomo.young",
+"icon": "1367143902.webp",
+"domains": [
+"immomo.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "最右",
+"title": "最右",
+"seller": "XiaoChuan Technology Co., Ltd.",
+"bundle": "cn.xiaochuankeji.tieba",
+"icon": "942443472.webp",
+"domains": [
+"izuiyou.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "绿洲",
+"title": "绿洲-遇见美好遇见你",
+"seller": "Weibo Internet Technology (China) Co.Ltd.",
+"bundle": "com.sina.oasis",
+"icon": "1459204896.webp",
+"domains": [
+"oasis.weibo.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "今日头条",
+"title": "今日头条",
+"seller": "Beijing Douyin Information Service Co., Ltd.",
+"bundle": "com.ss.iphone.article.News",
+"icon": "529092160.webp",
+"domains": [
+"toutiao.com"
+],
+"aka": [
+"头条"
+],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "网易新闻",
+"title": "网易新闻-头条新闻视频资讯平台",
+"seller": "NetEase Media Technology (Beijing) Co., Ltd.",
+"bundle": "com.netease.news",
+"icon": "425349261.webp",
+"domains": [
+"news.163.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "腾讯新闻",
+"title": "腾讯新闻",
+"seller": "Tencent Technology (Beijing) Company Limited",
+"bundle": "com.tencent.info",
+"icon": "399363156.webp",
+"domains": [
+"news.qq.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "澎湃新闻",
+"title": "澎湃新闻-时政新闻资讯",
+"seller": "Shanghai Dongfang Newspaper Co.Ltd",
+"bundle": "cn.thepaper.paper",
+"icon": "878962716.webp",
+"domains": [
+"thepaper.cn"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "凤凰新闻",
+"title": "凤凰新闻-热点头条新闻抢先看",
+"seller": "Beijing TianyingJiuzhou Network Technology Co. Ltd",
+"bundle": "ifengNews",
+"icon": "395133418.webp",
+"domains": [
+"ifeng.com"
+],
+"aka": [],
+"group": "社交社区",
+"hand": true
+},
+{
+"name": "天天基金",
+"title": "天天基金-基金投资理财",
+"seller": "East Money Information Co.,Ltd.",
+"bundle": "com.eastmoney.jijin",
+"icon": "531212368.webp",
+"domains": [
+"1234567.com.cn"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "雪球",
+"title": "雪球 - 基金股票私募交流交易平台",
+"seller": "Snowball Finance Inc",
+"bundle": "com.xueqiu",
+"icon": "492180369.webp",
+"domains": [
+"xueqiu.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "中通快递",
+"title": "中通快递",
+"seller": "ZTO Express Stock Co., Ltd.",
+"bundle": "cn.zto.ztoExpress",
+"icon": "713517954.webp",
+"domains": [
+"zto.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true,
+"source": "archive"
+},
+{
+"name": "墨迹天气",
+"title": "墨迹天气-让未知可先知",
+"seller": "Beijing MojiFengyun Technology Co.,Ltd.",
+"bundle": "com.moji.MojiWeather",
+"icon": "434209233.webp",
+"domains": [
+"moji.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "彩云天气",
+"title": "彩云天气-为您预报几点几分下雨",
+"seller": "Beijing ColorfulClouds Technology Co., Ltd.",
+"bundle": "net.colorfulclouds.app",
+"icon": "847764912.webp",
+"domains": [
+"caiyunapp.com"
+],
+"aka": [],
+"group": "生活出行",
+"hand": true
+},
+{
+"name": "石墨文档",
+"title": "石墨文档 - 在线文档协作编辑和表格制作",
+"seller": "ChuXin Tec Co., Ltd.",
+"bundle": "chuxin.shimo.wendang.2014",
+"icon": "1013727678.webp",
+"domains": [
+"shimo.im"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "语雀",
+"title": "语雀 - 文档笔记和知识库工具",
+"seller": "Ant Financial Hangzhou Network Technology Co., Ltd.",
+"bundle": "com.yuque.mobile.ios.app",
+"icon": "1601937668.webp",
+"domains": [
+"yuque.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "有道云笔记",
+"title": "有道云笔记-笔记扫描效率办公",
+"seller": "Hangzhou NetEase Bamboo Mail Technology Co., Ltd.",
+"bundle": "com.youdao.note.iphone",
+"icon": "450748070.webp",
+"domains": [
+"note.youdao.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "印象笔记",
+"title": "印象笔记-AI知识库,多端同步,会议录音,清单导图,全域剪藏",
+"seller": "Beijing Yinxiang Biji Technologies Co., Ltd.",
+"bundle": "com.yinxiang.iPhone",
+"icon": "1356054761.webp",
+"domains": [
+"yinxiang.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true
+},
+{
+"name": "牛客",
+"title": "牛客-大学生实习求职找工作神器",
+"seller": "Beijing Nowcoder Technology Co., Ltd.",
+"bundle": "com.nowcoder.app.florida",
+"icon": "962209511.webp",
+"domains": [
+"nowcoder.com"
+],
+"aka": [],
+"group": "办公招聘",
+"hand": true,
+"source": "网站",
+"px": 32
+},
+{
+"name": "讯飞星火",
+"title": "讯飞星火-越用越懂你的AI助手",
+"seller": "Wuhu Zhihuigu Technology Service Co., Ltd.",
+"bundle": "com.iFlytek.GPT",
+"icon": "6449919551.webp",
+"domains": [
+"xinghuo.xfyun.cn"
+],
+"aka": [],
+"group": "AI",
+"hand": true
+},
+{
+"name": "崩坏：星穹铁道",
+"title": "崩坏：星穹铁道",
+"seller": "Shanghai miHoYo YingTie Technology Co., Ltd.",
+"bundle": "com.miHoYo.hkrpg",
+"icon": "1523037824.webp",
+"domains": [
+"sr.mihoyo.com"
+],
+"aka": [],
+"group": "游戏",
+"hand": true
+},
+{
+"name": "红果短剧",
+"title": "红果短剧 - 海量热门短剧随心看",
+"seller": "Beijing Bimo Liuxiang Technology Co., Ltd.",
+"bundle": "com.phoenix.video",
+"icon": "6451407032.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 1
+},
+{
+"name": "国家网络身份认证",
+"title": "国家网络身份认证",
+"seller": "中华人民共和国公安部",
+"bundle": "cn.cyberIdentity.certification",
+"icon": "1588080869.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 1
+},
+{
+"name": "电子税务局",
+"title": "电子税务局",
+"seller": "State Administration of Taxation",
+"bundle": "cn.gov.chinatax.gt4.app",
+"icon": "6468941332.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 1
+},
+{
+"name": "学信网",
+"title": "学信网",
+"seller": "中国高等教育学生信息网(学信网)",
+"bundle": "cn.com.chsi.chsiapp",
+"icon": "1488854568.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 1
+},
+{
+"name": "国家医保服务平台",
+"title": "国家医保服务平台",
+"seller": "National Healthcare Security Administration",
+"bundle": "cn.hsa.app",
+"icon": "1490383593.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 1
+},
+{
+"name": "小米运动健康",
+"title": "小米运动健康",
+"seller": "Beijing Xiaomi Co., Ltd",
+"bundle": "com.xiaomi.miwatch.pro",
+"icon": "1493500777.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 1
+},
+{
+"name": "今日水印相机",
+"title": "今日水印相机-时间地点经纬度打卡拍照",
+"seller": "北京小嘿科技有限责任公司",
+"bundle": "com.xhey.XCamera",
+"icon": "1319071502.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 2
+},
+{
+"name": "多闪",
+"title": "多闪",
+"seller": "Beijing Douyin Technology Co., Ltd.",
+"bundle": "my.maya.iphone",
+"icon": "1435602536.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 3,
+"social": true
+},
+{
+"name": "麦当劳McDonald's",
+"title": "麦当劳McDonald's - 到店取餐 麦咖啡 麦乐送",
+"seller": "McDonald's (China) Co., Ltd.",
+"bundle": "com.mcdonalds.gma.cn",
+"icon": "1054598922.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 3
+},
+{
+"name": "驾考宝典",
+"title": "驾考宝典-2026驾校学车考驾照科目一科目四理论培训题库软件",
+"seller": "武汉木仓科技股份有限公司",
+"bundle": "cn.mucang.ios.jiakaobaodianhuoche",
+"icon": "491024740.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 3
+},
+{
+"name": "番茄畅听",
+"title": "番茄畅听-海量小说音乐评书全场畅听",
+"seller": "Beijing Zhending Technology Co., Ltd.",
+"bundle": "com.xs.fm",
+"icon": "1508443800.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 3
+},
+{
+"name": "大麦",
+"title": "大麦 - 电影、演出、体育购票平台",
+"seller": "Beijing Damai Cultural Media Development Co., Ltd.",
+"bundle": "cn.damai.iphone",
+"icon": "513829338.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 5
+},
+{
+"name": "Google Maps",
+"title": "Google 地图",
+"seller": "Google",
+"bundle": "com.google.Maps",
+"icon": "585027354.webp",
+"domains": [
+"maps.google.com"
+],
+"aka": [
+"谷歌地图"
+],
+"group": "国外工具办公",
+"hand": true,
+"rank": 5,
+"region": "intl"
+},
+{
+"name": "懂球帝",
+"title": "懂球帝 - 球迷优选 · 大赛标配",
+"seller": "Hainan Football-Loving Girl Network Technology Co., Ltd.",
+"bundle": "com.data4sports.app",
+"icon": "6740233629.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 5
+},
+{
+"name": "扫描全能王",
+"title": "扫描全能王-手机扫描仪 & PDF图片转文字",
+"seller": "INTSIG Information Co., Ltd",
+"bundle": "com.intsig.CamScannerLite",
+"icon": "388627783.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 6
+},
+{
+"name": "米家",
+"title": "米家",
+"seller": "Beijing Xiaomi Co., Ltd",
+"bundle": "com.xiaomi.mihome",
+"icon": "957323480.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 6
+},
+{
+"name": "车来了",
+"title": "车来了-精准实时公交地铁,公共出行助手",
+"seller": "武汉元光科技有限公司",
+"bundle": "com.chelaile.lite",
+"icon": "667831823.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 6
+},
+{
+"name": "书旗小说",
+"title": "书旗小说-看小说大全的电子书阅读神器",
+"seller": "Zhiyuan Yuedu (Guangzhou) Literature Information Technology Co., Ltd.",
+"bundle": "com.shuqicenter.reader",
+"icon": "733689509.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 6
+},
+{
+"name": "网上国网",
+"title": "网上国网",
+"seller": "国家电网有限公司客户服务中心",
+"bundle": "com.wsgw.zsdl95598",
+"icon": "1438998315.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 7
+},
+{
+"name": "智慧中小学",
+"title": "智慧中小学-国家中小学智慧教育平台",
+"seller": "中央电化教育馆",
+"bundle": "com.class.national",
+"icon": "1497477307.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 7
+},
+{
+"name": "奥维互动地图",
+"title": "奥维互动地图",
+"seller": "Beijing Ovital Software Co.,Ltd.",
+"bundle": "com.ovital.omapTool",
+"icon": "505884327.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 7
+},
+{
+"name": "肯德基KFC",
+"title": "肯德基KFC（官方版）",
+"seller": "肯鼎行信息科技(上海)有限公司",
+"bundle": "com.yum.kfc.brand",
+"icon": "587238847.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 7
+},
+{
+"name": "会玩",
+"title": "会玩 - 聚一起更好玩",
+"seller": "Wuhan Weipai Network Technology Co., Ltd.",
+"bundle": "com.wepie.wespy",
+"icon": "790133739.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 8,
+"social": true
+},
+{
+"name": "酷狗概念版",
+"title": "酷狗概念版-酷狗音乐畅听过亿歌曲",
+"seller": "Guangzhou KuGou Technology CO. , LTD",
+"bundle": "com.kugou.kgyouth",
+"icon": "1480205582.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 8
+},
+{
+"name": "京东外卖",
+"title": "京东外卖-更快更便宜",
+"seller": "JD",
+"bundle": "com.jd.waimai",
+"icon": "6752605146.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 8
+},
+{
+"name": "鱼泡直聘",
+"title": "鱼泡直聘-找工作招聘求职招人软件",
+"seller": "Yibin Fengguan Network Technology Co., Ltd",
+"bundle": "com.tuqiao.easyjob",
+"icon": "6504617252.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 8
+},
+{
+"name": "微店",
+"title": "微店",
+"seller": "Beijing Koudai Technology Co., Ltd.",
+"bundle": "com.koudai.weidian.buyer",
+"icon": "860384719.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 9
+},
+{
+"name": "夸克网盘",
+"title": "夸克网盘-Live图无损，极速无广",
+"seller": "广州市动悦信息技术有限公司",
+"bundle": "com.quark.clouddrive",
+"icon": "6755949705.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 9
+},
+{
+"name": "邮储银行",
+"title": "邮储银行",
+"seller": "中国邮政储蓄银行",
+"bundle": "com.psbc.mobilebank",
+"icon": "493489515.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 9
+},
+{
+"name": "MOMO陌陌",
+"title": "MOMO陌陌",
+"seller": "Beijing Momo Technology Group Co., Ltd.",
+"bundle": "com.wemomo.momoappdemo1",
+"icon": "448165862.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 9,
+"social": true
+},
+{
+"name": "华住会",
+"title": "华住会",
+"seller": "China Lodging Group Co., Ltd.",
+"bundle": "com.htinns.iphone",
+"icon": "556808349.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 9
+},
+{
+"name": "e高速",
+"title": "e高速",
+"seller": "Shandong Hi-Speed Xinlian Technology Co., Ltd",
+"bundle": "com.sdhsie.westeros.weirwood",
+"icon": "899396335.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 9
+},
+{
+"name": "他趣",
+"title": "他趣-主动就有故事",
+"seller": "Hubei Haibao Taqu Entertainment Technology Co., Ltd",
+"bundle": "cn.ishengsheng.xingjiabi",
+"icon": "539988420.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 11,
+"social": true
+},
+{
+"name": "和平营地",
+"title": "和平营地",
+"seller": "Shenzhen Tencent Tianyou Technology Ltd",
+"bundle": "com.tencent.gamehelper.pg",
+"icon": "1336435685.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 12,
+"social": true
+},
+{
+"name": "网易小蜜蜂",
+"title": "网易小蜜蜂",
+"seller": "Shanghai NetEase Bee Culture Media Co., Ltd.",
+"bundle": "com.netease.community",
+"icon": "6467381750.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 13,
+"social": true
+},
+{
+"name": "千岛",
+"title": "千岛-潮玩族剧本杀拼豆图纸奇货手办模型电玩小卡吧唧卡牌桌游",
+"seller": "Shanghai BiYouHuiXiang Intelligence Technology Co., Ltd",
+"bundle": "tech.echoing.kuril",
+"icon": "1492978492.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 14,
+"social": true
+},
+{
+"name": "TT语音",
+"title": "TT语音",
+"seller": "广州趣丸网络科技有限公司",
+"bundle": "com.yiyou.tt",
+"icon": "1012317813.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 16,
+"social": true
+},
+{
+"name": "点淘",
+"title": "点淘-淘宝直播官方APP",
+"seller": "Zhejiang Diantao HaoWu Network Co., Ltd.",
+"bundle": "com.taobao.live",
+"icon": "1448831879.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 16
+},
+{
+"name": "网易大神",
+"title": "网易大神",
+"seller": "Guangzhou NetEase Computer System Co.Ltd",
+"bundle": "com.netease.godlike",
+"icon": "1359055423.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 17,
+"social": true
+},
+{
+"name": "233乐园",
+"title": "233乐园-游戏社区",
+"seller": "Xiamen Tianhai Technology Co., Ltd.",
+"bundle": "com.meta.leyuan",
+"icon": "1508067856.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 19,
+"social": true
+},
+{
+"name": "KOOK",
+"title": "KOOK",
+"seller": "杭州逍遥一下科技有限公司",
+"bundle": "com.xiaoyaoyixia.kaihei",
+"icon": "1501289327.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 20,
+"social": true
+},
+{
+"name": "牵手",
+"title": "牵手-要求越多 推的越准",
+"seller": "携手同心科技(北京)有限公司",
+"bundle": "com.yaymedialabs.love",
+"icon": "1475216610.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 21,
+"social": true
+},
+{
+"name": "Facebook",
+"title": "Facebook",
+"seller": "Meta Platforms, Inc.",
+"bundle": "com.facebook.Facebook",
+"icon": "284882215.webp",
+"domains": [
+"facebook.com",
+"fb.com"
+],
+"aka": [
+"脸书"
+],
+"group": "国外社交",
+"hand": true,
+"rank": 22,
+"social": true,
+"region": "intl"
+},
+{
+"name": "淘宝特价版",
+"title": "淘宝特价版",
+"seller": "杭州拣值了电子商务有限公司",
+"bundle": "com.taobao.special",
+"icon": "1340376323.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 23
+},
+{
+"name": "爱聊",
+"title": "爱聊",
+"seller": "Shenzhen Jinyun Network Technology Co., Ltd",
+"bundle": "com.paopao.ailiao",
+"icon": "1468244744.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 24,
+"social": true
+},
+{
+"name": "央视频",
+"title": "央视频",
+"seller": "Yangshipin",
+"bundle": "com.cctv.yangshipin.app.iphone",
+"icon": "1479814602.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false,
+"rank": 24
+},
+{
+"name": "Uki",
+"title": "Uki-有趣的人在等你",
+"seller": "Chenlong Shanghai Information Technology Co. Ltd",
+"bundle": "cn.neoclub.uki",
+"icon": "1298912284.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 25,
+"social": true
+},
+{
+"name": "4399游戏盒",
+"title": "4399游戏盒",
+"seller": "四三九九网络股份有限公司",
+"bundle": "cn.4399.gamehotspot",
+"icon": "1438381485.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 26,
+"social": true
+},
+{
+"name": "心遇",
+"title": "心遇",
+"seller": "杭州网易云音乐科技有限公司",
+"bundle": "com.netease.moyi",
+"icon": "1516567721.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 28,
+"social": true
+},
+{
+"name": "三条",
+"title": "三条",
+"seller": "Beijing Baimo Technology Co., Ltd",
+"bundle": "com.baimo.santiao",
+"icon": "6751828209.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 29,
+"social": true
+},
+{
+"name": "蝙蝠",
+"title": "蝙蝠-安全加密聊天软件",
+"seller": "ChengDu Ciyuan zhishi Technology Co., Ltd",
+"bundle": "com.zsim.bzychat",
+"icon": "1661048017.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 30,
+"social": true
+},
+{
+"name": "街猫",
+"title": "街猫｜照顾流浪猫，省钱又省力",
+"seller": "广西哈宠网络科技有限公司",
+"bundle": "com.hello.jiemao",
+"icon": "6446309235.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 31,
+"social": true
+},
+{
+"name": "会会交友",
+"title": "会会交友",
+"seller": "Hainan Hongrong Network Technology Co.,LTD",
+"bundle": "com.makx.live",
+"icon": "1618393866.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 32,
+"social": true
+},
+{
+"name": "飞机",
+"title": "飞机-安全加密聊天软件",
+"seller": "Flight Team",
+"bundle": "com.flight.airchat",
+"icon": "6478190856.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 34,
+"social": true
+},
+{
+"name": "火星",
+"title": "火星-聊天、分享、合拍welog",
+"seller": "北京乐之星科技有限公司",
+"bundle": "com.huohuo.bishang816",
+"icon": "1581561696.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 35,
+"social": true
+},
+{
+"name": "可颂",
+"title": "可颂-发现生活的100种可能",
+"seller": "深圳市脸萌科技有限公司",
+"bundle": "com.ss.iphone.ugc.sicilycm",
+"icon": "6479338276.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 36,
+"social": true
+},
+{
+"name": "连信",
+"title": "连信-同城邂逅真人交友",
+"seller": "Zhejiang Jianxin Technology Co., Ltd.",
+"bundle": "com.zenmen.palmchat",
+"icon": "1217374522.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 37,
+"social": true
+},
+{
+"name": "青藤之恋",
+"title": "青藤之恋",
+"seller": "Wuhan Huiyou Network Technology Co.,Ltd.",
+"bundle": "com.wepie.ivylove",
+"icon": "1472343551.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 38,
+"social": true
+},
+{
+"name": "YY语音",
+"title": "YY语音",
+"seller": "Guangzhou Jinhong Network Media Co., Ltd.",
+"bundle": "com.yy.yyvoicetool",
+"icon": "6738899698.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 39,
+"social": true
+},
+{
+"name": "伊对",
+"title": "伊对-交友聊天高效脱单",
+"seller": "北京米连科技有限公司",
+"bundle": "me.yidui",
+"icon": "1363039920.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 40,
+"social": true
+},
+{
+"name": "好游快爆",
+"title": "好游快爆-懂玩家的游戏社区",
+"seller": "志敏 朱",
+"bundle": "com.cunyou.KuaiBao",
+"icon": "1562927731.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 42,
+"social": true
+},
+{
+"name": "海鸥",
+"title": "海鸥-安全加密聊天软件",
+"seller": "Chengdu zhengdu Technology Co., Ltd",
+"bundle": "com.zhengdu.haiou",
+"icon": "1584062834.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 43,
+"social": true
+},
+{
+"name": "蓝伴语音",
+"title": "蓝伴语音 - 在线连麦聊天交友平台",
+"seller": "Tianjin Nanshan Technology Co., LTD",
+"bundle": "develop-zuichu.cc.zuichu",
+"icon": "6450926364.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 44,
+"social": true
+},
+{
+"name": "Blued X",
+"title": "Blued X-上小蓝遇见有趣的人",
+"seller": "Guangzhou Yingyou World Network Technology Co., Ltd.",
+"bundle": "com.danlan.xiaolan",
+"icon": "1451025748.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 45,
+"social": true
+},
+{
+"name": "蓝马集",
+"title": "蓝马集",
+"seller": "成都蓝码星图科技有限公司",
+"bundle": "com.lmj.lanma",
+"icon": "6760329863.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 46,
+"social": true
+},
+{
+"name": "觅友",
+"title": "觅友-同城品质交友",
+"seller": "湖北觅聊网络科技有限公司",
+"bundle": "cn.ishengsheng.plus",
+"icon": "1465566275.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 48,
+"social": true
+},
+{
+"name": "Weverse",
+"title": "Weverse-和艺人更靠近",
+"seller": "WEVERSE COMPANY Inc.",
+"bundle": "co.benx.weverse",
+"icon": "1456559188.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 49,
+"social": true
+},
+{
+"name": "Tik Save Pro",
+"title": "Tik Save Pro: Save Tik Videos",
+"seller": "Narendra Sorathiya",
+"bundle": "com.wtscan.app",
+"icon": "6755756815.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 50,
+"social": true
+},
+{
+"name": "玩吧",
+"title": "玩吧 - 你画我猜画画接龙画猜接龙",
+"seller": "北京默契破冰科技有限公司",
+"bundle": "xu.li.games.SpotUndercover",
+"icon": "609377731.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 51,
+"social": true
+},
+{
+"name": "与你",
+"title": "与你",
+"seller": "Uneed Technology Co., Ltd.",
+"bundle": "com.uneed.yuni",
+"icon": "1316406503.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 52,
+"social": true
+},
+{
+"name": "Talkin",
+"title": "Talkin",
+"seller": "Shenzhen Octopus Paradise Technology Partnership (Limited Partnership)",
+"bundle": "com.wl.talkIn",
+"icon": "6467084338.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 53,
+"social": true
+},
+{
+"name": "匹歪",
+"title": "匹歪",
+"seller": "Shanghai BuEn Technology Co., Ltd.",
+"bundle": "com.com.bun.www",
+"icon": "1443985059.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 55,
+"social": true
+},
+{
+"name": "棠舟电竞",
+"title": "棠舟电竞",
+"seller": "Guiyang Tangzhou Network Information Technology Co., Ltd.",
+"bundle": "com.tangzhoudj.apps",
+"icon": "6762426789.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 56,
+"social": true
+},
+{
+"name": "PU口袋校园",
+"title": "PU口袋校园",
+"seller": "Suzhou Tiangong Digital Technology Co., Ltd.",
+"bundle": "com.tiangongwang.PocketUni",
+"icon": "685777413.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 57,
+"social": true
+},
+{
+"name": "狼人杀",
+"title": "狼人杀",
+"seller": "Langren World Network Co., Ltd",
+"bundle": "com.c2vl.kgamebox",
+"icon": "1126393139.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 58,
+"social": true
+},
+{
+"name": "积目",
+"title": "积目-专属年轻人的扩圈交友平台",
+"seller": "Hunan Gaojia Network Information Co., Ltd.",
+"bundle": "com.blueberry.Gmu",
+"icon": "1094615747.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 59,
+"social": true
+},
+{
+"name": "the L",
+"title": "the L（原Rela热拉）",
+"seller": "Hangzhou Re Lan Network Technology Co., Ltd.",
+"bundle": "com.rela",
+"icon": "1086944243.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 60,
+"social": true
+},
+{
+"name": "Jagat果汁",
+"title": "Jagat果汁-陪伴彼此，也照顾自己",
+"seller": "JAGAT TECHNOLOGY",
+"bundle": "cn.jagat.main",
+"icon": "6450854223.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 61,
+"social": true
+},
+{
+"name": "QQ空间",
+"title": "QQ空间",
+"seller": "Tencent Digital (Tianjin) Company Limited",
+"bundle": "com.tencent.",
+"icon": "364183992.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 62,
+"social": true
+},
+{
+"name": "狼人杀",
+"title": "狼人杀-官方正版",
+"seller": "网易移动游戏",
+"bundle": "com.netease.lrs",
+"icon": "1281434850.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 64,
+"social": true
+},
+{
+"name": "画世界",
+"title": "画世界",
+"seller": "Shijiazhuang huanci Network Technology Co., Ltd",
+"bundle": "net.huanci.huashijie",
+"icon": "1450111327.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 65,
+"social": true
+},
+{
+"name": "觅伊",
+"title": "觅伊-真人聊天交友平台",
+"seller": "Shenzhen Renkai Network Technology Co., Ltd.",
+"bundle": "com.datalink.wucai",
+"icon": "1493053100.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 66,
+"social": true
+},
+{
+"name": "非鱼之乐",
+"title": "非鱼之乐-物换物-聊天倾诉树洞回音",
+"seller": "Hefei Shudong Echo Technology Co., Ltd",
+"bundle": "com.sdhyhf.feiyuzhile",
+"icon": "6505045072.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 67,
+"social": true
+},
+{
+"name": "小鳄鱼Hay",
+"title": "小鳄鱼Hay",
+"seller": "Beijing Hailiao Technology Co., Ltd.",
+"bundle": "co.telebird.ios",
+"icon": "1548184995.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 68,
+"social": true
+},
+{
+"name": "Oopz",
+"title": "Oopz",
+"seller": "绍兴未来山海科技有限公司",
+"bundle": "com.weilaishanhai.oopz",
+"icon": "6503333835.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 70,
+"social": true
+},
+{
+"name": "美篇",
+"title": "美篇 - 记录美好 分享感动",
+"seller": "Nanjing Lanjingren Network Technology Co., Ltd.",
+"bundle": "com.lanjingren.ivwen",
+"icon": "987570993.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 72,
+"social": true
+},
+{
+"name": "星野",
+"title": "星野-所建皆你所AI",
+"seller": "上海极智纵横科技有限公司",
+"bundle": "com.xiyu.ixingye",
+"icon": "6463076337.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 73,
+"social": true
+},
+{
+"name": "微热",
+"title": "微热 - 聊天交友处cp",
+"seller": "JIMOO Ltd.",
+"bundle": "com.jimoo.laboo.ios",
+"icon": "6749496188.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 74,
+"social": true
+},
+{
+"name": "微博轻享版",
+"title": "微博轻享版",
+"seller": "Beijing Weimeng Internet Technology Co., Ltd.",
+"bundle": "com.weibo.international",
+"icon": "1215210046.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 75,
+"social": true
+},
+{
+"name": "CCtalk",
+"title": "CCtalk - 丰富多元的知识兴趣社区",
+"seller": "上海仙栎网络科技有限公司",
+"bundle": "com.hujiang.CCTalk",
+"icon": "843666882.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 76,
+"social": true
+},
+{
+"name": "花椒直播",
+"title": "花椒直播-直播视频聊天语音交友软件",
+"seller": "密境和风",
+"bundle": "com.huajiao.seeding",
+"icon": "988396858.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 77,
+"social": true
+},
+{
+"name": "纸飞机",
+"title": "纸飞机",
+"seller": "Huai'an Kapa Technology Co., Ltd.",
+"bundle": "com.kapakeji.chat",
+"icon": "1508435751.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 78,
+"social": true
+},
+{
+"name": "校遇",
+"title": "校遇-同城私密约会交友神器",
+"seller": "北京博雅星环信息技术有限公司",
+"bundle": "com.boya.siyu",
+"icon": "1673241343.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 79,
+"social": true
+},
+{
+"name": "映客直播",
+"title": "映客直播-高颜值直播平台",
+"seller": "Beijing MeeLive Network Technology Co., Ltd.",
+"bundle": "com.meelive.ingkee",
+"icon": "978985106.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 80,
+"social": true
+},
+{
+"name": "好消息",
+"title": "好消息 - 和世界交换一刻",
+"seller": "上海白日闪念科技有限公司",
+"bundle": "com.haostudio.hao",
+"icon": "6793954622.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 82,
+"social": true
+},
+{
+"name": "在场",
+"title": "在场-技能变现等你来探索",
+"seller": "在场纪元(上海)科技有限公司",
+"bundle": "com.shanxuanwenhua.zaichang",
+"icon": "6749361243.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 83,
+"social": true
+},
+{
+"name": "名人朋友圈",
+"title": "名人朋友圈- 年轻人的同好交友兴趣社区",
+"seller": "Sencent Technology (Wuhan) Co., Ltd.",
+"bundle": "HZSX.FriendCircle",
+"icon": "982115698.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 84,
+"social": true
+},
+{
+"name": "微光",
+"title": "微光 - 陪伴聊天异地恋一起看连麦",
+"seller": "Changsha Micro Light Shining Technology Co., Ltd",
+"bundle": "com.dianboLive.www",
+"icon": "1254319568.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 89,
+"social": true
+},
+{
+"name": "微码app",
+"title": "微码app",
+"seller": "Inner Mongolia Qindu Technology Co., Ltd.",
+"bundle": "com.haoying.weima",
+"icon": "1367839957.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 90,
+"social": true
+},
+{
+"name": "PP",
+"title": "PP-原PP约玩在线语音聊天平台",
+"seller": "Guangzhou Huanliao Network Technology Co., Ltd",
+"bundle": "com.lizhiwh.livepp",
+"icon": "1448015554.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 91,
+"social": true
+},
+{
+"name": "CPnow",
+"title": "CPnow-来CPnow找搭子",
+"seller": "Tianjin Milian Network Technology Co., Ltd.",
+"bundle": "cn.com.iyidui",
+"icon": "1581548488.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 92,
+"social": true
+},
+{
+"name": "二狗APP",
+"title": "二狗APP-单身青年自救平台",
+"seller": "Shenzhen Fall In Love Technology Co., Ltd.",
+"bundle": "com.jiasutuodan.Tuodan",
+"icon": "1564710919.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 93,
+"social": true
+},
+{
+"name": "电鸽",
+"title": "电鸽",
+"seller": "冰丰科技",
+"bundle": "com.bfengtech.diange.diangeapp",
+"icon": "6480407042.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 94,
+"social": true
+},
+{
+"name": "拾心",
+"title": "拾心-成人附近聊天陪伴平台，同城两性交友",
+"seller": "Hangzhou Leike Technology Co., Ltd",
+"bundle": "com.jingjing.xiangqin",
+"icon": "1439884991.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 96,
+"social": true
+},
+{
+"name": "堆糖",
+"title": "堆糖 - 头像壁纸美图社区",
+"seller": "Duitang Co.,Ltd",
+"bundle": "com.duitang.DuiTangMain",
+"icon": "533415763.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 97,
+"social": true
+},
+{
+"name": "赫兹",
+"title": "赫兹-听声音交朋友",
+"seller": "Hainan Miaoka Network Technology Co., Ltd.",
+"bundle": "com.wemomo.vchat",
+"icon": "1448999159.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 98,
+"social": true
+},
+{
+"name": "Telechat",
+"title": "Telechat - Direct Telegram",
+"seller": "Jay Butani",
+"bundle": "com.direct.telegram",
+"icon": "1590333625.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 99,
+"social": true
+},
+{
+"name": "Bumpy Dating App",
+"title": "Bumpy Dating App – 国际交友软件",
+"seller": "Bumpy Inc.",
+"bundle": "com.super-smash.bumpy",
+"icon": "1455336523.webp",
+"domains": [],
+"aka": [],
+"group": "社交",
+"hand": false,
+"rank": 100,
+"social": true
+},
+{
+"name": "搜狗输入法",
+"title": "搜狗输入法-语音变声斗图表情",
+"seller": "Beijing Sogou Technology Development Co.,Ltd.",
+"bundle": "com.sogou.sogouinput",
+"icon": "917670924.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "讯飞输入法",
+"title": "讯飞输入法-斗图表情包字体美化键盘",
+"seller": "IFLYTEK Shanghai Technology Co.,Ltd",
+"bundle": "com.iflytek.inputime",
+"icon": "1582446193.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "百度输入法",
+"title": "百度输入法-语音手写拼音打字皮肤",
+"seller": "Baidu (China) Co., Ltd",
+"bundle": "com.baidu.inputMethod",
+"icon": "916139408.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "抖音火山版",
+"title": "抖音火山版",
+"seller": "Beijing Douyin Technology Co., Ltd.",
+"bundle": "com.ss.iphone.ugc.Live",
+"icon": "1086047750.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "搜狐视频",
+"title": "搜狐视频关注流-夺金战 全网热播",
+"seller": "Fox Information Technology (Tianjin) Limited",
+"bundle": "com.sohu.iPhoneVideo",
+"icon": "458587755.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "快影",
+"title": "快影-快手官方AI视频剪辑创作工具",
+"seller": "Beijing Kwai Technology Co., Ltd.",
+"bundle": "com.kwai.videoeditor",
+"icon": "1195860596.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "央视影音",
+"title": "央视影音-新闻体育人文影视高清平台",
+"seller": "CCTV international network company Limited",
+"bundle": "cn.vuclip.mobiletv",
+"icon": "331259725.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "王者营地",
+"title": "王者营地",
+"seller": "Shenzhen Tencent Tianyou Technology Ltd",
+"bundle": "com.tencent.smobagamehelper",
+"icon": "1102305688.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "京东特价版",
+"title": "京东特价版-省钱省心，好玩又便宜",
+"seller": "Jiangsu Jingdong Information Technology Co., Ltd.",
+"bundle": "com.jd.jdmobilelite",
+"icon": "1500875111.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "百度极速版",
+"title": "百度极速版-全网搜·随心看",
+"seller": "Beijing Baidu Netcom Science & Technology Co.,Ltd",
+"bundle": "com.baidu.BaiduMobileInfo",
+"icon": "1281873118.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "爱奇艺极速版",
+"title": "爱奇艺极速版-《小城良方》肖战领衔全网独播",
+"seller": "Beijing IQIYI Science & Technology Co., Ltd.",
+"bundle": "com.qiyi.video.lite",
+"icon": "1540397127.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "英雄联盟手游",
+"title": "英雄联盟手游",
+"seller": "Shenzhen Tencent Tianyou Technology Ltd",
+"bundle": "com.tencent.lolm",
+"icon": "1455054000.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "作业帮家长版",
+"title": "作业帮家长版-家长辅导学习和检查作业的好帮手",
+"seller": "Guangzhou Polar Future Culture Technology Co., Ltd",
+"bundle": "com.zuoyebang.knowledge",
+"icon": "1569820044.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "Microsoft Edge",
+"title": "Microsoft Edge 微软出品浏览器",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.msedge",
+"icon": "1288723196.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "粤省事",
+"title": "粤省事",
+"seller": "Government Services and Data Management Bureau of Guangdong Province",
+"bundle": "com.digitalgd.dgyss",
+"icon": "1586446008.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "UC浏览器极速版",
+"title": "UC浏览器极速版",
+"seller": "UCWeb Mobile Private Limited",
+"bundle": "com.ucweb.iphone.pro",
+"icon": "1448671959.webp",
+"domains": [],
+"aka": [],
+"group": "日常",
+"hand": false
+},
+{
+"name": "X",
+"title": "X",
+"seller": "X Corp.",
+"bundle": "com.atebits.Tweetie2",
+"icon": "333903271.webp",
+"domains": [
+"x.com",
+"twitter.com"
+],
+"aka": [
+"Twitter",
+"推特"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Instagram",
+"title": "Instagram",
+"seller": "Instagram, Inc.",
+"bundle": "com.burbn.instagram",
+"icon": "389801252.webp",
+"domains": [
+"instagram.com"
+],
+"aka": [
+"Ins",
+"IG"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "TikTok",
+"title": "TikTok - Videos, Shop & LIVE",
+"seller": "TIKTOK PTE. LTD.",
+"bundle": "com.zhiliaoapp.musically",
+"icon": "835599320.webp",
+"domains": [
+"tiktok.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "WhatsApp Messenger",
+"title": "WhatsApp Messenger",
+"seller": "WhatsApp Inc.",
+"bundle": "net.whatsapp.WhatsApp",
+"icon": "310633997.webp",
+"domains": [
+"web.whatsapp.com",
+"whatsapp.com"
+],
+"aka": [
+"WhatsApp"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Telegram Messenger",
+"title": "Telegram Messenger",
+"seller": "Telegram FZ-LLC",
+"bundle": "ph.telegra.Telegraph",
+"icon": "686449807.webp",
+"domains": [
+"web.telegram.org",
+"telegram.org",
+"t.me"
+],
+"aka": [
+"Telegram",
+"电报"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Messenger",
+"title": "Messenger",
+"seller": "Meta Platforms, Inc.",
+"bundle": "com.facebook.Messenger",
+"icon": "454638411.webp",
+"domains": [
+"messenger.com"
+],
+"aka": [
+"Facebook Messenger"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Threads",
+"title": "Threads",
+"seller": "Instagram, Inc.",
+"bundle": "com.burbn.barcelona",
+"icon": "6446901002.webp",
+"domains": [
+"threads.net",
+"threads.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Discord",
+"title": "Discord - Talk, Play, Hang Out",
+"seller": "Discord Inc.",
+"bundle": "com.hammerandchisel.discord",
+"icon": "985746746.webp",
+"domains": [
+"discord.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Snapchat",
+"title": "Snapchat",
+"seller": "Snap, Inc.",
+"bundle": "com.toyopagroup.picaboo",
+"icon": "447188370.webp",
+"domains": [
+"snapchat.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"source": "site"
+},
+{
+"name": "Reddit",
+"title": "Reddit",
+"seller": "REDDIT, INC.",
+"bundle": "com.reddit.Reddit",
+"icon": "1064216828.webp",
+"domains": [
+"reddit.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Pinterest",
+"title": "Pinterest",
+"seller": "Pinterest, Inc.",
+"bundle": "pinterest",
+"icon": "429047995.webp",
+"domains": [
+"pinterest.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "LinkedIn",
+"title": "LinkedIn: Community & Network",
+"seller": "LinkedIn Corporation",
+"bundle": "com.linkedin.LinkedIn",
+"icon": "288429040.webp",
+"domains": [
+"linkedin.com"
+],
+"aka": [
+"领英"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Signal",
+"title": "Signal - Private Messenger",
+"seller": "Signal Messenger, LLC",
+"bundle": "org.whispersystems.signal",
+"icon": "874139669.webp",
+"domains": [
+"signal.org"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "LINE",
+"title": "LINE",
+"seller": "LY Corporation",
+"bundle": "jp.naver.line",
+"icon": "443904275.webp",
+"domains": [
+"line.me"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "KakaoTalk",
+"title": "KakaoTalk : Messenger",
+"seller": "Kakao Corp.",
+"bundle": "com.iwilab.KakaoTalk",
+"icon": "362057947.webp",
+"domains": [
+"kakao.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Zalo",
+"title": "Zalo",
+"seller": "VNG ONLINE CO.,LTD",
+"bundle": "vn.com.vng.zingalo",
+"icon": "579523206.webp",
+"domains": [
+"zalo.me"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Bluesky",
+"title": "Bluesky Social",
+"seller": "Bluesky PBLLC",
+"bundle": "xyz.blueskyweb.app",
+"icon": "6444370199.webp",
+"domains": [
+"bsky.app"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Mastodon",
+"title": "Mastodon",
+"seller": "Mastodon GmbH",
+"bundle": "org.joinmastodon.app",
+"icon": "1571998974.webp",
+"domains": [
+"mastodon.social"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Tumblr",
+"title": "Tumblr: Social Media & Art",
+"seller": "Tumblr, Inc.",
+"bundle": "com.tumblr.tumblr",
+"icon": "305343404.webp",
+"domains": [
+"tumblr.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Quora",
+"title": "Quora",
+"seller": "Quora, Inc",
+"bundle": "com.quora.app.mobile",
+"icon": "456034437.webp",
+"domains": [
+"quora.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Medium",
+"title": "Medium: Read & Write Stories",
+"seller": "A Medium Corporation",
+"bundle": "com.medium.reader",
+"icon": "828256236.webp",
+"domains": [
+"medium.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Substack",
+"title": "Substack",
+"seller": "Substack Inc.",
+"bundle": "com.substack.Substack",
+"icon": "1581650857.webp",
+"domains": [
+"substack.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "BeReal",
+"title": "BeReal: Photos & Friends Daily",
+"seller": "BeReal",
+"bundle": "AlexisBarreyat.BeReal",
+"icon": "1459645446.webp",
+"domains": [
+"bere.al"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Tinder",
+"title": "Tinder Dating App: Date & Chat",
+"seller": "Tinder LLC",
+"bundle": "com.cardify.tinder",
+"icon": "547702041.webp",
+"domains": [
+"tinder.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Bumble",
+"title": "Bumble Dating App: Meet & Date",
+"seller": "Bumble Holding Limited",
+"bundle": "com.moxco.bumble",
+"icon": "930441707.webp",
+"domains": [
+"bumble.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "YouTube",
+"title": "YouTube",
+"seller": "Google LLC",
+"bundle": "com.google.ios.youtube",
+"icon": "544007664.webp",
+"domains": [
+"youtube.com",
+"youtu.be"
+],
+"aka": [
+"油管"
+],
+"group": "国外影音",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Twitch",
+"title": "Twitch: Live Streaming",
+"seller": "Twitch Interactive, Inc.",
+"bundle": "tv.twitch",
+"icon": "460177396.webp",
+"domains": [
+"twitch.tv"
+],
+"aka": [],
+"group": "国外影音",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Netflix",
+"title": "Netflix",
+"seller": "Netflix, Inc.",
+"bundle": "com.netflix.Netflix",
+"icon": "363590051.webp",
+"domains": [
+"netflix.com"
+],
+"aka": [
+"奈飞"
+],
+"group": "国外影音",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Spotify",
+"title": "Spotify: Music and Podcasts",
+"seller": "Spotify",
+"bundle": "com.spotify.client",
+"icon": "324684580.webp",
+"domains": [
+"spotify.com"
+],
+"aka": [],
+"group": "国外影音",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Disney+",
+"title": "Disney+",
+"seller": "Disney Electronic Content, Inc.",
+"bundle": "com.disney.disneyplus",
+"icon": "1446075923.webp",
+"domains": [
+"disneyplus.com"
+],
+"aka": [],
+"group": "国外影音",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Amazon Shopping",
+"title": "Amazon Shopping",
+"seller": "AMZN Mobile LLC",
+"bundle": "com.amazon.Amazon",
+"icon": "297606951.webp",
+"domains": [
+"amazon.com",
+"amazon.cn",
+"amazon.co.jp"
+],
+"aka": [
+"Amazon",
+"亚马逊"
+],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "eBay",
+"title": "eBay online shopping & selling",
+"seller": "eBay Inc.",
+"bundle": "com.ebay.iphone",
+"icon": "282614216.webp",
+"domains": [
+"ebay.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "AliExpress",
+"title": "AliExpress - Shopping App",
+"seller": "Alibaba.com Singapore E-Commerce Private Limited",
+"bundle": "com.alibaba.iAliexpress",
+"icon": "436672029.webp",
+"domains": [
+"aliexpress.com"
+],
+"aka": [
+"速卖通"
+],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Temu",
+"title": "Temu: Shop Like a Billionaire",
+"seller": "Whaleco Inc.",
+"bundle": "com.einnovation.temu",
+"icon": "1641486558.webp",
+"domains": [
+"temu.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "SHEIN",
+"title": "SHEIN - Shopping Online",
+"seller": "ROADGET BUSINESS PTE. LTD.",
+"bundle": "zzkko.com.ZZKKO",
+"icon": "878577184.webp",
+"domains": [
+"shein.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl",
+"source": "site"
+},
+{
+"name": "Walmart",
+"title": "Walmart: Shopping & Savings",
+"seller": "Walmart",
+"bundle": "com.walmart.electronics",
+"icon": "338137227.webp",
+"domains": [
+"walmart.com"
+],
+"aka": [
+"沃尔玛"
+],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Target",
+"title": "Target: Shop. Style. Save.",
+"seller": "Target",
+"bundle": "com.target.Target",
+"icon": "297430070.webp",
+"domains": [
+"target.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Etsy",
+"title": "Etsy: Shop from Real People",
+"seller": "Etsy, Inc.",
+"bundle": "com.etsy.etsyforios",
+"icon": "477128284.webp",
+"domains": [
+"etsy.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Lazada",
+"title": "Lazada 11.11 Greatest Sale",
+"seller": "Lazada Group GmbH",
+"bundle": "com.LazadaSEA.Lazada",
+"icon": "785385147.webp",
+"domains": [
+"lazada.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl",
+"source": "site"
+},
+{
+"name": "Best Buy",
+"title": "Best Buy: Tech Deals & Savings",
+"seller": "Best Buy Co., Inc.",
+"bundle": "com.bestbuy.buyphone",
+"icon": "314855255.webp",
+"domains": [
+"bestbuy.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Costco",
+"title": "Costco",
+"seller": "Costco Wholesale Corporation",
+"bundle": "com.costco.costco",
+"icon": "535509415.webp",
+"domains": [
+"costco.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Google",
+"title": "Google",
+"seller": "Google LLC",
+"bundle": "com.google.GoogleMobile",
+"icon": "284815942.webp",
+"domains": [
+"google.com"
+],
+"aka": [
+"谷歌"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Gmail",
+"title": "Gmail - Email by Google",
+"seller": "Google LLC",
+"bundle": "com.google.Gmail",
+"icon": "422689480.webp",
+"domains": [
+"mail.google.com",
+"gmail.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Google Drive",
+"title": "Google Drive",
+"seller": "Google LLC",
+"bundle": "com.google.Drive",
+"icon": "507874739.webp",
+"domains": [
+"drive.google.com"
+],
+"aka": [
+"谷歌云盘"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Google Chrome",
+"title": "Google Chrome",
+"seller": "Google LLC",
+"bundle": "com.google.chrome.ios",
+"icon": "535886823.webp",
+"domains": [
+"chrome.google.com"
+],
+"aka": [
+"Chrome"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Microsoft Outlook",
+"title": "Microsoft Outlook",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.Office.Outlook",
+"icon": "951937596.webp",
+"domains": [
+"outlook.live.com",
+"outlook.com"
+],
+"aka": [
+"Outlook"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Microsoft Teams",
+"title": "Microsoft Teams",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.skype.teams",
+"icon": "1113153706.webp",
+"domains": [
+"teams.microsoft.com"
+],
+"aka": [
+"Teams"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Slack",
+"title": "Slack",
+"seller": "SLACK TECHNOLOGIES L.L.C.",
+"bundle": "com.tinyspeck.chatlyio",
+"icon": "618783545.webp",
+"domains": [
+"slack.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Zoom",
+"title": "Zoom Workplace",
+"seller": "Zoom Communications, Inc.",
+"bundle": "us.zoom.videomeetings",
+"icon": "546505307.webp",
+"domains": [
+"zoom.us",
+"zoom.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Notion",
+"title": "Notion: Notes, Tasks, AI",
+"seller": "Notion Labs, Incorporated",
+"bundle": "notion.id",
+"icon": "1232780281.webp",
+"domains": [
+"notion.so",
+"notion.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Dropbox",
+"title": "Dropbox: Cloud Storage Backup",
+"seller": "Dropbox, Inc.",
+"bundle": "com.getdropbox.Dropbox",
+"icon": "327630330.webp",
+"domains": [
+"dropbox.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Canva",
+"title": "Canva AI Photo & Video Editor",
+"seller": "Canva Pty Ltd",
+"bundle": "com.canva.canvaeditor",
+"icon": "897446215.webp",
+"domains": [
+"canva.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "PayPal",
+"title": "PayPal - Pay, Send, Save",
+"seller": "PayPal, Inc.",
+"bundle": "com.yourcompany.PPClient",
+"icon": "283646709.webp",
+"domains": [
+"paypal.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Uber",
+"title": "Uber - Rides, Eats, Hotels",
+"seller": "Uber Technologies, Inc.",
+"bundle": "com.ubercab.UberClient",
+"icon": "368677368.webp",
+"domains": [
+"uber.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Airbnb",
+"title": "Airbnb",
+"seller": "Airbnb, Inc.",
+"bundle": "com.airbnb.app",
+"icon": "401626263.webp",
+"domains": [
+"airbnb.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Booking.com",
+"title": "Booking.com: Hotels & Travel",
+"seller": "Booking.com B.V.",
+"bundle": "com.booking.BookingApp",
+"icon": "367003839.webp",
+"domains": [
+"booking.com"
+],
+"aka": [
+"Booking"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Wikipedia",
+"title": "Wikipedia",
+"seller": "Wikimedia Foundation",
+"bundle": "org.wikimedia.wikipedia",
+"icon": "324715238.webp",
+"domains": [
+"wikipedia.org"
+],
+"aka": [
+"维基百科"
+],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "GitHub",
+"title": "GitHub",
+"seller": "GitHub",
+"bundle": "com.github.stormbreaker.prod",
+"icon": "1477376905.webp",
+"domains": [
+"github.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "ChatGPT",
+"title": "ChatGPT",
+"seller": "OpenAI OpCo, LLC",
+"bundle": "com.openai.chat",
+"icon": "6448311069.webp",
+"domains": [
+"chatgpt.com",
+"chat.openai.com"
+],
+"aka": [],
+"group": "国外 AI",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Claude",
+"title": "Claude by Anthropic",
+"seller": "Anthropic PBC",
+"bundle": "com.anthropic.claude",
+"icon": "6473753684.webp",
+"domains": [
+"claude.ai"
+],
+"aka": [],
+"group": "国外 AI",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Google Gemini",
+"title": "Google Gemini",
+"seller": "Google LLC",
+"bundle": "com.google.gemini",
+"icon": "6477489729.webp",
+"domains": [
+"gemini.google.com"
+],
+"aka": [
+"Gemini"
+],
+"group": "国外 AI",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Perplexity",
+"title": "Perplexity: AI Agent & Search",
+"seller": "Perplexity AI Inc.",
+"bundle": "ai.perplexity.app",
+"icon": "1668000334.webp",
+"domains": [
+"perplexity.ai"
+],
+"aka": [],
+"group": "国外 AI",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Grok",
+"title": "Grok",
+"seller": "X Corp.",
+"bundle": "ai.x.GrokApp",
+"icon": "6670324846.webp",
+"domains": [
+"grok.com"
+],
+"aka": [],
+"group": "国外 AI",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Microsoft Copilot",
+"title": "Microsoft Copilot",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.officemobile",
+"icon": "541164041.webp",
+"domains": [
+"copilot.microsoft.com"
+],
+"aka": [
+"Copilot"
+],
+"group": "国外 AI",
+"hand": true,
+"region": "intl"
+},
+{
+"name": "Vinted",
+"title": "Vinted: Pre-loved marketplace",
+"seller": "Vinted Limited",
+"bundle": "lt.manodrabuziai.fr",
+"icon": "632064380.webp",
+"domains": [
+"vinted.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl",
+"rank": 3
+},
+{
+"name": "CapCut",
+"title": "CapCut: Photo & Video Editor",
+"seller": "Bytedance Pte. Ltd",
+"bundle": "com.lemon.lvoverseas",
+"icon": "1500855883.webp",
+"domains": [
+"capcut.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl",
+"rank": 13
+},
+{
+"name": "DoorDash",
+"title": "DoorDash: Food, Grocery, More",
+"seller": "DoorDash, Inc.",
+"bundle": "doordash.DoorDashConsumer",
+"icon": "719972451.webp",
+"domains": [
+"doordash.com"
+],
+"aka": [],
+"group": "国外商城",
+"hand": true,
+"region": "intl",
+"rank": 45
+},
+{
+"name": "Indeed",
+"title": "Indeed Job Search",
+"seller": "Indeed Inc.",
+"bundle": "com.indeed.JobSearch",
+"icon": "309735670.webp",
+"domains": [
+"indeed.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl",
+"rank": 56
+},
+{
+"name": "Lyft",
+"title": "Lyft",
+"seller": "Lyft, Inc.",
+"bundle": "com.zimride.instant",
+"icon": "529379082.webp",
+"domains": [
+"lyft.com"
+],
+"aka": [],
+"group": "国外工具办公",
+"hand": true,
+"region": "intl",
+"rank": 58
+},
+{
+"name": "Amazon Prime Video",
+"title": "Amazon Prime Video",
+"seller": "AMZN Mobile LLC",
+"bundle": "com.amazon.aiv.AIVApp",
+"icon": "545519333.webp",
+"domains": [
+"primevideo.com"
+],
+"aka": [
+"Prime Video"
+],
+"group": "国外影音",
+"hand": true,
+"region": "intl",
+"rank": 60
+},
+{
+"name": "Google Meet",
+"title": "Google Meet",
+"seller": "Google",
+"bundle": "com.google.Tachyon",
+"icon": "1096918571.webp",
+"domains": [
+"meet.google.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 8
+},
+{
+"name": "BIGO LIVE",
+"title": "BIGO LIVE-Live Stream, Go Live",
+"seller": "BIGO TECHNOLOGY PTE. LTD.",
+"bundle": "sg.bigo.live",
+"icon": "1077137248.webp",
+"domains": [
+"bigo.tv"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 19
+},
+{
+"name": "Grindr",
+"title": "Grindr - Gay Dating & Chat",
+"seller": "Grindr LLC",
+"bundle": "com.grindrguy.grindrx",
+"icon": "319881193.webp",
+"domains": [
+"grindr.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 33
+},
+{
+"name": "Meetup",
+"title": "Meetup: Social Events & Groups",
+"seller": "Meetup LLC",
+"bundle": "com.meetup.iphone",
+"icon": "375990038.webp",
+"domains": [
+"meetup.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 42
+},
+{
+"name": "Plenty of Fish",
+"title": "Plenty of Fish : Dating App",
+"seller": "PlentyOfFish",
+"bundle": "com.pof.mobileapp.iphone",
+"icon": "389638243.webp",
+"domains": [
+"pof.com"
+],
+"aka": [
+"POF"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 49
+},
+{
+"name": "Rakuten Viber",
+"title": "Rakuten Viber Messenger",
+"seller": "Viber Media SARL.",
+"bundle": "com.viber",
+"icon": "382617920.webp",
+"domains": [
+"viber.com"
+],
+"aka": [
+"Viber"
+],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 53
+},
+{
+"name": "Azar",
+"title": "Azar: Chat, Meet Friends",
+"seller": "Hyperconnect LLC",
+"bundle": "com.hpcnt.azar",
+"icon": "972558973.webp",
+"domains": [
+"azarlive.com"
+],
+"aka": [],
+"group": "国外社交",
+"hand": true,
+"region": "intl",
+"rank": 89
+},
+{
+"name": "Alibaba.com",
+"title": "Alibaba.com B2B Trade App",
+"seller": "ALIBABA.COM GLOBAL SUPPLIER SERVICES PTE. LTD.",
+"bundle": "com.alibaba.sourcing",
+"icon": "503451073.webp",
+"domains": [
+"alibaba.com"
+],
+"aka": [
+"Alibaba"
+],
+"group": "国外商城",
+"hand": true,
+"region": "intl",
+"rank": 19
+},
+{
+"name": "Shopee",
+"title": "Shopee 11.11 Big Sale",
+"seller": "SHOPEE SINGAPORE PRIVATE LIMITED",
+"bundle": "com.beeasy.shopee.sg",
+"icon": "959840394.webp",
+"domains": [
+"shopee.com",
+"shopee.sg"
+],
+"aka": [
+"虾皮"
+],
+"group": "国外商城",
+"hand": true,
+"region": "intl",
+"source": "site"
+}
+]

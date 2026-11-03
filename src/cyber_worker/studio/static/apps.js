@@ -79,6 +79,50 @@ const SORTS = [["recent", "最近用过"], ["name", "名字"]];
 try { P.sort = localStorage.getItem("cw.apps.sort") || "recent"; } catch { P.sort = "recent"; }
 P.appQ = "";
 
+// 卡片上的流程标签：最近跑过的在前，最多 4 个。颜色只为好看，按名字算，同一个流程不会变色。
+const TAG_TONES = ["t1", "t2", "t3", "t4"];
+function flowTags(flows) {
+  if (!flows.length) return `<span class="app-card-flows">点进去录第一个流程</span>`;
+  const shown = [...flows].sort((x, y) => (y.last?.at || "").localeCompare(x.last?.at || "")).slice(0, 4);
+  return `<span class="app-card-flows">${shown.map((m) => `<span class="flow-tag ${TAG_TONES[hueOf(m.name) % 4]}" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>`).join("")}${
+    flows.length > 4 ? `<span class="flow-tag more">+${flows.length - 4}</span>` : ""}</span>`;
+}
+
+// 应用的大头像：鼠标放上去能换图标
+function appAvatar(a) {
+  return `<span class="avatar-wrap">${avatar(a.platform, "lg", a.title)}<span class="avatar-edit" role="button" tabindex="0" data-icon-for="${escapeHtml(a.platform)}" title="换一张图片当图标">换图标</span></span>`;
+}
+
+// 换图标：卡片本身是链接，这里抢在跳转之前
+let iconFor = null;
+const iconFile = Object.assign(document.createElement("input"), { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true });
+document.body.append(iconFile);
+function pickIcon(e) {
+  const btn = e.target.closest?.("[data-icon-for]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  iconFor = btn.dataset.iconFor;
+  iconFile.click();
+}
+document.addEventListener("click", pickIcon, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Enter") pickIcon(e); }, true);
+iconFile.addEventListener("change", async () => {
+  const file = iconFile.files[0];
+  iconFile.value = "";
+  if (!file) return;
+  const res = await fetch(`/api/app-icon/${encodeURIComponent(iconFor)}`, { method: "PUT", body: file }).catch(() => null);
+  if (!res?.ok) { toast((await res?.json().catch(() => null))?.detail || "图标没换成：工作室连不上了", true); return; }
+  toast("图标换好了");
+  P.apps = await api("GET", "/api/apps");
+  render();
+  refreshIcons();
+});
+// 图片地址没变，要让浏览器重新取一次
+function refreshIcons() {
+  for (const img of document.querySelectorAll(".app-icon")) img.src = `${img.src.split("?")[0]}?v=${Date.now()}`;
+}
+
 function overviewHtml() {
   const q = P.appQ.trim().toLowerCase();
   const apps = P.apps
@@ -89,10 +133,9 @@ function overviewHtml() {
   const cards = apps.map((a) => {
     const t = a.today;
     return `<a class="app-card" href="/apps?app=${encodeURIComponent(a.platform)}">
-      <span class="app-card-head">${avatar(a.platform, "lg", a.title)}<span><b>${escapeHtml(a.title)}</b>
+      <span class="app-card-head">${appAvatar(a)}<span><b>${escapeHtml(a.title)}</b>
         <small>${a.flows.length ? `${a.flows.length} 个流程` : "还没有流程"}</small></span></span>
-      <span class="app-card-flows">${a.flows.length ? escapeHtml(a.flows.map((m) => m.name).join(" · "))
-        : `点进去录第一个流程`}</span>
+      ${flowTags(a.flows)}
       <span class="app-card-foot">${!t.runs ? `<span class="muted">今天还没运行</span>`
         : `<span class="muted">今天 ${t.runs} 次</span>${t.bad ? `<span class="bad-text">${t.bad} 次失败</span>` : `<span class="ok-text">全部成功</span>`}`}</span>
     </a>`;
@@ -159,7 +202,7 @@ function appHtml(a) {
   return `
     <nav class="crumbs" aria-label="位置"><a href="/apps">应用</a><span>›</span><b>${escapeHtml(a.title)}</b></nav>
     <div class="apps-head">
-      ${avatar(a.platform, "lg", a.title)}
+      ${appAvatar(a)}
       <div><h1>${escapeHtml(a.title)}</h1><p class="muted">${
         `${a.flows.length} 个流程${autos ? ` · ${autos} 个在自动运行` : ""} · ${t.runs ? `今天运行 ${t.runs} 次${t.bad ? `，${t.bad} 次失败` : "，全部成功"}` : "今天还没运行"}`}</p></div>
       <span class="grow"></span>
@@ -169,6 +212,8 @@ function appHtml(a) {
         <span class="menu app-menu" role="menu" hidden>
           ${a.flows.length ? `<button type="button" class="ctx-item" data-act="export" role="menuitem" title="把这个应用的全部流程打成一个 .cwpack 文件，发给别人拖进页面就能用">${
             icon("download")}<span>导出应用包</span></button>
+          <div class="menu-sep"></div>` : ""}
+          ${a.icon_custom ? `<button type="button" class="ctx-item" data-act="reset-icon" role="menuitem">${icon("image")}<span>恢复默认图标</span></button>
           <div class="menu-sep"></div>` : ""}
           <button type="button" class="ctx-item danger" data-act="delete-app" role="menuitem">${icon("trash")}<span>删除这个应用</span></button>
         </span>
@@ -223,6 +268,14 @@ $("#apps-main").addEventListener("click", async (e) => {
     await attempt(() => exportPack(appParam()));
   }
   else if (act === "more") $(".app-menu").hidden = !$(".app-menu").hidden;
+  else if (act === "reset-icon") {
+    await attempt(async () => {
+      await api("DELETE", `/api/app-icon/${encodeURIComponent(appParam())}`);
+      P.apps = await api("GET", "/api/apps");
+      render();
+      refreshIcons();
+    });
+  }
   else if (act === "delete-app") deleteApp(actEl);
 });
 // 搜索：只换下面的结果，搜索框本身不动（换掉它的话，中文输入法正在打的拼音就断了，中文根本打不进去）；

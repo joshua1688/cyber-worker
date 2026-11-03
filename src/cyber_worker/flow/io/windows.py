@@ -437,6 +437,9 @@ class WinScreenIO(PynputInput):
     def held_modifiers(self) -> set[str]:
         return held_modifiers()
 
+    def app_icon(self, app: str) -> bytes | None:
+        return None  # 还没做：Windows 上先用内置图标表和文字头像
+
     def chime(self, kind: str) -> None:
         chime(kind)
 
