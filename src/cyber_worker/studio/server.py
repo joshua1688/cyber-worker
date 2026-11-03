@@ -16,6 +16,7 @@ from cyber_worker.bootstrap import App
 from cyber_worker.studio.guard import LocalOnly
 from cyber_worker.studio.routes import (
     apps,
+    assistant,
     audit,
     edit,
     hotkeys,
@@ -91,7 +92,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     _warm_ocr(app)
 
     for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router,
-              settings.router, packs.router, monitors.router, llm.router):
+              settings.router, packs.router, monitors.router, llm.router, assistant.router):
         api.include_router(r)
 
     @api.websocket("/ws")

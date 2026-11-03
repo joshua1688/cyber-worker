@@ -1685,3 +1685,85 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .llm-stat.ok::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .llm-stat.bad { color: var(--danger); }
 .llm-stat .icon { width: 14px; height: 14px; }
+
+/* ---------- 助手窗（固定右下角）+ 直播窗（默认在它左边，页面内可拖） ---------- */
+.dock-win {
+  position: fixed;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .34), 0 2px 8px rgba(0, 0, 0, .2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 150;
+  font-size: 14px;
+  animation: dock-in .18s ease-out;
+}
+@keyframes dock-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .dock-win { animation: none; } }
+.dock-win[hidden], .assist-fab[hidden] { display: none; }
+.assist-win { right: 16px; bottom: 16px; width: 384px; height: min(410px, calc(100vh - 92px)); }
+.assist-head { height: 46px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; font-weight: 600; font-size: 15px; border-bottom: 1px solid var(--border); }
+.assist-head .icon-btn { margin-left: auto; }
+.assist-spark { font-size: 15px; line-height: 1; }
+.assist-body { flex: 1; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+.assist-empty { margin: auto; color: var(--text-3); text-align: center; font-size: 13px; display: grid; justify-items: center; gap: 12px; }
+.assist-example { border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); border-radius: 999px; padding: 7px 13px; font: inherit; cursor: pointer; }
+.assist-example:hover { background: var(--hover); color: var(--text); }
+.assist-example:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.assist-you { align-self: flex-end; max-width: 86%; background: var(--accent-soft); padding: 8px 12px; border-radius: 12px 12px 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.assist-card { flex: none; font-size: 13px; }
+.assist-title { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: var(--text-2); }
+.assist-title small, .assist-toggle small { margin-left: auto; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.assist-shimmer { background: linear-gradient(90deg, var(--text-3) 25%, var(--text) 50%, var(--text-3) 75%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: assist-shimmer 1.8s linear infinite; }
+@keyframes assist-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.assist-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 4px 6px; margin: -1px -6px; box-sizing: content-box; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.assist-toggle:hover { background: var(--hover); }
+.assist-toggle:focus-visible { outline: 2px solid var(--accent); }
+.assist-toggle .tick { color: var(--accent); font-weight: 700; }
+.assist-toggle .stop { color: var(--text-3); font-size: 10px; }
+.assist-spin { display: inline-block; width: 18px; height: 18px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: assist-spin .8s linear infinite; }
+.assist-spin.sm { width: 14px; height: 14px; }
+@keyframes assist-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .assist-spin, .assist-shimmer { animation: none; } .assist-shimmer { background: none; color: var(--text-2); } }
+.assist-steps { margin-top: 9px; display: grid; }
+.assist-node { position: relative; padding-bottom: 9px; color: var(--text-2); }
+.assist-node:last-child { padding-bottom: 0; }
+.assist-node:not(:last-child)::before { content: ""; position: absolute; left: 8px; top: 18px; bottom: -1px; width: 1.5px; background: var(--border-strong); }
+.assist-node.done:not(:last-child)::before { background: var(--accent); }
+.assist-step { display: flex; align-items: center; gap: 10px; }
+.assist-step .mark { position: relative; width: 18px; height: 18px; box-sizing: border-box; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.assist-step .mark .assist-spin { position: absolute; inset: 0; }
+.assist-node.done .mark { background: var(--accent); color: var(--accent-fg); }
+.assist-node.now .mark { color: var(--accent); }
+.assist-node.todo { color: var(--text-3); }
+.assist-node.todo .mark { border: 1.5px solid var(--border-strong); color: var(--text-3); }
+.assist-node.stopped .mark { background: var(--surface-2); color: var(--text-2); }
+.assist-node.now { color: var(--text); }
+.assist-step small { margin-left: auto; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.assist-think { margin: 3px 0 0 28px; color: var(--text-3); font-size: 12px; }
+.assist-acts { display: flex; gap: 8px; margin-top: 11px; }
+.assist-result { flex: none; display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); }
+.assist-result.stopped { background: var(--surface-2); color: var(--text-2); }
+.assist-foot { flex: none; padding: 10px 12px; border-top: 1px solid var(--border); }
+.assist-form { display: flex; gap: 10px; align-items: center; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 12px; padding: 7px 7px 7px 13px; }
+.assist-form:focus-within { border-color: var(--accent); }
+.assist-form input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 13px; }
+.assist-fab { position: fixed; right: 16px; bottom: 16px; z-index: 150; height: 44px; min-width: 44px; box-sizing: border-box; padding: 0 16px; border-radius: 22px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); display: flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
+.assist-fab:hover { background: var(--hover); }
+.assist-fab:focus-visible, .live-head .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.live-win { width: var(--live-w, 600px); height: var(--live-h, 410px); }
+.live-head { height: 46px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 13px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); cursor: grab; user-select: none; touch-action: none; }
+.live-head.dragging { cursor: grabbing; }
+.live-head .icon-btn { width: 26px; height: 26px; }
+.live-head .tools { margin-left: auto; display: flex; gap: 2px; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.live-win.idle .live-dot { background: var(--text-3); box-shadow: none; }
+.live-screen { flex: 1; min-height: 0; background: #000; display: block; width: 100%; }
+.live-chip { position: fixed; z-index: 150; right: 412px; bottom: 16px; height: 36px; padding: 0 13px; border-radius: 18px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.live-chip[hidden] { display: none; }
+.live-chip:hover { background: var(--hover); }
+.live-snap { position: fixed; z-index: 149; border: 2px dashed var(--accent); border-radius: 14px; opacity: .55; pointer-events: none; }
+.live-snap[hidden] { display: none; }
