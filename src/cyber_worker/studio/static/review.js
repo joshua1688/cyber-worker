@@ -8,6 +8,34 @@ const ITEMS = [
   { id: 6, who: "周八", where: "周末徒步群", when: "3 小时前", said: "你们一般几点出发", why: "在问时间", reply: "一般早上 8 点集合。" },
   { id: 7, who: "吴九", where: "家庭群", when: "4 小时前", said: "照片发我一下", why: "在找你要东西", reply: "晚上回去发你。" },
   { id: 8, who: "郑十", where: "周末徒步群", when: "5 小时前", said: "上次的路线图还有吗", why: "在找你要东西", reply: "有的，我发群里。" },
+  { id: 9, who: "张三", where: "家庭群", when: "6 小时前", said: "下周爸生日，礼物买了吗", why: "在问你正事", reply: "买了，周末带回去。" },
+  { id: 10, who: "李四", where: "周末徒步群", when: "6 小时前", said: "这次要带登山杖吗", why: "在问装备", reply: "带上吧，下山省膝盖。" },
+  { id: 11, who: "王五", where: "周末徒步群", when: "6 小时前", said: "有人拼车吗", why: "在找人拼车", reply: "我开车，还能坐两个。" },
+  { id: 12, who: "赵六", where: "家庭群", when: "6 小时前", said: "妈的药吃完了吗", why: "在问家里的事", reply: "还有几天的，我周末去买。" },
+  { id: 13, who: "孙七", where: "周末徒步群", when: "7 小时前", said: "新人能跟吗，我体力一般", why: "新人在问，回一句比较好", reply: "能，这条线不累。" },
+  { id: 14, who: "周八", where: "家庭群", when: "7 小时前", said: "过年回来吗", why: "直接在问你", reply: "回，票还没买。" },
+  { id: 15, who: "吴九", where: "周末徒步群", when: "7 小时前", said: "下雨还去吗", why: "在问安排", reply: "小雨照去，大雨改期。" },
+  { id: 16, who: "郑十", where: "家庭群", when: "7 小时前", said: "那个电饭煲怎么用来着", why: "在问你", reply: "按煮饭键就行。" },
+  { id: 17, who: "张三", where: "周末徒步群", when: "8 小时前", said: "你那双鞋防水吗", why: "在问你东西", reply: "防水，踩水坑没事。" },
+  { id: 18, who: "李四", where: "家庭群", when: "8 小时前", said: "周日几点吃饭", why: "在问时间", reply: "中午十二点吧。" },
+  { id: 19, who: "王五", where: "周末徒步群", when: "8 小时前", said: "照片里那个山叫什么", why: "在问你", reply: "香山，就在城西。" },
+  { id: 20, who: "赵六", where: "周末徒步群", when: "8 小时前", said: "午饭怎么解决", why: "在问安排", reply: "自带，山上没东西卖。" },
+  { id: 21, who: "孙七", where: "家庭群", when: "9 小时前", said: "手机怎么又连不上网了", why: "长辈在求助", reply: "重启一下路由器试试。" },
+  { id: 22, who: "周八", where: "周末徒步群", when: "9 小时前", said: "集合点在哪", why: "在问地点", reply: "地铁站 A 口。" },
+  { id: 23, who: "吴九", where: "家庭群", when: "9 小时前", said: "你最近忙不忙", why: "在关心你", reply: "还行，周末有空。" },
+  { id: 24, who: "郑十", where: "周末徒步群", when: "9 小时前", said: "能带狗吗", why: "在问规则", reply: "可以，牵好绳就行。" },
+  { id: 25, who: "张三", where: "家庭群", when: "10 小时前", said: "这个周末回来吃饭吗", why: "在约你", reply: "回，周六到。" },
+  { id: 26, who: "李四", where: "周末徒步群", when: "10 小时前", said: "下次去哪", why: "在问安排", reply: "还没定，等投票。" },
+  { id: 27, who: "王五", where: "家庭群", when: "10 小时前", said: "快递是你买的吗", why: "在问你", reply: "是我的，帮我放门口。" },
+  { id: 28, who: "赵六", where: "周末徒步群", when: "10 小时前", said: "要带多少水", why: "在问装备", reply: "两瓶够了。" },
+  { id: 29, who: "孙七", where: "周末徒步群", when: "11 小时前", said: "路线难不难", why: "在问路线", reply: "不难，全程有台阶。" },
+  { id: 30, who: "周八", where: "家庭群", when: "11 小时前", said: "晚上视频吗", why: "在约你", reply: "今晚有事，明晚吧。" },
+  { id: 31, who: "吴九", where: "周末徒步群", when: "11 小时前", said: "帮我占个名额", why: "在找你帮忙", reply: "行，记上了。" },
+  { id: 32, who: "郑十", where: "家庭群", when: "11 小时前", said: "空调遥控器放哪了", why: "在问你", reply: "电视柜第二层。" },
+  { id: 33, who: "张三", where: "周末徒步群", when: "12 小时前", said: "几点能下山", why: "在问时间", reply: "下午三点左右。" },
+  { id: 34, who: "李四", where: "家庭群", when: "12 小时前", said: "记得交电费", why: "在提醒你", reply: "交了，昨天交的。" },
+  { id: 35, who: "王五", where: "周末徒步群", when: "12 小时前", said: "有防晒吗，我忘带了", why: "在找你帮忙", reply: "有，到了给你。" },
+  { id: 36, who: "赵六", where: "家庭群", when: "12 小时前", said: "今年体检去了吗", why: "在关心你", reply: "还没，下个月去。" },
 ];
 const REASONS = [["不该回", "这类以后别挑出来"], ["不像我", "这种说法以后别用"], ["跳过", "只是这条先不回"]];
 const S = { tab: "todo", at: ITEMS[0].id, refusing: false };
@@ -29,7 +57,7 @@ function itemHtml(i) {
 
 function detailHtml(i) {
   if (!i) {
-    return `<div class="rv-empty">${S.tab === "todo" ? "都处理完了" : "这里还没有内容"}</div>`;
+    return `<div class="rv-empty">${S.tab === "todo" ? QUIPS.pick(QUIPS.reviewDone) : "这里还没有内容"}</div>`;
   }
   const locked = !!i.done;
   const actions = locked
@@ -81,7 +109,7 @@ function send() {
   if (!i || i.done) return;
   const text = (i.draft ?? i.reply).trim();
   if (!text) { toast("回复是空的：写点什么，或者点「不回」", true); return; }
-  Growth.reviewed(i.reply, text);
+  Growth.reviewed(i.reply, text, i.who);
   finish(i, { done: "sent", changed: text !== i.reply }, "示例：没有真的发送");
 }
 
@@ -96,8 +124,8 @@ $("#review-main").addEventListener("click", (e) => {
   else if (t.hasAttribute("data-next")) move(1);
   else if (t.dataset.reason) {
     const cur = ITEMS.find((x) => x.id === S.at);
-    if (t.dataset.reason === "不像我") Growth.reviewed(cur.reply, null);
-    finish(ITEMS.find((x) => x.id === S.at), { done: "no", reason: t.dataset.reason }, `记下了：${t.dataset.reason}`);
+    if (t.dataset.reason === "不像我") Growth.reviewed(cur.reply, null, cur.who);
+    finish(ITEMS.find((x) => x.id === S.at), { done: "no", reason: t.dataset.reason }, t.dataset.reason === "不像我" ? QUIPS.pick(QUIPS.notLikeMe) : `记下了：${t.dataset.reason}`);
   }
 });
 $("#review-main").addEventListener("input", (e) => {

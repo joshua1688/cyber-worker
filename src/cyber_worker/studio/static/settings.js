@@ -417,7 +417,7 @@ const Settings = (() => {
         <span class="about-logo" aria-hidden="true">🤖</span>
         <b class="about-name">赛博打工人 <span class="brand-tag">Studio</span></b>
         <span class="about-version">版本 ${escapeHtml(data.version)}</span>
-        <p class="about-slogan">你的数字分身，自动化一切</p>
+        <p class="about-slogan">将另一个自己派去数字世界上班</p>
       </div>
       <div class="set-group">
         ${row("配置文件", "这里的设置都保存在这个文件里", path(data.config_path))}

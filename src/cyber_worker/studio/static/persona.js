@@ -2,115 +2,196 @@
 "use strict";
 
 const MAIN = document.getElementById("persona-main");
-const EMOJI = { 摄影: "📷", 徒步: "🥾", 科技: "💻", 游戏: "🎮", 美食: "🍜", 音乐: "🎵", 电影: "🎬", 读书: "📚", 运动: "🏃", 旅行: "✈️", 宠物: "🐱", 穿搭: "👕", 美女: "👩", 帅哥: "👨", 营销号: "📢", 抽奖: "🎰", 政治: "🏛️", 医疗: "💊", 金钱: "💰", 隐私: "🔒" };
+const EMOJI = { 摄影: "📷", 徒步: "🥾", 科技: "💻", 游戏: "🎮", 美食: "🍜", 音乐: "🎵", 电影: "🎬", 读书: "📚", 运动: "🏃", 旅行: "✈️", 宠物: "🐱", 穿搭: "👕", 美女: "👩", 帅哥: "👨", 营销号: "📢", 抽奖: "🎰", 加班: "💼", 催婚: "💍", 广告: "📢", 八卦: "🍉", 政治: "🏛️", 医疗: "💊", 金钱: "💰", 隐私: "🔒" };
 const ROLE = { 摄影: "摄影师", 徒步: "徒步者", 科技: "科技迷", 游戏: "玩家", 美食: "吃货", 音乐: "乐迷", 电影: "影迷", 读书: "读书人", 运动: "运动派", 旅行: "旅行家", 宠物: "铲屎官", 穿搭: "穿搭党", 美女: "颜值党", 帅哥: "颜值党" };
 const LIKE_CHOICES = Object.keys(ROLE);
 const GENDERS = ["男", "女", "不想说"];
 const AGES = ["18 岁以下", "18–24", "25–34", "35–44", "45 岁以上", "不想说"];
 // 只决定爱好的先后顺序，不替用户预选
 const LIKES_FIRST = { 男: ["科技", "游戏", "运动"], 女: ["穿搭", "美食", "旅行"], "18 岁以下": ["游戏", "音乐", "电影"], "18–24": ["游戏", "音乐", "穿搭"], "25–34": ["旅行", "美食", "科技"], "35–44": ["旅行", "运动", "读书"], "45 岁以上": ["读书", "运动", "美食"] };
-const NO_CHOICES = ["政治", "医疗", "金钱", "隐私"];
-const TALK = [["话少", "风景不错", { talk: 2, lively: 3, emoji: 1 }], ["正常", "真好看，下次带我一个", { talk: 5, lively: 5, emoji: 2 }], ["话多", "哇这也太美了吧！在哪儿拍的呀，累不累 😂", { talk: 8, lively: 8, emoji: 6 }]];
+const NO_CHOICES = ["加班", "催婚", "广告", "八卦", "政治", "医疗", "金钱", "隐私"];
 const hoursOf = (...r) => r.flatMap(([a, b]) => Array.from({ length: b - a }, (_, i) => a + i));
 const RHYTHM = [
   ["上班族", "早上、中午和晚上有空", hoursOf([8, 9], [12, 14], [21, 24]), hoursOf([9, 11], [13, 15], [21, 24])],
   ["夜猫子", "晚上才上线，睡得晚", hoursOf([20, 24], [0, 2]), hoursOf([14, 18], [20, 24], [0, 2])],
   ["早起派", "早上精神好，晚上睡得早", hoursOf([6, 9], [12, 13], [19, 21]), hoursOf([6, 11], [15, 18])],
 ];
-const SCENES = [
-  { see: "张三的香山照片", said: "周末爬了香山，累但值了", few: "风景不错", mid: "真好看，下次带我一个", many: "哇这也太美了吧！在哪儿拍的呀" },
-  { see: "家庭群的消息", said: "这周末回来吃饭吗？", few: "回，周六到", mid: "回来，周六中午到家", many: "回呀回呀！周六中午就到，想吃红烧肉" },
-  { see: "王五的新相机", said: "新相机到了，试拍几张", few: "这个可以", mid: "画质不错，什么型号？", many: "这也太清楚了吧！什么型号，贵不贵" },
-];
-const PORTRAITS = [["🤖", 0], ["🦊", 0], ["🐱", 0], ["🧙", 0], ["🥷", 0], ["🦉", 0], ["🐉", 3], ["🔮", 4], ["🌟", 5]];
+// 形象库。现在是表情占位，正式形象定为抽象搞笑风，之后整套替换
+const PORTRAIT_LIB = {
+  打工人: ["🧑‍💻", "👨‍💻", "👩‍💻", "👨‍💼", "👩‍💼", "👷", "👩‍🔧", "👨‍🔧", "🧑‍🏫", "👩‍⚕️", "🧑‍🍳", "🕵️"],
+  学生: ["🧑‍🎓", "👩‍🎓", "👨‍🎓", "🧒", "👧", "👦"],
+  长辈: ["👵", "👴", "🧓"],
+  奇幻: ["🧙", "🧝", "🧛", "🧟", "🧞", "🥷", "🦸", "🦹", "🧚"],
+  动物: ["🦊", "🐱", "🐶", "🐼", "🐧", "🦉", "🐸", "🐵", "🐷", "🐯"],
+  抽象: ["🤖", "👽", "👻", "💀", "🤡", "👾", "🎃", "🗿", "🦄"],
+};
+// 推荐只决定先后，其他分类随时能选
+function recommended(gender, age) {
+  const man = gender === "男", woman = gender === "女";
+  const pick3 = (m, w, n) => (man ? m : woman ? w : n);
+  const lists = {
+    "18 岁以下": [[pick3("👦", "👧", "🧒"), pick3("👨‍🎓", "👩‍🎓", "🧑‍🎓")]],
+    "18–24": [[pick3("👨‍🎓", "👩‍🎓", "🧑‍🎓"), pick3("👦", "👧", "🧒")]],
+    "25–34": [[pick3("👨‍💻", "👩‍💻", "🧑‍💻"), pick3("👨‍💼", "👩‍💼", "👷")]],
+    "35–44": [[pick3("👨‍💼", "👩‍💼", "🧑‍🏫"), pick3("👨‍💻", "👩‍💻", "🧑‍💻"), "🧓"]],
+    "45 岁以上": [[pick3("👴", "👵", "🧓"), "🧓", "🧑‍🏫"]],
+  }[age] || [[pick3("👨‍💻", "👩‍💻", "🧑‍💻")]];
+  const fantasy = pick3(["🕵️", "🧙", "🥷", "🦸"], ["🧝", "🧚", "🧞", "🦸"], ["🧙", "🧝", "🥷", "🦸"]);
+  const young = age === "18 岁以下" || age === "18–24";
+  const fun = young ? ["🐱", "🦄", "🐼", "🦊", "🐧", "👾"] : ["🗿", "🐶", "🐯", "🤖", "🦊", "🐸"];
+  return [...new Set([...lists[0], ...fantasy, ...fun, "🤖"])].slice(0, 12);
+}
 const SAMPLE = {
   name: "小张", portrait: "🤖", xp: 1240, talk: 2, lively: 4, emoji: 1, quirks: ["哈哈哈", "确实"],
   likes: ["摄影", "徒步", "科技"], skips: ["营销号", "抽奖"], noTopics: ["政治", "医疗"], noPeople: ["李四"],
-  work: RHYTHM[0][2], rest: RHYTHM[0][3],
-  learned: ["不用感叹号", "对家人不说「您」", "评论很少超过 15 个字"], tasks: {}, marks: 2,
+  title: "孤魂野鬼 · 摄影师", typeName: "孤魂野鬼", type: "QNFH", summary: "人在线，魂已走，收到的消息全当烧纸。", verdict: "手机通讯录是摆设，联系人都以为你走了。", reportMarks: [["熬夜修仙", 5], ["钱包健康度", 1], ["走心程度", 1]], rhythm: 1, work: RHYTHM[0][2], rest: RHYTHM[0][3],
+  learned: ["不用感叹号", "对家人不说「您」", "评论很少超过 15 个字"], tasks: { tour: true },
+  today: 35, day: new Date().toLocaleDateString("sv"),
+  log: [
+    { kind: "edit", what: "你改了给张三的评论", note: "学到：不用感叹号", plus: 20 },
+    { kind: "no", what: "家庭群那句没发", note: "学到：对家人不说「您」", plus: 10 },
+    { kind: "ok", what: "给王五的回复直接发了", note: "这种说法没问题", plus: 5 },
+  ],
 };
 
-const S = { open: "voice", scene: 0, adding: null, dialog: null, editName: false, wiz: null, hasFlow: false };
+const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false };
 const esc = escapeHtml;
 const iconOf = (t) => EMOJI[t] || "✦";
 
-function talkWord(n) { return n <= 3 ? "话少" : n <= 6 ? "随和" : "话多"; }
 function titleOf(p) {
-  const like = p.likes?.[0];
-  return `${talkWord(p.talk)}的${ROLE[like] || (like ? `${like}爱好者` : "打工人")}`;
-}
-function hoursText(h) {
-  const on = [...new Set(h)].sort((a, b) => a - b);
-  if (!on.length) return "还没选";
-  const parts = [];
-  let start = on[0], prev = on[0];
-  on.slice(1).concat(null).forEach((x) => {
-    if (x === prev + 1) { prev = x; return; }
-    parts.push(start === prev ? `${start} 点` : `${start}–${prev + 1} 点`);
-    start = prev = x;
-  });
-  return parts.join("、");
+  return p.title || "赛博打工人";
 }
 function voiceText(p) {
   const q = p.quirks?.[0];
   return `${p.talk <= 3 ? "短句为主" : p.talk <= 6 ? "长短都有" : "话比较多"}${q ? `，常说「${q}」` : ""}`;
 }
-function lineOf(p) {
-  const s = SCENES[S.scene % SCENES.length];
-  let text = p.talk <= 3 ? s.few : p.talk <= 6 ? s.mid : s.many;
-  if (p.quirks?.[0] && p.talk <= 3 && !s.see.includes("家庭")) text += `，${p.quirks[0]}`;
-  return { see: s.see, text };
-}
 
 /* ---------- 第一次：创建角色 ---------- */
-function newWiz() { return { step: 0, name: "", gender: "", age: "", voice: null, likes: [], rhythm: null, noTopics: [], people: "", paste: null }; }
-const WIZ_NAMES = ["你是谁", "说话", "爱好", "作息", "边界"];
+// 每答一题就更新一次对用户的推测，最后给出鉴定和初始设定
+const STEPS = [
+  { kind: "who", group: "你是谁" },
+  { kind: "look", group: "长啥样" },
+  ...["reply", "boss", "joke", "heart"].map((id) => ({ kind: "quiz", id, group: "怎么说话" })),
+  { kind: "likes", group: "爱看啥" },
+  ...["phone", "pay"].map((id) => ({ kind: "quiz", id, group: "爱看啥" })),
+  ...["sleep", "weekend", "fish"].map((id) => ({ kind: "quiz", id, group: "几点睡" })),
+  { kind: "limits", group: "雷区" },
+  { kind: "quiz", id: "hate", group: "雷区" },
+];
+const GROUPS = ["你是谁", "长啥样", "怎么说话", "爱看啥", "几点睡", "雷区"];
+function newWiz() { return { step: 0, name: "", gender: "", age: "", portrait: null, portraitSet: false, answers: {}, likes: [], noTopics: [], people: "", paste: null }; }
 
+const BAND = { "18 岁以下": "minor", "18–24": "student", "35–44": "mid", "45 岁以上": "senior" };
+// 这道题对这个用户长什么样：先看年龄段，再看性别，都没有就用通用题。分数不变，所以人格类型一样算
+function questionOf(w, id) {
+  const base = QUIPS.quiz[id];
+  const scene = QUIPS.scenes[id]?.[BAND[w.age]] || QUIPS.scenes[id]?.[w.gender];
+  if (!scene) return base;
+  return { ...base, q: scene.q, options: base.options.map((o, i) => {
+    const [tag, text, quip, does] = scene.o[i];
+    return { ...o, tag, text, quip, does };
+  }) };
+}
+function scoresOf(w) {
+  const s = { talk: 0, lively: 0, emoji: 0, sincere: 0, speed: 0, night: 0, money: 0, fish: 0 };
+  Object.entries(w.answers).forEach(([id, i]) => {
+    Object.entries(QUIPS.quiz[id].options[i].score).forEach(([k, v]) => { s[k] += v; });
+  });
+  return s;
+}
+const rhythmOf = (w) => (w.answers.sleep === undefined ? null : QUIPS.quiz.sleep.options[w.answers.sleep].rhythm);
+function typeOf(w) {
+  const s = scoresOf(w);
+  const code = `${s.talk > 0 ? "L" : "Q"}${s.night > 0 ? "N" : "D"}${s.sincere > 0 ? "S" : "F"}${s.speed > 0 ? "K" : "H"}`;
+  return { code, name: QUIPS.types[code][0], line: QUIPS.types[code][1] };
+}
+const wizPortrait = (w) => w.portrait || "🤖";
+// 重测时卡片还是当前境界，第一次创建是炼气
+const wizRealm = (w) => { const r = Growth.realm(w.xp || 0); return { cls: `pn-l${r.i}`, label: r.label }; };
+// 没手动选过时，卡片跟着性别和年龄换成最推荐的形象
+function followProfile(w) {
+  if (!w.portraitSet && (w.gender || w.age)) w.portrait = recommended(w.gender, w.age)[0];
+}
 function wizCard(w) {
-  const tags = [TALK[w.voice]?.[0], ...w.likes.slice(0, 2), RHYTHM[w.rhythm]?.[0]].filter(Boolean);
-  return `<article class="pn-card pn-l0 pn-wiz-card">${Growth.portrait(null)}<div class="pn-plate"><span class="pn-realm">炼气 · 初期</span>
-    <h1>${esc(w.name || "你的分身")}</h1><div class="pn-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join("")}</div></div></article>`;
+  const answered = Object.keys(w.answers).length;
+  const tags = [...w.likes.slice(0, 3)];
+  const realm = wizRealm(w);
+  return `<div class="pn-wiz-side">${w.quip ? `<div class="pn-quip" role="status">${esc(w.quip)}</div>` : ""}<article class="pn-card ${realm.cls} pn-wiz-card">${Growth.portrait({ portrait: wizPortrait(w) })}<div class="pn-plate"><span class="pn-realm">${realm.label}</span>
+    <h1>${esc(w.name || "你的角色")}</h1>${answered ? `<span class="pn-title">疑似：${esc(typeOf(w).name)}</span>` : ""}<div class="pn-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join("")}</div></div></article></div>`;
+}
+function portraitChooser(p) {
+  const tabs = ["推荐给你", ...Object.keys(PORTRAIT_LIB)];
+  const tab = S.portraitTab;
+  const list = tab === "推荐给你" ? recommended(p.gender, p.age) : PORTRAIT_LIB[tab] || [];
+  return `<div class="pn-ptabs">${tabs.map((t) => `<button class="${t === tab ? "on" : ""}" type="button" data-ptab="${t}">${t}</button>`).join("")}</div>
+    <div class="pn-picks">${list.map((e) => `<button class="pn-pick ${p.portrait === e ? "on" : ""}" type="button" data-portrait="${e}"><span>${e}</span></button>`).join("")}</div>`;
 }
 function picker(list, cur, attr) {
-  const name = attr.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-  return `<div class="pn-picker">${list.map((t) => `<button class="${t === cur ? "on" : ""}" type="button" data-${name}="${t}">${t}</button>`).join("")}</div>`;
+  return `<div class="pn-picker">${list.map((t) => `<button class="${t === cur ? "on" : ""}" type="button" data-${attr}="${t}">${t}</button>`).join("")}</div>`;
 }
 function likeOrder(w) {
   const first = [...(LIKES_FIRST[w.gender] || []), ...(LIKES_FIRST[w.age] || [])];
-  return [...new Set([...first, ...LIKE_CHOICES])];
+  return [...new Set([...first, ...LIKE_CHOICES, ...w.likes])];
+}
+// 列表里没有的，自己加一个
+function addSlot(w, key) {
+  return w.adding === key
+    ? `<div class="pn-slot blank"><input id="wiz-add" data-key="${key}" maxlength="8" placeholder="写一个" autocomplete="off"></div>`
+    : `<button class="pn-slot blank" type="button" data-wiz-add="${key}"><span>＋</span><small>自己加</small></button>`;
 }
 function wizQuestion(w) {
-  if (w.step === 0) return `<h1>先认识一下你</h1><input class="pn-name" id="wiz-name" maxlength="12" placeholder="给分身起个名字，比如：小张" value="${esc(w.name)}" autocomplete="off">
-    <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wizGender")}
-    <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wizAge")}`;
-  if (w.step === 1) return `<h1>朋友晒了爬山照片，<br>你一般会怎么回？</h1><div class="pn-choices">${TALK.map(([n, say], i) => `<button class="pn-choice ${w.voice === i ? "on" : ""}" type="button" data-wiz-voice="${i}"><b>${n}</b><p>${esc(say)}</p></button>`).join("")}</div>`;
-  if (w.step === 2) return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-wiz-like="${t}"><span>${iconOf(t)}</span><small>${t}</small></button>`).join("")}</div>`;
-  if (w.step === 3) return `<h1>你一般什么时候在线？</h1><div class="pn-choices">${RHYTHM.map(([n, say, h], i) => `<button class="pn-choice ${w.rhythm === i ? "on" : ""}" type="button" data-wiz-rhythm="${i}"><b>${n}</b><p>${say}</p>${strip(h, "pn-mini")}</button>`).join("")}</div>`;
-  return `<h1>有什么是绝对不能碰的？</h1><div class="pn-slots wide">${NO_CHOICES.map((t) => `<button class="pn-slot no ${w.noTopics.includes(t) ? "picked" : ""}" type="button" data-wiz-no="${t}"><span>${iconOf(t)}</span><small>${t}</small></button>`).join("")}</div>
-    <input class="pn-name small" id="wiz-people" maxlength="40" placeholder="不评论的人，比如：李四（可以不填）" value="${esc(w.people)}" autocomplete="off">`;
+  const step = STEPS[w.step];
+  if (step.kind === "who") return `<h1>先认识一下你</h1><input class="pn-name" id="wiz-name" maxlength="12" placeholder="给角色起个名字，比如：小张" value="${esc(w.name)}" autocomplete="off">
+    <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wiz-gender")}
+    <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}`;
+  if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ portrait: wizPortrait(w), gender: w.gender, age: w.age })}
+    <label class="btn pn-upload">${icon("spark")}传自己的图<input type="file" accept="image/*" id="portrait-file" hidden></label>`;
+  if (step.kind === "likes") return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-wiz-like="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "likes")}</div>`;
+  if (step.kind === "limits") return `<h1>你的雷区是什么？</h1><h4 class="pn-q-label">不喜欢的事</h4><div class="pn-slots wide">${[...new Set([...NO_CHOICES, ...w.noTopics])].map((t) => `<button class="pn-slot no ${w.noTopics.includes(t) ? "picked" : ""}" type="button" data-wiz-no="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "noTopics")}</div>
+    <input class="pn-name small" id="wiz-people" maxlength="40" placeholder="不喜欢的人，比如：李四（可以不填）" value="${esc(w.people)}" autocomplete="off">`;
+  const q = questionOf(w, step.id);
+  return `<h1>${esc(q.q)}</h1><div class="pn-choices">${q.options.map((o, i) => `<button class="pn-choice ${w.answers[step.id] === i ? "on" : ""}" type="button" data-wiz-answer="${i}"><b>${esc(o.tag)}</b><p>${esc(o.text)}</p></button>`).join("")}</div>`;
 }
 function wizOk(w) {
-  return w.step === 0 ? !!w.name.trim() : w.step === 1 ? w.voice !== null : w.step === 2 ? w.likes.length > 0 : w.step === 3 ? w.rhythm !== null : true;
+  const step = STEPS[w.step];
+  return step.kind === "who" ? !!w.name.trim() : step.kind === "quiz" ? w.answers[step.id] !== undefined : step.kind === "likes" ? w.likes.length > 0 : true;
 }
+// 做题进度存本机，刷新或软件更新后接着做；确认、取消或重新开始时清掉
+const DRAFT_KEY = "cw.persona.draft";
+function saveDraft() {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(S.wiz)); } catch (e) { /* 存不下就算了，不影响做题 */ }
+}
+function loadDraft(retest) {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    return d && !!d.retest === !!retest && d.view !== "card" ? { ...d, adding: null } : null;
+  } catch (e) { return null; }
+}
+const clearDraft = () => localStorage.removeItem(DRAFT_KEY);
 function renderWizard() {
   const w = S.wiz;
+  document.body.classList.add("pn-setting-up");
+  if (w.view !== "card") saveDraft();
   if (w.view === "profile") return renderProfile(w);
   if (w.view === "card") return renderReveal();
   if (w.paste !== null) {
     const a = analyze(w.paste);
-    MAIN.innerHTML = `<div class="pn-wiz">${wizCard({ ...w, name: w.name || "小张", voice: a.lines ? (a.talk <= 3 ? 0 : a.talk <= 6 ? 1 : 2) : null })}<section class="pn-q"><h1>贴几句你平时说过的话</h1>
+    MAIN.innerHTML = `<div class="pn-wiz">${wizCard({ ...w, name: w.name || "小张" })}<section class="pn-q"><h1>贴几句你平时说过的话</h1>
       <textarea class="pn-paste" id="wiz-paste" rows="5" placeholder="一行一句，比如：&#10;风景不错，哈哈哈&#10;回，周六到">${esc(w.paste)}</textarea>
       <div class="pn-found"><span>看出来了</span>${a.found.map((t) => `<b>${esc(t)}</b>`).join("") || "<em>贴几句就有</em>"}</div>
       <div class="pn-foot"><button class="btn ghost" type="button" data-wiz-steps>一步步来</button><span class="grow"></span><button class="btn primary" type="button" data-wiz-done ${a.lines ? "" : "disabled"}>就是它</button></div></section></div>`;
     document.getElementById("wiz-paste").focus();
     return;
   }
-  MAIN.innerHTML = `<div class="pn-wiz">${wizCard(w)}<section class="pn-q"><div class="pn-dots">${WIZ_NAMES.map((n, i) => `<span class="${i < w.step ? "done" : i === w.step ? "now" : ""}"><i></i>${n}</span>`).join("")}</div>
+  const at = GROUPS.indexOf(STEPS[w.step].group);
+  const last = w.step === STEPS.length - 1;
+  MAIN.innerHTML = `<div class="pn-wiz">${wizCard(w)}<section class="pn-q"><div class="pn-steps"><div class="pn-dots">${GROUPS.map((n, i) => `<span class="${i < at ? "done" : i === at ? "now" : ""}"><i></i>${n}</span>`).join("")}</div><small>第 ${w.step + 1} / ${STEPS.length} 题</small></div>
     ${wizQuestion(w)}
-    <div class="pn-foot">${w.step ? `<button class="btn ghost" type="button" data-wiz-back>上一步</button>` : `<a class="btn ghost" href="/apps" data-wiz-skip>以后再说</a>`}<span class="grow"></span>
-      <button class="pn-link" type="button" data-wiz-paste>${icon("spark")}贴几句我说过的话，直接填好</button>
-      <button class="btn primary" type="button" data-wiz-next ${wizOk(w) ? "" : "disabled"}>${w.step === 4 ? "创建角色" : "下一步"}</button></div></section></div>`;
+    <div class="pn-foot">${w.step ? `<button class="btn ghost" type="button" data-wiz-back>上一步</button>` : w.retest ? `<button class="btn ghost" type="button" data-wiz-cancel>${QUIPS.retest.cancel}</button>` : `<a class="btn ghost" href="/apps" data-wiz-skip>以后再说</a>`}<span class="grow"></span>
+      ${w.step ? "" : `<button class="pn-link" type="button" data-wiz-paste>${icon("spark")}贴几句我说过的话，直接填好</button>`}
+      <button class="btn primary" type="button" data-wiz-next ${wizOk(w) ? "" : "disabled"}>${last ? "出鉴定报告" : "下一步"}</button></div></section></div>`;
   document.getElementById("wiz-name")?.focus();
+  document.getElementById("wiz-add")?.focus();
 }
 // 不靠模型的小判断：句子长短、常用词、有没有表情和感叹号
 function analyze(text) {
@@ -122,37 +203,122 @@ function analyze(text) {
   const found = lines.length ? [talk <= 2 ? "短句为主" : talk <= 5 ? "长短都有" : "话比较多", ...quirks.slice(0, 2).map((q) => `常说「${q}」`), emoji === 1 ? "不用表情" : "爱用表情", ...(/[!！]/.test(text) ? [] : ["不用感叹号"])] : [];
   return { lines: lines.length, talk, quirks, emoji, found };
 }
+const clamp10 = (n) => Math.max(1, Math.min(10, n));
 function characterOf(w) {
   const a = w.paste !== null ? analyze(w.paste) : null;
-  const voice = a ? { talk: a.talk, lively: a.talk, emoji: a.emoji } : TALK[w.voice][2];
-  const r = RHYTHM[w.rhythm ?? 0];
+  const s = scoresOf(w);
+  const voice = a ? { talk: a.talk, lively: a.talk, emoji: a.emoji } : { talk: clamp10(4 + s.talk), lively: clamp10(4 + s.lively), emoji: clamp10(2 + s.emoji) };
+  const rhythm = rhythmOf(w);
+  const r = RHYTHM[rhythm ?? 0];
+  const weekend = w.answers.weekend === undefined ? 0 : QUIPS.quiz.weekend.options[w.answers.weekend].weekend;
+  const from = [0, 12, 15][weekend];
+  const rest = r[3].filter((h) => h >= from || h < 3);
   return {
-    name: w.name.trim() || "小张", gender: w.gender, age: w.age, portrait: "🤖", xp: 0, ...voice, quirks: a?.quirks || [], likes: w.likes, skips: [], noTopics: w.noTopics,
-    noPeople: w.people.split(/[,，、\s]+/).filter(Boolean), work: r[2], rest: r[3], learned: [], tasks: {}, marks: 0,
+    name: w.name.trim() || "小张", gender: w.gender, age: w.age, portrait: wizPortrait(w), xp: 0, ...voice, quirks: a?.quirks || [], likes: [...w.likes].sort((x, y) => x.localeCompare(y, "zh")), skips: [], noTopics: w.noTopics,
+    noPeople: w.people.split(/[,，、\s]+/).filter(Boolean), rhythm, answers: w.answers, people: w.people, title: w.report?.title, type: w.report?.code, typeName: w.report?.type, summary: w.report?.summary, verdict: w.report?.verdict, reportMarks: w.report?.marks, work: r[2], rest: rest.length ? rest : r[3], learned: [], tasks: {},
   };
 }
-// 把选过的内容拼成一句话画像；没选的就不提
-function profileLines(w, c) {
-  const age = /^\d+–\d+$/.test(w.age) ? `${w.age} 岁` : w.age === "不想说" ? "" : w.age;
-  const sex = { 男: "男生", 女: "女生" }[w.gender] || "";
-  const who = age && sex ? `${age}的${sex}` : age ? `${age}的人` : sex;
-  const talk = c.talk <= 3 ? "话不多" : c.talk <= 6 ? "说话随和" : "话比较多";
+// 鉴定报告：结果只由选项决定，同样的选择永远得到同样的报告，选得不一样结果就不一样
+function hashOf(text) {
+  let h = 2166136261;
+  for (const ch of text) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function seeded(text) {
+  let a = hashOf(text);
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function answerKey(w) {
+  const answers = Object.keys(w.answers).sort().map((k) => [k, w.answers[k]]);
+  return JSON.stringify([w.gender, w.age, answers, [...w.likes].sort(), [...w.noTopics].sort(), w.people.trim(), w.paste]);
+}
+let rand = Math.random;
+const pick = (list) => list[Math.floor(rand() * list.length)];
+// 选一项时的那句锐评：同样的选择组合，说同样的话
+function react(w, list, option) {
+  rand = seeded(`${answerKey(w)}|${option}`);
+  return pick(list);
+}
+function pairLine(likes, minor) {
+  for (let i = 0; i < likes.length; i++) {
+    for (let j = i + 1; j < likes.length; j++) {
+      const key = [likes[i], likes[j]].sort((a, b) => a.localeCompare(b, "zh")).join("|");
+      const line = QUIPS.pair[key] || QUIPS.pair[key.split("|").reverse().join("|")];
+      const adult = !minor || !/美女|帅哥/.test(key);
+      if (line && adult) return pick(line);
+    }
+  }
+  return "";
+}
+function reportMarks(w, c, s) {
+  const has = (...names) => c.likes.some((t) => names.includes(t));
+  const star5 = (n) => Math.max(1, Math.min(5, Math.round(n)));
+  const pct = (base) => star5((base + Math.floor(rand() * 13) - 6) / 20);
+  const grade = (n) => star5(n + 1);
+  const all = [["i 人浓度", pct(50 - s.talk * 9)], ["社交电量", pct(45 + s.talk * 9)], ["已读不回概率", pct(50 - s.speed * 12)], ["摸鱼天赋", grade(2 + s.fish)], ["钱包健康度", pct(45 + s.money * 12)], ["熬夜修仙", grade(2 + s.night)], ["走心程度", pct(50 + s.sincere * 9)]];
+  if (has("徒步", "运动")) all.push(["膝盖寿命", pct(35)]);
+  if (has("美食")) all.push(["体重秤恐惧", pct(82)]);
+  if (has("游戏")) all.push(["血压水平", grade(3)]);
+  if (has("美女", "帅哥") && w.age !== "18 岁以下") all.push(["颜值执念", grade(4)]);
+  if (has("读书", "电影")) all.push(["收藏夹吃灰率", pct(90)]);
+  return all.map((m) => [rand(), m]).sort((a, b) => a[0] - b[0]).slice(0, 3).map((x) => x[1]);
+}
+function buildReport(w) {
+  rand = seeded(answerKey(w));
+  const c = characterOf(w);
+  const s = scoresOf(w);
+  const minor = w.age === "18 岁以下";
   const likes = c.likes.slice(0, 3);
-  const like = likes.length ? `爱${likes.length > 1 ? `${likes.slice(0, -1).join("、")}和${likes.at(-1)}` : likes[0]}` : "";
-  const time = ["早中晚抽空上线", "晚上才上线", "早起精神好"][w.rhythm] || "";
-  const no = [c.noTopics.length ? `不聊${c.noTopics.join("、")}` : "", c.noPeople.length ? `不评论${c.noPeople.join("、")}` : ""].filter(Boolean).join("，");
-  return [[who, talk].filter(Boolean).join("，"), [like, time].filter(Boolean).join("，"), no].filter(Boolean).map((t) => `${t}。`);
+  const pair = pairLine(c.likes, minor) || (likes.length === 1 ? pick(QUIPS.likeSolo) : likes.length ? "" : pick(QUIPS.likeNone));
+  const r = c.rhythm;
+  const clash = r !== null ? QUIPS.ageRhythm[`${w.age}|${r}`] : null;
+  const type = w.paste !== null && !Object.keys(w.answers).length ? { code: c.talk <= 3 ? "QDFH" : c.talk <= 6 ? "QDSK" : "LDFK", name: "", line: "" } : typeOf(w);
+  if (!type.name) { [type.name, type.line] = QUIPS.types[type.code]; }
+  // 金色吐槽：人格、爱好、选项撞在一起才有的话，从里面定下一句
+  const looks = (t) => t === "美女" || t === "帅哥";
+  const roastPool = [
+    ...QUIPS.typeRoast[type.code],
+    ...c.likes.filter((t) => !minor || !looks(t)).flatMap((t) => QUIPS.likeRoast[t] || []),
+    ...(pair ? [pair] : []),
+    ...(clash ? clash : []),
+  ];
+  const verdict = pick(roastPool);
+  const roles = c.likes.filter((t) => !minor || (t !== "美女" && t !== "帅哥"));  // 未成年不用颜值党这类称号
+  const role = ROLE[roles[Math.floor(rand() * Math.max(1, roles.length))]];
+  const marks = reportMarks(w, c, s);
+  return { code: type.code, type: type.name, summary: type.line, title: role ? `${type.name} · ${role}` : type.name, head: QUIPS.reportTitle, verdict: `${verdict.replace(/。$/, "")}。`, marks };
 }
 function renderProfile(w) {
+  w.report = w.report || buildReport(w);
   const c = characterOf(w);
-  MAIN.innerHTML = `<div class="pn-wiz"><article class="pn-card pn-l0 pn-wiz-card">${Growth.portrait(null)}<div class="pn-plate"><span class="pn-realm">炼气 · 初期</span><h1>${esc(c.name)}</h1><span class="pn-title">${esc(titleOf(c))}</span></div></article>
-    <section class="pn-q"><span class="pn-eyebrow">看起来，你是这样的人</span><p class="pn-profile">${profileLines(w, c).map(esc).join("<br>")}</p>
-    <div class="pn-foot"><button class="btn ghost" type="button" data-wiz-edit>再改改</button><button class="btn primary" type="button" data-wiz-yes>就是我</button></div></section></div>`;
+  const rep = w.report;
+  MAIN.innerHTML = `<div class="pn-wiz pn-result"><div class="pn-wiz-side"><article class="pn-card ${wizRealm(w).cls} pn-wiz-card">${Growth.portrait(c)}<div class="pn-plate"><span class="pn-realm">${wizRealm(w).label}</span><h1>${esc(c.name)}</h1><span class="pn-title">${esc(titleOf(c))}</span></div></article></div>
+    <section class="pn-q"><span class="pn-eyebrow">${esc(rep.head)}</span><h2 class="pn-type">${esc(rep.type)}</h2><p class="pn-summary">${esc(rep.summary)}</p><p class="pn-verdict">${esc(rep.verdict)}</p>
+    <div class="pn-marks">${rep.marks.map(([a, n]) => `<div><span>${esc(a)}</span><b aria-label="${n} 颗星">${"★".repeat(n)}<i>${"★".repeat(5 - n)}</i></b></div>`).join("")}</div>
+    <div class="pn-foot"><button class="btn ghost" type="button" data-wiz-edit>${QUIPS.reportNo}</button><span class="grow"></span><button class="btn" type="button" data-share>${icon("spark")}晒一下</button><button class="btn primary" type="button" data-wiz-yes>${QUIPS.reportYes}</button></div></section></div>${S.dialog === "share" ? shareDialog() : ""}`;
 }
 function renderReveal() {
   const p = Growth.load();
-  MAIN.innerHTML = `<div class="pn-reveal"><span class="pn-eyebrow">你的角色诞生了</span><article class="pn-card pn-l0">${Growth.portrait(p)}<div class="pn-plate"><span class="pn-realm">炼气 · 初期</span><h1>${esc(p.name)}</h1><span class="pn-title">${esc(titleOf(p))}</span>${p.likes.length ? `<div class="pn-tags">${p.likes.slice(0, 3).map((t) => `<span>${esc(t)}</span>`).join("")}</div>` : ""}</div></article>
-    <button class="btn primary" type="button" data-wiz-start>开始修炼</button></div>`;
+  const retest = S.wiz?.retest;
+  const realm = Growth.realm(p.xp);
+  MAIN.innerHTML = `<div class="pn-reveal" style="--music:${Growth.soundSec("born")}s"><span class="pn-eyebrow">${QUIPS.pick(retest ? QUIPS.retest.born : QUIPS.born)}</span><article class="pn-card pn-l${realm.i}">${Growth.portrait(p)}<div class="pn-plate"><span class="pn-realm">${realm.label}</span><h1>${esc(p.name)}</h1><span class="pn-title">${esc(titleOf(p))}</span>${p.likes.length ? `<div class="pn-tags">${p.likes.slice(0, 3).map((t) => `<span>${esc(t)}</span>`).join("")}</div>` : ""}</div></article>
+    <button class="btn primary" type="button" data-wiz-start>${retest ? QUIPS.retest.start : "开始修炼"}</button></div>`;
+}
+// 重测：之前的设定全部清空，从头选；境界和修炼进度不丢。确认之前点取消，什么都不变
+function startRetest() {
+  S.wiz = { ...newWiz(), retest: true, xp: Growth.load().xp };
+  S.adding = null;
+  S.portraitTab = "推荐给你";
+  renderWizard();
+}
+function finishRetest(w) {
+  const old = Growth.load();
+  return Growth.save({ ...characterOf(w), xp: old.xp, tasks: old.tasks, learned: old.learned, edits: old.edits, day: old.day, reviewToday: old.reviewToday });
 }
 
 /* ---------- 平时：角色卡 + 设定 ---------- */
@@ -168,72 +334,74 @@ function slots(list, key, cls = "", total = 5) {
   const adding = S.adding === key ? `<div class="pn-slot blank"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个"></div>` : "";
   return `<div class="pn-slots">${items}${adding}${Array.from({ length: S.adding === key ? blank - 1 : blank }, () => `<button class="pn-slot blank" type="button" data-adding="${key}" aria-label="添加">＋</button>`).join("")}</div>`;
 }
-function row(key, mark, tone, name, sub, extra, body) {
-  const open = S.open === key;
-  return `<div class="pn-group"><button class="pn-row" type="button" data-row="${key}" aria-expanded="${open}"><span class="sched-mark ${tone}">${mark}</span><span class="sched-what"><b>${name}</b><small class="sched-sub">${esc(sub)}</small></span>${extra && !open ? extra : ""}${icon("chevron", open ? "pn-chev open" : "pn-chev")}</button>${open ? `<div class="pn-body">${body()}</div>` : ""}</div>`;
-}
-function tasksOf(p) {
-  const left = Number(sessionStorage.getItem("cw.sample.review") ?? 3);
-  const marks = p.marks || 0;
-  return [
-    { id: "tour", text: "看一遍人格页引导", plus: 50, done: Tour.seen("cw.tour.persona"), act: "tour" },
-    { id: "flow", text: "建第一个流程", plus: 100, done: S.hasFlow, href: "/apps" },
-    { id: "review", text: `审核 ${left} 条待看的回复`, hide: !left, href: "/review" },
-    { id: "mark", text: `标 5 句像不像（已标 ${Math.min(marks, 5)} 句）`, plus: 10, done: marks >= 5, act: "mark" },
-    { id: "learn", text: "贴 5 句你说过的话", plus: 8, done: !!p.learnDone, act: "learn" },
-  ];
-}
-// 做完的一次性任务只发一次修为
+// 熟悉软件的一次性加分：看过引导、建过流程，各发一次修为
 function settleTasks(p) {
-  let got = 0;
-  tasksOf(p).forEach((t) => {
-    if (t.plus && t.done && !p.tasks?.[t.id]) { p.tasks = { ...p.tasks, [t.id]: true }; got += t.plus; }
-  });
-  if (got) Growth.earn(p, got);
+  const done = [["tour", 50, Tour.seen("cw.tour.persona")], ["flow", 100, S.hasFlow]].filter(([id, , ok]) => ok && !p.tasks?.[id]);
+  if (!done.length) return;
+  done.forEach(([id]) => { p.tasks = { ...p.tasks, [id]: true }; });
+  Growth.earn(p, done.reduce((sum, [, plus]) => sum + plus, 0));
 }
-function tasksHtml(p) {
-  const list = tasksOf(p).filter((t) => !t.done && !t.hide).slice(0, 3);
-  const body = list.length ? list.map((t) => {
-    const tag = t.href ? "a" : "button";
-    return `<${tag} class="pn-task" ${t.href ? `href="${t.href}"` : `type="button" data-task="${t.act}"`}><i></i><span>${esc(t.text)}</span></${tag}>`;
-  }).join("") : `<p class="pn-empty">任务都做完了。接下来，回复越不用你改，它升得越快。</p>`;
-  return `<section class="pn-tasks"><h3>修炼任务</h3>${body}</section>`;
+// 测试阶段的工具：一键升级，看每个境界的效果。正式发布前把 TEST_TOOLS 改成 false
+const TEST_TOOLS = true;
+function testLevel(step) {
+  const p = Growth.load();
+  const now = Growth.realm(p.xp).i;
+  const to = Math.max(0, Math.min(Growth.REALMS.length - 1, step === "reset" ? 0 : now + step));
+  if (to === now) return;
+  p.xp = Growth.REALMS[to][1];
+  Growth.save(p);
+  render();
+  if (to > now) Growth.celebrate(p, now);
 }
+// 平时的人格页：角色站在舞台中央，旁边是最近修炼，下面是设定
+const LOG_KIND = { edit: "修改", no: "不像我", ok: "通过" };
+function editBody(p, key) {
+  if (key === "who") return `<h4>名字</h4><input class="pn-name small" id="edit-name" maxlength="12" value="${esc(p.name)}" autocomplete="off"><h4>性别</h4>${picker(GENDERS, p.gender, "set-gender")}<h4>年龄段</h4>${picker(AGES, p.age, "set-age")}`;
+  if (key === "voice") return `<div class="pn-stats">${stat("talk", "话多话少", "话少", "话多", p.talk)}${stat("lively", "活泼", "平淡", "活泼", p.lively)}${stat("emoji", "表情", "几乎不用", "常用", p.emoji)}</div><h4>口头禅</h4>${slots(p.quirks, "quirks", "text")}`;
+  if (key === "like") return `<h4>爱看</h4>${slots(p.likes, "likes")}<h4>不看</h4>${slots(p.skips, "skips", "mute")}`;
+  if (key === "time") return `<h4>工作日（拖动选在线时段）</h4>${strip(p.work, "", "work")}<h4>周末</h4>${strip(p.rest, "", "rest")}<div class="pn-ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
+  return `<h4>不喜欢的事</h4>${slots(p.noTopics, "noTopics", "no")}<h4>不喜欢的人</h4>${slots(p.noPeople, "noPeople", "no")}`;
+}
+const EDIT_TITLE = { who: "你是谁", voice: "风格", like: "兴趣", time: "作息", line: "边界" };
 function renderDaily(p) {
   const r = Growth.realm(p.xp);
-  const line = lineOf(p);
-  MAIN.innerHTML = `<div class="pn-daily"><div class="pn-left"><article class="pn-card pn-l${r.i}"><button class="pn-art-btn" type="button" data-dialog="portrait" title="换立绘">${Growth.portrait(p)}<span>换立绘</span></button>
-      <div class="pn-plate"><span class="pn-realm">${r.label}</span>${S.editName ? `<input class="pn-name-edit" id="name-edit" maxlength="12" value="${esc(p.name)}" aria-label="名字">` : `<h1><button type="button" data-edit-name title="改名字">${esc(p.name)}</button></h1>`}<span class="pn-title">${esc(titleOf(p))}</span>
-        <div class="pn-track" title="${r.nextName ? `修炼到头就能突破${r.nextName}` : "已到最高境界"}"><b style="width:${r.pct}%"></b></div></div></article>
-    <div class="pn-line"><small>${esc(p.name)}看到${esc(line.see)}，会说</small><p>${esc(line.text)}</p><div><button class="btn sm" type="button" data-mark="yes">像我</button><button class="btn sm" type="button" data-mark="no">不像我</button><button class="btn sm ghost" type="button" data-scene>换一句</button></div></div></div>
-  <div class="pn-right"><div class="pn-head"><h2>角色设定</h2><span class="pn-saved">已保存在本机</span></div><div class="pn-rows">
-    ${row("voice", "语", "t1", "语言风格", voiceText(p), "", () => `<div class="pn-stats">${stat("talk", "话量", "话少", "话多", p.talk)}${stat("lively", "活泼", "平淡", "活泼", p.lively)}${stat("emoji", "表情", "几乎不用", "常用", p.emoji)}</div><h4>口头禅</h4>${slots(p.quirks, "quirks", "text")}`)}
-    ${row("like", "趣", "t3", "兴趣", `${p.likes.join("、") || "还没选"}${p.skips.length ? ` · 不看${p.skips.join("、")}` : ""}`, "", () => `<h4>爱看</h4>${slots(p.likes, "likes")}<h4>不看</h4>${slots(p.skips, "skips", "mute")}`)}
-    ${row("time", "时", "t4", "作息", `工作日 ${hoursText(p.work)}`, strip(p.work, "pn-mini"), () => `<h4>工作日（拖动选在线时段）</h4>${strip(p.work, "", "work")}<h4>周末</h4>${strip(p.rest, "", "rest")}<div class="pn-ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`)}
-    ${row("line", "界", "t2", "边界", `${p.noTopics.length ? `不聊${p.noTopics.join("、")}` : "还没设"}${p.noPeople.length ? ` · 不评论${p.noPeople.join("、")}` : ""}`, "", () => `<h4>不聊</h4>${slots(p.noTopics, "noTopics", "no")}<h4>不评论的人</h4>${slots(p.noPeople, "noPeople", "no")}`)}
-  </div>${tasksHtml(p)}</div></div>${dialogHtml(p, r)}`;
+  const left = Growth.pendingReviews();
+  const today = Growth.todayGain(p);
+  const ladder = [...Growth.REALMS.keys()].reverse().map((i) => `<div class="${i < r.i ? "d" : i === r.i ? "n" : ""}"><i></i>${Growth.REALMS[i][0]}</div>`).join("");
+  const logs = (p.log || []).slice(0, 3).map((l) => `<div class="pn-log"><span class="${l.kind}">${LOG_KIND[l.kind]}</span><div><b>${esc(l.what)}</b><small>${esc(l.note)}</small></div><em>${l.plus ? `+${l.plus}` : ""}</em></div>`).join("") || `<p class="pn-empty">还没修炼过，去审核几条就有了。</p>`;
+  const tile = (key, mark, tone, name, body) => `<button class="pn-tile" type="button" data-edit="${key}"><span class="sched-mark ${tone}">${mark}</span><b>${name}</b>${body}</button>`;
+  const sub = (t) => `<small>${esc(t)}</small>`;
+  const portrait = p.portrait?.startsWith("data:") ? `<img src="${p.portrait}" alt="">` : esc(p.portrait || "🤖");
+  MAIN.innerHTML = `<div class="pn-top"><section class="pn-stage pn-s${r.i}"><b class="pn-rays"></b><i class="pn-stars"></i>
+      <div class="pn-ladder">${ladder}</div>
+      <button class="pn-badge" type="button" data-log aria-expanded="${!!S.logOpen}">${today ? `<b>今天 +${today}</b>` : ""}<span>最近修炼</span>${icon("chevron", S.logOpen ? "pn-badge-arrow open" : "pn-badge-arrow")}</button>
+      ${S.logOpen ? `<aside class="pn-side"><h3>最近修炼</h3>${logs}${left ? `<a class="btn pn-go" href="/review">${icon("check")}去审核 ${left} 条</a>` : ""}</aside>` : ""}
+      <u></u><u></u><button class="pn-hero" type="button" data-dialog="portrait" title="换形象">${portrait}</button><em class="pn-floor"></em>
+      <div class="pn-who"><span class="pn-realm">${r.label}</span><h1><button type="button" data-edit="who" title="改名字、性别、年龄">${esc(p.name)}</button></h1><span class="pn-title">${esc(titleOf(p))}</span><div class="pn-actions"><button type="button" data-dialog="portrait">换形象</button><button type="button" data-share>晒一下</button><button type="button" data-retest>${QUIPS.retest.button}</button></div></div>
+      <div class="pn-xp"><div class="pn-xp-top"><b>${r.label}</b><span>${r.next === null ? "已到最高境界" : `修为 ${p.xp.toLocaleString()} / ${r.next.toLocaleString()}`}</span></div><div class="pn-track"><b style="width:${r.pct}%"></b></div>${r.nextName ? `<small>再 +${(r.next - p.xp).toLocaleString()} 突破${r.nextName}</small>` : ""}</div>
+    </section>
+</div>
+    <div class="pn-tiles">
+      ${tile("voice", "风", "t1", "风格", sub(voiceText(p)))}
+      ${tile("like", "趣", "t3", "兴趣", sub(p.likes.join("、") || "还没选"))}
+      ${tile("time", "时", "t4", "作息", strip(p.work, "pn-mini"))}
+      ${tile("line", "界", "t2", "边界", sub([...p.noTopics, ...p.noPeople].length ? `不聊${[...p.noTopics, ...p.noPeople].join("、")}` : "还没设"))}
+    </div>
+    ${TEST_TOOLS ? `<div class="pn-testbar"><span>测试用</span><button class="btn sm" type="button" data-test="up" ${r.next === null ? "disabled" : ""}>升一级</button><button class="btn sm" type="button" data-test="down" ${r.i === 0 ? "disabled" : ""}>降一级</button><button class="btn sm ghost" type="button" data-test="reset" ${r.i === 0 ? "disabled" : ""}>回到炼气</button></div>` : ""}
+    ${dialogHtml(p, r)}`;
   document.getElementById("slot-input")?.focus();
-  const ne = document.getElementById("name-edit");
-  if (ne) { ne.focus(); ne.select(); }
-  document.getElementById("learn-text")?.focus();
 }
 function dialogHtml(p, r) {
-  if (S.dialog === "learn") {
-    const a = analyze(S.learnText || "");
-    return `<div class="pn-dialog" data-close><div class="pn-panel"><h2>让${esc(p.name)}学学你</h2><textarea class="pn-paste" id="learn-text" rows="6" placeholder="一行一句，贴 5 句你说过的话">${esc(S.learnText || "")}</textarea>
-      <div class="pn-found"><span>看出来了</span>${a.found.map((t) => `<b>${esc(t)}</b>`).join("") || "<em>贴几句就有</em>"}</div>
-      <div class="pn-foot"><span class="grow"></span><button class="btn ghost" type="button" data-close>取消</button><button class="btn primary" type="button" data-learn ${a.lines ? "" : "disabled"}>学会了</button></div></div></div>`;
-  }
+  if (S.dialog === "share") return shareDialog();
+  if (S.dialog === "edit") return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit"><h2>${EDIT_TITLE[S.edit]}</h2><div class="pn-edit-body">${editBody(p, S.edit)}</div><div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
   if (S.dialog !== "portrait") return "";
-  const cur = p.portrait;
   return `<div class="pn-dialog" data-close><div class="pn-panel wide"><article class="pn-card pn-l${r.i} small">${Growth.portrait(p)}<div class="pn-plate"><span class="pn-realm">${r.label}</span><h1>${esc(p.name)}</h1></div></article>
-    <section><h2>换立绘</h2><div class="pn-picks">${PORTRAITS.map(([e, need]) => need > r.i
-      ? `<div class="pn-pick lock"><span>🔒</span><small>${Growth.REALMS[need][0]}解锁</small></div>`
-      : `<button class="pn-pick ${cur === e ? "on" : ""}" type="button" data-portrait="${e}"><span>${e}</span></button>`).join("")}</div>
+    <section><h2>换形象</h2>${portraitChooser(p)}
       <label class="btn pn-upload">${icon("spark")}上传我自己的图<input type="file" accept="image/*" id="portrait-file" hidden></label>
       <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></section></div></div>`;
 }
 function render() {
+  if (S.wiz) return renderWizard();
   const p = Growth.load();
   if (!p) {
     S.wiz = S.wiz || newWiz();
@@ -250,111 +418,262 @@ function update(fn) {
   render();
 }
 
+/* ---------- 晒一下：生成分享图，只放角色名、人格、一句评语和趣味评分 ---------- */
+function shareData() {
+  if (S.wiz) {
+    const c = characterOf(S.wiz), rep = S.wiz.report;
+    return { name: c.name, portrait: c.portrait, type: rep.type, summary: rep.summary, verdict: rep.verdict, marks: rep.marks };
+  }
+  const p = Growth.load();
+  const type = p.typeName || titleOf(p).split(" · ")[0];
+  const summary = p.summary || (p.type && QUIPS.types[p.type]?.[1]) || "";
+  return { name: p.name, portrait: p.portrait, type, summary, verdict: p.verdict || "", marks: p.reportMarks || [] };
+}
+function wrapText(ctx, text, width) {
+  const lines = [];
+  let line = "";
+  for (const ch of text) {
+    if (ctx.measureText(line + ch).width > width) { lines.push(line); line = ch; } else line += ch;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+// 二维码占位：样子像，但扫不出东西。有了公开页面再换成真的
+function drawFakeQr(g, x, y, size) {
+  const n = 25, cell = (size - 12) / n, r = seeded("赛博打工人");
+  g.fillStyle = "#fff"; g.fillRect(x, y, size, size);
+  g.fillStyle = "#111";
+  const finder = (cx, cy) => (cx < 8 && cy < 8) || (cx > n - 9 && cy < 8) || (cx < 8 && cy > n - 9);
+  for (let cy = 0; cy < n; cy++) {
+    for (let cx = 0; cx < n; cx++) {
+      if (!finder(cx, cy) && r() < 0.48) g.fillRect(x + 6 + cx * cell, y + 6 + cy * cell, cell + 0.3, cell + 0.3);
+    }
+  }
+  [[0, 0], [n - 7, 0], [0, n - 7]].forEach(([cx, cy]) => {
+    const px = x + 6 + cx * cell, py = y + 6 + cy * cell;
+    g.fillStyle = "#111"; g.fillRect(px, py, cell * 7, cell * 7);
+    g.fillStyle = "#fff"; g.fillRect(px + cell, py + cell, cell * 5, cell * 5);
+    g.fillStyle = "#111"; g.fillRect(px + cell * 2, py + cell * 2, cell * 3, cell * 3);
+  });
+}
+async function drawShare(d) {
+  const W = 750, H = 1200, gold = "#e8b64c", font = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  const bg = g.createLinearGradient(0, 0, W * 0.4, H);
+  bg.addColorStop(0, "#2c1f4d"); bg.addColorStop(0.72, "#0d0e10");
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  const glow = g.createRadialGradient(W / 2, 330, 20, W / 2, 330, 340);
+  glow.addColorStop(0, "rgba(232,182,76,.38)"); glow.addColorStop(1, "rgba(232,182,76,0)");
+  g.fillStyle = glow; g.fillRect(0, 0, W, 800);
+  g.textBaseline = "alphabetic";
+  g.fillStyle = "rgba(255,255,255,.8)"; g.font = `30px ${font}`; g.textAlign = "left";
+  g.fillText("🤖 赛博打工人", 54, 78);
+  g.textAlign = "center";
+  if (d.portrait?.startsWith("data:")) {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = d.portrait; });
+    g.save(); g.beginPath(); g.arc(W / 2, 320, 150, 0, Math.PI * 2); g.clip();
+    const s = Math.max(300 / img.width, 300 / img.height);
+    g.drawImage(img, W / 2 - img.width * s / 2, 320 - img.height * s / 2, img.width * s, img.height * s);
+    g.restore();
+  } else {
+    g.font = `230px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", ${font}`;
+    g.fillStyle = "#fff"; g.fillText(d.portrait || "🤖", W / 2, 400);
+  }
+  g.fillStyle = gold; g.font = `bold 78px ${font}`;
+  let size = 78;
+  while (g.measureText(d.type).width > W - 90 && size > 40) { size -= 4; g.font = `bold ${size}px ${font}`; }
+  g.fillText(d.type, W / 2, 600);
+  g.fillStyle = "#fff"; g.font = `33px ${font}`;
+  let y = 676;
+  wrapText(g, d.summary, W - 120).slice(0, 3).forEach((t) => { g.fillText(t, W / 2, y); y += 48; });
+  if (d.verdict) {
+    g.fillStyle = gold; g.font = `29px ${font}`;
+    y += 2;
+    wrapText(g, d.verdict, W - 120).slice(0, 2).forEach((t) => { g.fillText(t, W / 2, y); y += 42; });
+  }
+  y = Math.max(y + 28, 800);
+  d.marks.slice(0, 3).forEach(([name, n]) => {
+    g.textAlign = "left"; g.fillStyle = "rgba(255,255,255,.85)"; g.font = `31px ${font}`; g.fillText(name, 70, y);
+    g.textAlign = "right"; g.font = `33px ${font}`;
+    g.fillStyle = "rgba(255,255,255,.22)"; g.fillText("★★★★★", W - 70, y);
+    const full = g.measureText("★★★★★").width, part = full * n / 5;
+    g.save(); g.beginPath(); g.rect(W - 70 - full, y - 40, part, 56); g.clip();
+    g.fillStyle = gold; g.fillText("★★★★★", W - 70, y); g.restore();
+    y += 56;
+  });
+  g.textAlign = "left"; g.fillStyle = "#fff"; g.font = `bold 36px ${font}`; g.fillText("快来领取你的赛博牛马", 70, H - 92);
+  g.fillStyle = "rgba(255,255,255,.65)"; g.font = `27px ${font}`; g.fillText("扫码看看你是哪种牛马", 70, H - 48);
+  drawFakeQr(g, W - 70 - 124, H - 164, 124);
+  return c;
+}
+function shareDialog() {
+  return `<div class="pn-dialog" data-close><div class="pn-panel pn-share"><h2>晒一下</h2><div class="pn-share-pic">${S.shareUrl ? `<img src="${S.shareUrl}" alt="分享图">` : ""}</div>
+    <div class="pn-foot"><button class="btn ghost" type="button" data-close>算了</button><span class="grow"></span><button class="btn" type="button" data-share-copy>复制图片</button><button class="btn primary" type="button" data-share-save>保存图片</button></div></div></div>`;
+}
+async function openShare() {
+  S.dialog = "share";
+  try {
+    S.shareCanvas = await drawShare(shareData());
+    S.shareUrl = S.shareCanvas.toDataURL("image/png");
+  } catch (e) {
+    S.dialog = null;
+    toast("分享图没做出来：换一张形象再试试", true);
+  }
+  render();
+}
+function saveShare() {
+  const a = document.createElement("a");
+  a.href = S.shareUrl;
+  a.download = `赛博打工人-${shareData().type}.png`;
+  a.click();
+  toast("图片已保存，去发朋友圈吧", "info");
+}
+async function copyShare() {
+  try {
+    const blob = await new Promise((ok) => S.shareCanvas.toBlob(ok, "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    toast("图片已复制，去微信粘贴吧", "info");
+  } catch (e) {
+    toast("这个浏览器不让复制图片：点「保存图片」吧", true);
+  }
+}
+
 /* ---------- 操作 ---------- */
 function wizClick(t) {
   const w = S.wiz, d = t.dataset;
-  if (d.wizGender) w.gender = d.wizGender;
-  else if (d.wizAge) w.age = d.wizAge;
-  else if (d.wizVoice) w.voice = +d.wizVoice;
-  else if (d.wizRhythm) w.rhythm = +d.wizRhythm;
-  else if (d.wizLike) w.likes = w.likes.includes(d.wizLike) ? w.likes.filter((x) => x !== d.wizLike) : [...w.likes, d.wizLike];
-  else if (d.wizNo) w.noTopics = w.noTopics.includes(d.wizNo) ? w.noTopics.filter((x) => x !== d.wizNo) : [...w.noTopics, d.wizNo];
-  else if ("wizBack" in d) w.step--;
-  else if ("wizPaste" in d) w.paste = "";
+  const step = STEPS[w.step];
+  if (d.wizGender) { w.gender = d.wizGender; followProfile(w); w.quip = react(w, QUIPS.gender[d.wizGender], d.wizGender); }
+  else if (d.wizAge) { w.age = d.wizAge; followProfile(w); w.quip = react(w, QUIPS.age[d.wizAge], d.wizAge); }
+  else if (d.wizAnswer) {
+    w.answers = { ...w.answers, [step.id]: +d.wizAnswer };
+    w.quip = react(w, questionOf(w, step.id).options[+d.wizAnswer].quip, step.id);
+  } else if (d.wizLike) {
+    const on = !w.likes.includes(d.wizLike);
+    w.likes = on ? [...w.likes, d.wizLike] : w.likes.filter((x) => x !== d.wizLike);
+    w.quip = !on ? "" : react(w, w.likes.length > 5 ? QUIPS.likeTooMany : (w.age === "18 岁以下" && QUIPS.likeMinor[d.wizLike]) || QUIPS.like[d.wizLike] || QUIPS.customLike, d.wizLike);
+  } else if (d.wizNo) {
+    const on = !w.noTopics.includes(d.wizNo);
+    w.noTopics = on ? [...w.noTopics, d.wizNo] : w.noTopics.filter((x) => x !== d.wizNo);
+    w.quip = on ? react(w, QUIPS.limit[d.wizNo] || QUIPS.customLimit, d.wizNo) : "";
+  } else if (d.wizAdd) { w.adding = d.wizAdd; }
+  else if ("wizBack" in d) { w.step--; w.quip = ""; }
+  else if ("wizPaste" in d) { w.paste = ""; w.quip = ""; }
   else if ("wizSteps" in d) w.paste = null;
   else if ("wizDone" in d) w.view = "profile";
-  else if ("wizNext" in d) { if (w.step === 4) w.view = "profile"; else w.step++; }
-  else if ("wizEdit" in d) { w.view = null; w.step = 0; }
-  else if ("wizYes" in d) { Growth.save(characterOf(w)); w.view = "card"; }
-  else if ("wizStart" in d) {
-    S.wiz = null;
-    render();
-    if (!Tour.seen("cw.tour.persona")) startTour();
-    return;
+  else if ("wizNext" in d) { if (w.step === STEPS.length - 1) w.view = "profile"; else w.step++; w.quip = ""; S.portraitTab = "推荐给你"; }
+  else if ("wizEdit" in d) { w.view = null; w.step = 0; w.quip = ""; w.report = null; }
+  else if ("wizYes" in d) {
+    if (!(w.retest ? finishRetest(w) : Growth.save(characterOf(w)))) return;
+    w.view = "card"; clearDraft(); Growth.sound("born");
   }
-  else return;
+  else if ("wizCancel" in d) { clearDraft(); location.href = "/persona"; return; }
+  else if ("wizStart" in d) {
+    location.replace("/persona");
+    return;
+  } else return;
   renderWizard();
 }
 MAIN.addEventListener("click", (e) => {
   if (e.target.closest("[data-wiz-skip]")) localStorage.setItem("cw.persona.skip", "1");
   const t = e.target.closest("button, [data-close]");
   if (!t) return;
-  if (S.wiz) return wizClick(t);
   const d = t.dataset;
   if ("close" in d) {
     if (t.classList.contains("pn-dialog") && e.target !== t) return;
     S.dialog = null; render();
-  } else if (d.row) { S.open = S.open === d.row ? null : d.row; S.adding = null; render(); }
-  else if (d.stat) update((p) => { p[d.stat] = +d.v; });
+    return;
+  }
+  if ("share" in d) { openShare(); return; }
+  if ("shareSave" in d) { saveShare(); return; }
+  if ("shareCopy" in d) { copyShare(); return; }
+  if (d.test) { testLevel(d.test === "up" ? 1 : d.test === "down" ? -1 : "reset"); return; }
+  if ("log" in d) { S.logOpen = !S.logOpen; render(); return; }
+  if (d.ptab) { S.portraitTab = d.ptab; render(); return; }
+  if (d.portrait) { setPortrait(d.portrait); return; }
+  if (d.dialog) { S.dialog = d.dialog; S.portraitTab = "推荐给你"; render(); return; }
+  if (S.wiz) return wizClick(t);
+  if ("retest" in d) { confirmClick(t, QUIPS.retest.confirm, () => { clearDraft(); location.href = "/init?reset=1"; }); return; }
+  if (d.setGender) { update((p) => { p.gender = d.setGender; }); return; }
+  if (d.setAge) { update((p) => { p.age = d.setAge; }); return; }
+  if (d.edit) { S.dialog = "edit"; S.edit = d.edit; S.adding = null; render(); document.getElementById("edit-name")?.focus(); return; }
+  if (d.stat) update((p) => { p[d.stat] = +d.v; });
   else if (d.remove) update((p) => { p[d.remove].splice(+d.i, 1); });
   else if (d.adding) { S.adding = d.adding; render(); }
-  else if (d.dialog) { S.dialog = d.dialog; render(); }
-  else if (d.portrait) update((p) => { p.portrait = d.portrait; });
-  else if ("editName" in d) { S.editName = true; render(); }
-  else if ("scene" in d) { S.scene++; render(); }
-  else if (d.mark) {
-    update((p) => { p.marks = (p.marks || 0) + 1; });
-    if (d.mark === "no") toast("记下了，以后少这样说", "info");
-    S.scene++; render();
-  } else if (d.task === "tour") startTour();
-  else if (d.task === "mark") document.querySelector("[data-mark]").focus();
-  else if (d.task === "learn") { S.dialog = "learn"; S.learnText = ""; render(); }
-  else if ("learn" in d) {
-    const a = analyze(S.learnText || "");
-    update((p) => {
-      p.talk = a.talk; p.emoji = a.emoji;
-      p.quirks = [...new Set([...p.quirks, ...a.quirks])];
-      if (a.lines >= 5) p.learnDone = true;
-    });
-    S.dialog = null;
-    render();
-  }
+});
+// 输入时不能重画输入框，否则拼音会被打断、打不了中文。只更新下面的结果
+function refreshPaste() {
+  const a = analyze(S.wiz.paste);
+  document.querySelector(".pn-found").innerHTML = `<span>看出来了</span>${a.found.map((t) => `<b>${esc(t)}</b>`).join("") || "<em>贴几句就有</em>"}`;
+  document.querySelector("[data-wiz-done]").disabled = !a.lines;
+}
+MAIN.addEventListener("compositionend", (e) => {
+  if (e.target.id !== "wiz-paste") return;
+  S.wiz.paste = e.target.value;
+  saveDraft();
+  refreshPaste();
 });
 MAIN.addEventListener("input", (e) => {
   const t = e.target;
-  if (t.id === "wiz-name") { S.wiz.name = t.value; document.querySelector("[data-wiz-next]").disabled = !wizOk(S.wiz); document.querySelector(".pn-wiz-card h1").textContent = t.value || "你的分身"; }
+  if (S.wiz) queueMicrotask(saveDraft);
+  if (t.id === "edit-name") { const v = t.value.trim(); if (v) { const c = Growth.load(); c.name = v; Growth.save(c); document.querySelector(".pn-who h1 button").textContent = v; } return; }
+  if (t.id === "wiz-name") { S.wiz.name = t.value; document.querySelector("[data-wiz-next]").disabled = !wizOk(S.wiz); document.querySelector(".pn-wiz-card h1").textContent = t.value || "你的角色"; }
   else if (t.id === "wiz-people") S.wiz.people = t.value;
-  else if (t.id === "wiz-paste") { S.wiz.paste = t.value; const at = t.selectionStart; renderWizard(); const n = document.getElementById("wiz-paste"); n.setSelectionRange(at, at); }
-  else if (t.id === "learn-text") {
-    S.learnText = t.value;
-    const a = analyze(t.value);
-    document.querySelector(".pn-dialog .pn-found").innerHTML = `<span>看出来了</span>${a.found.map((x) => `<b>${esc(x)}</b>`).join("") || "<em>贴几句就有</em>"}`;
-    document.querySelector("[data-learn]").disabled = !a.lines;
-  }
+  else if (t.id === "wiz-paste") { S.wiz.paste = t.value; if (!e.isComposing) refreshPaste(); }
 });
+function commitWizAdd(input) {
+  const w = S.wiz, key = input.dataset.key, v = input.value.trim();
+  w.adding = null;
+  if (v && !w[key].includes(v)) {
+    w[key] = [...w[key], v];
+    w.quip = react(w, key === "likes" ? QUIPS.customLike : QUIPS.customLimit, v);
+  }
+  renderWizard();
+}
+function setPortrait(value) {
+  if (S.wiz) {
+    S.wiz.portrait = value;
+    S.wiz.portraitSet = true;
+    S.wiz.quip = react(S.wiz, QUIPS.look, value.slice(0, 40));
+    renderWizard();
+  } else update((p) => { p.portrait = value; });
+}
 function commitSlot(input) {
   const key = input.dataset.add, v = input.value.trim();
   S.adding = null;
   if (v) update((p) => { if (!p[key].includes(v)) p[key].push(v); });
   else render();
 }
-function commitName(input) {
-  S.editName = false;
-  const v = input.value.trim();
-  if (v) update((p) => { p.name = v; });
-  else render();
-}
 MAIN.addEventListener("keydown", (e) => {
   const t = e.target;
   if (e.isComposing) return;
+  if (t.id === "wiz-add") {
+    if (e.key === "Enter") commitWizAdd(t);
+    if (e.key === "Escape") { S.wiz.adding = null; renderWizard(); }
+    return;
+  }
   if (t.id === "slot-input") {
     if (e.key === "Enter") commitSlot(t);
     if (e.key === "Escape") { S.adding = null; render(); }
-  } else if (t.id === "name-edit") {
-    if (e.key === "Enter") commitName(t);
-    if (e.key === "Escape") { S.editName = false; render(); }
   } else if (S.wiz && e.key === "Enter" && t.tagName === "INPUT" && wizOk(S.wiz)) {
-    if (S.wiz.step === 4) S.wiz.view = "profile";
+    if (S.wiz.step === STEPS.length - 1) S.wiz.view = "profile";
     else S.wiz.step++;
+    S.wiz.quip = "";
     renderWizard();
   }
 });
 MAIN.addEventListener("focusout", (e) => {
+  if (e.target.id === "wiz-add" && S.wiz?.adding) commitWizAdd(e.target);
   if (e.target.id === "slot-input" && S.adding) commitSlot(e.target);
-  if (e.target.id === "name-edit" && S.editName) commitName(e.target);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && S.dialog) { S.dialog = null; render(); }
+  else if (e.key === "Escape" && S.logOpen) { S.logOpen = false; render(); }
+});
+// 点别处收起最近修炼
+document.addEventListener("click", (e) => {
+  if (S.logOpen && !S.dialog && !e.target.closest(".pn-side, [data-log]")) { S.logOpen = false; render(); }
 });
 // 拖动时间条选时段
 let drag = null;
@@ -377,7 +696,8 @@ document.addEventListener("pointerup", () => {
   const on = [...document.querySelectorAll(`[data-hours="${key}"] i.on`)].map((i) => +i.dataset.h);
   update((p) => { p[key] = on; });
 });
-// 上传立绘：缩小后存本机
+const MAX_PORTRAIT = 1500000;
+// 上传形象：缩小后存本机
 MAIN.addEventListener("change", (e) => {
   if (e.target.id !== "portrait-file" || !e.target.files[0]) return;
   const img = new Image();
@@ -387,7 +707,9 @@ MAIN.addEventListener("change", (e) => {
     c.width = img.width * scale; c.height = img.height * scale;
     c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
     URL.revokeObjectURL(img.src);
-    update((p) => { p.portrait = c.toDataURL("image/jpeg", 0.85); });
+    const url = c.toDataURL("image/jpeg", 0.85);
+    if (url.length > MAX_PORTRAIT) { toast("这张图太大，存不下：换一张小一点的", true); return; }
+    setPortrait(url);
   };
   img.onerror = () => toast("这个文件打不开：换一张 PNG 或 JPG 图片", true);
   img.src = URL.createObjectURL(e.target.files[0]);
@@ -395,25 +717,51 @@ MAIN.addEventListener("change", (e) => {
 
 function startTour() {
   Tour.start([
-    { el: ".pn-card", title: "这是你的角色", body: "点立绘可以换图，点名字可以改名。进度条走满就能突破到下一个境界。" },
-    { el: ".pn-rows", title: "角色设定", body: "点开一行就能改，改完马上保存。" },
-    { el: ".pn-tasks", title: "修炼任务", body: "做任务能帮它成长。之后回复越不用你改，它升得越快。" },
+    { el: ".pn-stage", title: "这是你的角色", body: "点形象可以换图，点名字可以改名字。进度条走满就能突破到下一个境界。" },
+    { el: ".pn-badge", title: "最近修炼", body: "点开看它最近学到了什么。你审核得越多，它学得越多。" },
+    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。" },
   ], "cw.tour.persona", () => render());
 }
 
-// 预览：?preview=gold 示例角色，new 重新创建，up 看突破
-const preview = new URLSearchParams(location.search).get("preview");
-if (preview === "gold") Growth.save(structuredClone(SAMPLE));
-if (preview === "new") { localStorage.removeItem("cw.persona"); Growth.renderPill(); }
-if (preview) history.replaceState(null, "", "/persona");
-connectEvents((ev) => { if (ev.type === "settings") Settings.applyRemote(ev); });
-hydrateIcons();
-render();
-if (preview === "up" && Growth.load()) Growth.celebrate(Growth.load(), Math.max(0, Growth.realm(Growth.load().xp).i - 1));
-api("GET", "/api/apps").then((a) => {
-  const apps = Array.isArray(a) ? a : a.apps || [];
-  S.hasFlow = apps.some((x) => x.flows?.length);
-  if (S.hasFlow && Growth.load() && !S.wiz && !S.dialog && !S.adding) render();
-}).catch(() => {});
-document.getElementById("btn-tour").addEventListener("click", () => { if (Growth.load()) startTour(); else toast("先创建角色，再看引导", "info"); });
-if (Growth.load() && !Tour.seen("cw.tour.persona")) startTour();
+// 地址：/init 是初始化，只有测试；测完才进 /persona。还没有角色就进不了人格页
+const params = new URLSearchParams(location.search);
+const preview = params.get("preview");
+if (preview === "gold") {
+  const xp = Number(params.get("xp"));
+  Growth.save({ ...structuredClone(SAMPLE), xp: Number.isFinite(xp) && xp > 0 ? xp : SAMPLE.xp });
+}
+if (preview === "new") { localStorage.removeItem(DRAFT_KEY); localStorage.removeItem("cw.persona"); localStorage.removeItem("cw.persona.skip"); Growth.renderPill(); }
+
+const onInit = location.pathname === "/init";
+const retesting = onInit && params.has("reset");
+const hasCharacter = !!Growth.load();
+let goTo = null;
+if (onInit) {
+  if (hasCharacter && !retesting) goTo = "/persona";
+  else if (retesting && !hasCharacter) goTo = "/init";
+} else if (!hasCharacter) {
+  goTo = params.has("home") && localStorage.getItem("cw.persona.skip") ? "/apps" : "/init";
+} else if (preview || params.has("home")) {
+  history.replaceState(null, "", "/persona");
+}
+
+if (goTo) {
+  location.replace(goTo);
+} else {
+  connectEvents((ev) => { if (ev.type === "settings") Settings.applyRemote(ev); });
+  hydrateIcons();
+  if (onInit) document.title = "初始设定 · 赛博打工人";
+  if (onInit) S.wiz = loadDraft(retesting);
+  if (retesting && !S.wiz) startRetest();
+  else render();
+  if (!onInit) {
+    if (preview === "up") Growth.celebrate(Growth.load(), Math.max(0, Growth.realm(Growth.load().xp).i - 1));
+    api("GET", "/api/apps").then((a) => {
+      const apps = Array.isArray(a) ? a : a.apps || [];
+      S.hasFlow = apps.some((x) => x.flows?.length);
+      if (S.hasFlow && !S.dialog && !S.adding) render();
+    }).catch(() => {});
+    document.getElementById("btn-tour").addEventListener("click", startTour);
+    if (!Tour.seen("cw.tour.persona")) startTour();
+  }
+}

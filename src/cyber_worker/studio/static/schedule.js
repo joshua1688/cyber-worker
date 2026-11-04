@@ -30,7 +30,7 @@ function render() {
   const on = TASKS.filter((t) => t.on).sort((a, b) => a.at - b.at);
   const off = TASKS.filter((t) => !t.on);
   const [next, ...rest] = on;  // 没有带时间的任务时不显示大字
-  const pending = Number(sessionStorage.getItem("cw.sample.review") ?? 8);
+  const pending = Growth.pendingReviews();
   $("#sched-main").innerHTML = `
     <div class="sched-head"><h1>定时</h1><button class="btn" type="button" id="sched-new">${icon("spark")}让助手新建</button></div>
     ${next ? `<section class="sched-hero"><div class="sched-clock">${escapeText(next.time)}</div>

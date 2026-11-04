@@ -2853,7 +2853,7 @@ function startMonitorTour() {
   // 审计页「去修改」带过来的：直接打开那个流程、选中出问题的那一步
   const q = new URLSearchParams(location.search);
   const linked = fromLegacy(q.get("flow") || q.get("macro"));
-  if (!linked && !q.has("new")) return location.replace("/apps");
+  if (!linked && !q.has("new")) return location.replace("/persona?home=1");
   await attempt(() => loadList(linked));
   if (q.get("step") && S.flow) {
     const i = S.flow.steps.findIndex((s) => s.id === q.get("step"));

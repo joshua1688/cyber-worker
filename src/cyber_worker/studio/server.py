@@ -123,6 +123,10 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     def persona_page():
         return FileResponse(STATIC / "persona.html")
 
+    @api.get("/init")
+    def init_page():
+        return FileResponse(STATIC / "persona.html")
+
     @api.get("/review")
     def review_page():
         return FileResponse(STATIC / "review.html")
@@ -140,7 +144,8 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     async def no_stale_frontend(request, call_next):
         # 本地工具：前端文件每次都向服务端确认（ETag 未变则 304），升级后不会用到旧的 JS
         response = await call_next(request)
-        if request.url.path in ("/", "/audit", "/apps") or request.url.path.startswith("/static/"):
+        pages = ("/", "/audit", "/apps", "/persona", "/init", "/schedule", "/review")
+        if request.url.path in pages or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
