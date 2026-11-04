@@ -31,6 +31,7 @@ class OpenAICompatLLM:
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        self.quick = True  # 不写思考过程
 
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         url = f"{self.base_url}{path}"
@@ -54,7 +55,7 @@ class OpenAICompatLLM:
             raise LLMError(f"大模型回的不是 JSON：{raw[:200]!r}") from e
 
     def chat(self, messages: list[Message], *, max_tokens: int | None = None,
-             temperature: float | None = None) -> str:
+             temperature: float | None = None, think: bool = False) -> str:
         if not self.model:
             raise LLMError("还没选模型：在 config.toml 的 [llm] 里填 model")
         body: dict = {"model": self.model, "messages": [{"role": m.role, "content": m.content} for m in messages]}
@@ -62,12 +63,24 @@ class OpenAICompatLLM:
             body["max_tokens"] = max_tokens
         if temperature is not None:
             body["temperature"] = temperature
-        data = self._request("POST", "/chat/completions", body)
+        data = self._ask(body, think)
         try:
             content = data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as e:
             raise LLMError(f"大模型回的内容读不懂：{str(data)[:200]}") from e
         return strip_think(content)
+
+    def _ask(self, body: dict, think: bool = False) -> dict:
+        """没要求思考就请模型别写思考过程（同一个回答快 3 倍多，实测 2.6 秒 → 0.7 秒）。不认这个字段的服务报错就不再带。"""
+        if think or not self.quick:
+            return self._request("POST", "/chat/completions", body)
+        try:
+            return self._request("POST", "/chat/completions", {**body, "chat_template_kwargs": {"enable_thinking": False}})
+        except LLMError as e:
+            if e.status not in (400, 422):
+                raise
+            self.quick = False
+            return self._request("POST", "/chat/completions", body)
 
     def models(self) -> list[str]:
         """服务上有哪些模型（设置里选模型用）。"""
