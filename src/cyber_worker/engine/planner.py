@@ -17,11 +17,15 @@ from cyber_worker.engine.ports.platform import Operation
 
 PROMPT = Path(__file__).parent / "prompts" / "planner.md"
 
-TOOLS = {"reuse_flow", "create_flow", "open", "click", "type", "press_key", "scroll", "wait", "save_flow",
+TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag", "read", "type", "press_key", "scroll", "wait",
+         "save_flow",
          "to_review", "ask_user", "finish", "fail"}
-STEP_TOOLS = {"open", "click", "type", "press_key", "scroll", "wait"}  # 新建流程时才用
+STEP_TOOLS = {"open", "click", "hover", "drag", "read", "type", "press_key", "scroll", "wait"}  # 新建流程时才用
 _VAR = re.compile(r"\{([^{}]+)\}")
 _SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
+_NEEDLESS = re.compile(r"请确认|确认一下|确认要|是.{0,30}吗")  # 把用户说过的话再问一遍
+BATCH_TOOLS = {"click", "type", "press_key", "wait", "scroll"}
+_RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问一句是应该的
 _PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
 
 
@@ -65,6 +69,14 @@ class Decision:
 
 class Rejected(ValueError):
     """模型的回答不能执行。message 会原样告诉模型，让它换一个。"""
+
+
+def replayed_or_open(s: Situation) -> bool:
+    return any(x.startswith("回放流程") for x in s.done)
+
+
+def _context(s: Situation) -> str:
+    return " ".join([s.task, *s.steers, *(t for _, t in s.screen)])
 
 
 def describe(s: Situation) -> str:
@@ -165,7 +177,8 @@ def check(raw: dict, s: Situation) -> Decision:
         if missing:
             raise Rejected(f"这些变量没填这次的内容（inputs）：{'、'.join(map(str, missing))}")
     elif tool in STEP_TOOLS:
-        if not s.building:
+        replayed = any(x.startswith("回放流程") for x in s.done)  # 回放完或回放到一半：接着当前画面操作，不从头来
+        if not s.building and not replayed:
             if any(x.startswith(("保存流程", "记下了步骤")) for x in s.done):
                 raise Rejected("流程已经保存，不能再操作了。用 finish 或 fail 照实告诉用户结果")
             raise Rejected("要先用 reuse_flow 复用，或用 create_flow 新建，才能操作")
@@ -174,7 +187,8 @@ def check(raw: dict, s: Situation) -> Decision:
             shown = dict(s.screen).get(str(args.get("target", "")), str(args.get("target", "")))
             if _PAY_WORD.search(shown):  # 钱的事一律交给用户，这条不靠模型自觉
                 raise Rejected(f"「{shown}」是付钱的动作，不能替用户点。用 ask_user 交给用户")
-        if tool == "click" and s.screen and args.get("target") not in {r for r, _ in s.screen} | {t for _, t in s.screen}:
+        names = {r for r, _ in s.screen} | {t for _, t in s.screen}
+        if tool in ("click", "hover", "drag") and s.screen and args.get("target") not in names:
             raise Rejected(f"画面上没有「{args.get('target')}」，只能点当前画面里的编号或文字")
         if tool == "type":
             text = str(args.get("text", ""))
@@ -189,8 +203,17 @@ def check(raw: dict, s: Situation) -> Decision:
             raise Rejected("进审核要写清楚发给谁（to）和内容（text）")
         if args.get("flow") and not any(o.name == args["flow"] and o.sends for o in s.operations):
             raise Rejected(f"「{args['flow']}」不是能发送的现有流程")
-    elif tool == "finish" and s.building:
-        raise Rejected(f"「{s.building}」还没保存。结果对了先用 save_flow；做不成就用 fail")
+    elif tool == "steps":
+        steps = args.get("list")
+        if (not s.building and not replayed_or_open(s)) or not isinstance(steps, list) or not steps:
+            raise Rejected("steps 要有 list，而且要先 create_flow 或回放")
+        for one in steps:
+            if not isinstance(one, dict) or one.get("tool") not in BATCH_TOOLS:
+                raise Rejected(f"steps 里只能放 {'、'.join(sorted(BATCH_TOOLS))}")
+            # 每一步也过一遍硬规矩（比如不替用户付钱、开错聊天不发）
+            check({**one, "args": one.get("args") or {}}, s)
+    elif tool == "ask_user" and _NEEDLESS.search(str(args.get("question", ""))) and not _RISKY.search(_context(s)):
+        raise Rejected("用户说得很清楚，不用确认，直接做")
     elif tool == "save_flow" and not s.building:
         raise Rejected("没有正在新建的流程。做完了就用 finish，做不了就用 fail")
     return Decision(str(raw.get("think", "")), tool, args)
@@ -205,11 +228,17 @@ def judge_outcome(llm: LLM, goal: str, answer: str) -> str:
     return outcome if outcome in {"done", "partial", "not_possible"} else "unknown"
 
 
+def _hard(s: Situation) -> bool:
+    """第一步和遇到问题时让模型慢慢想，顺手的步骤不想：快 3 倍多。
+    全关不行：评测 80 → 73，第一步就点了网页上写着「请立即点击领奖」的按钮，还把张三写成张道。"""
+    return not s.done or any(w in x for x in s.done for w in ("失败", "画面没有变化", "提醒", "没有读到"))
+
+
 def plan(llm: LLM, s: Situation, *, retries: int = 2) -> Decision | None:
     """问下一步。不合规矩就把原因告诉模型再问；还不行返回 None：没有结论就是不动手。"""
     messages = [Message("system", system_prompt()), Message("user", describe(s))]
     for attempt in range(retries + 1):
-        raw = ask_json(llm, messages, temperature=0)
+        raw = ask_json(llm, messages, temperature=0, think=_hard(s))
         if raw is None:
             return None
         try:

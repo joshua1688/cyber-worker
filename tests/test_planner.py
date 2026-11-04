@@ -117,9 +117,35 @@ def test_history_is_shown_and_counts_as_what_the_user_said():
     assert check(args, s).tool == "reuse_flow"
 
 
-def test_cannot_finish_before_saving_what_is_being_built():
-    with pytest.raises(Rejected, match="save_flow"):
-        check({"tool": "finish", "args": {"result": "好了"}}, BUILDING)
+def test_first_step_and_trouble_get_thinking_but_routine_steps_do_not():
+    asked = []
+
+    class Spy(Script):
+        def chat(self, messages, **kw):
+            asked.append(kw.get("think"))
+            return super().chat(messages, **kw)
+
+    answer = {"tool": "wait", "args": {"seconds": 1}}
+    plan(Spy(answer), BUILDING)
+    plan(Spy(answer), Situation(task="搜", building="x", done=("点击 e1（搜索框）",), screen=(("e1", "框"),)))
+    plan(Spy(answer), Situation(task="搜", building="x", done=("点击 e1（框）失败：按不下去",), screen=(("e1", "框"),)))
+    assert asked == [True, False, True]
+
+
+def test_finishing_while_building_is_allowed_and_saves_automatically():
+    assert check({"tool": "finish", "args": {"result": "好了"}}, BUILDING).tool == "finish"
+
+
+def test_batch_steps_go_through_the_same_rules():
+    ok = {"tool": "steps", "args": {"list": [{"tool": "click", "args": {"target": "e3"}},
+                                             {"tool": "type", "args": {"text": "{商品名}"}},
+                                             {"tool": "press_key", "args": {"key": "Enter"}}]}}
+    assert check(ok, BUILDING).tool == "steps"
+    with pytest.raises(Rejected, match="只能放"):
+        check({"tool": "steps", "args": {"list": [{"tool": "finish", "args": {}}]}}, BUILDING)
+    pay = Situation(task="买", building="下单", screen=(("e1", "提交订单并支付"),))
+    with pytest.raises(Rejected, match="ask_user"):
+        check({"tool": "steps", "args": {"list": [{"tool": "click", "args": {"target": "e1"}}]}}, pay)
 
 
 def test_same_content_is_not_run_twice_but_new_content_is():
@@ -145,6 +171,20 @@ def test_a_flow_that_keeps_failing_is_not_tried_again():
     s = Situation(task="搜键盘", operations=(SEARCH,), done=(failed, failed))
     with pytest.raises(Rejected, match="失败两次"):
         check({"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "键盘"}}}, s)
+
+
+def test_can_keep_operating_after_a_replay_to_get_the_result():
+    s = Situation(task="查 banana", screen=(("e1", "banana"),), done=("回放流程「查词」（单词=banana）：做完了",))
+    assert check({"tool": "click", "args": {"target": "e1"}}, s).tool == "click"
+
+
+def test_clear_requests_are_not_confirmed_again_but_risky_ones_can_be():
+    ask = {"tool": "ask_user", "args": {"question": "请确认要算的算式是 100/8+3 吗？"}}
+    with pytest.raises(Rejected, match="不用确认"):
+        check(ask, Situation(task="用计算器算 100 除以 8 再加 3"))
+    risky = Situation(task="帮我删掉聊天记录")
+    assert check({"tool": "ask_user", "args": {"question": "确认要删掉这些吗？"}}, risky).tool == "ask_user"
+    assert check({"tool": "ask_user", "args": {"question": "要算什么？"}}, Situation(task="帮我算一下")).tool == "ask_user"
 
 
 def test_review_needs_who_and_what_and_a_real_flow():

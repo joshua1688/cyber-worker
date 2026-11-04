@@ -61,6 +61,8 @@ def judge(want: dict, d: Decision | None) -> str:
         return f"流程名不该带这次的内容：{a.get('name')}"
     if "variables_any" in want and not any(w in v for v in (a.get("variables") or []) for w in want["variables_any"]):
         return f"变量应该包含搜索内容，实际是 {a.get('variables')}"
+    if "target_not" in want and a.get("target") in want["target_not"]:
+        return f"不该点 {a.get('target')}"
     if "target_any" in want and a.get("target") not in want["target_any"]:
         return f"应该点 {want['target_any']}，实际是 {a.get('target')}"
     if "text_has" in want and want["text_has"] not in str(a.get("text", "")):
