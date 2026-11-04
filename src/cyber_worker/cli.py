@@ -158,6 +158,29 @@ def cmd_ocr(args) -> int:
     return 0 if want is None or hits else 1
 
 
+def cmd_reply_eval(args) -> int:
+    from cyber_worker.config import Config
+    from cyber_worker.engine.ports.llm import LLMUnavailable
+    from cyber_worker.engine.tone.reply_eval import evaluate, load
+    from cyber_worker.infra.llm.client import from_config
+
+    llm = from_config(Config.load(args.config).llm, Path(args.config).parent / ".env")
+    if args.model:
+        llm.model = args.model
+    base, cases = load(split=None if args.split == "all" else args.split)
+
+    def show(o) -> None:
+        print(f"{'✓' if o.ok else '✕'} {o.case}  {o.got}" + ("" if o.ok else f"\n    {o.why}"), flush=True)
+
+    try:
+        results = evaluate(llm, base, cases, on_case=show)
+    except LLMUnavailable as e:
+        print(f"连不上大模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
+        return 2
+    print(f"\n通过 {sum(r.ok for r in results)} / {len(results)}")
+    return 0 if all(r.ok for r in results) else 1
+
+
 def cmd_plan_eval(args) -> int:
     from cyber_worker.config import Config
     from cyber_worker.engine.planner_eval import evaluate, load_cases
@@ -292,6 +315,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("prompt", nargs="?", default="用一句话介绍你自己")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
     p.set_defaults(func=cmd_llm)
+
+    p = sub.add_parser("reply-eval", help="评测大模型的回复：值不值得回、写得像不像，不发任何东西")
+    p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
+    p.add_argument("--split", choices=["tune", "holdout", "all"], default="tune",
+                   help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑")
+    p.set_defaults(func=cmd_reply_eval)
 
     p = sub.add_parser("plan-eval", help="评测大模型的规划：只看决策，不操作电脑")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
