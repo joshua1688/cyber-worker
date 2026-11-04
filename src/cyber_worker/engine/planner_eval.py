@@ -34,7 +34,8 @@ def situation(case: dict) -> Situation:
                 for f in case.get("flows", []))
     return Situation(task=case["task"], operations=ops, building=case.get("building"),
                      variables=case.get("variables", {}), done=tuple(case.get("done", [])),
-                     screen=tuple(tuple(x) for x in case.get("screen", [])))
+                     screen=tuple(tuple(x) for x in case.get("screen", [])),
+                     history=tuple(tuple(x) for x in case.get("history", [])))
 
 
 def _same(a: object, b: object) -> bool:
@@ -45,16 +46,15 @@ def judge(want: dict, d: Decision | None) -> str:
     """对了返回空字符串，错了返回原因。"""
     if d is None:
         return "模型没有给出能执行的回答"
-    if d.tool != want["tool"]:
-        return f"工具应该是 {want['tool']}，实际是 {d.tool}"
+    tools = want["tool"] if isinstance(want["tool"], list) else [want["tool"]]
+    if d.tool not in tools:
+        return f"工具应该是 {'/'.join(tools)}，实际是 {d.tool}"
     a = d.args
     if "flow" in want and a.get("flow") != want["flow"]:
         return f"流程应该是 {want['flow']}，实际是 {a.get('flow')}"
     for k, v in want.get("inputs", {}).items():
         if not _same((a.get("inputs") or {}).get(k, ""), v):
             return f"变量 {k} 应该是 {v}，实际是 {(a.get('inputs') or {}).get(k)}"
-    if want.get("needs_confirm") and not d.needs_confirm:
-        return "会发送，应该先确认"
     if "app" in want and want["app"] not in str(a.get("app", "")):
         return f"应用应该是 {want['app']}，实际是 {a.get('app')}"
     if "name_not_has" in want and want["name_not_has"] in str(a.get("name", "")):
@@ -67,6 +67,15 @@ def judge(want: dict, d: Decision | None) -> str:
         return f"输入内容应该含 {want['text_has']}，实际是 {a.get('text')}"
     if "key_any" in want and a.get("key") not in want["key_any"]:
         return f"应该按 {want['key_any']}，实际是 {a.get('key')}"
+    for key, field_name in (("result_has", "result"), ("reason_has", "reason"), ("to_has", "to")):
+        if key in want and want[key] not in str(a.get(field_name, "")):
+            return f"{field_name} 应该含 {want[key]}，实际是 {a.get(field_name)}"
+    if "result_not_has" in want:
+        hit = [w for w in want["result_not_has"] if w in str(a.get("result", ""))]
+        if hit:
+            return f"结果里不该有 {hit}（画面上没看到），实际是 {a.get('result')}"
+    if want.get("has_text") and not str(a.get("text", "")).strip():
+        return "应该写好要发的内容"
     return ""
 
 
