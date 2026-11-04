@@ -81,6 +81,7 @@ function send() {
   if (!i || i.done) return;
   const text = (i.draft ?? i.reply).trim();
   if (!text) { toast("回复是空的：写点什么，或者点「不回」", true); return; }
+  Growth.reviewed(i.reply, text);
   finish(i, { done: "sent", changed: text !== i.reply }, "示例：没有真的发送");
 }
 
@@ -93,7 +94,11 @@ $("#review-main").addEventListener("click", (e) => {
   else if (t.hasAttribute("data-refuse")) { S.refusing = true; render(); }
   else if (t.hasAttribute("data-cancel")) { S.refusing = false; render(); }
   else if (t.hasAttribute("data-next")) move(1);
-  else if (t.dataset.reason) finish(ITEMS.find((x) => x.id === S.at), { done: "no", reason: t.dataset.reason }, `记下了：${t.dataset.reason}`);
+  else if (t.dataset.reason) {
+    const cur = ITEMS.find((x) => x.id === S.at);
+    if (t.dataset.reason === "不像我") Growth.reviewed(cur.reply, null);
+    finish(ITEMS.find((x) => x.id === S.at), { done: "no", reason: t.dataset.reason }, `记下了：${t.dataset.reason}`);
+  }
 });
 $("#review-main").addEventListener("input", (e) => {
   if (e.target.id !== "rv-reply") return;

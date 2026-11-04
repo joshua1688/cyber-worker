@@ -119,6 +119,10 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     def schedule_page():
         return FileResponse(STATIC / "schedule.html")
 
+    @api.get("/persona")
+    def persona_page():
+        return FileResponse(STATIC / "persona.html")
+
     @api.get("/review")
     def review_page():
         return FileResponse(STATIC / "review.html")

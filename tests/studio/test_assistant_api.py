@@ -96,7 +96,7 @@ def test_live_stream_sends_state_and_ends_when_the_page_leaves(env):
 
 def test_schedule_and_review_pages_open(env):
     c, *_ = env
-    for url, word in (("/schedule", "定时"), ("/review", "审核")):
+    for url, word in (("/schedule", "定时"), ("/review", "审核"), ("/persona", "人格")):
         r = c.get(url)
         assert r.status_code == 200 and word in r.text
 
@@ -104,6 +104,6 @@ def test_schedule_and_review_pages_open(env):
 def test_assistant_lives_on_the_apps_page_only(env):
     c, *_ = env
     assert "assistant.js" in c.get("/apps").text
-    for url in ("/?new=1", "/schedule", "/review", "/audit"):
+    for url in ("/?new=1", "/persona", "/schedule", "/review", "/audit"):
         assert "assistant.js" not in c.get(url).text, url
     assert "/apps?assistant=" in c.get("/static/schedule.js").text
