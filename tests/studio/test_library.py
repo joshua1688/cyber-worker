@@ -204,3 +204,36 @@ def test_flow_the_assistant_built_can_be_replayed_whatever_its_variables(env):
     assert lib.labels(fid) == ["输入 {内容}"]
     assert st.load(fid).steps[0].expected_page == "文本编辑"
 
+
+def test_input_box_click_is_saved_by_position(env):
+    _, st, lib = env
+    img, _boxes = _board()
+    steps = [Recorded("点「输入框」", img, (10.0, 20.0, 100.0, 40.0)), Recorded("输入 {内容}", img, text="{内容}")]
+    geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
+    fid = lib.save_built("写", "文本编辑", geo, img, (0.0, 0.0, 400.0, 28.0), steps, variables=("内容",), description="写")
+    click = st.load(fid).steps[0]
+    assert click.locate == "coord" and (click.x, click.y) == (60.0, 40.0)
+
+
+def test_every_step_kind_is_saved_as_a_normal_step(env):
+    _, st, lib = env
+    img, _boxes = _board()
+
+    def g(label, **k):
+        return Recorded(label, img, gesture={"at": (10.0, 20.0), "to": None, "size": (400.0, 400.0), **k})
+
+    click = {"kind": "click", "button": "left", "count": 1, "hold": 0.0, "modifiers": []}
+    steps = [g("双击", **{**click, "count": 2}), g("右键", **{**click, "button": "right"}), g("长按", **{**click, "hold": 2.0}),
+             g("按住点", **{**click, "modifiers": ["cmd"]}), g("悬停", kind="hover"),
+             Recorded("拖", img, gesture={"kind": "drag", "at": (1.0, 2.0), "to": (3.0, 4.0)}),
+             g("滚", kind="scroll", direction="down", amount=3), Recorded("按", img, key="cmd+a"),
+             Recorded("等", img, gesture={"kind": "wait", "seconds": 1.0}), g("读", kind="read")]
+    geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
+    fid = lib.save_built("手势", "程序", geo, img, (0.0, 0.0, 400.0, 28.0), steps, variables=(), description="d")
+    flow = st.load(fid)
+    actions = [s.action for s in flow.steps if s.action != "wait"]
+    assert actions == ["click", "click", "click", "click", "hover", "drag", "scroll", "key", "read"]
+    by_note = {s.note: s for s in flow.steps}
+    assert by_note["双击"].count == 2 and by_note["右键"].button == "right" and by_note["长按"].hold == 2.0
+    assert by_note["按住点"].modifiers == ["cmd"] and by_note["滚"].dy == 3 and by_note["按"].combo == "cmd+a"
+    assert by_note["等"].seconds == 1.0 and by_note["读"].w == 400.0

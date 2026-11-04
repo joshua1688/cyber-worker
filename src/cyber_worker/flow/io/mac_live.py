@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -22,7 +23,7 @@ import numpy as np
 import objc
 import Quartz
 import ScreenCaptureKit as SC
-from AppKit import NSRunningApplication
+from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
 from Foundation import NSObject, NSPoint
 
 from cyber_worker.flow.io.base import WindowGeometry
@@ -225,8 +226,30 @@ NEVER_OPEN = {"com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempr
 _ROLES = {"AXButton": "", "AXLink": "", "AXCheckBox": "", "AXRadioButton": "", "AXPopUpButton": "", "AXMenuButton": "",
           "AXStaticText": "", "AXTextField": "输入框", "AXTextArea": "输入框", "AXSearchField": "输入框", "AXComboBox": "输入框"}
 _INPUTS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
-_KEYS = {"enter": 36, "return": 36, "回车": 36, "tab": 48, "escape": 53, "esc": 53}
+_LETTERS = dict(zip("asdfhgzxcvbqweryt123465=97-80]ou[ip", range(35), strict=True))  # macOS 虚拟键码（顺序就是键码）
+_KEYS = {**{k: v for k, v in _LETTERS.items() if k not in "]["}, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+         "minus": 27, "plus": 24, "equal": 24, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "\\": 42, "`": 50, "[": 33, "]": 30,
+         "enter": 36, "return": 36, "回车": 36, "tab": 48, "space": 49, "空格": 49, "backspace": 51, "delete": 51, "退格": 51,
+         "forwarddelete": 117, "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
+         "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+         **{f"f{i}": c for i, c in enumerate((122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111), start=1)}}
+_MODS = {"cmd": Quartz.kCGEventFlagMaskCommand, "command": Quartz.kCGEventFlagMaskCommand,
+         "ctrl": Quartz.kCGEventFlagMaskControl,
+         "control": Quartz.kCGEventFlagMaskControl, "alt": Quartz.kCGEventFlagMaskAlternate,
+         "option": Quartz.kCGEventFlagMaskAlternate, "shift": Quartz.kCGEventFlagMaskShift}
+_BUTTONS = {"left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp,
+                     Quartz.kCGEventLeftMouseDragged),
+            "right": (Quartz.kCGMouseButtonRight, Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp,
+                      Quartz.kCGEventRightMouseDragged),
+            "middle": (Quartz.kCGMouseButtonCenter, Quartz.kCGEventOtherMouseDown, Quartz.kCGEventOtherMouseUp,
+                       Quartz.kCGEventOtherMouseDragged)}
 MAX_ELEMENTS = 80  # 只给模型看这么多，够用又省
+LABEL_CHARS = 60  # 按钮、文字每项给模型多少字
+INPUT_CHARS = 1500  # 输入框、大块文字
+AX_SETTLE = 0.4  # 按完等多久再看程序有没有反应
+MOVE_TRIES = 3  # 搬窗口试几次
+ACTIVE_TRIES = 8  # 到前台后最多试几次（每次 0.1 秒）
+MOVE_SLOP = 4.0  # 位置差多少点以内算到了
 
 
 def _bundle_of(name: str) -> str:
@@ -244,11 +267,37 @@ def _bundle_of(name: str) -> str:
     return got.stdout.strip() if got.returncode == 0 else ""
 
 
-def _text_of(element) -> str:
+def _front_bundle() -> str:
+    """现在最前面的程序。问系统的 lsappinfo：不用额外权限，也不会卡住。"""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
+        got = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    found = re.search(r'"([^"]+)"', got)
+    return found.group(1) if found else ""
+
+
+def key_event(combo: str) -> tuple[int, int] | None:
+    """「cmd+shift+a」→（键码, 修饰键）。不认识的键返回 None。"""
+    parts = [p.strip().casefold() for p in combo.replace("＋", "+").split("+") if p.strip()]
+    if not parts:
+        return None
+    flags = 0
+    for mod in parts[:-1]:
+        flag = _MODS.get(mod)
+        if flag is None:
+            return None
+        flags |= flag
+    code = _KEYS.get(parts[-1])
+    return None if code is None else (code, flags)
+
+
+def _text_of(element, limit: int = 60) -> str:
     for name in ("AXValue", "AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp"):
         value = _attr(element, name)
         if isinstance(value, str) and value.strip():
-            return value.strip()[:60]
+            return " ".join(value.split())[:limit]
     return ""
 
 
@@ -263,6 +312,8 @@ class MacApp:
         self._win = None
         self._seen: dict[str, object] = {}
         self._input = None
+        self._screen_at: tuple[float, float] | None = None  # 窗口该在虚拟屏的哪儿
+        self._fresh = False  # 刚点进输入框，还没写字
         self._text_doc = False
 
     def open(self, target: str) -> None:
@@ -305,6 +356,7 @@ class MacApp:
         raise LiveError(f"{target}打开了，但没有出现窗口")
 
     def _use(self, mine: dict) -> None:
+        self._screen_at = None
         self._now, self._pid, self._win, self._text_doc = mine, mine["pid"], mine["win"], mine["text_doc"]
         self._input, self._seen = None, {}
 
@@ -314,22 +366,67 @@ class MacApp:
             return next((w for w in windows if _walk(w, lambda e: _attr(e, "AXRole") == "AXTextArea")), None)
         return windows[0] if windows else None
 
+    def _real_rect(self) -> Rect | None:
+        """窗口实际在哪：问系统，不问程序。有的程序（用 iOS 技术做的）答应搬了、也说搬了，其实没动。"""
+        try:
+            b = self._cg_window()["kCGWindowBounds"]
+        except LiveError:
+            return None
+        return (float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"]))
+
+    def _arrived(self, x: float) -> bool:
+        real = self._real_rect()
+        return real is not None and abs(real[0] - x) <= MOVE_SLOP
+
     def move_to(self, x: float, y: float) -> Rect:
-        home = _rect(self._win)
+        """搬到虚拟屏。系统确认到了才算；搬不过去就不操作它，不能在你的屏幕上动手。"""
+        home = self._real_rect()
         if home and self._now.get("home") is None:
             self._now["home"] = (home[0], home[1])
-        AX.AXUIElementSetAttributeValue(self._win, "AXPosition", AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(x, y)))
-        time.sleep(0.3)
-        rect = _rect(self._win)
-        if rect is None or abs(rect[0] - x) > 2:
-            raise LiveError("窗口搬不到虚拟屏上")
-        return rect
+        value = AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(x, y))
+        for _ in range(MOVE_TRIES):
+            AX.AXUIElementSetAttributeValue(self._win, "AXPosition", value)
+            time.sleep(0.3)
+            if self._arrived(x):
+                time.sleep(0.5)  # 有的程序过一会儿又弹回去：再看一眼
+                if self._arrived(x):
+                    self._screen_at = (x, y)
+                    return self._real_rect()
+        if self._move_while_active(x, y, value):
+            self._screen_at = (x, y)
+            return self._real_rect()
+        raise LiveError("这个程序的窗口搬不到虚拟屏上，为了不动你的屏幕，这次不操作它")
+
+    def _move_while_active(self, x: float, y: float, value) -> bool:
+        """有的程序（用 iOS 技术做的，比如时钟、地图）在后台不听搬窗口：让它到前台一下，搬完立刻把焦点还给用户。"""
+        app = self._now.get("app")
+        if app is None:
+            return False
+
+        def move() -> None:
+            for _ in range(ACTIVE_TRIES):
+                time.sleep(0.1)
+                AX.AXUIElementSetAttributeValue(self._win, "AXPosition", value)
+                if self._arrived(x):
+                    return
+
+        self._while_front(move)  # 不管搬没搬成，都把焦点还回去
+        time.sleep(0.5)  # 还焦点后再确认一次：有的程序会弹回去
+        return self._arrived(x)
+
+    def _keep_on_screen(self) -> None:
+        """操作过程中窗口跑回你的屏幕（比如程序自己调整位置）：搬回来；搬不回来就停。"""
+        if self._screen_at and not self._arrived(self._screen_at[0]):
+            self.move_to(*self._screen_at)
 
     def elements(self) -> list[tuple[str, str]]:
+        self._keep_on_screen()
         self._seen = {}
         out = []
-        for e in _walk(self._win, lambda e: _attr(e, "AXRole") in _ROLES):
-            role, text = _attr(e, "AXRole"), _text_of(e)
+        for e in self._visible():
+            role = _attr(e, "AXRole")
+            # 大块文字（比如系统信息的详情）截短了就读不到内容
+            text = _text_of(e, INPUT_CHARS if role in _INPUTS else LABEL_CHARS)
             if not text and role not in _INPUTS:
                 continue
             ref = f"e{len(out) + 1}"
@@ -354,15 +451,99 @@ class MacApp:
         element = self._element(ref)
         if _attr(element, "AXRole") in _INPUTS:
             AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
-            self._input = element
+            self._input, self._fresh = element, True
             return
+        rect = _rect(element)
+        before = self._looks()
+        pressed = False
         for _ in range(3):  # 点到的可能是按钮里的字，往上找能按的
             if AX.AXUIElementPerformAction(element, "AXPress") == 0:
-                return
+                pressed = True
+                break
             element = _attr(element, "AXParent")
             if element is None:
                 break
-        raise LiveError("这个东西按不下去")
+        time.sleep(AX_SETTLE)
+        if pressed and self._looks() != before:
+            return
+        # 一级级降：有的程序（用 iOS 技术做的，比如时钟）说按了却没反应，或者根本按不了
+        if rect is None:
+            if not pressed:
+                raise LiveError("这个东西按不下去")
+            return
+        x, y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+        self._click_in_window(x, y)  # 往它的窗口发一次真实的点击
+        time.sleep(AX_SETTLE)
+        if self._looks() != before:
+            return
+        self._while_front(lambda: self._click_in_window(x, y))  # 有的按钮要程序在前台才响应：到前台点一下，马上还回去
+
+    def _ios_app(self) -> bool:
+        """这个程序是不是用 iOS 技术做的（链接了 iOSSupport 里的 UIKit）。每个程序查一次。"""
+        known = self._now.get("ios")
+        if known is None:
+            app = self._now.get("app")
+            path = str(app.executableURL().path()) if app is not None and app.executableURL() else ""
+            got = subprocess.run(["otool", "-L", path], capture_output=True, text=True, timeout=5).stdout if path else ""
+            known = self._now["ios"] = "iOSSupport" in got
+        return known
+
+    def _post_text(self, text: str) -> None:
+        """发一个真的按键（中文也行），只给这个程序。"""
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+            Quartz.CGEventKeyboardSetUnicodeString(event, len(text.encode("utf-16-le")) // 2, text)
+            Quartz.CGEventPostToPid(self._pid, event)
+
+    def _windows(self) -> list:
+        """这个程序的所有窗口，当前的放最前：点开的东西常常是单独的小窗口。"""
+        others = _attr(AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        return [self._win, *(w for w in others if w != self._win)]
+
+    def _visible(self) -> list:
+        return [e for w in self._windows() for e in _walk(w, lambda e: _attr(e, "AXRole") in _ROLES)]
+
+    def _looks(self) -> list[str]:
+        """窗口现在显示什么：按完比一比，就知道程序是不是真的有反应。"""
+        return [_text_of(e) for e in self._visible()]
+
+    def _while_front(self, act) -> None:
+        """让程序到前台做一件事，马上把焦点还给用户。这一瞬间你打的字可能进它，所以只在别的办法都不行时用。"""
+        app = self._now.get("app")
+        if app is None:
+            act()
+            return
+        front = _front_bundle()
+        try:
+            app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+            time.sleep(0.15)
+            act()
+            time.sleep(AX_SETTLE)
+        finally:
+            back = NSRunningApplication.runningApplicationsWithBundleIdentifier_(front) if front else []
+            if back:
+                back[0].activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+
+    def _click_in_window(self, x: float, y: float, button: str = "left", count: int = 1, mods: tuple[str, ...] = ()) -> bool:
+        """只发给这个程序的一次点击：不动你的鼠标，也不抢你正在用的窗口。count：第几下（2 = 双击的第二下）。"""
+        try:
+            number = int(self._cg_window()["kCGWindowNumber"])
+        except LiveError:
+            return False
+        code, down, up, _ = _BUTTONS[button]
+        for kind in (down, up):
+            event = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), code)
+            flags = 0
+            for mod in mods:
+                flags |= _MODS.get(mod.casefold(), 0)
+            if flags:
+                Quartz.CGEventSetFlags(event, flags)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, count)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointer, number)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, number)
+            Quartz.CGEventPostToPid(self._pid, event)
+            time.sleep(0.05)
+        return True
 
     def _cg_window(self) -> dict:
         for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
@@ -391,15 +572,26 @@ class MacApp:
             role = _attr(element, "AXRole")
             if role in _INPUTS:
                 AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
-                self._input = element
+                self._input, self._fresh = element, True
                 return
+            before = self._looks()
             if AX.AXUIElementPerformAction(element, "AXPress") == 0:
+                time.sleep(AX_SETTLE)
+                if self._looks() == before:  # 和模型操作时一样：没反应就发一次真实的点击，还不行就到前台点
+                    self._click_in_window(x, y)
+                    time.sleep(AX_SETTLE)
+                    if self._looks() == before:
+                        self._while_front(lambda: self._click_in_window(x, y))
                 return
             element = _attr(element, "AXParent")
+        if self._click_in_window(x, y):
+            return
         raise LiveError("这个位置上没有能按的东西，窗口可能变了")
 
     def _press_key_button(self, ch: str) -> None:
         """没有输入框的程序（计算器）：打字 = 按上面对应的键。"""
+        if ch.isspace():  # 算式里的空格不用按
+            return
         key = CHAR_KEYS.get(ch) or ch
         wanted = NAMES.get(key, (key,))
         found = _walk(self._win, lambda e: _attr(e, "AXRole") == "AXButton"
@@ -417,9 +609,18 @@ class MacApp:
                 return
             if len(inputs) != 1:
                 raise LiveError("有几个输入框，先点要输入的那个")
-            self._input = inputs[0]
+            self._input, self._fresh = inputs[0], True
+        if self._ios_app():  # 用 iOS 技术做的程序：直接改框里的字它不知道（搜索不会触发），要发真的按键
+            if self._fresh:
+                self._fresh = False
+                AX.AXUIElementSetAttributeValue(self._input, "AXValue", "")
+            self._post_text(ch)
+            time.sleep(0.03)
+            return
         value = _attr(self._input, "AXValue")
-        err = AX.AXUIElementSetAttributeValue(self._input, "AXValue", f"{value if isinstance(value, str) else ''}{ch}")
+        kept = "" if self._fresh or not isinstance(value, str) else value  # 点进去后第一个字替换旧内容（字典会留着上次查的词）
+        self._fresh = False
+        err = AX.AXUIElementSetAttributeValue(self._input, "AXValue", f"{kept}{ch}")
         if err != 0:
             raise LiveError("这个输入框写不进去")
 
@@ -427,14 +628,84 @@ class MacApp:
         confirm = self._input is not None and key.casefold() in {"enter", "return", "回车"}
         if confirm and AX.AXUIElementPerformAction(self._input, "AXConfirm") == 0:
             return
-        code = _KEYS.get(key.casefold())
-        if code is None:
-            raise LiveError(f"这一版还不会按 {key}")
-        for down in (True, False):  # 只发给这个程序，不进你正在用的窗口
-            Quartz.CGEventPostToPid(self._pid, Quartz.CGEventCreateKeyboardEvent(None, code, down))
+        parsed = key_event(key)
+        if parsed is None:
+            raise LiveError(f"不认识这个按键：{key}")
+        code, flags = parsed
 
-    def scroll(self, direction: str) -> None:
-        raise LiveError("这一版还不会滚动")
+        def post() -> None:
+            for down in (True, False):  # 只发给这个程序，不进你正在用的窗口
+                event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+                Quartz.CGEventSetFlags(event, flags)
+                Quartz.CGEventPostToPid(self._pid, event)
+                time.sleep(0.02)
+
+        before = self._looks()
+        post()
+        self._fresh = False  # 按过键（比如全选）：接着打字由程序自己处理
+        time.sleep(AX_SETTLE)
+        if self._looks() == before and not flags:  # 后台没反应：到前台再按一次（组合键可能是复制这类看不出变化的，不重按）
+            self._while_front(post)
+
+    def _center(self, ref: str | None = None) -> tuple[float, float]:
+        rect = self.rect(ref) if ref else None
+        rect = rect or _rect(self._win)
+        return (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
+
+    def scroll(self, direction: str, amount: int = 5, ref: str | None = None) -> None:
+        dy = {"up": amount, "down": -amount}.get(direction, 0)
+        dx = {"left": amount, "right": -amount}.get(direction, 0)
+        self.scroll_at(*self._center(ref), dy, dx)
+
+    def scroll_at(self, x: float, y: float, dy: int, dx: int = 0) -> None:
+        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
+        Quartz.CGEventSetLocation(event, (x, y))
+        Quartz.CGEventPostToPid(self._pid, event)
+
+    def click_at(self, x: float, y: float, button: str = "left", count: int = 1, mods: tuple[str, ...] = ()) -> None:
+        for n in range(1, count + 1) if count > 1 else (count,):
+            self._click_in_window(x, y, button, n, mods)
+
+    def click_with(self, ref: str, button: str = "left", count: int = 1, hold: float = 0.0,
+                   modifiers: tuple[str, ...] = ()) -> None:
+        """双击、右键、长按、按住修饰键点。"""
+        x, y = self._center(ref)
+        if hold:
+            self.mouse_event("down", x, y, button)
+            time.sleep(min(hold, 10.0))
+            self.mouse_event("up", x, y, button)
+            return
+        before = self._looks()
+        if button == "right" and not modifiers and AX.AXUIElementPerformAction(self._element(ref), "AXShowMenu") == 0:
+            time.sleep(AX_SETTLE)
+            if self._looks() != before:
+                return
+        self.click_at(x, y, button, count, modifiers)
+        time.sleep(AX_SETTLE)
+        if self._looks() == before:  # 后台没反应：到前台再来一次
+            self._while_front(lambda: self.click_at(x, y, button, count, modifiers))
+
+    def mouse_event(self, kind: str, x: float, y: float, button: str = "left") -> None:
+        code, down, up, moved = _BUTTONS[button]
+        event = {"down": down, "up": up, "drag": moved}[kind]
+        Quartz.CGEventPostToPid(self._pid, Quartz.CGEventCreateMouseEvent(None, event, (x, y), code))
+
+    def hover(self, ref: str) -> None:
+        self.hover_at(*self._center(ref))
+
+    def hover_at(self, x: float, y: float) -> None:
+        Quartz.CGEventPostToPid(self._pid, Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), 0))
+
+    def drag(self, ref: str, to: str, steps: int = 12) -> None:
+        start, end = self._center(ref), self._center(to)
+        self.mouse_event("down", *start)
+        for i in range(1, steps + 1):
+            self.mouse_event("drag", start[0] + (end[0] - start[0]) * i / steps, start[1] + (end[1] - start[1]) * i / steps)
+            time.sleep(0.02)
+        self.mouse_event("up", *end)
+
+    def clear_field(self) -> None:
+        self._fresh = True
 
     def close(self) -> None:
         for mine in self._opened:

@@ -107,6 +107,16 @@ def _planner(app):
     return step, judge, learn
 
 
+def _reader(app):
+    """认画面上的字：控件读不到的程序（比如微信）靠它。"""
+
+    def read(image):
+        ocr = app.runner.ocr
+        return "\n".join(b.text for b in ocr.read(image)) if ocr else ""
+
+    return read
+
+
 def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     """run_idle_sec：点执行后等鼠标和键盘停几秒才开始；不给就用配置里的（测试传 0）。"""
 
@@ -130,7 +140,8 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
     step, judge, learn = _planner(app)
     api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
-                                       agent=app.live_agent, plan=step, judge=judge, learn=learn)
+                                       agent=app.live_agent, plan=step, judge=judge, learn=learn,
+                                       read_text=_reader(app))
     app.prune_audit(date.today())  # 保留期以前的审计记录和截图
     api.state.studio.migrate_layout()  # 以前的 templates/ 挪成 flows/
     api.state.studio.collect_garbage()  # 流程目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）

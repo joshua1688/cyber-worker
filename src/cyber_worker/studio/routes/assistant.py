@@ -19,7 +19,8 @@ PUSH_GAP = 1 / 25  # 多久看一次有没有新东西
 
 
 class SoundEvent(BaseModel):
-    kind: Literal["click", "key", "type"]
+    kind: Literal["click", "key", "type", "scroll"]
+    dy: int = 0
     label: str = ""
     text: str = ""
 
@@ -35,7 +36,7 @@ def sound(ev: SoundEvent, request: Request):
     effects = studio(request).app.effects
     if effects is None or not effects.sound_enabled:
         return {"played": False}
-    effects.sound.play(ev.kind, label=ev.label, text=ev.text, button="left")
+    effects.sound.play(ev.kind, label=ev.label, text=ev.text, button="left", dy=ev.dy)
     return {"played": True}
 
 

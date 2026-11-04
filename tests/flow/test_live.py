@@ -14,6 +14,8 @@ from cyber_worker.flow.live import (
     LiveBusy,
     LiveError,
     LiveRunner,
+    Recorded,
+    _Recording,
     expected,
     parse_sum,
     same_number,
@@ -330,8 +332,21 @@ class FakeDriver:
     def press_key(self, key):
         self.calls.append(("key", key))
 
-    def scroll(self, direction):
-        raise LiveError("还不会滚动")
+    def scroll(self, direction, amount=5, ref=None):
+        self.calls.append(("scroll", direction, amount, ref))
+        self.page.append(("s", "滚了"))
+
+    def click_with(self, ref, button, count, hold, modifiers):
+        self.calls.append(("click_with", ref, button, count, hold, modifiers))
+        self.page.append((f"c{len(self.page)}", "点了"))
+
+    def hover(self, ref):
+        self.calls.append(("hover", ref))
+        self.page.append(("h", "提示"))
+
+    def drag(self, ref, to):
+        self.calls.append(("drag", ref, to))
+        self.page.append(("g", "拖了"))
 
     def app_name(self):
         return "测试程序"
@@ -631,16 +646,37 @@ def test_failed_step_says_why_on_the_chain():
     assert st["steps"][0]["failed"] and st["steps"][0]["think"] == "打不开"
 
 
-def test_the_only_input_box_is_not_saved_as_a_click():
-    """真跑发现的：一大块空白的输入框按图找不到，回放第一步就失败。打字自己会找到唯一的输入框。"""
-    lib, driver = FakeLibrary(), FakeDriver(page=(("e1", "输入框："), ("e2", "格式")))
-    answers = [D("create_flow", name="写字", inputs={"内容": "好"}), D("open", target="记事本"), D("click", target="e1"),
-               D("type", text="{内容}"), D("save_flow"), D("finish", result="好")]
+def test_text_in_the_box_stays_out_of_the_step_name():
+    lib, driver = FakeLibrary(), FakeDriver(page=(("e1", "输入框：banana"),))
+    answers = [D("create_flow", name="查", inputs={}), D("open", target="字典"), D("click", target="e1"),
+               D("save_flow"), D("finish", result="好")]
     r, _, _, _ = agent_runner(answers, driver, lib)
-    driver.type_char = lambda ch: driver.page.append(("t", ch))
+    r.start("查")
+    wait_end(r)
+    assert lib.saved[3][0][0] == "点「输入框」"
+
+
+def test_input_box_is_saved_by_position_not_by_image():
+    """真跑发现的：输入框里的字每次不同，按图找不到，回放第一步就失败。"""
+    lib, driver = FakeLibrary(), FakeDriver(page=(("e1", "输入框："), ("e2", "保存")))
+    answers = [D("create_flow", name="写字", inputs={"内容": "好"}), D("open", target="记事本"), D("click", target="e1"),
+               D("click", target="e2"), D("save_flow"), D("finish", result="好")]
+    r, _, _, _ = agent_runner(answers, driver, lib)
     r.start("写一句好")
     wait_end(r)
-    assert [s[0] for s in lib.saved[3]] == ["输入 {内容}"]
+    assert [(s[0], s[2]) for s in lib.saved[3]] == [("点「输入框」", False), ("点「保存」", True)]  # 第二项：有没有按图
+
+
+def test_user_changing_the_content_midway_updates_what_is_typed():
+    driver = FakeDriver()
+    typed = []
+    driver.type_char = typed.append
+    answers = [D("create_flow", name="写字", inputs={"内容": "周五"}), D("open", target="记事本"),
+               D("type", text="{内容}", inputs={"内容": "周六"}), D("finish", result="好")]
+    r, _, _, _ = agent_runner(answers, driver)
+    r.start("写周五")
+    wait_end(r)
+    assert "".join(typed) == "周六"
 
 
 def test_only_opening_a_program_is_not_a_failed_save():
@@ -663,4 +699,163 @@ def test_outcome_is_judged_against_what_the_user_changed_it_to():
     r.say("改成周六")
     wait_end(r)
     assert goals and "周五" in goals[0]
+
+
+def test_nothing_is_operated_after_the_program_failed_to_open():
+    """真跑发现的：字典已经开着、打开失败后，模型接着要输入，程序崩了。"""
+    driver = FakeDriver()
+    driver.open = lambda target: (_ for _ in ()).throw(LiveError("字典已经开着了"))
+    driver.elements = lambda: (_ for _ in ()).throw(AssertionError("没打开不该看画面"))
+    driver.type_char = lambda ch: (_ for _ in ()).throw(AssertionError("没打开不该输入"))
+    answers = [D("open", target="字典"), D("type", text="apple"), D("fail", reason="字典开着，我不碰")]
+    r, _, _, asked = agent_runner(answers, driver)
+    r.start("查 apple")
+    st = wait_end(r)
+    assert st["status"] == "failed" and st["error"] == "字典开着，我不碰"
+    assert "还没有打开任何程序" in asked[2]["done"][-1]
+
+
+def test_anchor_is_a_part_that_stays_the_same_not_the_changing_title():
+    """真跑发现的：字典的标题跟着查的词变，拿它核对页面，回放每次都对不上。这里用有纹理的真画面，别的测试是全黑的走不到。"""
+    rng = np.random.default_rng(0)
+    base = rng.integers(0, 255, (400, 600, 3), dtype=np.uint8)
+    base[100:] = 255  # 下面是白的：没东西可认
+    changed = base.copy()
+    changed[:28] = rng.integers(0, 255, (28, 600, 3), dtype=np.uint8)  # 标题那一条变了
+
+    class Shots(FakeDriver):
+        def capture(self):
+            return changed
+
+    rec = _Recording()
+    rec.geo, rec.reference = WindowGeometry(0.0, 0.0, 600.0, 400.0, scale=1.0, handle=1), base
+    rec.steps.append(Recorded("点", base, (0.0, 0.0, 10.0, 10.0), base[:10, :10]))
+    _x, y, w, h = rec.anchor(Shots())
+    assert y >= 28 and w > 0 and h > 0  # 避开了变化的标题
+
+
+def test_every_step_kind_from_recording_can_be_done_and_saved():
+    """录制能录的步骤，助手都要会：滚动、双击、右键、长按、按住键点、悬停、拖动、组合键、等待、认字。"""
+    lib, driver = FakeLibrary(), FakeDriver(page=(("e1", "文件"), ("e2", "回收站")))
+    answers = [D("create_flow", name="x", inputs={}), D("open", target="访达"),
+               D("scroll", direction="down", amount=3, target="e1"), D("click", target="e1", count=2),
+               D("click", target="e1", button="right"), D("click", target="e1", hold=2),
+               D("click", target="e1", modifiers=["cmd"]), D("hover", target="e1"), D("drag", target="e1", to="e2"),
+               D("press_key", key="cmd+a"), D("wait", seconds=1), D("read"), D("save_flow"), D("finish", result="好")]
+    display = FakeDisplay()
+    left = list(answers)
+    r = LiveRunner(lambda: (display, FakeTarget()), lib, sleep=lambda s: None, agent=lambda: (display, driver),
+                   plan=lambda *a, **k: left.pop(0), read_text=lambda img: "画面上的字")
+    original = driver.press_key
+    driver.press_key = lambda key: (original(key), driver.page.append(("k", "按了")))
+    r.start("做点事")
+    st = wait_end(r)
+    assert st["status"] == "done", st["error"]
+    for call in (("scroll", "down", 3, "e1"), ("click_with", "e1", "left", 2, 0.0, ()), ("click_with", "e1", "right", 1, 0.0, ()),
+                 ("click_with", "e1", "left", 1, 2.0, ()), ("click_with", "e1", "left", 1, 0.0, ("cmd",)),
+                 ("hover", "e1"), ("drag", "e1", "e2"), ("key", "cmd+a")):
+        assert call in driver.calls
+    names = [s["name"] for s in st["steps"]]
+    for name in ("滚动", "双击「文件」", "右键点「文件」", "长按「文件」", "cmd+点「文件」", "把鼠标停在「文件」",
+                 "拖动「文件」到「回收站」", "等一下", "读画面上的字"):
+        assert name in names
+    assert len(lib.saved[3]) == 10
+
+
+def test_replay_does_every_gesture_without_touching_the_real_mouse():
+    calls = []
+
+    class T(FakeTarget):
+        def click_at(self, x, y, button="left", count=1, mods=()):
+            calls.append(("click_at", button, count, mods))
+
+        def scroll_at(self, x, y, dy, dx=0):
+            calls.append(("scroll", dy, dx))
+
+        def hover_at(self, x, y):
+            calls.append(("hover",))
+
+        def mouse_event(self, kind, x, y, button="left"):
+            calls.append((kind, x, y))
+
+    io = BackgroundIO(T(), lambda x, y: None, lambda: None, sleep=lambda s: None)
+    io.move_mouse(10.0, 20.0)
+    io.click("right")
+    io.scroll(3)
+    io.effect("hover", seconds=1)
+    io.mouse_down()
+    io.move_mouse(50.0, 60.0)
+    io.mouse_up()
+    io.key_down("cmd")
+    io.move_mouse(70.0, 80.0)
+    io.click("left")
+    io.key_up("cmd")
+    assert calls == [("click_at", "right", 1, ()), ("scroll", -3, 0), ("hover",), ("down", 10.0, 20.0), ("drag", 50.0, 60.0),
+                     ("up", 50.0, 60.0), ("click_at", "left", 1, ("cmd",))]
+    t = T()
+    io = BackgroundIO(t, lambda x, y: None, lambda: None, sleep=lambda s: None)
+    io.click("left")
+    io.click("left")
+    assert t.pressed and calls[-1] == ("click_at", "left", 2, ())  # 紧接着的第二下算双击
+
+
+def test_batch_runs_in_one_answer_and_stops_at_a_failure():
+    driver, typed = FakeDriver(page=(("e1", "输入框："), ("e2", "搜索"))), []
+    driver.type_char = lambda ch: (typed.append(ch), driver.page.append((f"t{len(typed)}", ch)))
+    driver.fail_on["e2"] = "按不下去"
+    original = driver.press_key
+    driver.press_key = lambda key: (original(key), driver.page.append(("k", "按了")))
+    batch = D("steps", list=[{"tool": "click", "args": {"target": "e1"}}, {"tool": "type", "args": {"text": "好"}},
+                             {"tool": "press_key", "args": {"key": "Enter"}}, {"tool": "click", "args": {"target": "e2"}},
+                             {"tool": "press_key", "args": {"key": "Tab"}}])
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="记事本", inputs={}), batch, D("finish", result="好")], driver)
+    r.start("写")
+    st = wait_end(r)
+    assert st["status"] == "done"
+    assert len(asked) == 3  # 只问了三次模型
+    assert typed == ["好"] and ("key", "Enter") in driver.calls and ("key", "Tab") not in driver.calls  # 失败后不再往下做
+    assert ("open", "记事本") in driver.calls  # 新建后不用问就打开
+
+
+def test_finish_saves_the_flow_without_another_question():
+    lib, driver = FakeLibrary(), FakeDriver()
+    answers = [D("create_flow", name="写", app="记事本", inputs={}), D("click", target="e1"), D("finish", result="好")]
+    r, _, _, _ = agent_runner(answers, driver, lib)
+    r.start("写")
+    wait_end(r)
+    assert lib.saved and lib.saved[0] == "写"
+
+
+def test_fail_does_not_save():
+    lib, driver = FakeLibrary(), FakeDriver()
+    answers = [D("create_flow", name="写", app="记事本", inputs={}), D("click", target="e1"), D("fail", reason="不行")]
+    r, _, _, _ = agent_runner(answers, driver, lib)
+    r.start("写")
+    wait_end(r)
+    assert lib.saved is None
+
+
+def test_flow_keeps_only_the_fixed_path():
+    """点到这次内容（搜索结果里的「外滩」）就不再存：下次内容不同，那一步回放不了，交给模型。"""
+    lib = FakeLibrary()
+    driver = FakeDriver(page=(("e1", "搜索"), ("e2", "外滩、上海市"), ("e3", "详情")))
+    driver.type_char = lambda ch: driver.page.append(("t", ch))
+    answers = [D("create_flow", name="搜地点", app="地图", inputs={"地点": "外滩"}), D("click", target="e1"),
+               D("type", text="{地点}"), D("click", target="e2"), D("click", target="e3"), D("finish", result="到了")]
+    r, _, _, _ = agent_runner(answers, driver, lib)
+    r.start("搜外滩")
+    wait_end(r)
+    assert [s[0] for s in lib.saved[3]] == ["点「搜索」", "输入 {地点}"]
+
+
+def test_model_continues_from_the_screen_after_a_replay_stops_midway():
+    lib, driver = FakeLibrary(), FakeDriver()
+    lib.back = {"搜": ("x.yaml", "地图")}
+    lib.replay = lambda flow_id, variables, io, gate: ("failed", "第 3 步没找到")
+    answers = [D("reuse_flow", flow="搜", inputs={"内容": "好"}), D("click", target="e1"), D("finish", result="好")]
+    r, _, _, asked = agent_runner(answers, driver, lib)
+    r.start("搜好")
+    st = wait_end(r)
+    assert st["status"] == "done" and ("click", "e1") in driver.calls
+    assert "接着做" in asked[1]["done"][-1] and asked[1]["screen"]
 

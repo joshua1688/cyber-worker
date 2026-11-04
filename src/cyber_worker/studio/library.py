@@ -15,10 +15,32 @@ from cyber_worker.flow.anchors import add_anchor, save_target_crop, shots_dir
 from cyber_worker.flow.io.base import WindowGeometry
 from cyber_worker.flow.live import MISSES_OFF, VARIABLE, LiveError, Recorded, Rect
 from cyber_worker.flow.runner import RunStatus
-from cyber_worker.flow.schema import Click, Flow, Key, TypeText, Wait, Window
+from cyber_worker.flow.schema import Click, Drag, Flow, Hover, Key, Read, Scroll, TypeText, Wait, Window
 from cyber_worker.flow.screenshot.storage import write_image
 from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.studio.state import platform_slug, safe_stem
+
+
+def _gesture_step(sid: str, rec: Recorded, shot: str):
+    """双击、右键、悬停、拖动、滚动存成普通步骤：编辑器里看到的就是它们。"""
+    g = rec.gesture
+    common = {"id": sid, "note": rec.label, "shot": shot}
+    if g["kind"] == "wait":
+        return Wait(seconds=g["seconds"], **common)
+    x, y = g["at"]
+    if g["kind"] == "read":
+        return Read(x=0, y=0, w=g["size"][0], h=g["size"][1], **common)
+    if g["kind"] == "click":
+        return Click(x=x, y=y, locate="coord", button=g["button"], count=g["count"], hold=g["hold"],
+                     modifiers=g["modifiers"], **common)
+    if g["kind"] == "hover":
+        return Hover(x=x, y=y, locate="coord", seconds=1.0, **common)
+    if g["kind"] == "drag":
+        return Drag(x=x, y=y, x2=g["to"][0], y2=g["to"][1], **common)
+    amount = g.get("amount", 5)
+    direction = g.get("direction", "down")
+    return Scroll(x=x, y=y, dy={"up": -amount, "down": amount}.get(direction, 0),  # 流程里正数向下、向右
+                  dx={"left": -amount, "right": amount}.get(direction, 0), **common)
 
 
 class StudioLibrary:
@@ -60,8 +82,13 @@ class StudioLibrary:
             sid = f"s{i:02d}"
             shot = f"{shots_dir(path)}/{sid}.png"
             write_image(path.parent / shot, rec.shot)
-            if rec.key:
+            if rec.gesture:
+                built.append(_gesture_step(sid, rec, shot))
+            elif rec.key:
                 built.append(Key(id=sid, combo=rec.key, note=rec.label, shot=shot))
+            elif rec.box is not None and rec.crop is None:  # 输入框：按位置点
+                x, y, w, h = rec.box
+                built.append(Click(id=sid, x=x + w / 2, y=y + h / 2, locate="coord", note=rec.label, shot=shot))
             elif rec.crop is not None:
                 x, y, w, h = rec.box
                 target = save_target_crop(path, sid, rec.crop, (x, y, w, h), scale)

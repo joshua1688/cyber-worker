@@ -19,6 +19,7 @@
     return { name: p.name, portrait: p.portrait, realm: r.label, level: r.i };
   };
   const face = (m) => (m.portrait?.startsWith("data:") ? `<img src="${esc(m.portrait)}" alt="">` : esc(m.portrait || "🤖"));
+  const FOLLOW_MS = 2000;
   const active = (d) => d?.status === "running" || d?.status === "waiting";  // waiting：它问了问题，在等你回答
   // 用户设定的说话风格：助手回答时用
   const personaLine = () => {
@@ -234,7 +235,7 @@
       body: JSON.stringify(event),
     }).catch(() => { /* 听不到声音不影响看 */ });
   }
-  const play = (step) => sound({ kind: "click", label: step.name });
+  const play = (step) => sound(step.action === "scroll" ? { kind: "scroll", dy: 5 } : { kind: step.action === "key" ? "key" : "click", label: step.name.replace(/^按 /, "") });
   // 打字效果，和真实执行时屏幕上的一样（flow/io/effects.py）：每个字一声青轴，鼠标右下方的标签逐字变长
   const TYPED_MS = 1200, TYPED_FADE = 300, TYPED_MAX = 16;
   function typedEffect(steps, before) {
@@ -280,7 +281,7 @@
     ctx.restore();
   }
   // 光标平滑滑过去：先慢后快再慢，路径带一点弧度，像人的手
-  const CURSOR_MS = 450;
+  const CURSOR_MS = 220;
   const CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
   function moveCursor(x, y) {
@@ -307,8 +308,9 @@
     if (last?.at) {
       const prev = before?.steps[d.steps.length - 1];
       moveCursor(last.at[0], last.at[1]);
-      if (last.hit && !prev?.hit) { S.ripples.push({ x: last.at[0], y: last.at[1], t: performance.now() }); play(last); }  // 到位、真的按下去才有
+      if (last.hit && !prev?.hit && last.action === "click") S.ripples.push({ x: last.at[0], y: last.at[1], t: performance.now() });  // 到位、真的按下去才有
     }
+    if (last?.hit && !before?.steps[d.steps.length - 1]?.hit) play(last);  // 点击、按键、滚动都有声音
     typedEffect(d.steps, before);
     if (last && last.name !== S.label?.text) S.label = { text: last.name, t: performance.now() };
     run.data = d;
@@ -374,6 +376,8 @@
   }
   async function start(text) {
     let r;
+    S.sending = true;  // 发出去到显示之间，别让「跟上」抢先显示一遍
+    setTimeout(() => { S.sending = false; }, FOLLOW_MS);
     try {
       r = await fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, persona: personaLine() }) });
     } catch (e) { note("连不上工作室。确认它还开着，再试一次。", "stopped"); return; }
@@ -416,9 +420,12 @@
     if (e.target.closest("[data-example]")) start("打开计算器算一下 1+1");  // 点例子就直接发
   });
   // 刷新页面时任务还在跑：接着看
-  fetch("/api/assistant/state").then((r) => r.json()).then(({ run }) => {
-    if (active(run)) { S.open = true; S.openedAt = Date.now(); addRun(run.id, run.text, run); }
+  // 任务不管从哪发起（别的页面、定时、命令），开着的这一页都跟上：对话、直播、音效、特效都在这里
+  const follow = () => fetch("/api/assistant/state").then((r) => r.json()).then(({ run }) => {
+    if (active(run) && !S.sending && S.run?.id !== run.id) { S.open = true; S.openedAt = Date.now(); addRun(run.id, run.text, run); }
   }).catch(() => { /* 连不上时等你发指令再说 */ });
+  follow();
+  setInterval(() => { if (!document.hidden && !active(S.run?.data)) follow(); }, FOLLOW_MS);
 
   // ---------- 直播画面：真实画面，上面只叠当前动作（光标、波纹、目标框、标签）。
   // 不画步骤序号和连线：页面一变，标在旧位置上的序号就指错了；序号在右边的规划链和保存好的流程里看 ----------
