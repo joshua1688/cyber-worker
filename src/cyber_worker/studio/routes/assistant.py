@@ -26,6 +26,7 @@ class SoundEvent(BaseModel):
 
 class RunRequest(BaseModel):
     text: str
+    persona: str = ""
 
 
 @router.post("/sound")
@@ -61,11 +62,12 @@ def state(request: Request):
 @router.post("/run")
 def run(body: RunRequest, request: Request):
     try:
-        return {"id": studio(request).live.start(body.text)}
+        run_id, steered = studio(request).live.say(body.text, body.persona)
+        return {"id": run_id, "steered": steered}
     except LiveBusy as e:
         raise HTTPException(409, "上一个任务还在做，先等它做完或点「停下」") from e
     except LiveError as e:
-        raise HTTPException(400, f"{e} {e.hint}".strip()) from e
+        raise HTTPException(400, f"{e}。{e.hint}" if e.hint else str(e)) from e
 
 
 @router.post("/stop")

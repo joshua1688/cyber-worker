@@ -61,6 +61,7 @@ class App:
     llm: LLM | None = None
     # 直播：建虚拟屏 + 被操作的程序。None = 这个平台还不支持（Windows、测试）
     live: Callable[[], tuple] | None = None
+    live_agent: Callable[[], tuple] | None = None  # 模型操作程序用的虚拟屏 + 程序
 
     @property
     def user_data(self) -> Path:
@@ -146,6 +147,17 @@ def _platform_sound() -> Sound:
     return NullSound()
 
 
+def _platform_agent(io):
+    if sys.platform == "darwin":
+        def make():
+            from cyber_worker.flow.io.mac_live import MacApp, MacVirtualDisplay
+
+            return MacVirtualDisplay(), MacApp(io.capture)
+
+        return make
+    return None
+
+
 def _platform_live(io):
     if sys.platform == "darwin":
         def make():
@@ -193,6 +205,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         effects=effects,
         llm=llm_from_config(config.llm, Path(config_path).parent / ".env"),
         live=_platform_live(io),
+        live_agent=_platform_agent(io),
     )
     # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
     watch = ScreenWatch(app.platforms_dir, io,

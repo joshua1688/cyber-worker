@@ -22,6 +22,7 @@ import numpy as np
 import objc
 import Quartz
 import ScreenCaptureKit as SC
+from AppKit import NSRunningApplication
 from Foundation import NSObject, NSPoint
 
 from cyber_worker.flow.io.base import WindowGeometry
@@ -214,6 +215,238 @@ def _rect(element) -> Rect | None:
     ok1, p = AX.AXValueGetValue(pos, AX.kAXValueCGPointType, None)
     ok2, s = AX.AXValueGetValue(size, AX.kAXValueCGSizeType, None)
     return (p.x, p.y, s.width, s.height) if ok1 and ok2 else None
+
+
+# 程序由用户这句话决定，电脑上有的都能开（_bundle_of 按显示名找）。这里只放平时的叫法；碰了会出大事的程序不开
+APP_NAMES = {"记事本": "TextEdit", "字典": "Dictionary", "词典": "Dictionary", "电报": "Telegram", "tg": "Telegram",
+             "谷歌浏览器": "Google Chrome", "chrome": "Google Chrome", "浏览器": "Google Chrome"}
+NEVER_OPEN = {"com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempreferences", "com.apple.keychainaccess",
+              "com.apple.finder", "com.apple.ScriptEditor2"}
+_ROLES = {"AXButton": "", "AXLink": "", "AXCheckBox": "", "AXRadioButton": "", "AXPopUpButton": "", "AXMenuButton": "",
+          "AXStaticText": "", "AXTextField": "输入框", "AXTextArea": "输入框", "AXSearchField": "输入框", "AXComboBox": "输入框"}
+_INPUTS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
+_KEYS = {"enter": 36, "return": 36, "回车": 36, "tab": 48, "escape": 53, "esc": 53}
+MAX_ELEMENTS = 80  # 只给模型看这么多，够用又省
+
+
+def _bundle_of(name: str) -> str:
+    """程序的名字（中文显示名也行）→ bundle id，找不到返回空字符串。"""
+    clean = name.replace('"', "").replace("'", "")
+    for shown in (clean, f"{clean}.app"):
+        query = f"kMDItemContentType == 'com.apple.application-bundle' && kMDItemDisplayName == '{shown}'c"
+        found = subprocess.run(["mdfind", query], capture_output=True, text=True, timeout=10).stdout.split("\n")[0].strip()
+        if found:
+            got = subprocess.run(["mdls", "-raw", "-name", "kMDItemCFBundleIdentifier", found],
+                                 capture_output=True, text=True, timeout=10).stdout.strip()
+            if got and got != "(null)":
+                return got
+    got = subprocess.run(["osascript", "-e", f'id of application "{clean}"'], capture_output=True, text=True, timeout=10)
+    return got.stdout.strip() if got.returncode == 0 else ""
+
+
+def _text_of(element) -> str:
+    for name in ("AXValue", "AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp"):
+        value = _attr(element, name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:60]
+    return ""
+
+
+class MacApp:
+    """模型操作的程序（辅助功能）：读控件、按控件、给输入框写字，不动鼠标键盘，也不改程序的设定。"""
+
+    def __init__(self, capture) -> None:
+        self._capture = capture  # ScreenIO.capture：截窗口自己的画面
+        self._opened: list[dict] = []  # 这次任务自己开的程序，收尾时只关这些
+        self._now: dict = {}
+        self._pid = 0
+        self._win = None
+        self._seen: dict[str, object] = {}
+        self._input = None
+        self._text_doc = False
+
+    def open(self, target: str) -> None:
+        if "://" in target or target.startswith("www."):
+            raise LiveError("这一版还不能打开网页，只能操作电脑上的程序")
+        if not AX.AXIsProcessTrusted():
+            raise LiveError("没有辅助功能权限", "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
+        raw = target.strip().removesuffix(".app")
+        bundle = _bundle_of(APP_NAMES.get(raw.casefold(), raw))
+        if not bundle:
+            raise LiveError(f"这台电脑上没找到「{target}」这个程序")
+        if bundle in NEVER_OPEN:
+            raise LiveError(f"「{target}」不能交给助手操作，碰错了后果太大")
+        for mine in self._opened:  # 这次任务自己开过的，切回去就行
+            if mine["bundle"] == bundle:
+                self._use(mine)
+                return
+        if NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
+            raise LiveError(f"{target}已经开着了，可能是用户自己在用的，我不碰它")
+        subprocess.run(["open", "-g", "-b", bundle], capture_output=True)
+        deadline = time.monotonic() + OPEN_WAIT
+        nudged = False
+        while time.monotonic() < deadline:
+            if not nudged and time.monotonic() > deadline - OPEN_WAIT / 2:  # 有的程序启动后不开窗口，再说一次「打开」它才开
+                nudged = True
+                subprocess.run(["open", "-g", "-b", bundle], capture_output=True)
+            apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
+            if apps:
+                self._pid, self._text_doc = int(apps[0].processIdentifier()), bundle == "com.apple.TextEdit"
+                if self._text_doc and not self._document():  # 第一次打开可能只弹「打开文件」，要一个空白文档
+                    subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to make new document'],
+                                   capture_output=True, timeout=5)
+                self._win = self._document()
+                if self._win is not None:
+                    self._use({"bundle": bundle, "app": apps[0], "pid": self._pid, "win": self._win,
+                               "text_doc": self._text_doc, "home": None})
+                    self._opened.append(self._now)
+                    return
+            time.sleep(0.1)
+        raise LiveError(f"{target}打开了，但没有出现窗口")
+
+    def _use(self, mine: dict) -> None:
+        self._now, self._pid, self._win, self._text_doc = mine, mine["pid"], mine["win"], mine["text_doc"]
+        self._input, self._seen = None, {}
+
+    def _document(self):
+        windows = _attr(AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        if self._text_doc:
+            return next((w for w in windows if _walk(w, lambda e: _attr(e, "AXRole") == "AXTextArea")), None)
+        return windows[0] if windows else None
+
+    def move_to(self, x: float, y: float) -> Rect:
+        home = _rect(self._win)
+        if home and self._now.get("home") is None:
+            self._now["home"] = (home[0], home[1])
+        AX.AXUIElementSetAttributeValue(self._win, "AXPosition", AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(x, y)))
+        time.sleep(0.3)
+        rect = _rect(self._win)
+        if rect is None or abs(rect[0] - x) > 2:
+            raise LiveError("窗口搬不到虚拟屏上")
+        return rect
+
+    def elements(self) -> list[tuple[str, str]]:
+        self._seen = {}
+        out = []
+        for e in _walk(self._win, lambda e: _attr(e, "AXRole") in _ROLES):
+            role, text = _attr(e, "AXRole"), _text_of(e)
+            if not text and role not in _INPUTS:
+                continue
+            ref = f"e{len(out) + 1}"
+            self._seen[ref] = e
+            if role in _INPUTS:  # 点中输入框界面不会变：写明白，不然模型以为没点上
+                text = f"{_ROLES[role]}{'（已选中）' if e == self._input else ''}：{text}"
+            out.append((ref, text))
+            if len(out) >= MAX_ELEMENTS:
+                break
+        return out
+
+    def _element(self, ref: str):
+        element = self._seen.get(ref)
+        if element is None:
+            raise LiveError(f"画面上没有 {ref} 了，界面可能变了")
+        return element
+
+    def rect(self, ref: str) -> Rect | None:
+        return _rect(self._seen[ref]) if ref in self._seen else None
+
+    def click(self, ref: str) -> None:
+        element = self._element(ref)
+        if _attr(element, "AXRole") in _INPUTS:
+            AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
+            self._input = element
+            return
+        for _ in range(3):  # 点到的可能是按钮里的字，往上找能按的
+            if AX.AXUIElementPerformAction(element, "AXPress") == 0:
+                return
+            element = _attr(element, "AXParent")
+            if element is None:
+                break
+        raise LiveError("这个东西按不下去")
+
+    def _cg_window(self) -> dict:
+        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
+            if w.get("kCGWindowOwnerPID") == self._pid and w.get("kCGWindowLayer") == 0:
+                return w
+        raise LiveError("找不到这个程序的窗口")
+
+    def app_name(self) -> str:
+        return str(self._cg_window()["kCGWindowOwnerName"])
+
+    def geometry(self) -> WindowGeometry:
+        x, y, w, h = _rect(self._win)
+        geo = WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"]))
+        return WindowGeometry(x, y, w, h, scale=self._capture(geo).shape[1] / w, handle=geo.handle)
+
+    def capture(self) -> np.ndarray:
+        x, y, w, h = _rect(self._win)
+        return self._capture(WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
+
+    def press_at(self, x: float, y: float) -> None:
+        """回放：按这个位置上的东西（输入框就是点进去）。"""
+        err, element = AX.AXUIElementCopyElementAtPosition(AX.AXUIElementCreateApplication(self._pid), x, y, None)
+        for _ in range(5):
+            if err != 0 or element is None:
+                break
+            role = _attr(element, "AXRole")
+            if role in _INPUTS:
+                AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
+                self._input = element
+                return
+            if AX.AXUIElementPerformAction(element, "AXPress") == 0:
+                return
+            element = _attr(element, "AXParent")
+        raise LiveError("这个位置上没有能按的东西，窗口可能变了")
+
+    def _press_key_button(self, ch: str) -> None:
+        """没有输入框的程序（计算器）：打字 = 按上面对应的键。"""
+        key = CHAR_KEYS.get(ch) or ch
+        wanted = NAMES.get(key, (key,))
+        found = _walk(self._win, lambda e: _attr(e, "AXRole") == "AXButton"
+                      and (_attr(e, "AXDescription") in wanted or _attr(e, "AXTitle") in wanted))
+        if not found:
+            raise LiveError(f"这个窗口没有能输入的地方，也没有「{ch}」这个键")
+        if AX.AXUIElementPerformAction(found[0], "AXPress") != 0:
+            raise LiveError(f"「{ch}」这个键按不下去")
+
+    def type_char(self, ch: str) -> None:
+        if self._input is None:  # 没点过输入框：窗口里只有一个就用它
+            inputs = _walk(self._win, lambda e: _attr(e, "AXRole") in _INPUTS)
+            if not inputs:
+                self._press_key_button(ch)
+                return
+            if len(inputs) != 1:
+                raise LiveError("有几个输入框，先点要输入的那个")
+            self._input = inputs[0]
+        value = _attr(self._input, "AXValue")
+        err = AX.AXUIElementSetAttributeValue(self._input, "AXValue", f"{value if isinstance(value, str) else ''}{ch}")
+        if err != 0:
+            raise LiveError("这个输入框写不进去")
+
+    def press_key(self, key: str) -> None:
+        confirm = self._input is not None and key.casefold() in {"enter", "return", "回车"}
+        if confirm and AX.AXUIElementPerformAction(self._input, "AXConfirm") == 0:
+            return
+        code = _KEYS.get(key.casefold())
+        if code is None:
+            raise LiveError(f"这一版还不会按 {key}")
+        for down in (True, False):  # 只发给这个程序，不进你正在用的窗口
+            Quartz.CGEventPostToPid(self._pid, Quartz.CGEventCreateKeyboardEvent(None, code, down))
+
+    def scroll(self, direction: str) -> None:
+        raise LiveError("这一版还不会滚动")
+
+    def close(self) -> None:
+        for mine in self._opened:
+            if mine["home"]:  # 放回原处，下次打开不会跑到一块已经没了的屏幕上
+                AX.AXUIElementSetAttributeValue(mine["win"], "AXPosition",
+                                                AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(*mine["home"])))
+            if mine["text_doc"]:  # 这次的草稿不留
+                subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to quit saving no'],
+                               capture_output=True, timeout=5)
+            else:
+                mine["app"].terminate()  # 只关这次自己打开的
+        self._opened, self._now, self._pid, self._win = [], {}, 0, None
 
 
 class MacCalculator:

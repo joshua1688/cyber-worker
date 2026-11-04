@@ -11,10 +11,29 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+  // 助手就是用户的角色：名字、形象、境界都跟角色卡走；还没有角色时是普通的「助手」
+  const me = () => {
+    const p = Growth.load();
+    if (!p) return null;
+    const r = Growth.realm(p.xp);
+    return { name: p.name, portrait: p.portrait, realm: r.label, level: r.i };
+  };
+  const face = (m) => (m.portrait?.startsWith("data:") ? `<img src="${esc(m.portrait)}" alt="">` : esc(m.portrait || "🤖"));
+  const active = (d) => d?.status === "running" || d?.status === "waiting";  // waiting：它问了问题，在等你回答
+  // 用户设定的说话风格：助手回答时用
+  const personaLine = () => {
+    const p = Growth.load();
+    if (!p) return "";
+    const talk = p.talk <= 3 ? "短句为主" : p.talk <= 6 ? "长短都有" : "话比较多";
+    const quirks = (p.quirks || []).slice(0, 2).map((q) => `常说「${q}」`);
+    return [talk, ...quirks].join("，");
+  };
+  const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
+
   const fab = el(`<button class="assist-fab" type="button" aria-label="打开助手"></button>`);
   const assist = el(`<section class="dock-win assist-win" aria-label="助手" hidden>
     <header class="assist-head"><span class="assist-spark" aria-hidden="true">✦</span>助手<button class="icon-btn" type="button" data-close title="收起" aria-label="收起助手">${icon("x")}</button></header>
-    <div class="assist-body" aria-live="polite"><div class="assist-empty">说一句话，让它帮你做事<button class="assist-example" type="button" data-example>比如：打开计算器算一下 1+1</button></div></div>
+    <div class="assist-body" aria-live="polite"><div class="assist-empty"><span data-empty-line>说一句话，让它帮你做事</span><button class="assist-example" type="button" data-example>比如：打开计算器算一下 1+1</button></div></div>
     <footer class="assist-foot"><form class="assist-form"><input placeholder="让它做点什么…" aria-label="让它做点什么" autocomplete="off"><button class="btn primary sm" type="submit">发送</button></form></footer>
   </section>`);
   const live = el(`<section class="dock-win live-win idle" aria-label="直播" hidden>
@@ -27,6 +46,7 @@
   const snap = el(`<div class="live-snap" hidden></div>`);
   const body = assist.querySelector(".assist-body");
   const input = assist.querySelector("input");
+  const assistHead = assist.querySelector(".assist-head");
   const canvas = live.querySelector("canvas");
   const head = live.querySelector(".live-head");
 
@@ -44,7 +64,7 @@
   function liveSize() {
     if (room() < MIN_LIVE_W) { const w = Math.min(ASSIST_W, innerWidth - 32); return { w, h: fitHeight(w) }; }
     if (S.small) {  // 和助手窗一样高，宽度随高度定；放不下就窄一点
-      const h = assist.getBoundingClientRect().height || Math.min(410, innerHeight - 92);
+      const h = assist.getBoundingClientRect().height || Math.min(450, innerHeight - 92);
       return { w: Math.min(fitWidth(h), room()), h };
     }
     const h = Math.min(fitHeight(Math.min(1000, innerWidth - 32)), innerHeight - 84);
@@ -109,19 +129,51 @@
   });
 
   // ---------- 开合 ----------
+  const closeBtn = assist.querySelector("[data-close]");
+  // 窗口顶上是角色：形象、名字、境界、在不在干活，卡面跟着境界升级
+  function renderHead(m, running) {
+    assistHead.className = m ? `assist-head is-me me-l${m.level}` : "assist-head";
+    assist.classList.toggle("has-me", !!m);
+    assistHead.replaceChildren();
+    if (m) {
+      assistHead.innerHTML = `<span class="assist-me">${face(m)}</span><div class="assist-who"><b>${esc(m.name)}</b><span class="assist-realm">${esc(m.realm)}</span><small class="${running ? "busy" : ""}"><i></i>${running ? QUIPS.assistant.statusBusy : QUIPS.assistant.statusIdle}</small></div>`;
+    } else {
+      assistHead.innerHTML = `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
+    }
+    assistHead.append(closeBtn);
+    if (m && !S.hinted) {
+      S.hinted = true;
+      input.placeholder = `让${m.name}干点什么…`;
+      input.setAttribute("aria-label", input.placeholder);
+      const line = body.querySelector("[data-empty-line]");
+      if (line) line.textContent = QUIPS.assistant.idle;
+    }
+  }
+  // 窗口开着、什么都没说：一分钟后吐槽一句
+  setInterval(() => {
+    const line = body.querySelector("[data-empty-line]");
+    if (S.open && line && me() && !input.value && Date.now() - S.openedAt > 60000) line.textContent = QUIPS.assistant.nudge;
+  }, 5000);
   function sync() {
     assist.hidden = !S.open;
     fab.hidden = S.open;
-    const running = !!S.run && S.run.data?.status === "running";
+    const running = !!S.run && active(S.run.data);
     live.hidden = !S.liveOpen;
-    chip.hidden = S.liveOpen || !running;
-    fab.innerHTML = running ? `<span class="assist-spin sm"></span>正在规划 · ${S.run.data.sec} 秒` : `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
-    fab.setAttribute("aria-label", running ? "打开助手，看进度" : "打开助手");
+    chip.hidden = S.liveOpen || !running || !S.run?.data?.live;
+    const m = me();
+    renderHead(m, running);
+    fab.classList.toggle("is-me", !!m && !running);
+    fab.className = fab.className.replace(/\bme-l\d\b/g, "").trim();
+    if (m && !running) fab.classList.add(`me-l${m.level}`);
+    fab.innerHTML = running
+      ? `${m ? `<span class="assist-me-sm">${face(m)}</span>` : `<span class="assist-spin sm"></span>`}${m ? "在干活" : "正在规划"} · ${S.run.data.sec} 秒`
+      : m ? `<span class="assist-me-sm">${face(m)}</span><i class="assist-dot"></i>` : `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
+    fab.setAttribute("aria-label", running ? `打开${m ? m.name : "助手"}，看进度` : `打开${m ? m.name : "助手"}`);
     chip.style.right = S.open ? "" : `${innerWidth - fab.getBoundingClientRect().left + GAP}px`;  // 紧挨着按钮，按钮宽度会变
     live.classList.toggle("idle", !running);
     if (S.liveOpen) { placeLive(); wake(); }
   }
-  fab.addEventListener("click", () => { S.open = true; sync(); input.focus(); });
+  fab.addEventListener("click", () => { S.open = true; S.openedAt = Date.now(); sync(); input.focus(); });
   assist.querySelector("[data-close]").addEventListener("click", () => { S.open = false; sync(); fab.focus(); });
   live.querySelector("[data-min]").addEventListener("click", () => { S.liveOpen = false; S.liveClosedByUser = true; sync(); });
   chip.addEventListener("click", () => { S.liveOpen = true; S.liveClosedByUser = false; sync(); });
@@ -141,25 +193,28 @@
   function chainHtml(d) {
     const rows = d.steps.map((st, i) => {
       const nowOn = d.status === "running" && i === d.steps.length - 1;
-      const bad = d.status === "failed" && i === d.steps.length - 1;
+      const bad = st.failed || (d.status === "failed" && i === d.steps.length - 1);
       const stopped = d.status === "stopped" && i === d.steps.length - 1;
       const state = nowOn ? "now" : bad ? "bad" : stopped ? "stopped" : "done";
       // 一条细灰线串起状态图标。不编号：步数和顺序都是走出来的
       const mark = nowOn ? `<span class="assist-spin sm"></span>` : bad ? "✕" : stopped ? "■" : "✓";
       const t = st.sec != null && !nowOn ? `<small>${st.sec.toFixed(1)}s</small>` : "";
-      const think = nowOn ? `<div class="assist-think">${esc(st.think)}</div>` : "";
+      const think = nowOn || st.failed ? `<div class="assist-think">${esc(st.think)}</div>` : "";
       return `<div class="assist-node ${state}"><div class="assist-step"><span class="mark">${mark}</span>${esc(st.name)}${t}</div>${think}</div>`;
     }).join("");
     return rows ? `<div class="assist-steps">${rows}</div>` : "";
   }
   function cardHtml(run) {
-    const d = run.data;
+    let d = run.data;
+    if (d.status === "waiting") return chainHtml({ ...d, status: "done", steps: d.steps.slice(run.base || 0) });
     if (d.status === "running") {
-      return `<div class="assist-title"><span class="assist-spin sm"></span><span class="assist-shimmer">正在规划……</span><small>${d.sec} 秒</small></div>
+      d = { ...d, steps: d.steps.slice(run.base || 0) };
+      return `<div class="assist-title"><span class="assist-spin sm"></span><span class="assist-shimmer">${me() ? esc(run.line || (run.line = pickOne(QUIPS.assistant.working))) : "正在规划……"}</span><small>${d.sec} 秒</small></div>
         ${chainHtml(d)}
         <div class="assist-acts"><button class="btn sm" type="button" data-stop>停下</button></div>`;
     }
     const n = d.steps.length;
+    if (!n && d.status === "done") return "";  // 只是聊了一句，没做事：不要「做了 0 步」
     const line = { done: `做了 ${n} 步，用时 ${d.sec} 秒`, stopped: `已停下，用时 ${d.sec} 秒`, failed: `没做完，用时 ${d.sec} 秒` }[d.status];
     const mark = { done: `<span class="tick">✓</span>`, stopped: `<span class="stop">■</span>`, failed: `<span class="fail">✕</span>` }[d.status];
     return `<button class="assist-toggle" type="button" data-toggle aria-expanded="${!!run.open}">${mark}${line}<small>${run.open ? "收起 ⌄" : "展开 ›"}</small></button>
@@ -172,13 +227,26 @@
     body.append(n);
     body.scrollTop = body.scrollHeight;
   }
-  function play(step) {
+  function sound(event) {
     if (!S.liveOpen || document.hidden) return;  // 音效只在直播窗开着时响
     fetch("/api/assistant/sound", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "click", label: step.name }),
+      body: JSON.stringify(event),
     }).catch(() => { /* 听不到声音不影响看 */ });
   }
+  const play = (step) => sound({ kind: "click", label: step.name });
+  // 打字效果，和真实执行时屏幕上的一样（flow/io/effects.py）：每个字一声青轴，鼠标右下方的标签逐字变长
+  const TYPED_MS = 1200, TYPED_FADE = 300, TYPED_MAX = 16;
+  function typedEffect(steps, before) {
+    steps.forEach((step, i) => {
+      const had = before?.steps[i]?.typed || "", now = step.typed || "";
+      if (now.length <= had.length) return;
+      [...now.slice(had.length)].forEach((text, n) => setTimeout(() => sound({ kind: "type", text }), n * 40));  // 一次收到好几个字也一个个响
+      S.typed = { text: now, t: S.typed?.step === i ? S.typed.t : performance.now(), last: performance.now(), step: i };
+    });
+  }
+  const typedText = (t) => `输入  ${t.length <= TYPED_MAX ? t : `…${t.slice(1 - TYPED_MAX)}`}`.replaceAll("\n", "⏎");
+  const typedAlive = (now) => S.typed && now - S.typed.last < TYPED_MS + TYPED_FADE;
   function closeStream() {
     if (S.ws) { S.ws.onclose = null; S.ws.close(); S.ws = null; }
   }
@@ -232,6 +300,8 @@
     let run = S.run;
     if (!d || !run || run.id !== d.id) return;
     const before = run.data;
+    // 虚拟屏开了才出现。太窄放不下，就只留「直播」小按钮，不盖住助手窗
+    if (d.live && !before?.live && !S.liveClosedByUser && room() >= MIN_LIVE_W) S.liveOpen = true;
     const last = d.steps[d.steps.length - 1];
     // 这一步有了位置：光标移过去；按钮类再放波纹和音效
     if (last?.at) {
@@ -239,12 +309,15 @@
       moveCursor(last.at[0], last.at[1]);
       if (last.hit && !prev?.hit) { S.ripples.push({ x: last.at[0], y: last.at[1], t: performance.now() }); play(last); }  // 到位、真的按下去才有
     }
+    typedEffect(d.steps, before);
     if (last && last.name !== S.label?.text) S.label = { text: last.name, t: performance.now() };
     run.data = d;
     const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     run.card.innerHTML = cardHtml(run);
     if (keep) body.scrollTop = body.scrollHeight;
-    if (d.status !== "running" && before?.status !== d.status && !run.told) {
+    if (d.status === "waiting" && run.asked !== d.note) { run.asked = d.note; note(d.note); }
+    if (d.status === "running") run.asked = null;
+    if (!active(d) && before?.status !== d.status && !run.told) {
       run.told = true;
       if (d.status === "done") {
         note(d.note || "做完了。");
@@ -253,7 +326,8 @@
           body.scrollTop = body.scrollHeight;
         }
       }
-      else if (d.status === "failed") note(`${d.error}${d.hint ? ` ${d.hint}` : ""}`, "stopped");
+      else if (d.status === "stopped" && d.note) note(d.note, "stopped");
+      else if (d.status === "failed") note(`${d.error}${d.hint ? `${/[。！？]$/.test(d.error) ? "" : "。"}${d.hint}` : ""}`, "stopped");
       setTimeout(() => { if (S.run === run) closeStream(); }, 3000);  // 留一会儿收最后一帧
     }
     sync();
@@ -270,7 +344,7 @@
       S.image = img;
       drawLive();
     };
-    ws.onclose = () => { S.ws = null; if (S.run?.data?.status === "running") setTimeout(openStream, 1000); };
+    ws.onclose = () => { S.ws = null; if (active(S.run?.data)) setTimeout(openStream, 1000); };
     S.ws = ws;
   }
   function addRun(id, text, data = null) {
@@ -289,19 +363,19 @@
     S.ripples = [];
     S.cursor = null;
     S.label = null;
+    S.typed = null;
     S.image?.close?.();
     S.image = null;
     card.innerHTML = cardHtml(run);
     body.scrollTop = body.scrollHeight;
-    // 太窄放不下，就只留「直播」小按钮，不盖住助手窗
-    if (!S.liveClosedByUser && room() >= MIN_LIVE_W) S.liveOpen = true;
+    S.liveOpen = false;  // 新任务先不开直播窗：真开了虚拟屏才出现（onState），只是聊天不开
     openStream();
     sync();
   }
   async function start(text) {
     let r;
     try {
-      r = await fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      r = await fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, persona: personaLine() }) });
     } catch (e) { note("连不上工作室。确认它还开着，再试一次。", "stopped"); return; }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -311,6 +385,18 @@
       body.append(you);
       // 404：页面是新的，后端还在跑旧代码（后端不会自动更新）
       note(r.status === 404 ? "工作室还在运行旧版本。关掉它，再运行一次 uv run cyber-worker studio。" : j.detail || "没有开始，再试一次。", "stopped");
+      return;
+    }
+    if (j.steered && S.run) {  // 交给了进行中的任务（插话、回答问题）：接着往下显示
+      const you = el(`<div class="assist-you"></div>`);
+      you.textContent = text;
+      const card = el(`<div class="assist-card"></div>`);
+      S.run.card.innerHTML = chainHtml({ ...S.run.data, status: "done", steps: S.run.data.steps.slice(S.run.base || 0) });
+      S.run.base = S.run.data.steps.length;
+      S.run.card = card;
+      body.append(you, card);
+      card.innerHTML = cardHtml(S.run);
+      body.scrollTop = body.scrollHeight;
       return;
     }
     addRun(j.id, text);
@@ -331,7 +417,7 @@
   });
   // 刷新页面时任务还在跑：接着看
   fetch("/api/assistant/state").then((r) => r.json()).then(({ run }) => {
-    if (run?.status === "running") { S.open = true; addRun(run.id, run.text, run); }
+    if (active(run)) { S.open = true; S.openedAt = Date.now(); addRun(run.id, run.text, run); }
   }).catch(() => { /* 连不上时等你发指令再说 */ });
 
   // ---------- 直播画面：真实画面，上面只叠当前动作（光标、波纹、目标框、标签）。
@@ -345,7 +431,7 @@
     const img = S.image;
     if (!img) {
       ctx.fillStyle = "#fff"; ctx.font = `${14 * (W / 600)}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(S.run?.data?.status === "running" ? "正在准备虚拟屏…" : "开始干活后这里显示操作", W / 2, H / 2);
+      ctx.fillText(active(S.run?.data) ? "正在准备虚拟屏…" : "开始干活后这里显示操作", W / 2, H / 2);
       return;
     }
     // 不变形：按比例放进窗口。比例只差一点点（取整造成的）就铺满，免得边上露出一条细黑边
@@ -357,7 +443,7 @@
     if (!d) return;
     const X = (v) => ox + v * iw, Y = (v) => oy + v * ih;
     const dpr = devicePixelRatio || 1;
-    const running = d.status === "running";
+    const running = active(d);
     const cur = d.steps[d.steps.length - 1];
     const now = performance.now();
     const pos = S.cursor ? cursorNow(now) : null;
@@ -381,17 +467,28 @@
       }
       ctx.restore();
     }
-    if (running && S.label) {  // 标签放画面底部居中，不挡操作；换字时淡入
+    const pill = (text, cx, cy, alpha) => {  // 和操作效果的标签同一个样子
       const v = dpr;
       ctx.save();
-      ctx.globalAlpha = Math.min(1, (now - S.label.t) / 180);
+      ctx.globalAlpha = alpha;
       ctx.font = `${13 * v}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const tw = ctx.measureText(S.label.text).width + 24 * v;
-      const lx = ox + iw / 2, ly = oy + ih - 24 * v;
-      ctx.fillStyle = "rgba(24,24,27,.88)"; ctx.strokeStyle = "rgba(255,255,255,.24)"; ctx.lineWidth = v;  // 和操作效果的标签同一个样子
+      const tw = ctx.measureText(text).width + 24 * v;
+      const lx = cx ?? ox + iw / 2, ly = cy ?? oy + ih - 24 * v;
+      ctx.fillStyle = "rgba(24,24,27,.88)"; ctx.strokeStyle = "rgba(255,255,255,.24)"; ctx.lineWidth = v;
       ctx.beginPath(); ctx.roundRect(lx - tw / 2, ly - 13 * v, tw, 26 * v, 13 * v); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#fff"; ctx.fillText(S.label.text, lx, ly);
+      ctx.fillStyle = "#fff"; ctx.fillText(text, lx, ly);
       ctx.restore();
+      return tw;
+    };
+    const typing = running && typedAlive(now);
+    if (running && S.label && !typing) pill(S.label.text, null, null, Math.min(1, (now - S.label.t) / 180));  // 步骤名放底部居中，不挡操作；换字时淡入
+    if (typing) {  // 打字的标签在鼠标右下方，和真实执行一样；没有鼠标位置就放底部
+      const text = typedText(S.typed.text);
+      ctx.font = `${13 * dpr}px sans-serif`;
+      const half = (ctx.measureText(text).width + 24 * dpr) / 2, gap = 6 * dpr;
+      const cx = pos ? Math.min(Math.max(X(pos.x) + 20 * dpr + half, ox + half + gap), ox + iw - half - gap) : null;
+      const cy = pos ? Math.min(Y(pos.y) + 44 * dpr, oy + ih - 19 * dpr) : null;
+      pill(text, cx, cy, Math.min(1, (now - S.typed.t) / 100 + 0.2, (S.typed.last + TYPED_MS + TYPED_FADE - now) / TYPED_FADE));
     }
   }
   // 限帧：只在开着、在干活、页面在前台时才动
@@ -399,7 +496,7 @@
   function frame(t) {
     raf = 0;
     const n = performance.now();  // 平时有新画面才重画，只有动画进行时才逐帧
-    const moving = S.ripples.length || (S.cursor && n - S.cursor.t < CURSOR_MS) || (S.label && n - S.label.t < 180);
+    const moving = S.ripples.length || (S.cursor && n - S.cursor.t < CURSOR_MS) || (S.label && n - S.label.t < 180) || typedAlive(n);
     if (!S.liveOpen || document.hidden || !moving) { drawLive(); return; }
     if (t >= nextAt) { nextAt = t + 1000 / FPS - 4; drawLive(); }
     raf = requestAnimationFrame(frame);
@@ -414,8 +511,9 @@
   const params = new URLSearchParams(location.search);
   if (params.has("assistant")) {
     S.open = true;
-    input.placeholder = params.get("assistant") || input.placeholder;
+    S.openedAt = Date.now();
     sync();
+    input.placeholder = params.get("assistant") || input.placeholder;
     input.focus();
     params.delete("assistant");
     history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : ""));

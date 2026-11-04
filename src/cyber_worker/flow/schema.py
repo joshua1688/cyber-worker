@@ -249,6 +249,8 @@ _VAR = re.compile(r"\{(\w+)\}")
 
 
 class Flow(BaseModel):
+    backstage: bool = False  # 助手建的：在虚拟屏里回放，不动你的鼠标键盘
+    misses: int = 0  # 回放连着失败几次：太多就不再自动用，等人看
     name: str
     description: str = ""  # 这个流程是做什么的，一句话（应用首页的卡片上显示）
     platform: str | None = None

@@ -66,6 +66,12 @@ def test_sound_plays_through_existing_sounds(env):
     assert sound.played[0][0] == "click" and sound.played[0][1]["button"] == "left"
 
 
+def test_typing_sound_plays_through_existing_sounds(env):
+    c, _, sound = env
+    assert c.post("/api/assistant/sound", json={"kind": "type", "text": "1"}).json() == {"played": True}
+    assert sound.played[0][0] == "type" and sound.played[0][1]["text"] == "1"
+
+
 def test_sound_follows_the_setting(env):
     c, effects, sound = env
     effects.sound_enabled = False
@@ -96,7 +102,7 @@ def test_live_stream_sends_state_and_ends_when_the_page_leaves(env):
 
 def test_schedule_and_review_pages_open(env):
     c, *_ = env
-    for url, word in (("/schedule", "定时"), ("/review", "审核"), ("/persona", "人格")):
+    for url, word in (("/schedule", "定时"), ("/review", "审核"), ("/persona", "人格"), ("/init", "persona.js")):
         r = c.get(url)
         assert r.status_code == 200 and word in r.text
 

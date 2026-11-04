@@ -12,8 +12,12 @@ from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from cyber_worker.adapters.knowledge_store import KnowledgeStore
 from cyber_worker.bootstrap import App
-from cyber_worker.flow.live import LiveRunner
+from cyber_worker.engine.memory import MemoryBook, extract
+from cyber_worker.engine.planner import Situation, judge_outcome, plan
+from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable
+from cyber_worker.flow.live import LiveError, LiveRunner
 from cyber_worker.flow.runner import Cancelled
 from cyber_worker.studio.guard import LocalOnly
 from cyber_worker.studio.library import StudioLibrary
@@ -67,6 +71,42 @@ def _warm_ocr(app: App) -> None:
     threading.Thread(target=load, name="ocr-warmup", daemon=True).start()
 
 
+def _planner(app):
+    """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。"""
+
+    book = MemoryBook(app.config.paths.user_data / "memory.json")
+    knowledge = KnowledgeStore()
+
+    def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona=""):
+        llm = app.llm  # 设置里换了模型，下一步就用新的
+        if llm is None or not llm.model:
+            raise LiveError("还没选模型", "到 ⚙ 设置 › 模型服务 里选一个，再试一次。")
+        try:
+            return plan(llm, Situation(task=task, operations=operations, building=building, variables=variables,
+                                           done=done, screen=screen, history=history, steers=steers, persona=persona,
+                                           memory=book.lines(),
+                                           knowledge=tuple(f"【{e.display}】{e.body}" for e in knowledge.match(
+                                               " ".join([task, *steers, building or "", *done])))))
+        except LLMUnavailable as e:
+            raise LiveError(f"连不上模型服务：{e}", "看看那台机器开着没有、网络通不通，再试一次。") from e
+        except LLMError as e:
+            raise LiveError(f"模型服务报错：{e}", "到 ⚙ 设置 › 模型服务 里看看。") from e
+
+    def judge(goal, answer):
+        try:
+            return judge_outcome(app.llm, goal, answer)
+        except (LLMUnavailable, LLMError):
+            return "unknown"  # 判不了不算没办成
+
+    def learn(said):
+        try:
+            extract(app.llm, book, said)
+        except (LLMUnavailable, LLMError):
+            pass  # 这次没记上不影响什么
+
+    return step, judge, learn
+
+
 def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     """run_idle_sec：点执行后等鼠标和键盘停几秒才开始；不给就用配置里的（测试传 0）。"""
 
@@ -88,7 +128,9 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     studio_cfg = app.config.studio
     api.state.studio = Studio(app, run_idle_sec=studio_cfg.run_idle_sec if run_idle_sec is None else run_idle_sec,
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
-    api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled)
+    step, judge, learn = _planner(app)
+    api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
+                                       agent=app.live_agent, plan=step, judge=judge, learn=learn)
     app.prune_audit(date.today())  # 保留期以前的审计记录和截图
     api.state.studio.migrate_layout()  # 以前的 templates/ 挪成 flows/
     api.state.studio.collect_garbage()  # 流程目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）

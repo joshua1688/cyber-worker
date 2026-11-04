@@ -151,7 +151,56 @@ def test_old_flow_without_variable_says_how_to_fix(env):
     img, boxes = _board()
     fid = _save(lib, img, boxes)
     flow = st.load(fid)
-    flow.variables = []
+    flow.variables, flow.backstage = [], False  # 以前建的流程没有这个标记
     flow.dump(st.flow_path(fid))
     with pytest.raises(LiveError, match="旧版本"):
         lib.labels(fid)
+
+
+def test_old_flow_is_skipped_and_a_new_one_is_built_next_to_it(env):
+    """之前版本建的流程没有变量：助手跳过它重新建，不让用户去删，旧流程原样留着。"""
+    _, st, lib = env
+    img, boxes = _board()
+    old = _save(lib, img, boxes)
+    flow = st.load(old)
+    flow.variables, flow.backstage = [], False
+    flow.dump(st.flow_path(old))
+    assert lib.find(FLOW_NAME) is None
+
+    new = _save(lib, img, boxes)
+    assert new != old
+    assert st.load(new).name == f"{FLOW_NAME}-2"
+    assert lib.find(FLOW_NAME) == new  # 下次直接复用新的，不会一直新建
+    assert st.load(old).variables == []
+
+
+def test_flow_built_by_the_assistant_shows_up_with_its_steps(env):
+    """用户在应用页能看到：新应用、这个流程、每一步。"""
+    c, st, lib = env
+    img, boxes = _board()
+    steps = [Recorded("点「清除」", img, boxes["AC"], _crop(img, boxes["AC"])),
+             Recorded("输入 {内容}", img, text="{内容}"), Recorded("按 Enter", img, key="enter")]
+    geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
+    fid = lib.save_built("记事本写字", "记事本", geo, img, (0.0, 0.0, 400.0, 28.0), steps,
+                         variables=("内容",), description="在记事本里写一句话")
+    flow = st.load(fid)
+    assert flow.backstage and flow.variables == ["内容"] and flow.description == "在记事本里写一句话"
+    assert [s.note for s in flow.steps] == ["点「清除」", "输入 {内容}", "按 Enter"]
+    assert flow.steps[2].combo == "enter"
+    assert lib.backstage("记事本写字") == (fid, "记事本")
+    apps = c.get("/api/apps").json()
+    shown = str(apps)
+    assert "记事本写字" in shown and "记事本" in shown
+    assert [o.name for o in lib.operations()] == ["记事本写字"]
+
+
+def test_flow_the_assistant_built_can_be_replayed_whatever_its_variables(env):
+    """回归：它存的流程变量不叫「算式」，第二次回放曾被当成旧版本。页面名也不能写死成计算器。"""
+    _, st, lib = env
+    img, _boxes = _board()
+    steps = [Recorded("输入 {内容}", img, text="{内容}")]
+    geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
+    fid = lib.save_built("写字", "文本编辑", geo, img, (0.0, 0.0, 400.0, 28.0), steps, variables=("内容",), description="写")
+    assert lib.labels(fid) == ["输入 {内容}"]
+    assert st.load(fid).steps[0].expected_page == "文本编辑"
+
