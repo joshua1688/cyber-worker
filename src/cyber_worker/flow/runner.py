@@ -51,6 +51,7 @@ from cyber_worker.flow.vision.read import IMAGE, Block, read_region
 
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
+CONTROL_NOT_YET = "这个流程用了判断、重复这些控制步骤，还不能运行：这部分正在做"
 PAGE_WAIT = 5.0  # 输入 / 发送前页面还没出现时，最多等这么久（秒）
 OPEN_WAIT = 2.5  # 按名字点开以后，最多等这么久（秒）看标题变没变成它；没变就双击再等一次
 POLL = 0.3  # 等页面、等目标时多久重新截一次图
@@ -143,6 +144,10 @@ class Runner:
             self.audit.write(entry)
             if observer:
                 observer(entry)
+
+        if flow.has_control:
+            log("-", "start", StepStatus.FAILED, detail=CONTROL_NOT_YET)
+            return RunResult(run_id, RunStatus.FAILED, 0, CONTROL_NOT_YET)
 
         missing = flow.missing_variables(variables)
         if missing:

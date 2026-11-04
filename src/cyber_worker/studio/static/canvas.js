@@ -309,7 +309,7 @@ class Stage {
 
     // 按文字找：认出的字都用虚线框出来，对得上的实线加底色；还没认出来时先画录制时那段字的位置
     const texts = this._shownTexts();
-    const byText = (sel?.action === "click" || sel?.action === "hover") && (sel.win || null) === (this.win || null)
+    const byText = (sel?.action === "click" || sel?.action === "hover" || (this.pickText && sel)) && (sel.win || null) === (this.win || null)
       && (sel.locate === "text" || this.pickText);
     if (byText) {
       const violet = css.getPropertyValue("--violet").trim();

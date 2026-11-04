@@ -43,6 +43,7 @@ const TYPE = {
   hover: { icon: "mouse", name: "悬停" },
   wait_page: { icon: "page", name: "等待页面" },
   read: { icon: "eye", name: "监控" },
+  ...CTRL,
 };
 
 const stage = new Stage($("#canvas"), {
@@ -54,6 +55,7 @@ const stage = new Stage($("#canvas"), {
     if (S.regionFor === "textRegion") return setTextRegion(r);
     if (S.regionFor === "readRegion") return setReadRegion(r);
     if (S.regionFor === "signal") return setSignal(r);
+    if (S.regionFor === "condRegion") return setCondRegion(r);
     $("#anchor-form").hidden = false;
     $("#anchor-hint").textContent = `已框选 ${r.w}×${r.h} 的区域，回车保存（名字可以不改）：`;
     const input = $("#anchor-page");
@@ -253,25 +255,40 @@ function lastPage(steps, before) {
 
 // 新步骤放在画布上正显示的那个窗口、那张画面上（在哪张图上点的「添加」，就加在哪张图上），
 // 默认位置是这个窗口的中心；前后挨着的不是延迟就各垫一个 1 秒延迟（加的本身就是延迟时不垫）
-function addStep(kind, at = S.flow?.steps.length ?? 0) {
+function addStep(kind, at = S.flow?.steps.length ?? 0, place = {}) {
   if (!S.flow) return toast("先新建或选择一个流程", true);
   const shot = S.frame === "reference" && stepShot() ? S.flow.steps[S.selected].shot : undefined;
   const base = stepBase(kind, at, S.win || null);
-  if (shot && kind !== "wait" && kind !== "wait_page") base.shot = shot;
-  // 新步骤前后各看一眼：挨着的不是延迟就垫 1 秒（在前面添加时，后面紧挨着的就是原来那一步）
+  const ctrl = kind in CTRL;
+  if (shot && kind !== "wait" && kind !== "wait_page" && !ctrl) base.shot = shot;
+  // 新步骤前后各看一眼：挨着的不是延迟就垫 1 秒（在前面添加时，后面紧挨着的就是原来那一步）。控制步骤不用垫
   const steps = S.flow.steps;
-  const padBefore = kind !== "wait" && at > 0 && steps[at - 1]?.action !== "wait";
-  const padAfter = kind !== "wait" && at < steps.length && steps[at]?.action !== "wait";
+  const padBefore = !ctrl && kind !== "wait" && at > 0 && steps[at - 1]?.action !== "wait" && !isCtrl(steps[at - 1])
+    && !!steps[at - 1].other === !!place.other;
+  const padAfter = !ctrl && kind !== "wait" && at < steps.length && steps[at]?.action !== "wait" && !isCtrl(steps[at])
+    && (steps[at].inside || null) === (place.inside || null);
   mutate((sc) => {
-    if (padBefore) sc.steps.splice(at++, 0, { id: nextId(sc.steps), action: "wait", seconds: 1 });
-    sc.steps.splice(at, 0, { id: nextId(sc.steps), ...base });
-    if (padAfter) sc.steps.splice(at + 1, 0, { id: nextId(sc.steps), action: "wait", seconds: 1 });
+    if (padBefore) sc.steps.splice(at++, 0, { id: nextId(sc.steps), action: "wait", seconds: 1, ...place });
+    sc.steps.splice(at, 0, { id: nextId(sc.steps), ...base, ...place });
+    if (padAfter) sc.steps.splice(at + 1, 0, { id: nextId(sc.steps), action: "wait", seconds: 1, ...place });
   });
   select(at);
 }
 
+// 「在后面添加」：判断、展开的重复后面是放进里面；其他的和这一步同级，放在它整块后面
+function addAfter(kind, i) {
+  const s = S.flow.steps[i];
+  if (isBox(s) && s.open !== false) return addStep(kind, i + 1, { inside: s.id });
+  addStep(kind, blockEnd(S.flow.steps, i) + 1, s.inside ? { inside: s.inside, ...(s.other ? { other: true } : {}) } : {});
+}
+function addBefore(kind, i) {
+  const s = S.flow.steps[i];
+  addStep(kind, i, s.inside ? { inside: s.inside, ...(s.other ? { other: true } : {}) } : {});
+}
+
 // 某种步骤的默认值：位置在窗口 win 的中心；「等待页面」的窗口取它要等的页面所在的窗口，延迟不带窗口
 function stepBase(kind, at, win) {
+  if (kind in CTRL) return JSON.parse(JSON.stringify(CTRL_BASE[kind]));
   const { width, height } = (win && S.flow.windows?.[win]) || S.flow.window;
   const base = {
     wait: { action: "wait", seconds: 1 },
@@ -318,8 +335,9 @@ function deleteSteps() {
   const idx = S.checked.size ? [...S.checked] : S.selected >= 0 ? [S.selected] : [];
   if (!idx.length) return;
   const drop = new Set(idx);
+  for (const i of idx) for (let k = i; k <= blockEnd(S.flow.steps, i); k++) drop.add(k);  // 判断、重复连同里面的步骤
   // 延迟不算步（和「4 步 · 6.3 秒」一样）：勾上的延迟跟着删，提示里只数步骤；只删了延迟才说延迟
-  const steps = idx.filter((i) => S.flow.steps[i].action !== "wait").length;
+  const steps = [...drop].filter((i) => S.flow.steps[i].action !== "wait").length;
   mutate((sc) => (sc.steps = sc.steps.filter((_, i) => !drop.has(i))));
   S.checked.clear();
   S.selected = -1;
@@ -328,22 +346,36 @@ function deleteSteps() {
 }
 
 function moveStep(from, to) {
-  if (from === to) return;
+  const all = S.flow.steps;
+  const end = blockEnd(all, from);
+  if (to >= from && to <= end) return;  // 不能拖进自己里面
+  const down = to > end;
+  const target = all[to];
+  // 往上拖：放在目标前面，和它同级。往下拖：放在目标后面，展开的判断、重复就放进里面
+  const inTarget = down && isBox(target) && target.open !== false;
+  const stop = down && !inTarget ? blockEnd(all, to) : to;
+  const size = end - from + 1;
+  const at = down ? stop + 1 - size : to;
+  const place = inTarget ? { inside: target.id, other: false } : { inside: target.inside || null, other: !!target.other };
   mutate((sc) => {
-    const [s] = sc.steps.splice(from, 1);
-    sc.steps.splice(to, 0, s);
+    const block = sc.steps.splice(from, size);
+    block[0].inside = place.inside;
+    block[0].other = place.other;
+    sc.steps.splice(at, 0, ...block);
   });
   S.checked.clear();
-  select(to);
+  select(at);
 }
 
 function select(i) {
+  if (i !== S.selected) ctlClose();
   S.selected = i;
   if (i >= 0) S.tab = "step";
   const step = S.flow?.steps[i];
+  if (step) for (const p of parentsOf(S.flow.steps, step)) p.open = true;  // 收起的重复里的步骤：选中时展开给人看
   // 画面跟着切到这一步所在的窗口；等待页面切到那个页面锚点所在的窗口；延迟不操作窗口，不切
   if (step?.action === "wait_page") setWin(pageWindow(step.page, step.win), false);
-  else if (step && step.action !== "wait") setWin(step.win, false);
+  else if (step && step.action !== "wait" && !isCtrl(step)) setWin(step.win, false);
   // 画面类型（录制画面 / 当前画面）保持用户选的：在「当前画面」上逐步对照现在的窗口时不会被切走
   if (S.frame !== "shot") showFrame();
   render();
@@ -402,6 +434,7 @@ function localProblems() {
   const seen = new Set();
   for (const s of S.flow.steps) {
     const add = (text, hint = "", fixes = []) => (out[s.id] ||= []).push({ text, hint, fixes });
+    if (isCtrl(s)) ctrlProblems(s, S.flow.steps, S.flow.steps.indexOf(s)).forEach((p) => add(...p));
     if (seen.has(s.id)) add("步骤编号重复", "保存一下就会重新编号");
     seen.add(s.id);
     const otherWin = (p) => add(`页面「${p}」是在别的窗口里框的`,
@@ -568,8 +601,9 @@ function textParams(s) {
 // 同一张画面、同一段字只认一次
 function syncTexts() {
   const s = S.flow?.steps[S.selected];
-  const want = s && (s.action === "click" || s.action === "hover") && S.frame !== "shot" && S.shownUrl
-    && (locateMode(s) === "text" || S.pickText === S.selected);
+  const want = s && S.frame !== "shot" && S.shownUrl
+    && ((s.action === "click" || s.action === "hover") ? (locateMode(s) === "text" || S.pickText === S.selected)
+      : isCtrl(s) && S.pickText === S.selected);
   if (!want) {
     if (S.pickText != null && S.pickText !== S.selected) S.pickText = null;
     if (S.texts) {
@@ -624,6 +658,11 @@ function pickText(box) {
   const i = S.pickText;
   if (i == null || !S.flow?.steps[i]) return;
   S.pickText = null;
+  if (isCtrl(S.flow.steps[i])) {  // 判断、重复要找的字：数字会变，写成 N
+    const path = CTL.pick;
+    CTL.pick = null;
+    return mutate((sc) => setPath(sc.steps[i], path, box.text.replace(/\d+/g, "N")));
+  }
   mutate((sc) => {
     const st = sc.steps[i];
     st.text_target = targetOf(box, st.text_target || {});
@@ -635,6 +674,7 @@ function pickText(box) {
 function cancelPickText() {
   if (S.pickText == null) return false;
   S.pickText = null;
+  CTL.pick = null;
   render();
   return true;
 }
@@ -672,6 +712,7 @@ const modsText = (s) => (s.modifiers || []).map((m) => MOD_TEXT[m] + "+").join("
 const where = (s) => (locateMode(s) === "text" ? `「${s.text_target.text}」` : `(${s.x}, ${s.y})`);
 
 function summary(s) {
+  if (isCtrl(s)) return ctrlSummary(s);
   switch (s.action) {
     case "click": {
       const how = s.hold > 0 ? `长按 ${s.hold} 秒` : s.count === 2 ? "双击" : "点击";
@@ -738,19 +779,26 @@ function renderSteps() {
                   cancelled: ["stop", "stop"], stop: ["stop", "stop"] };
   const all = [...steps, ...S.recSteps];
   const row = (s, i, rec) => {
+    const parents = rec ? [] : parentsOf(steps, s);
+    if (parents.some((p) => p.open === false)) return "";  // 收起的重复里面的步骤
+    const d = parents.length;
+    const inner = isBox(s) ? blockEnd(steps, i) - i : 0;
+    const first = s.other && !steps[i - 1]?.other || (s.other && steps[i - 1]?.inside !== s.inside);
+    const elseRow = first ? `<li class="step-else in d${Math.min(d, 2)}" data-i="${i}" draggable="false" style="--d:${d}">否则</li>` : "";
     const probs = problems[s.id] || [];
     const mark = marks[S.runMarks[s.id]];
     const t = TYPE[s.action] || { icon: "info", name: s.action };
     const n = actionNo(all, i);  // 延迟不编号
-    return `<li class="step ${i === S.selected ? "selected" : ""} ${rec ? "recording" : ""} ${n ? "" : "idle"}" data-i="${i}" draggable="${!rec}">
+    return `${elseRow}<li class="step ${i === S.selected ? "selected" : ""} ${rec ? "recording" : ""} ${n ? "" : "idle"} ${d ? `in d${Math.min(d, 2)}` : ""} ${isCtrl(s) ? "ctl" : ""}" ${d ? `style="--d:${d}"` : ""} data-i="${i}" draggable="${!rec}">
       ${rec ? `<span style="width:15px"></span>` : `<input type="checkbox" class="check" data-check="${i}" ${S.checked.has(i) ? "checked" : ""} aria-label="${n ? `勾选第 ${n} 步` : "勾选这个延迟"}">`}
       <span class="num">${n ?? ""}</span>
       <span class="type-ico sm ${s.action}" title="${t.name}">${icon(t.icon)}</span>
       <span class="body">
         <span class="summary">${escapeHtml(summary(s))}</span>
-        ${s.note ? `<span class="sub">${escapeHtml(s.note)}</span>` : ""}
+        ${s.note ? `<span class="sub">${escapeHtml(s.note)}</span>` : s.action === "repeat" && s.open === false ? `<span class="sub">里面 ${inner} 步</span>` : ""}
         ${tags(s)}
       </span>
+      ${s.action === "repeat" ? `<button type="button" class="step-fold ${s.open === false ? "closed" : ""}" data-fold="${i}" title="${s.open === false ? "展开" : "收起"}" aria-label="${s.open === false ? "展开" : "收起"}里面的步骤">${icon("chevron")}</button>` : ""}
       ${probs.length ? `<span class="badge warn" title="${escapeHtml(probs.map((p) => p.text).join("\n") + "\n点开这一步看怎么修")}">${icon("alert")}${probs.length}</span>` : ""}
       ${mark ? `<span class="run-mark ${mark[1]}" title="${S.runMarks[s.id] === "stop" ? "已停下" : STATUS_TEXT[S.runMarks[s.id]]}">${icon(mark[0])}</span>` : ""}
       ${rec ? "" : `<button type="button" class="step-more" data-more="${i}" title="添加、换成、复制、删除（也可以右键这一行）" aria-label="${n ? `第 ${n} 步的更多操作` : "这个延迟的更多操作"}">${icon("more")}</button>`}
@@ -794,7 +842,8 @@ function renderTotal() {
   const steps = S.flow?.steps || [];
   const t = steps.reduce((sum, s) => sum + (s.action === "wait" ? s.seconds : s.delay_after ?? 0.5), 0);
   const n = steps.filter((s) => s.action !== "wait").length;  // 延迟不算步，时长照算
-  $("#total").textContent = `${n} 步 · ${t.toFixed(1)} 秒`;
+  // 有判断、重复：要多久事先不知道，不写时长
+  $("#total").textContent = steps.some(isCtrl) ? `${n} 步` : `${n} 步 · ${t.toFixed(1)} 秒`;
   $("#total").title = `${n} 个动作（延迟不算步），预计用时 ${t.toFixed(1)} 秒（含延迟和每步操作后的等待）`;
 }
 
@@ -938,6 +987,15 @@ function renderStepPane() {
   }
   const t = TYPE[s.action];
   const probs = localProblems()[s.id] || [];
+  if (isCtrl(s)) {
+    syncCond(s);
+    const c = ctrlFields(s);
+    pane.innerHTML = `<div class="section-title"><span class="type-ico sm ${s.action}">${icon(t.icon)}</span>第 ${actionNo(S.flow.steps, S.selected)} 步 · ${t.name}</div>
+      ${probs.map(problemHtml).join("")}${c.html}
+      ${c.more.length ? `<details class="more" ${S.moreOpen ? "open" : ""}><summary>${icon("chevron")}更多：${c.more.map((m) => m[0]).join("、")}</summary>
+        <div class="fields">${c.more.map((m) => field(...m)).join("")}</div></details>` : ""}`;
+    return;
+  }
   let body = "";
   const more = []; // 不常用的：收进「更多」
 
@@ -1303,14 +1361,18 @@ function setAddMenu(open) {
   $("#add-menu").hidden = !open;
   $("#btn-add").setAttribute("aria-expanded", open);
 }
-$("#btn-add").addEventListener("click", (e) => {
-  e.stopPropagation();
-  setAddMenu($("#add-menu").hidden);
-});
-$$("[data-add]").forEach((b) => b.addEventListener("click", () => {
+$("#add-menu").addEventListener("click", (e) => {
+  if (toggleGroup(e)) return renderAddMenu();
+  const b = e.target.closest("[data-add]");
+  if (!b) return;
   setAddMenu(false);
   addStep(b.dataset.add);
-}));
+});
+$("#btn-add").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if ($("#add-menu").hidden) renderAddMenu();
+  setAddMenu($("#add-menu").hidden);
+});
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#add-group")) setAddMenu(false);
 });
@@ -1716,6 +1778,7 @@ function setAnchorMode(on, purpose = "anchor") {
     ? "在画面上框出这一步要点的东西（头像、按钮、文字），执行时会在窗口里找到它再点"
     : purpose === "textRegion" ? "框出要在哪一块里找这段字（比如整个会话列表）：只认这一块，快，也不会被别处同样的字带偏"
     : purpose === "readRegion" ? "框出要盯的那块（比如整个聊天记录区）：执行到这一步就把里面的字读出来，图片记成「[图片]」"
+    : purpose === "condRegion" ? "框出要看的那一块：只在这里面找这段字"
     : purpose === "signal" ? "在画面上点一下红点（有新消息时出现的小数字），或者拖出一小块：这块变了才去读。画面上没有红点的话，先点右上角「截图」"
     : "在画面上拖出一块这个页面独有、不会变化的区域（按钮、标题），别选头像和正文";
   $("#page-names").innerHTML = Object.keys(S.detail?.pages || {}).map((n) => `<option value="${escapeHtml(n)}">`).join("");
@@ -2478,18 +2541,45 @@ document.addEventListener("focusout", (e) => {
 const MENU = { i: -1, sub: null };
 const SUB_TITLE = { after: "在后面添加", before: "在前面添加", change: "换成", end: "添加到最后" };
 // 子菜单（在后面添加 / 换成…）照搬添加菜单，连分组标题一起；换成时去掉现在这种，去掉后空了的分组不要标题
-function typeItems(skip) {
-  const out = [];
-  let head = null;
+// 添加步骤的菜单都是折叠的（加号、在后面添加、在前面添加、换成）：一次开一组，记住上次开的。
+// 只有一项的组也折叠，每行样子一致（用户的决定）。步骤种类写在 index.html 的 #add-menu 里，第一次用时读出来
+const GROUP_COLOR = { 鼠标: "orange", 键盘: "info", 读取: "teal", 控制: "violet" };
+let typeGroups = null;
+function readTypeGroups() {
+  if (typeGroups) return typeGroups;
+  typeGroups = [];
   for (const el of $("#add-menu").children) {
-    if (el.classList.contains("menu-group")) head = el.outerHTML;
-    else if (el.classList.contains("add-item") && el.dataset.add !== skip) {
-      if (head) out.push(head);
-      head = null;
-      out.push(el.outerHTML.replace("data-add=", "data-pick="));
-    }
+    if (el.classList.contains("menu-group")) typeGroups.push({ name: el.textContent.trim(), items: [] });
+    else if (el.classList.contains("add-item")) typeGroups.at(-1).items.push(el);
   }
-  return out.join("");
+  typeGroups.title = $("#add-menu .menu-title").outerHTML;
+  return typeGroups;
+}
+const openGroup = () => localStorage.getItem("cw.addGroup") ?? "鼠标";
+function typeItems(skip, plain = false, attr = "data-pick") {
+  const open = openGroup();
+  return readTypeGroups().map((g) => {
+    const items = g.items.filter((el) => el.dataset.add !== skip && !(plain && el.dataset.add in CTRL));
+    const html = items.map((el) => el.outerHTML.replace("data-add=", `${attr}=`));
+    if (!items.length) return "";  // 「换成」时这一组没有可选的
+    const on = g.name === open;
+    const color = GROUP_COLOR[g.name];
+    const mini = on ? "" : `<span class="fold-mini" ${color ? `style="color:var(--${color})"` : ""}>${items.map((el) => el.querySelector("svg").outerHTML).join("")}</span>`;
+    return `<button type="button" class="fold-head ${on ? "open" : ""}" data-group="${g.name}" aria-expanded="${on}"><b>${g.name}</b><span class="fold-tail">${mini}${icon("chevron")}</span></button>`
+      + (on ? `<div class="fold-body">${html.join("")}</div>` : "");
+  }).join("");
+}
+function renderAddMenu() {
+  const groups = readTypeGroups();
+  $("#add-menu").innerHTML = groups.title + typeItems(null, false, "data-add");
+}
+// 点组名：展开它（再点收起），只重画这个菜单。stopPropagation：重画后点的按钮没了，外面判断「点在菜单外」会误关
+function toggleGroup(e) {
+  const head = e.target.closest("[data-group]");
+  if (!head) return false;
+  e.stopPropagation();
+  localStorage.setItem("cw.addGroup", openGroup() === head.dataset.group ? "" : head.dataset.group);
+  return true;
 }
 function placeMenu(el, x, y) {
   el.hidden = false;
@@ -2507,7 +2597,7 @@ function openStepMenu(i, x, y) {
     `<button type="button" class="ctx-item ${cls}" role="menuitem" ${attr}>${icon(ico)}<span>${text}</span><i>${tail}</i></button>`;
   $("#step-menu").innerHTML = item('data-sub="after"', "plus", "在后面添加")
     + item('data-sub="before"', "plus", "在前面添加")
-    + item('data-sub="change"', "loop", "换成")
+    + (isCtrl(S.flow.steps[i]) ? "" : item('data-sub="change"', "loop", "换成"))
     + `<div class="menu-sep"></div>`
     + item('data-act="dup"', "copy", "复制一份", "<kbd>Ctrl+D</kbd>")
     + item('data-act="del"', "trash", "删除", "<kbd>Del</kbd>", "danger");
@@ -2520,7 +2610,7 @@ function openSub(kind, anchor) {
   $$("#step-menu [data-sub]").forEach((b) => b.classList.toggle("on", b.dataset.sub === kind));
   const sub = $("#step-submenu");
   sub.innerHTML = `<div class="menu-title menu-head">${icon(kind === "change" ? "swap" : "plus")}${SUB_TITLE[kind]}</div>`
-    + typeItems(kind === "change" ? S.flow.steps[MENU.i]?.action : null);
+    + typeItems(kind === "change" ? S.flow.steps[MENU.i]?.action : null, kind === "change");
   sub.hidden = false;
   const r = anchor.getBoundingClientRect();
   const w = sub.getBoundingClientRect().width;
@@ -2539,10 +2629,20 @@ function openEndMenu(anchor, x, y) {
   } else placeMenu(sub, x, y);
 }
 function duplicateStep(i) {
-  const copy = JSON.parse(JSON.stringify(S.flow.steps[i]));
-  if (copy.sends) copy.sends = false;  // 复制出来的不能也是「发送」，不然会发两遍
-  mutate((sc) => sc.steps.splice(i + 1, 0, { ...copy, id: nextId(sc.steps) }));
-  select(i + 1);
+  const end = blockEnd(S.flow.steps, i);
+  const copies = JSON.parse(JSON.stringify(S.flow.steps.slice(i, end + 1)));
+  mutate((sc) => {
+    const ids = {};
+    const made = [];
+    for (const c of copies) {
+      if (c.sends) c.sends = false;  // 复制出来的不能也是「发送」，不然会发两遍
+      const id = nextId([...sc.steps, ...made]);
+      ids[c.id] = id;
+      made.push({ ...c, id, inside: ids[c.inside] ?? c.inside });
+    }
+    sc.steps.splice(end + 1, 0, ...made);
+  });
+  select(end + 1);
   toast("复制了一份，接在后面");
 }
 $("#step-menu").addEventListener("mouseover", (e) => {
@@ -2563,12 +2663,20 @@ $("#step-menu").addEventListener("click", (e) => {
   }
 });
 $("#step-submenu").addEventListener("click", (e) => {
+  if (toggleGroup(e)) {
+    const sub = $("#step-submenu");
+    const { left, top } = sub.getBoundingClientRect();
+    const head = sub.querySelector(".menu-head").outerHTML;
+    const change = MENU.sub === "change";
+    sub.innerHTML = head + typeItems(change ? S.flow.steps[MENU.i]?.action : null, change);
+    return placeMenu(sub, left, top);  // 变高了也不出屏幕
+  }
   const kind = e.target.closest("[data-pick]")?.dataset.pick;
   if (!kind) return;
   const { i, sub } = MENU;
   closeStepMenus();
-  if (sub === "after") addStep(kind, i + 1);
-  else if (sub === "before") addStep(kind, i);
+  if (sub === "after") addAfter(kind, i);
+  else if (sub === "before") addBefore(kind, i);
   else if (sub === "change") changeStep(i, kind);
   else addStep(kind);
 });

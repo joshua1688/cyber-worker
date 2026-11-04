@@ -39,6 +39,9 @@ class _StepBase(BaseModel):
     note: str = ""
     # 录制时这一步动作之前的窗口画面（相对流程文件）；studio 画布用，执行时不看。画面没变的几步共用一张
     shot: str | None = None
+    # 步骤始终是一条平铺的列表；在「判断」「重复」里面的步骤记下外面那一步的编号，紧跟在它后面
+    inside: str | None = None
+    other: bool = False  # 在「判断」的「否则」里
 
 
 Button = Literal["left", "right", "middle"]
@@ -228,7 +231,57 @@ class Read(_StepBase):
     delay_after: float = 0.0
 
 
-Step = Annotated[Click | Drag | Hover | TypeText | Key | Scroll | Wait | WaitPage | Read, Field(discriminator="action")]
+class Condition(BaseModel):
+    """判断和重复看的条件：画面上有没有这段字（「展开 N 条回复」的 N 代表任意数字）。"""
+
+    has: bool = True  # False = 没有
+    text: str = ""
+    region: Region | None = None  # 只看这一块；None = 这一屏
+
+
+class If(_StepBase):
+    """判断：满足条件才做里面的步骤，否则做 other 的步骤（没有就跳过）。"""
+
+    action: Literal["if"] = "if"
+    delay_after: float = 0
+    cond: Condition = Field(default_factory=Condition)
+
+
+class Repeat(_StepBase):
+    """重复：里面的步骤一直做，到该停为止。步数事先不知道，所以存的是规则。"""
+
+    action: Literal["repeat"] = "repeat"
+    delay_after: float = 0
+    until: Literal["end", "time", "count", "see"] = "end"  # 滚不动了 / 满多久 / 做够多少次 / 看到什么
+    minutes: float = 15
+    times: int = 20
+    cond: Condition = Field(default_factory=Condition)
+    max_times: int = 200  # 兜底：条件一直不满足也不会没完没了
+    open: bool = True  # 编辑器里展开着
+
+
+class End(_StepBase):
+    """结束：到这里就停下，写明原因。bad = 算出问题（审计里红色），否则算正常结束。"""
+
+    action: Literal["end"] = "end"
+    delay_after: float = 0
+    reason: str = ""
+    bad: bool = True
+
+
+class Ai(_StepBase):
+    """AI 操作：程序判断不了的一段，让 AI 看着画面做，看到 done_text 就接着往下。"""
+
+    action: Literal["ai"] = "ai"
+    delay_after: float = 0
+    goal: str = ""
+    done_text: str = ""
+    max_steps: int = 8
+
+
+CONTROL = (If, Repeat, End, Ai)
+Step = Annotated[Click | Drag | Hover | TypeText | Key | Scroll | Wait | WaitPage | Read
+                 | If | Repeat | End | Ai, Field(discriminator="action")]
 
 
 class AutoRun(BaseModel):
@@ -294,7 +347,12 @@ class Flow(BaseModel):
         renamed = {s.id: n for s, n in zip(self.steps, new_ids) if s.id != n}
         for step, new in zip(self.steps, new_ids):
             step.id = new
+            step.inside = renamed.get(step.inside, step.inside)
         return renamed
+
+    @property
+    def has_control(self) -> bool:
+        return any(isinstance(s, CONTROL) for s in self.steps)
 
     @property
     def read_only(self) -> bool:
