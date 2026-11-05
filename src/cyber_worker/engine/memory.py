@@ -74,5 +74,5 @@ def extract(llm: LLM, book: MemoryBook, said: list[str]) -> int:
     words = "\n".join(f"{i}. {t}" for i, t in enumerate(said, start=1))
     known = "\n".join(f"#{i}. {x['content']}" for i, x in enumerate(book.items(), start=1)) or "（没有）"
     raw = ask_json(llm, [Message("system", PROMPT.read_text(encoding="utf-8")),
-                         Message("user", f"已有记忆：\n{known}\n\n用户这次说的话：\n{words}")], temperature=0)
+                         Message("user", f"已有记忆：\n{known}\n\n用户这次说的话：\n{words}")], temperature=0, think=True)
     return book.apply((raw or {}).get("ops"), "\n".join(said))

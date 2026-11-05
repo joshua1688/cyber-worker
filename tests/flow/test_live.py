@@ -19,6 +19,7 @@ from cyber_worker.flow.live import (
     expected,
     parse_sum,
     same_number,
+    target_moved,
     unseen_numbers,
 )
 
@@ -305,6 +306,7 @@ def test_typed_char_is_reported_after_it_is_really_typed():
 class FakeDriver:
     def __init__(self, page=(("e1", "1"), ("e2", "加"))):
         self.page, self.calls, self.closed, self.fail_on = list(page), [], False, {}
+        self.note, self.wrong = "", None
 
     def open(self, target):
         self.calls.append(("open", target))
@@ -316,6 +318,16 @@ class FakeDriver:
 
     def elements(self):
         return list(self.page)
+
+    def screen_note(self):
+        return self.note
+
+    def find(self, text):
+        self.calls.append(("find", text))
+        return sum(text in t for _, t in self.page)
+
+    def read_back(self, text):
+        return self.wrong
 
     def rect(self, ref):
         return (2000.0, 100.0, 20.0, 20.0)
@@ -375,9 +387,9 @@ def agent_runner(answers, driver=None, library=None):
     asked = []
     queue = list(answers)
 
-    def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona=""):
+    def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note=""):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
-                      "steers": steers, "persona": persona})
+                      "steers": steers, "persona": persona, "note": note})
         return queue.pop(0) if queue else D("finish", result="完")
 
     r = LiveRunner(lambda: (display, FakeTarget()), library or FakeLibrary(), sleep=lambda s: None,
@@ -859,3 +871,89 @@ def test_model_continues_from_the_screen_after_a_replay_stops_midway():
     assert st["status"] == "done" and ("click", "e1") in driver.calls
     assert "接着做" in asked[1]["done"][-1] and asked[1]["screen"]
 
+
+
+# ---------- 动手前核对、不重复 ----------
+def _built(*steps):
+    return [D("create_flow", name="试试"), D("open", target="程序"), *steps]
+
+
+def test_batch_refuses_a_ref_whose_control_changed_under_it():
+    """第一步弹了窗，后面的编号要么还是原来的控件，要么就停：绝不能点到别的东西。"""
+
+    class Shifting(FakeDriver):
+        def click(self, ref):
+            self.calls.append(("click", ref))
+            self.page = [("e9", "弹窗"), ("e1", "取消"), ("e2", "别的东西")]
+
+    driver = Shifting(page=(("e1", "打开"), ("e2", "发送")))
+    r, driver, _, asked = agent_runner(_built(
+        D("steps", list=[{"tool": "click", "args": {"target": "e1"}}, {"tool": "click", "args": {"target": "e2"}}])), driver)
+    r.start("试试")
+    wait_end(r)
+    assert ("click", "e2") not in driver.calls
+    assert any("界面变了" in x and "别的东西" in x for x in asked[-1]["done"])
+
+
+def test_control_that_only_changed_state_is_still_the_same_one():
+    assert target_moved({"target": "e1"}, {"e1": "开启通知（没选）"}, {"e1": "开启通知（已选）"}) == ""
+    assert target_moved({"target": "e2"}, {"e2": "输入框：旧"}, {"e2": "输入框（已选中）：新"}) == ""
+    assert "已经不在" in target_moved({"target": "e3"}, {"e3": "保存"}, {})
+    assert target_moved({"target": "保存"}, {"e3": "保存"}, {}) == ""  # 按字写的，到时候按字找
+
+
+def test_typed_text_that_did_not_land_is_a_failure():
+    driver = FakeDriver()
+    driver.wrong = "别的字"
+    r, driver, _, asked = agent_runner(_built(D("type", text="你好")), driver)
+    r.start("试试")
+    wait_end(r)
+    assert any("失败" in x and "别的字" in x for x in asked[-1]["done"])
+
+
+def test_find_is_not_recorded_and_tells_the_model():
+    driver = FakeDriver()
+    driver.note = "还有约 3 项没列出"
+    r, driver, _, asked = agent_runner(_built(D("find", text="加")), driver)
+    r.start("试试")
+    wait_end(r)
+    assert ("find", "加") in driver.calls
+    assert any("找到 1 项" in x for x in asked[-1]["done"])
+    assert asked[-1]["note"] == "还有约 3 项没列出"
+
+
+def test_task_across_programs_is_done_but_not_saved_as_a_flow():
+    """流程只记一个窗口：跨程序存下来，回放会点错地方。"""
+
+    class TwoApps(FakeDriver):
+        app = "计算器"
+
+        def open(self, target):
+            super().open(target)
+            self.app = target
+
+        def app_name(self):
+            return self.app
+
+    saved = []
+
+    class Lib(FakeLibrary):
+        def save_built(self, *a, **k):
+            saved.append(a)
+            return "x/flows/x.yaml"
+
+    r, _, _, _ = agent_runner([
+        D("create_flow", name="抄结果"), D("open", target="计算器"), D("click", target="e1"),
+        D("open", target="文本编辑"), D("click", target="e2"), D("finish", result="好了")], TwoApps(), Lib())
+    r.start("算完写下来")
+    st = wait_end(r)
+    assert st["status"] == "done" and st["note"] == "好了" and saved == []
+
+
+def test_finish_with_nothing_operated_is_sent_back_once():
+    """计算器开着上次的结果：什么都没按就拿它回答，换个算式就错了。"""
+    r, _, _, asked = agent_runner(_built(D("finish", result="96"), D("finish", result="打开了")))
+    r.start("试试")
+    st = wait_end(r)
+    assert any("还没有操作过" in x for x in asked[-1]["done"])
+    assert st["status"] == "done" and st["note"] == "打开了"

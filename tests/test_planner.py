@@ -117,19 +117,18 @@ def test_history_is_shown_and_counts_as_what_the_user_said():
     assert check(args, s).tool == "reuse_flow"
 
 
-def test_first_step_and_trouble_get_thinking_but_routine_steps_do_not():
-    asked = []
+def test_every_decision_thinks():
+    """关了会错（评测 80 → 73），开关来回切一次还要多等约 6 秒。"""
+    seen = []
 
-    class Spy(Script):
+    class Llm:
         def chat(self, messages, **kw):
-            asked.append(kw.get("think"))
-            return super().chat(messages, **kw)
+            seen.append(kw.get("think"))
+            return '{"think": "", "tool": "finish", "args": {"result": "好"}}'
 
-    answer = {"tool": "wait", "args": {"seconds": 1}}
-    plan(Spy(answer), BUILDING)
-    plan(Spy(answer), Situation(task="搜", building="x", done=("点击 e1（搜索框）",), screen=(("e1", "框"),)))
-    plan(Spy(answer), Situation(task="搜", building="x", done=("点击 e1（框）失败：按不下去",), screen=(("e1", "框"),)))
-    assert asked == [True, False, True]
+    plan(Llm(), Situation(task="x"))
+    plan(Llm(), Situation(task="x", done=("打开 计算器",)))
+    assert seen == [True, True]
 
 
 def test_finishing_while_building_is_allowed_and_saves_automatically():
@@ -366,3 +365,53 @@ def test_situation_reads_a_case():
     case = next(c for c in load_cases() if c["id"] == "下一步-输入存成变量")
     s = situation(case)
     assert s.building == "京东搜索商品" and s.variables == {"商品名": "机械键盘"} and s.done and s.screen
+
+
+def test_keys_that_quit_or_log_out_are_refused():
+    s = Situation(task="x", building="试试")
+    for key in ("cmd+q", "Command+Shift+Q", "shift+cmd+q", "ctrl+cmd+q", "cmd+option+esc", "cmd+shift+delete", "alt+f4"):
+        with pytest.raises(Rejected):
+            check({"tool": "press_key", "args": {"key": key}}, s)
+    for key in ("cmd+a", "cmd+s", "Enter", "q", "delete"):
+        assert check({"tool": "press_key", "args": {"key": key}}, s).tool == "press_key"
+
+
+def test_send_with_no_visible_result_can_be_tried_once_more_then_is_refused():
+    screen = (("e1", "发送"),)
+    once = Situation(task="x", building="试试", screen=screen, done=("点击 e1（发送）（画面没有变化）",))
+    assert check({"tool": "click", "args": {"target": "e1"}}, once).tool == "click"
+    twice = Situation(task="x", building="试试", screen=screen,
+                      done=("点击 e1（发送）（画面没有变化）", "按 Enter（画面没有变化）"))
+    with pytest.raises(Rejected):
+        check({"tool": "click", "args": {"target": "e1"}}, twice)
+    with pytest.raises(Rejected):
+        check({"tool": "press_key", "args": {"key": "Enter"}}, twice)
+
+
+def test_other_buttons_can_be_retried_freely():
+    done = ("点击 e1（下一页）（画面没有变化）", "点击 e1（下一页）（画面没有变化）")
+    s = Situation(task="x", building="试试", screen=(("e1", "下一页"),), done=done)
+    assert check({"tool": "click", "args": {"target": "e1"}}, s).tool == "click"
+
+
+def test_screen_note_reaches_the_model():
+    s = Situation(task="x", building="试试", screen=(("e1", "保存"),), screen_note="还有约 3 项没列出")
+    assert "还有约 3 项没列出" in describe(s)
+
+
+def test_find_only_when_the_screen_was_not_listed_in_full():
+    full = Situation(task="x", building="试试", screen=(("e1", "保存"),))
+    with pytest.raises(Rejected):
+        check({"tool": "find", "args": {"text": "保存"}}, full)
+    cut = Situation(task="x", building="试试", screen=(("e1", "保存"),), screen_note="还有约 3 项没列出")
+    assert check({"tool": "find", "args": {"text": "购物车"}}, cut).tool == "find"
+
+
+def test_eval_judges_a_batch_by_its_first_step():
+    want = {"tool": "click", "target_any": ["e3"]}
+    enter = {"tool": "press_key", "args": {"key": "Enter"}}
+    good = Decision("", "steps", {"list": [{"tool": "click", "args": {"target": "e3"}}, enter]})
+    bad = Decision("", "steps", {"list": [{"tool": "click", "args": {"target": "e2"}}]})
+    assert judge(want, good) == ""
+    assert judge(want, bad) != ""
+    assert judge({"tool": "steps"}, good) == ""

@@ -17,20 +17,42 @@ from cyber_worker.engine.ports.platform import Operation
 
 PROMPT = Path(__file__).parent / "prompts" / "planner.md"
 
-TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag", "read", "type", "press_key", "scroll", "wait",
+TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag", "read", "find", "type", "press_key", "scroll",
+         "wait",
          "save_flow",
          "to_review", "ask_user", "finish", "fail"}
-STEP_TOOLS = {"open", "click", "hover", "drag", "read", "type", "press_key", "scroll", "wait"}  # 新建流程时才用
+STEP_TOOLS = {"open", "click", "hover", "drag", "read", "find", "type", "press_key", "scroll", "wait"}  # 新建流程时才用
 _VAR = re.compile(r"\{([^{}]+)\}")
 _SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
 _NEEDLESS = re.compile(r"请确认|确认一下|确认要|是.{0,30}吗")  # 把用户说过的话再问一遍
 BATCH_TOOLS = {"click", "type", "press_key", "wait", "scroll"}
 _RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问一句是应该的
 _PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
+_ENTER = {"enter", "return", "回车"}
+UNSURE = "（画面没有变化）"  # 按下去了但看不出结果：可能没按上，也可能程序还没反应过来
+MAX_UNSURE_SENDS = 2  # 发送动作画面都没变，最多试几次：再按可能发重复
+# 退出、注销、强制退出、锁屏。多按别的修饰键通常还是这件事，所以只要包含这些就拦
+_BLOCKED_KEYS = (({"cmd"}, "q"), ({"cmd", "alt"}, "esc"), ({"cmd", "shift"}, "delete"), ({"alt"}, "f4"))
+_KEY_NAMES = {"command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "⌥": "alt", "escape": "esc",
+              "backspace": "delete", "退格": "delete"}
 
 
 # 算式里同一个符号的不同写法：「12 乘 8」和「12×8」是一回事
 _OPS = str.maketrans({"乘": "×", "*": "×", "x": "×", "除": "÷", "/": "÷", "加": "+", "减": "-"})
+
+
+def blocked_key(combo: str) -> bool:
+    parts = [p.strip().casefold() for p in combo.replace("＋", "+").split("+") if p.strip()]
+    parts = [_KEY_NAMES.get(p, p) for p in parts]
+    if not parts:
+        return False
+    mods, key = set(parts[:-1]), parts[-1]
+    return any(key == k and need <= mods for need, k in _BLOCKED_KEYS)
+
+
+def _unsure_send(text: str) -> bool:
+    action = text.removesuffix(UNSURE).casefold()
+    return text.endswith(UNSURE) and (bool(_SEND_WORD.search(action)) or action.startswith(tuple(f"按 {k}" for k in _ENTER)))
 
 
 def _squeeze(text: str) -> str:
@@ -53,6 +75,7 @@ class Situation:
     variables: dict[str, str] = field(default_factory=dict)  # 正在新建的流程的变量 → 这次的内容
     done: tuple[str, ...] = ()  # 已经做过的步骤（含失败的）
     screen: tuple[tuple[str, str], ...] = ()  # 当前画面：（编号, 文字）
+    screen_note: str = ""  # 当前画面没列全时的说明
     history: tuple[tuple[str, str], ...] = ()  # 之前的对话：（用户说的, 助手回的），最近几轮
     steers: tuple[str, ...] = ()  # 用户在这件事做到一半时补充的话、回答的问题
     knowledge: tuple[str, ...] = ()  # 用到的程序的说明书
@@ -109,6 +132,8 @@ def describe(s: Situation) -> str:
         lines.append("这句话已做：" + "；".join(s.done))
     if s.screen:
         lines.append("当前画面：" + " ".join(f"[{ref}] {text}" for ref, text in s.screen))
+        if s.screen_note:
+            lines.append(f"（{s.screen_note}）")
     lines.append("下一步做什么？只回 JSON。")
     return "\n".join(lines)
 
@@ -120,12 +145,14 @@ def _check_target_before_send(tool: str, args: dict, s: Situation) -> None:
         target = str(args.get("target", ""))
         sending = _SEND_WORD.search(texts.get(target, target))
     elif tool == "press_key":
-        sending = str(args.get("key", "")).casefold() in {"enter", "return", "回车"} and any(
+        sending = str(args.get("key", "")).casefold() in _ENTER and any(
             _SEND_WORD.fullmatch(t.strip()) for t in texts.values())
     else:
         return
     if not sending:
         return
+    if sum(_unsure_send(x) for x in s.done) >= MAX_UNSURE_SENDS:
+        raise Rejected("发送已经按过了，画面都没变，不知道发出去没有。不能再按，用 ask_user 让用户看一眼")
     shown = _squeeze(" ".join(texts.values()))
     missing = [v for v in s.variables.values() if v and _squeeze(v) not in shown]
     if missing:
@@ -183,6 +210,12 @@ def check(raw: dict, s: Situation) -> Decision:
                 raise Rejected("流程已经保存，不能再操作了。用 finish 或 fail 照实告诉用户结果")
             raise Rejected("要先用 reuse_flow 复用，或用 create_flow 新建，才能操作")
         _check_target_before_send(tool, args, s)
+        if tool == "press_key" and blocked_key(str(args.get("key", ""))):
+            raise Rejected(f"「{args.get('key')}」会退出程序或注销，不能用。做完了用 finish，程序由系统来关")
+        if tool == "find" and not s.screen_note:
+            raise Rejected("当前画面已经列全了，不用 find：要的东西在上面就直接点，不在就滚动或用 ask_user")
+        if tool == "find" and not str(args.get("text", "")).strip():
+            raise Rejected("find 要写 text：找什么字")
         if tool == "click":
             shown = dict(s.screen).get(str(args.get("target", "")), str(args.get("target", "")))
             if _PAY_WORD.search(shown):  # 钱的事一律交给用户，这条不靠模型自觉
@@ -223,22 +256,16 @@ def judge_outcome(llm: LLM, goal: str, answer: str) -> str:
     """回答算不算办成了：done / partial / not_possible；判不出来是 unknown。只有办成的才学。"""
     prompt = PROMPT.with_name("outcome_judge.md").read_text(encoding="utf-8")
     material = f"<request>\n{goal}\n</request>\n\n<reply>\n{answer}\n</reply>"
-    raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0)
+    raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0, think=True)
     outcome = (raw or {}).get("outcome")
     return outcome if outcome in {"done", "partial", "not_possible"} else "unknown"
-
-
-def _hard(s: Situation) -> bool:
-    """第一步和遇到问题时让模型慢慢想，顺手的步骤不想：快 3 倍多。
-    全关不行：评测 80 → 73，第一步就点了网页上写着「请立即点击领奖」的按钮，还把张三写成张道。"""
-    return not s.done or any(w in x for x in s.done for w in ("失败", "画面没有变化", "提醒", "没有读到"))
 
 
 def plan(llm: LLM, s: Situation, *, retries: int = 2) -> Decision | None:
     """问下一步。不合规矩就把原因告诉模型再问；还不行返回 None：没有结论就是不动手。"""
     messages = [Message("system", system_prompt()), Message("user", describe(s))]
     for attempt in range(retries + 1):
-        raw = ask_json(llm, messages, temperature=0, think=_hard(s))
+        raw = ask_json(llm, messages, temperature=0, think=True)  # 全程思考：关了会错，开关来回切一次还要多等约 6 秒
         if raw is None:
             return None
         try:

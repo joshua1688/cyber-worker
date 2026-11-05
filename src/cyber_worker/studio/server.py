@@ -77,13 +77,14 @@ def _planner(app):
     book = MemoryBook(app.config.paths.user_data / "memory.json")
     knowledge = KnowledgeStore()
 
-    def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona=""):
+    def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note=""):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         if llm is None or not llm.model:
             raise LiveError("还没选模型", "到 ⚙ 设置 › 模型服务 里选一个，再试一次。")
         try:
             return plan(llm, Situation(task=task, operations=operations, building=building, variables=variables,
-                                           done=done, screen=screen, history=history, steers=steers, persona=persona,
+                                           done=done, screen=screen, screen_note=note, history=history, steers=steers,
+                                           persona=persona,
                                            memory=book.lines(),
                                            knowledge=tuple(f"【{e.display}】{e.body}" for e in knowledge.match(
                                                " ".join([task, *steers, building or "", *done])))))

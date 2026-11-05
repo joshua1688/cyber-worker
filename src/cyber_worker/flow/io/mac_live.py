@@ -27,7 +27,8 @@ from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
 from Foundation import NSObject, NSPoint
 
 from cyber_worker.flow.io.base import WindowGeometry
-from cyber_worker.flow.live import LiveError, Rect
+from cyber_worker.flow.live import TOGGLE_OFF, TOGGLE_ON, LiveError, Rect
+from cyber_worker.flow.locator.text import normalize
 
 WIDTH, HEIGHT = 1920, 1080
 STREAM_WIDTH, STREAM_HEIGHT = 1280, 720  # 网页上的直播窗没这么大，缩一下省流量
@@ -198,15 +199,67 @@ def _attr(element, name):
     return value if err == 0 else None
 
 
-def _walk(element, want, depth=0, out=None):
+class _Budget:
+    """读一次控件树最多花多少：卡住的程序、特别大的界面不能让助手一直等。"""
+
+    def __init__(self) -> None:
+        self.nodes, self.deadline, self.cut = WALK_NODES, time.monotonic() + WALK_SECONDS, False
+
+    def take(self) -> bool:
+        self.nodes -= 1
+        if self.nodes < 0 or time.monotonic() > self.deadline:
+            self.cut = True
+        return not self.cut
+
+
+def _walk(element, want, depth=0, out=None, budget=None):
     out = [] if out is None else out
-    if depth > 25:
+    budget = budget or _Budget()
+    if depth > MAX_DEPTH or not budget.take():
         return out
+    AX.AXUIElementSetMessagingTimeout(element, AX_TIMEOUT)
     if want(element):
         out.append(element)
     for child in _attr(element, "AXChildren") or []:
-        _walk(child, want, depth + 1, out)
+        _walk(child, want, depth + 1, out, budget)
     return out
+
+
+def _read_tree(element, budget, out, urgent=False, depth=0) -> None:
+    """按屏幕顺序收集能给模型看的控件：（控件, 角色, 是不是在弹窗里）。"""
+    if depth > MAX_DEPTH or not budget.take():
+        return
+    AX.AXUIElementSetMessagingTimeout(element, AX_TIMEOUT)
+    role = _attr(element, "AXRole")
+    urgent = urgent or role in _SHEETS or (role == "AXWindow" and _attr(element, "AXSubrole") in _DIALOGS)
+    if role in _ROLES:
+        out.append((element, role, urgent))
+    if role == "AXMenuItem" and not _attr(element, "AXSelected"):  # 没展开的子菜单：屏幕上没有
+        return
+    for child in _attr(element, "AXChildren") or []:
+        _read_tree(child, budget, out, urgent, depth + 1)
+
+
+def _press(element) -> str:
+    """AXPress，点到按钮里的字就往上找能按的。"pressed" 发出去了；"busy" 程序没答复，可能已经按了；"" 确实没按上。"""
+    for _ in range(3):
+        err = AX.AXUIElementPerformAction(element, "AXPress")
+        if err == 0:
+            return "pressed"
+        if err == AX_BUSY:
+            return "busy"
+        element = _attr(element, "AXParent")
+        if element is None:
+            break
+    return ""
+
+
+def _toggle_mark(element, role) -> str:
+    """勾选框、单选框现在的状态：字不变，只有状态变，不写出来就看不出按没按上。"""
+    if role not in _TOGGLES:
+        return ""
+    value = _attr(element, "AXValue")
+    return TOGGLE_ON if value == 1 else TOGGLE_OFF if value == 0 else ""
 
 
 def _rect(element) -> Rect | None:
@@ -224,8 +277,12 @@ APP_NAMES = {"记事本": "TextEdit", "字典": "Dictionary", "词典": "Diction
 NEVER_OPEN = {"com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempreferences", "com.apple.keychainaccess",
               "com.apple.finder", "com.apple.ScriptEditor2"}
 _ROLES = {"AXButton": "", "AXLink": "", "AXCheckBox": "", "AXRadioButton": "", "AXPopUpButton": "", "AXMenuButton": "",
+          "AXMenuItem": "",
           "AXStaticText": "", "AXTextField": "输入框", "AXTextArea": "输入框", "AXSearchField": "输入框", "AXComboBox": "输入框"}
 _INPUTS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
+_TOGGLES = {"AXCheckBox", "AXRadioButton"}
+_SHEETS = {"AXSheet", "AXPopover", "AXMenu"}
+_DIALOGS = {"AXDialog", "AXSystemDialog", "AXFloatingWindow"}
 _LETTERS = dict(zip("asdfhgzxcvbqweryt123465=97-80]ou[ip", range(35), strict=True))  # macOS 虚拟键码（顺序就是键码）
 _KEYS = {**{k: v for k, v in _LETTERS.items() if k not in "]["}, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
          "minus": 27, "plus": 24, "equal": 24, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "\\": 42, "`": 50, "[": 33, "]": 30,
@@ -246,10 +303,16 @@ _BUTTONS = {"left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Qu
 MAX_ELEMENTS = 80  # 只给模型看这么多，够用又省
 LABEL_CHARS = 60  # 按钮、文字每项给模型多少字
 INPUT_CHARS = 1500  # 输入框、大块文字
-AX_SETTLE = 0.4  # 按完等多久再看程序有没有反应
+AX_POLL, AX_POLLS = 0.05, 8  # 按完看程序有没有反应：一变就走，一直没变才等满（慢的程序也不会被当成没反应）
 MOVE_TRIES = 3  # 搬窗口试几次
 ACTIVE_TRIES = 8  # 到前台后最多试几次（每次 0.1 秒）
 MOVE_SLOP = 4.0  # 位置差多少点以内算到了
+WALK_NODES = 4000  # 读一次控件树最多看多少个
+WALK_SECONDS = 3.0  # 读一次控件树最多花多久
+MAX_DEPTH = 25
+AX_TIMEOUT = 1.0  # 问程序一件事最多等多久（系统默认 6 秒）
+AX_BUSY = -25204  # kAXErrorCannotComplete：程序没答复。按钮可能已经按了（比如它弹出了一个要等的对话框），不算没按上
+READ_BACK_WAIT = 0.5  # 写完字最多等多久再对一遍
 
 
 def _bundle_of(name: str) -> str:
@@ -315,6 +378,11 @@ class MacApp:
         self._screen_at: tuple[float, float] | None = None  # 窗口该在虚拟屏的哪儿
         self._fresh = False  # 刚点进输入框，还没写字
         self._text_doc = False
+        self._refs: dict[object, str] = {}  # 控件 → 编号：同一个控件一直是同一个编号，编号也不会给别的控件
+        self._unsure = None  # 上一下发出去了但画面没变；模型看过画面还要再来，才换到前台做
+        self._hidden = 0
+        self._complete = True
+        self._wanted = ""  # find 要找的字：找到的排在最前面
 
     def open(self, target: str) -> None:
         if "://" in target or target.startswith("www."):
@@ -359,6 +427,7 @@ class MacApp:
         self._screen_at = None
         self._now, self._pid, self._win, self._text_doc = mine, mine["pid"], mine["win"], mine["text_doc"]
         self._input, self._seen = None, {}
+        self._unsure, self._wanted = None, ""
 
     def _document(self):
         windows = _attr(AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
@@ -419,24 +488,67 @@ class MacApp:
         if self._screen_at and not self._arrived(self._screen_at[0]):
             self.move_to(*self._screen_at)
 
+    def _read(self) -> list[tuple]:
+        budget = _Budget()
+        out: list[tuple] = []
+        for window in self._windows():
+            _read_tree(window, budget, out)
+        self._complete = not budget.cut
+        return out
+
+    def _matches(self, element, role: str) -> bool:
+        return normalize(self._wanted) in normalize(_text_of(element, INPUT_CHARS if role in _INPUTS else LABEL_CHARS))
+
     def elements(self) -> list[tuple[str, str]]:
+        """给模型看的控件。放不下时：正在输入的和 find 找到的最优先，然后弹窗里的、能操作的、普通文字；显示时还按屏幕顺序。"""
         self._keep_on_screen()
+        found = self._read()
+        focused = _attr(AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement")
+
+        def rank(item) -> int:
+            element, role, urgent = item[1]
+            if element == focused or (self._wanted and self._matches(element, role)):
+                return 0
+            return 1 if urgent else 3 if role == "AXStaticText" else 2
+
+        ranked = sorted(enumerate(found), key=rank)
+        chosen: list[tuple[int, object, str, str]] = []
+        looked = 0
+        for at, (element, role, _urgent) in ranked:
+            if len(chosen) >= MAX_ELEMENTS:
+                break
+            looked += 1
+            # 大块文字（比如系统信息的详情）截短了就读不到内容
+            text = _text_of(element, INPUT_CHARS if role in _INPUTS else LABEL_CHARS)
+            if text or role in _INPUTS:
+                chosen.append((at, element, role, text))
+        self._hidden = len(found) - looked
         self._seen = {}
         out = []
-        for e in self._visible():
-            role = _attr(e, "AXRole")
-            # 大块文字（比如系统信息的详情）截短了就读不到内容
-            text = _text_of(e, INPUT_CHARS if role in _INPUTS else LABEL_CHARS)
-            if not text and role not in _INPUTS:
-                continue
-            ref = f"e{len(out) + 1}"
-            self._seen[ref] = e
+        for _at, element, role, text in sorted(chosen, key=lambda c: c[0]):
+            ref = self._refs.setdefault(element, f"e{len(self._refs) + 1}")
+            self._seen[ref] = element
             if role in _INPUTS:  # 点中输入框界面不会变：写明白，不然模型以为没点上
-                text = f"{_ROLES[role]}{'（已选中）' if e == self._input else ''}：{text}"
-            out.append((ref, text))
-            if len(out) >= MAX_ELEMENTS:
-                break
+                text = f"{_ROLES[role]}{'（已选中）' if element == self._input else ''}：{text}"
+            out.append((ref, f"{text}{_toggle_mark(element, role)}"))
         return out
+
+    def screen_note(self) -> str:
+        """当前画面没列全时要告诉模型：不说的话，它会以为没有。"""
+        notes = []
+        if self._hidden:
+            notes.append(f"还有约 {self._hidden} 项没列出，要找什么用 find")
+        if not self._complete:
+            notes.append("这个程序控件太多或没响应，没读完，列出的可能不全")
+        return "；".join(notes)
+
+    def find(self, text: str) -> int:
+        """按字找控件（不模糊）：找到的下一次排在当前画面最前面。返回找到几个。"""
+        self._wanted = text
+        count = sum(self._matches(element, role) for element, role, _ in self._read()) if normalize(text) else 0
+        if not count:
+            self._wanted = ""
+        return count
 
     def _element(self, ref: str):
         element = self._seen.get(ref)
@@ -448,35 +560,39 @@ class MacApp:
         return _rect(self._seen[ref]) if ref in self._seen else None
 
     def click(self, ref: str) -> None:
+        """只有确实没按上才换办法。按下去了但画面没变是「不确定」：可能只是程序慢，再点一次可能发两遍、把勾选又关掉。"""
         element = self._element(ref)
         if _attr(element, "AXRole") in _INPUTS:
             AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
-            self._input, self._fresh = element, True
+            self._input, self._fresh, self._unsure = element, True, None
             return
         rect = _rect(element)
-        before = self._looks()
-        pressed = False
-        for _ in range(3):  # 点到的可能是按钮里的字，往上找能按的
-            if AX.AXUIElementPerformAction(element, "AXPress") == 0:
-                pressed = True
-                break
-            element = _attr(element, "AXParent")
-            if element is None:
-                break
-        time.sleep(AX_SETTLE)
-        if pressed and self._looks() != before:
+        again = self._unsure == element
+        self._unsure = None
+        if again and rect is not None:  # 模型看过画面，确认上一下没起作用：有的按钮要程序在前台才响应
+            x, y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+            self._while_front(lambda: self._click_in_window(x, y))
             return
-        # 一级级降：有的程序（用 iOS 技术做的，比如时钟）说按了却没反应，或者根本按不了
+        before = self._looks()
+        pressed = _press(element)
+        if self._changed(before):
+            return
+        # 用 iOS 技术做的程序（比如时钟）说按了却没反应，只有它们才接着试
+        if pressed == "busy" or (pressed and not self._ios_app()):
+            self._unsure = element
+            return
         if rect is None:
             if not pressed:
                 raise LiveError("这个东西按不下去")
             return
         x, y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
         self._click_in_window(x, y)  # 往它的窗口发一次真实的点击
-        time.sleep(AX_SETTLE)
-        if self._looks() != before:
+        if self._changed(before):
             return
-        self._while_front(lambda: self._click_in_window(x, y))  # 有的按钮要程序在前台才响应：到前台点一下，马上还回去
+        if self._ios_app():
+            self._while_front(lambda: self._click_in_window(x, y))  # 有的按钮要程序在前台才响应：到前台点一下，马上还回去
+        else:
+            self._unsure = element
 
     def _ios_app(self) -> bool:
         """这个程序是不是用 iOS 技术做的（链接了 iOSSupport 里的 UIKit）。每个程序查一次。"""
@@ -501,11 +617,18 @@ class MacApp:
         return [self._win, *(w for w in others if w != self._win)]
 
     def _visible(self) -> list:
-        return [e for w in self._windows() for e in _walk(w, lambda e: _attr(e, "AXRole") in _ROLES)]
+        return [item[0] for item in self._read()]
 
     def _looks(self) -> list[str]:
         """窗口现在显示什么：按完比一比，就知道程序是不是真的有反应。"""
-        return [_text_of(e) for e in self._visible()]
+        return [f"{_text_of(e)}{_toggle_mark(e, role)}" for e, role, _ in self._read()]
+
+    def _changed(self, before: list[str]) -> bool:
+        for _ in range(AX_POLLS):
+            time.sleep(AX_POLL)
+            if self._looks() != before:
+                return True
+        return False
 
     def _while_front(self, act) -> None:
         """让程序到前台做一件事，马上把焦点还给用户。这一瞬间你打的字可能进它，所以只在别的办法都不行时用。"""
@@ -518,7 +641,7 @@ class MacApp:
             app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
             time.sleep(0.15)
             act()
-            time.sleep(AX_SETTLE)
+            time.sleep(AX_POLL * AX_POLLS)  # 这里要等够再还焦点：还早了程序可能不再响应
         finally:
             back = NSRunningApplication.runningApplicationsWithBundleIdentifier_(front) if front else []
             if back:
@@ -575,12 +698,13 @@ class MacApp:
                 self._input, self._fresh = element, True
                 return
             before = self._looks()
-            if AX.AXUIElementPerformAction(element, "AXPress") == 0:
-                time.sleep(AX_SETTLE)
-                if self._looks() == before:  # 和模型操作时一样：没反应就发一次真实的点击，还不行就到前台点
+            err = AX.AXUIElementPerformAction(element, "AXPress")
+            if err == AX_BUSY:  # 可能已经按了，不能再按
+                return
+            if err == 0:
+                if not self._changed(before) and self._ios_app():  # 和模型操作时一样：只有 iOS 技术的程序才接着试
                     self._click_in_window(x, y)
-                    time.sleep(AX_SETTLE)
-                    if self._looks() == before:
+                    if not self._changed(before):
                         self._while_front(lambda: self._click_in_window(x, y))
                 return
             element = _attr(element, "AXParent")
@@ -601,7 +725,21 @@ class MacApp:
         if AX.AXUIElementPerformAction(found[0], "AXPress") != 0:
             raise LiveError(f"「{ch}」这个键按不下去")
 
+    def read_back(self, text: str) -> str | None:
+        """写完对一遍：框里没有这段字就返回框里现在的内容；对得上或读不了返回 None。"""
+        if self._input is None:
+            return None
+        deadline = time.monotonic() + READ_BACK_WAIT
+        while True:
+            value = _attr(self._input, "AXValue")
+            if not isinstance(value, str) or normalize(text) in normalize(value):
+                return None
+            if time.monotonic() > deadline:
+                return " ".join(value.split())[:LABEL_CHARS]
+            time.sleep(0.05)
+
     def type_char(self, ch: str) -> None:
+        self._unsure = None
         if self._input is None:  # 没点过输入框：窗口里只有一个就用它
             inputs = _walk(self._win, lambda e: _attr(e, "AXRole") in _INPUTS)
             if not inputs:
@@ -625,9 +763,8 @@ class MacApp:
             raise LiveError("这个输入框写不进去")
 
     def press_key(self, key: str) -> None:
-        confirm = self._input is not None and key.casefold() in {"enter", "return", "回车"}
-        if confirm and AX.AXUIElementPerformAction(self._input, "AXConfirm") == 0:
-            return
+        again = self._unsure == key.casefold()
+        self._unsure = None
         parsed = key_event(key)
         if parsed is None:
             raise LiveError(f"不认识这个按键：{key}")
@@ -640,12 +777,22 @@ class MacApp:
                 Quartz.CGEventPostToPid(self._pid, event)
                 time.sleep(0.02)
 
+        if again:  # 模型看过画面，确认上一下没起作用
+            self._while_front(post)
+            return
         before = self._looks()
+        confirm = self._input is not None and key.casefold() in {"enter", "return", "回车"}
+        if confirm and AX.AXUIElementPerformAction(self._input, "AXConfirm") in (0, AX_BUSY):
+            if not self._changed(before):  # 程序说确认了不等于真的确认了（有的程序什么也不做就答应）
+                self._unsure = key.casefold()
+            return
         post()
         self._fresh = False  # 按过键（比如全选）：接着打字由程序自己处理
-        time.sleep(AX_SETTLE)
-        if self._looks() == before and not flags:  # 后台没反应：到前台再按一次（组合键可能是复制这类看不出变化的，不重按）
-            self._while_front(post)
+        if not self._changed(before) and not flags:  # 组合键可能是复制这类看不出变化的，不算数
+            if self._ios_app():
+                self._while_front(post)
+            else:  # 可能只是程序慢：回车再按一次可能发两遍
+                self._unsure = key.casefold()
 
     def _center(self, ref: str | None = None) -> tuple[float, float]:
         rect = self.rect(ref) if ref else None
@@ -675,15 +822,24 @@ class MacApp:
             time.sleep(min(hold, 10.0))
             self.mouse_event("up", x, y, button)
             return
-        before = self._looks()
-        if button == "right" and not modifiers and AX.AXUIElementPerformAction(self._element(ref), "AXShowMenu") == 0:
-            time.sleep(AX_SETTLE)
-            if self._looks() != before:
-                return
-        self.click_at(x, y, button, count, modifiers)
-        time.sleep(AX_SETTLE)
-        if self._looks() == before:  # 后台没反应：到前台再来一次
+        element = self._element(ref)
+        same = (element, button, count, modifiers)
+        again = self._unsure == same
+        self._unsure = None
+        if again:  # 模型看过画面，确认上一下没起作用
             self._while_front(lambda: self.click_at(x, y, button, count, modifiers))
+            return
+        before = self._looks()
+        if button == "right" and not modifiers and AX.AXUIElementPerformAction(element, "AXShowMenu") in (0, AX_BUSY):
+            if not self._changed(before):
+                self._unsure = same
+            return
+        self.click_at(x, y, button, count, modifiers)
+        if not self._changed(before):
+            if self._ios_app():
+                self._while_front(lambda: self.click_at(x, y, button, count, modifiers))
+            else:
+                self._unsure = same
 
     def mouse_event(self, kind: str, x: float, y: float, button: str = "left") -> None:
         code, down, up, moved = _BUTTONS[button]

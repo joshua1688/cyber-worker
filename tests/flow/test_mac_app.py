@@ -1,0 +1,191 @@
+"""MacApp 的取舍：不碰真程序，AX 全换成假的。"""
+
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+if sys.platform != "darwin":
+    pytest.skip("只有 macOS 有这一层", allow_module_level=True)
+
+from cyber_worker.flow.io import mac_live as m
+
+
+class E:
+    def __init__(self, role, title="", value=None, children=(), press=0):
+        self.attrs = {"AXRole": role, "AXTitle": title, "AXValue": value, "AXChildren": list(children), "AXParent": None}
+        self.press = press
+
+
+class Fake:
+    """假的 AX：记下每一个发出去的动作。"""
+
+    def __init__(self, monkeypatch, windows):
+        self.windows, self.sent = windows, []
+        monkeypatch.setattr(m, "_attr", self.attr)
+        monkeypatch.setattr(m, "_rect", lambda e: (0.0, 0.0, 10.0, 10.0))
+        monkeypatch.setattr(m.time, "sleep", lambda s: None)
+        monkeypatch.setattr(m, "AX", SimpleNamespace(
+            AXUIElementSetMessagingTimeout=lambda e, s: 0,
+            AXUIElementCreateApplication=lambda pid: "app",
+            AXUIElementPerformAction=self.perform,
+            AXUIElementSetAttributeValue=lambda e, name, v: e.attrs.__setitem__(name, v) or 0))
+
+    def attr(self, element, name):
+        if element == "app":
+            return self.windows if name == "AXWindows" else None
+        return element.attrs.get(name)
+
+    def perform(self, element, action):
+        self.sent.append(action)
+        return element.press
+
+
+def app(monkeypatch, *controls, ios=False):
+    window = E("AXWindow", children=controls)
+    fake = Fake(monkeypatch, [window])
+    a = m.MacApp(None)
+    a._win, a._pid = window, 1
+    a._now = {"ios": ios}
+    a._keep_on_screen = lambda: None
+    a._click_in_window = lambda *_a, **_k: fake.sent.append("点击") or True
+    a._while_front = lambda act: (fake.sent.append("到前台"), act())
+    return a, fake
+
+
+def test_pressed_but_nothing_visible_is_not_pressed_again(monkeypatch):
+    a, fake = app(monkeypatch, E("AXButton", "发送"))
+    a.elements()
+    a.click("e1")
+    assert fake.sent == ["AXPress"]
+
+
+def test_only_a_deliberate_second_click_goes_to_the_front(monkeypatch):
+    a, fake = app(monkeypatch, E("AXButton", "发送"))
+    a.elements()
+    a.click("e1")
+    a.click("e1")
+    assert fake.sent == ["AXPress", "到前台", "点击"]
+
+
+def test_ios_apps_keep_their_fallback(monkeypatch):
+    """时钟这类程序说按了却没反应。"""
+    a, fake = app(monkeypatch, E("AXButton", "开始"), ios=True)
+    a.elements()
+    a.click("e1")
+    assert fake.sent == ["AXPress", "点击", "到前台", "点击"]
+
+
+def test_no_answer_from_the_program_counts_as_maybe_pressed(monkeypatch):
+    """弹出要等的对话框时 AXPress 不答复，但已经按了：再点就是两下。"""
+    a, fake = app(monkeypatch, E("AXButton", "删除", press=m.AX_BUSY), ios=True)
+    a.elements()
+    a.click("e1")
+    assert fake.sent == ["AXPress"]
+
+
+def test_press_that_truly_failed_tries_a_real_click(monkeypatch):
+    a, fake = app(monkeypatch, E("AXButton", "画的按钮", press=-25206))
+    a.elements()
+    a.click("e1")
+    assert fake.sent == ["AXPress", "点击"]
+
+
+def test_checkbox_state_is_shown_so_a_toggle_counts_as_a_change(monkeypatch):
+    box = E("AXCheckBox", "开启通知", value=0)
+    a, fake = app(monkeypatch, box)
+    assert a.elements() == [("e1", f"开启通知{m.TOGGLE_OFF}")]
+
+    def perform(element, action):
+        fake.sent.append(action)
+        element.attrs["AXValue"] = 1
+        return 0
+
+    m.AX.AXUIElementPerformAction = perform
+    a.click("e1")
+    assert fake.sent == ["AXPress"]
+    assert a.elements() == [("e1", f"开启通知{m.TOGGLE_ON}")]
+
+
+def test_enter_with_no_visible_result_is_not_sent_again(monkeypatch):
+    a, fake = app(monkeypatch, E("AXButton", "发送"))
+    posted = []
+    monkeypatch.setattr(m.Quartz, "CGEventPostToPid", lambda pid, e: posted.append("键"))
+    a.press_key("enter")
+    assert len(posted) == 2  # 按下 + 抬起，只有一次
+    a.press_key("Enter")  # 模型看过画面还要再来：到前台
+    assert fake.sent == ["到前台"]
+
+
+def test_refs_stay_with_their_control_when_the_screen_changes(monkeypatch):
+    cancel, send = E("AXButton", "取消"), E("AXButton", "发送")
+    a, _ = app(monkeypatch, cancel, send)
+    assert a.elements() == [("e1", "取消"), ("e2", "发送")]
+    a._win.attrs["AXChildren"] = [E("AXButton", "弹窗"), cancel, send]
+    assert a.elements() == [("e3", "弹窗"), ("e1", "取消"), ("e2", "发送")]
+    a._win.attrs["AXChildren"] = [cancel]
+    assert a.elements() == [("e1", "取消")]
+    with pytest.raises(m.LiveError):
+        a.click("e2")  # 不在了就报错，编号也不会给别人
+
+
+def test_too_many_controls_keeps_dialog_and_buttons_and_says_so(monkeypatch):
+    texts = [E("AXStaticText", f"字{i}") for i in range(m.MAX_ELEMENTS + 5)]
+    sheet = E("AXSheet", children=[E("AXButton", "确定")])
+    a, _ = app(monkeypatch, *texts, E("AXButton", "保存"), sheet)
+    shown = [t for _, t in a.elements()]
+    assert "确定" in shown and "保存" in shown
+    assert len(shown) == m.MAX_ELEMENTS
+    assert "7 项" in a.screen_note()
+    assert shown[-2:] == ["保存", "确定"]  # 显示时还是屏幕顺序
+
+
+def test_focused_control_is_always_listed(monkeypatch):
+    field = E("AXTextField", value="草稿")
+    a, fake = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS + 5)], field)
+    plain = fake.attr
+    monkeypatch.setattr(m, "_attr", lambda e, name: field if e == "app" and name == "AXFocusedUIElement" else plain(e, name))
+    assert any("草稿" in t for _, t in a.elements())
+
+
+def test_find_brings_a_hidden_control_into_the_list(monkeypatch):
+    a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS + 5)])
+    assert "按钮84" not in [t for _, t in a.elements()]
+    assert a.find("按钮84") == 1
+    assert "按钮84" in [t for _, t in a.elements()]
+    assert a.find("没有这个") == 0
+
+
+def test_walk_stops_at_its_budget_and_says_so(monkeypatch):
+    monkeypatch.setattr(m, "WALK_NODES", 3)
+    a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(9)])
+    assert len(a.elements()) == 2
+    assert "没读完" in a.screen_note()
+
+
+def test_read_back_tolerates_formatting_but_not_other_text(monkeypatch):
+    field = E("AXTextField", value="138 0013")
+    a, _ = app(monkeypatch, field)
+    a._input = field
+    monkeypatch.setattr(m, "READ_BACK_WAIT", -1)
+    assert a.read_back("1380013") is None
+    assert a.read_back("你好") == "138 0013"
+
+
+def test_menu_items_are_listed_first_but_closed_submenus_are_not(monkeypatch):
+    closed = E("AXMenu", children=[E("AXMenuItem", "宋体")])
+    menu = E("AXMenu", children=[E("AXMenuItem", "拷贝"), E("AXMenuItem", "字体", children=[closed])])
+    a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS)], menu)
+    shown = [t for _, t in a.elements()]
+    assert "拷贝" in shown and "字体" in shown and "宋体" not in shown
+
+
+def test_confirm_that_does_nothing_lets_a_second_enter_be_a_real_key(monkeypatch):
+    """程序说 AXConfirm 成功了但什么也没发生：第二次按回车不能还是它。"""
+    field = E("AXTextField", value="字")
+    a, fake = app(monkeypatch, field)
+    a._input = field
+    a.press_key("enter")
+    assert fake.sent == ["AXConfirm"]
+    a.press_key("enter")
+    assert fake.sent == ["AXConfirm", "到前台"]

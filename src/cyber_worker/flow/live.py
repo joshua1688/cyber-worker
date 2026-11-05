@@ -28,9 +28,10 @@ Rect = tuple[float, float, float, float]  # 屏幕坐标（点）：x, y, 宽, �
 
 FLOW_NAME = "计算器算术"
 FRAME_GAP = 1 / 25  # 两帧之间至少隔多久
-MOVE_TIME = 0.25  # 先告诉页面目标在哪，光标滑过去这么久，到位了才真的按
+MOVE_TIME = 0.12  # 先告诉页面目标在哪，光标滑过去这么久，到位了才真的按
 PRESS_GAP = 0.15  # 按完一下留点时间，看得清
 TYPE_GAP = 0.06  # 打字时两个字符之间
+TYPE_MAX = 1.5  # 一段字的打字动画最多这么久：再长就打快点，只是看着，不影响对错
 LINGER = 0.5  # 做完以后虚拟屏再留多久，让最后一帧是结果
 HISTORY = 6  # 记住最近几轮对话，「再来一个」才听得懂
 AGENT_STEPS = 25  # 模型一次任务最多走几步：换哪个模型都不会没完没了
@@ -48,10 +49,33 @@ SETTLE_POLL = 0.1
 DOUBLE_SEC = 2.0  # 回放时同一个位置连着两下算双击（两下之间有等待，这里放宽）
 WAIT_MAX = 10.0  # 模型要等待时最多等几秒
 READ_MAX = 3000  # 读到的字最多给模型多少
+TOGGLE_ON, TOGGLE_OFF = "（已选）", "（没选）"  # 勾选框的状态写在字后面，步骤名和比较时不算
 
 VARIABLE = "算式"
 OPS = {"+": "加", "-": "减", "*": "乘", "×": "乘", "x": "乘", "X": "乘", "/": "除", "÷": "除"}
 _EXPR = re.compile(r"(\d+(?:\.\d+)?)\s*([+\-*/×÷xX])\s*(\d+(?:\.\d+)?)")
+
+
+def unmark(text: str) -> str:
+    return text.removesuffix(TOGGLE_ON).removesuffix(TOGGLE_OFF)
+
+
+def _same_thing(label: str) -> str:
+    """比较是不是同一个东西：框里的字、勾选状态本来就会变。"""
+    return "输入框" if label.startswith("输入框") else unmark(label)
+
+
+def target_moved(args: dict, planned: dict, now: dict) -> str:
+    """模型决定时看到的控件现在还是不是它。列表滚动、重新排序后，同一个位置可能已经是别的东西（点错人比不点更糟）。"""
+    for key in ("target", "to"):
+        ref = str(args.get(key) or "")
+        if ref not in planned:  # 按字写的目标，到时候按字找
+            continue
+        was, is_now = planned[ref], now.get(ref)
+        if is_now is None or _same_thing(was) != _same_thing(is_now):
+            shown = f"现在是「{is_now}」" if is_now is not None else "已经不在画面上了"
+            return f"操作 {ref}（{was}）失败：界面变了，它{shown}。看当前画面重新决定"
+    return ""
 
 
 def replay_note(name: str, inputs: dict) -> str:
@@ -120,8 +144,11 @@ class Driver(Protocol):
     def move_to(self, x: float, y: float) -> Rect: ...
     def elements(self) -> list[tuple[str, str]]: ...  # 当前画面：（编号, 文字）
     def rect(self, ref: str) -> Rect | None: ...
+    def screen_note(self) -> str: ...  # 当前画面没列全时给模型的一句话
+    def find(self, text: str) -> int: ...  # 按字找，找到的下次排在当前画面最前面；返回找到几个
     def click(self, ref: str) -> None: ...
     def type_char(self, ch: str) -> None: ...
+    def read_back(self, text: str) -> str | None: ...  # 写完对一遍：对不上返回框里现在的内容
     def press_key(self, key: str) -> None: ...
     def scroll(self, direction: str, amount: int = 5, ref: str | None = None) -> None: ...
     def hover(self, ref: str) -> None: ...
@@ -391,16 +418,18 @@ class _Recording:
         self.geo: WindowGeometry | None = None
         self.reference = None
         self.app = ""
+        self.mixed = False  # 这次操作了不止一个程序：流程只记一个窗口，存下来回放会点错地方
 
     def before(self, driver: Driver) -> np.ndarray | None:
         """动作之前的画面。第一次顺便记下窗口：流程的参考图和尺寸。"""
         try:
             shot = driver.capture()
-            geo = driver.geometry()
+            if self.geo is None:  # geometry 自己也要截一张，只在第一次要
+                self.geo, self.reference, self.app = driver.geometry(), shot, driver.app_name()
+            elif driver.app_name() != self.app:
+                self.mixed = True
         except (LiveError, CalibrationError):
             return None
-        if self.geo is None:
-            self.geo, self.reference, self.app = geo, shot, driver.app_name()
         return shot
 
     def click(self, label: str, shot: np.ndarray, rect: Rect | None, *, by_image: bool = True) -> None:
@@ -626,6 +655,7 @@ class LiveRunner:
         stuck = _Stuck()
         steers: list[str] = []
         saved_flow, used_flow, checked, ready, description = "", "", False, False, ""
+        acted = False  # 提醒过「还没操作过」
         asked: list[str] = []
         for _ in range(AGENT_STEPS):
             self._check()
@@ -633,7 +663,7 @@ class LiveRunner:
             run.said = [run.text, *steers]
             seen = tuple(driver.elements()) if driver and ready else ()
             d = self._plan(run.text, building, variables, tuple(done), seen, operations, tuple(self._history),
-                           steers=tuple(steers), persona=self._persona)
+                           steers=tuple(steers), persona=self._persona, note=driver.screen_note() if seen else "")
             self._check()
             if d is None:
                 raise LiveError("模型没有给出能做的下一步", "换个说法再试一次。")
@@ -649,13 +679,18 @@ class LiveRunner:
                             "先看现有的流程，有能用的就不用重新操作")
             if d.tool == "finish":
                 answer = str(a.get("result", ""))
+                if building and ready and not rec.steps and not acted:  # 程序可能还留着上次的内容（计算器留着上次的结果）
+                    acted = True
+                    done.append("这次还没有操作过，画面上的内容可能是上次留下的，不算这次的结果。"
+                                "用户要算、要查的要真的操作；只是让你打开程序就再 finish 一次")
+                    continue
                 read = [run.text, *steers, *done, *(t for _, t in seen), *(x for p in self._history for x in p)]
                 unseen = unseen_numbers(answer, read)
                 if unseen and not checked:  # 交出之前核对一次：数字要是真读到的
                     checked = True
                     done.append(f"回答里的 {'、'.join(unseen)} 在这次读到的内容里没有。再看一眼；还确认不了就照实说确认不了")
                     continue
-                if building and rec.steps:  # 省一次问模型：做完了直接存
+                if building and rec.steps and not rec.mixed:  # 省一次问模型：做完了直接存
                     try:
                         saved_flow = self._library.save_built(
                             building, rec.app, rec.geo, rec.reference, rec.anchor(driver), rec.fixed(variables),
@@ -725,10 +760,10 @@ class LiveRunner:
                 continue
             if d.tool == "save_flow":
                 step = self._begin(run, f"保存流程「{building}」", d.think)
-                if not rec.steps:  # 只是打开一下，没有要存的：不算失败
-                    step.name = "这次只打开了程序，不用存流程"
+                if not rec.steps or rec.mixed:  # 只是打开一下，或者跨了程序：没有能存的，不算失败
+                    step.name = "这次操作了不止一个程序，不存流程" if rec.mixed else "这次只打开了程序，不用存流程"
                     self._touch()
-                    done.append("没有步骤要存（不要说已保存）")
+                    done.append("没有存流程（不要说已保存）")
                     building = None
                     continue
                 try:
@@ -749,15 +784,22 @@ class LiveRunner:
             if driver is None or not ready:  # 没打开成功就没有窗口可操作
                 done.append(f"{d.tool} 失败：还没有打开任何程序。上一个打不开就换一个，或者用 fail 说明")
                 continue
+            if d.tool == "find":
+                text = str(a.get("text", ""))
+                self._begin(run, f"找「{text}」", d.think)
+                found = driver.find(text)
+                done.append(f"找「{text}」：找到 {found} 项，排在当前画面最前面" if found
+                            else f"找「{text}」：没找到，可能要滚动，或者不在这个窗口")
+                continue
             if d.tool == "steps":  # 一次决定好几步，中间不再问模型：错了就停，把情况交回去
+                planned = dict(seen)
                 for one in (a.get("list") or [])[:MAX_BATCH]:
-                    now = dict(driver.elements())
                     sub = _Sub(str(one.get("tool", "")), one.get("args") or {}, d.think)
-                    self._agent_step(run, sub, driver, screen, variables, done, now, rec if building else None)
+                    self._act(run, sub, driver, screen, variables, done, planned, rec if building else None)
                     if (done[-1].endswith("（画面没有变化）") and sub.tool == "click") or "失败" in done[-1]:
                         break
                 continue
-            self._agent_step(run, d, driver, screen, variables, done, dict(seen), rec if building else None)
+            self._act(run, d, driver, screen, variables, done, dict(seen), rec if building else None)
         raise LiveError(f"走了 {AGENT_STEPS} 步还没做完", "这件事可能太复杂，拆小一点再试。")
 
     def _replay_backstage(self, run: Run, screen: Rect, driver: Driver, flow_id: str, app: str, inputs: dict) -> tuple[str, str]:
@@ -847,13 +889,24 @@ class LiveRunner:
             self.version += 1
         return reply
 
+    def _act(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], planned: dict,
+             rec: _Recording | None) -> None:
+        """动手前再看一眼：模型决定时看到的那个控件变了，就不做，让它看新的画面重新决定。"""
+        now = dict(driver.elements())
+        moved = target_moved(d.args, planned, now)
+        if moved:
+            done.append(moved)
+            self._touch()
+            return
+        self._agent_step(run, d, driver, screen, variables, done, now, rec)
+
     def _agent_step(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], seen: dict,
                     rec: _Recording | None = None) -> None:
         a = d.args
         if d.tool == "click":
             ref = str(a.get("target", ""))
             ref = next((r for r, t in seen.items() if ref in (r, t)), ref)
-            label = seen.get(ref, ref).rstrip("：")
+            label = unmark(seen.get(ref, ref)).rstrip("：")
             label = label.split("：")[0] if label.startswith("输入框") else label  # 框里的字每次不同，不进步骤名
             button, count, hold = str(a.get("button") or "left"), int(a.get("count") or 1), float(a.get("hold") or 0)
             mods = tuple(str(m) for m in a.get("modifiers") or ())
@@ -924,11 +977,16 @@ class LiveRunner:
                 else:
                     driver.drag(ref, to)
             elif d.tool == "type":
-                for ch in self._fill(text, variables):
+                filled = self._fill(text, variables)
+                gap = min(TYPE_GAP, TYPE_MAX / max(len(filled), 1))
+                for ch in filled:
                     self._check()
                     driver.type_char(ch)
                     self._typed(step, ch)
-                    self._sleep(TYPE_GAP)
+                    self._sleep(gap)
+                wrong = driver.read_back(filled)
+                if wrong is not None:
+                    raise LiveError(f"框里现在是「{wrong}」，和要输入的对不上")
             elif d.tool == "press_key":
                 driver.press_key(str(a.get("key", "")))
                 step.hit = True

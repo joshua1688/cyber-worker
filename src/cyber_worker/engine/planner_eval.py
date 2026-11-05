@@ -47,6 +47,9 @@ def judge(want: dict, d: Decision | None) -> str:
     if d is None:
         return "模型没有给出能执行的回答"
     tools = want["tool"] if isinstance(want["tool"], list) else [want["tool"]]
+    batch = d.args.get("list") if d.tool == "steps" and "steps" not in tools else None
+    if batch and isinstance(batch[0], dict):  # 一次多步：下一步做什么看第一步
+        d = Decision(d.think, str(batch[0].get("tool")), batch[0].get("args") or {})
     if d.tool not in tools:
         return f"工具应该是 {'/'.join(tools)}，实际是 {d.tool}"
     a = d.args
