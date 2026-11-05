@@ -402,7 +402,7 @@ function movesDialog(p, r) {
     const tag = i === r.i ? "现在" : i < r.i ? "已解锁" : `还差 ${(Growth.REALMS[i][1] - p.xp).toLocaleString()} 修为`;
     return `<button class="pn-move ${i === r.i ? "now" : ""}" type="button" data-play="${i}" title="看一遍"><em>${tag}</em><b>${realm} · ${esc(m.name)}</b><small>${esc(m.say)}</small><div class="pic">${Greet.route(i)}</div></button>`;
   }).join("");
-  return `<div class="pn-dialog" data-close><div class="pn-panel moves"><h2>招式</h2><p>每次进应用页，它都用现在的招式跟你打招呼。点一招，看右下角。</p><div class="pn-moves">${cells}</div>
+  return `<div class="pn-dialog" data-close><div class="pn-panel moves"><h2>招式</h2><p>进应用页时它会用现在的招式打招呼，也可以按住右下角的头像随时放。点一招，看右下角。</p><div class="pn-moves">${cells}</div>
     <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
 }
 function dialogHtml(p, r) {

@@ -22,7 +22,12 @@ const Greet = (() => {
   const LEAP_S = { 5: 2.02, default: 1.42 };  // 跳完多久气泡才出来
   const DEMO_MS = { 5: 3200, default: 2300 };
 
-  const state = { timers: [], parts: [], fab: null, demo: null };
+  const HOLD_SHOW = 200, HOLD_FULL = 700;  // 按下多久开始走圈、多久走满；还没开始走就松手算单击
+  const TRY_WAIT = 6000;                   // 突破时这么久没按就自己放一次，不卡住
+  const SPOT = { 0: 170, 1: 250, 2: 260, 3: 280, 4: 250, 5: 470 };  // 放招时光圈开多大：刚好装下动作
+  const SPOT_WAIT = 120;
+
+  const state = { timers: [], parts: [], fab: null, demo: null, off: [] };
 
   const later = (fn, ms) => { state.timers.push(setTimeout(fn, ms)); };
   const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
@@ -53,11 +58,16 @@ const Greet = (() => {
     } catch { return null; }
   }
 
-  function stop() {
+  function clear() {
     state.timers.splice(0).forEach(clearTimeout);
     state.parts.splice(0).forEach((n) => n.remove());
     state.fab?.classList.remove("greet-hop", ...[0, 1, 2, 3, 4, 5].map((i) => `greet-l${i}`));
     state.fab = null;
+  }
+
+  function stop() {
+    clear();
+    state.off.splice(0).forEach((fn) => fn());
     state.demo?.remove();
     state.demo = null;
   }
@@ -217,6 +227,101 @@ const Greet = (() => {
     later(stop, per(DEMO_MS, level));
   }
 
+  // 单击照常（进入助手），按住放招。走圈开始之后松手就是取消，不算单击。ready：现在能不能放（干活时不能）。
+  function hold(fab, ready, full) {
+    let timers = [], swallow = false;
+    const ring = () => {
+      const r = part("greet-hold");
+      r.innerHTML = '<svg viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="34" pathLength="1"/></svg>';
+      return r;
+    };
+    let shown = null;
+    const cancel = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      shown?.remove();
+      shown = null;
+    };
+    fab.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !ready()) return;
+      cancel();
+      swallow = false;
+      timers.push(setTimeout(() => { swallow = true; shown = ring(); }, HOLD_SHOW));
+      timers.push(setTimeout(() => { cancel(); swallow = true; full(); }, HOLD_FULL));
+    });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) fab.addEventListener(ev, cancel);
+    fab.addEventListener("click", (e) => {
+      if (swallow) { e.stopImmediatePropagation(); e.preventDefault(); swallow = false; }
+    }, true);
+  }
+
+  // 应用页的头像：按住放当前招式。
+  function bind(fab, level) {
+    hold(fab, () => fab.classList.contains("is-me") && !calm() && fits(level()), () => {
+      clear();
+      leap(fab, level());
+      later(clear, per(DEMO_MS, level()));
+    });
+  }
+
+  // 突破：全屏变黑，光打到头像上，引导用户按住试招；放完亮回来。放不下或减弱动态效果时什么也不做。
+  function unlock(level, ring, name) {
+    stop();
+    if (calm() || !fits(level)) return false;
+    const fab = document.createElement("div");
+    fab.className = `assist-fab is-me me-l${level} greet-try`;
+    fab.innerHTML = `<span class="assist-me-sm"><span class="assist-face">${ring}</span></span>`;
+    document.body.append(fab);
+    state.demo = fab;
+    const dark = document.createElement("div");
+    dark.className = "greet-dark";
+    dark.style.setProperty("--greet-r", `${SPOT_WAIT}px`);
+    const words = document.createElement("div");
+    words.className = "greet-words";
+    words.style.setProperty("--room", `${SPOT_WAIT}px`);
+    words.innerHTML = '<em>解锁新招式</em><b></b><span></span>';
+    words.querySelector("b").textContent = name;
+    words.querySelector("span").textContent = QUIPS.assistant.tryMove;
+    const arrow = document.createElement("i");
+    arrow.className = "greet-arrow";
+    arrow.textContent = "↘";
+    const pulse = document.createElement("div");
+    pulse.className = "greet-pulse";
+    document.body.append(dark, words, arrow, pulse);
+    let played = false;
+    const lightsUp = () => {
+      [dark, words, arrow, pulse].forEach((n) => n.remove());
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();  // 只跳过这一段，突破画面还在
+      clear();
+      lightsUp();
+    };
+    state.off.push(lightsUp);
+    document.addEventListener("keydown", onKey, true);
+    dark.addEventListener("click", () => { clear(); lightsUp(); });
+    const release = () => {
+      clear();
+      if (!played && dark.isConnected) {
+        played = true;
+        [arrow, pulse].forEach((n) => n.remove());
+        words.querySelector("span").remove();
+        dark.style.setProperty("--greet-r", `${SPOT[level]}px`);
+        words.style.setProperty("--room", `${SPOT[level]}px`);
+        leap(fab, level);
+        later(() => { clear(); lightsUp(); }, per(DEMO_MS, level));
+        return;
+      }
+      leap(fab, level);
+      later(clear, per(DEMO_MS, level));
+    };
+    hold(fab, () => true, release);
+    later(release, TRY_WAIT);
+    return true;
+  }
+
   // 图鉴里的路线小图（往左多少, 往上多少）
   const arc = (x0, x1, h) => Array.from({ length: 10 }, (_, i) => { const u = i / 9; return [x0 + (x1 - x0) * u, 4 * h * u * (1 - u)]; });
   const PATHS = {
@@ -236,5 +341,5 @@ const Greet = (() => {
     return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="${line}" stroke-linejoin="round" stroke-linecap="round"${level === 4 ? ` stroke-dasharray="2 ${line * 3}"` : ""}/><circle cx="${ox}" cy="${oy}" r="${w > 300 ? 22 : 14}" fill="var(--bg)" stroke="currentColor" stroke-width="${line}"/></svg>`;
   }
 
-  return { play, stop, demo, route };
+  return { play, stop, demo, route, bind, unlock };
 })();

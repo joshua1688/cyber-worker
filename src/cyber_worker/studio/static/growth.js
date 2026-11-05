@@ -178,21 +178,20 @@ const Growth = (() => {
     box.innerHTML = `<div class="pn-evo" style="--music:${SOUNDS.breakthrough.sec}s">${card(from, REALMS[from][0], "old")}${card(to.i, to.name, "new")}</div>
       <span class="pn-up-from">${REALMS[from][0]} → ${to.name}</span><h1>${escapeHtml(p.name)}悟了！</h1>
       <p class="pn-up-quip">${escapeHtml(QUIPS.pick(QUIPS.up[to.i]))}</p>
-      <button class="pn-up-move" type="button" data-move><i>✦</i><span><b>解锁新招式：${escapeHtml(QUIPS.moves[to.i].name)}</b><small>看右下角 · 以后它都这样跟你打招呼</small></span></button>
+      <div class="pn-up-move"><i>✦</i><b>解锁新招式：${escapeHtml(QUIPS.moves[to.i].name)}</b></div>
       ${learned.length ? `<p>这一境界里，它从你这儿学到了</p><ul>${learned.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : ""}
       <button class="btn primary" type="button" data-done>${to.next === null ? "功德圆满" : "继续修炼"}</button>`;
     const ring = p.portrait?.startsWith("data:") ? `<img src="${escapeHtml(p.portrait)}" alt="">` : escapeHtml(p.portrait || "🤖");
     const close = () => { box.remove(); document.removeEventListener("keydown", onKey); Greet.stop(); };
     const onKey = (e) => { if (e.key === "Escape" || e.key === "Enter") close(); };
     box.querySelector("[data-done]").addEventListener("click", close);
-    box.querySelector("[data-move]").addEventListener("click", () => Greet.demo(to.i, ring));
     document.addEventListener("keydown", onKey);
     document.body.append(box);
     box.querySelector("[data-done]").focus();
     // 声音真的响了动画才开始，两边同一时刻起步；声音迟迟不来也不让画面干等
     const go = () => {
       box.querySelector(".pn-evo").classList.add("go");
-      setTimeout(() => { if (box.isConnected) Greet.demo(to.i, ring); }, SOUNDS.breakthrough.sec * 1000);  // 进化完，招式接着来
+      setTimeout(() => { if (box.isConnected) Greet.unlock(to.i, ring, QUIPS.moves[to.i].name); }, SOUNDS.breakthrough.sec * 1000);  // 进化完，光打到头像上
     };
     Promise.race([sound("breakthrough"), new Promise((ok) => setTimeout(ok, 300))]).then(go);
   }

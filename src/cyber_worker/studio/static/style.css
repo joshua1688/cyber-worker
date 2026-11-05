@@ -2402,11 +2402,28 @@ button.pn-pick:hover { border-color: var(--border-strong); }
 [data-theme="light"] .greet-glint { background: radial-gradient(circle, rgba(184, 110, 255, .55) 0%, rgba(110, 200, 255, .3) 45%, transparent 72%); }
 [data-theme="light"] .greet-wing { filter: drop-shadow(0 0 2px rgba(90, 70, 190, .75)); }
 [data-theme="light"] .greet-feather { background: rgba(120, 100, 210, .75); box-shadow: none; }
+/* 按住放招：圆圈走满 */
+.greet-hold { position: fixed; right: 5px; bottom: 5px; z-index: 151; width: 76px; height: 76px; pointer-events: none; }
+.greet-hold svg { display: block; transform: rotate(-90deg); }
+.greet-hold circle { fill: none; stroke: var(--gold); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; filter: drop-shadow(0 0 4px var(--gold)); animation: greet-hold .5s linear both; }
+@keyframes greet-hold { to { stroke-dashoffset: 0; } }
+/* 突破：全屏变黑，光打到头像上 */
+@property --greet-r { syntax: "<length>"; inherits: false; initial-value: 120px; }
+.greet-dark { position: fixed; inset: 0; z-index: 100; --greet-r: 120px; background: radial-gradient(circle at calc(100% - 43px) calc(100% - 43px), rgba(255, 226, 150, .3) 0, rgba(255, 226, 150, .17) calc(var(--greet-r) * .65), rgba(255, 226, 150, .08) calc(var(--greet-r) - 2px), rgba(4, 5, 8, .97) calc(var(--greet-r) + 22px)); transition: --greet-r .45s cubic-bezier(.2, .8, .3, 1); animation: greet-dark .4s ease-out both; }
+@keyframes greet-dark { from { opacity: 0; } }
+.greet-words { position: fixed; z-index: 120; right: calc(var(--room) + 50px); bottom: calc(50px + var(--room) * .32); color: #fff; text-align: right; white-space: nowrap; pointer-events: none; transition: right .45s cubic-bezier(.2, .8, .3, 1), bottom .45s cubic-bezier(.2, .8, .3, 1); animation: greet-fade .4s ease-out both; }
+.greet-words em { font-style: normal; font-size: 18px; font-weight: 500; }
+.greet-words b { display: block; margin: 4px 0 10px; font-size: 48px; font-weight: 600; letter-spacing: 3px; color: var(--gold); text-shadow: 0 0 22px color-mix(in srgb, var(--gold) 60%, transparent); }
+.greet-words span { display: inline-block; padding: 7px 16px; border-radius: 999px; background: var(--gold); color: #10131a; font-size: 19px; font-weight: 600; }
+.greet-arrow { position: fixed; z-index: 155; right: 78px; bottom: 76px; font-style: normal; font-size: 40px; line-height: 1; font-weight: 700; color: var(--gold); text-shadow: 0 0 12px var(--gold); pointer-events: none; animation: greet-arrow .9s ease-in-out infinite; }
+@keyframes greet-arrow { 50% { transform: translate(7px, 7px); } }
+.greet-pulse { position: fixed; z-index: 149; right: 6px; bottom: 6px; width: 74px; height: 74px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--gold); box-shadow: 0 0 22px var(--gold); pointer-events: none; animation: greet-pulse 1.3s ease-in-out infinite; }
+@keyframes greet-pulse { 50% { transform: scale(1.1); opacity: .55; } }
+.assist-fab.greet-try { cursor: pointer; user-select: none; }
 /* 突破：解锁新招式 */
-.pn-up-move { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; margin: 2px 0 14px; border-radius: 12px; border: 1px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pn-up-move { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; margin: 2px 0 14px; border-radius: 12px; border: 1px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); text-align: left; }
 .pn-up-move i { font-style: normal; font-size: 18px; color: var(--gold); }
-.pn-up-move b { display: block; font-size: 15px; font-weight: 600; color: var(--gold); }
-.pn-up-move small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--text-2); }
+.pn-up-move b { font-size: 15px; font-weight: 600; color: var(--gold); }
 [data-theme="light"] .pn-up-move b, [data-theme="light"] .pn-up-move i { color: #c9820a; }
 /* 人格页：阶梯写招式名，点开是图鉴 */
 .pn-ladder { padding: 10px 14px 10px 12px; margin: -10px 0 0 -12px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 42%, transparent); cursor: pointer; }

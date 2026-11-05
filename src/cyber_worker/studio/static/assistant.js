@@ -177,6 +177,7 @@
     live.classList.toggle("idle", !running);
     if (S.liveOpen) { placeLive(); wake(); }
   }
+  Greet.bind(fab, () => me()?.level ?? 0);  // 按住放招，单击照常打开
   fab.addEventListener("click", () => { S.open = true; S.openedAt = Date.now(); sync(); input.focus(); });
   assist.querySelector("[data-close]").addEventListener("click", () => { S.open = false; sync(); fab.focus(); });
   live.querySelector("[data-min]").addEventListener("click", () => { S.liveOpen = false; S.liveClosedByUser = true; sync(); });
