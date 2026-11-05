@@ -32,7 +32,7 @@ const Growth = (() => {
     const part = next === null ? 1 : (xp - REALMS[i][1]) / (next - REALMS[i][1]);
     const stage = next === null ? "" : part < 1 / 3 ? "初期" : part < 2 / 3 ? "中期" : "后期";
     return {
-      i, next, stage, name: REALMS[i][0], nextName: REALMS[i + 1]?.[0] ?? null,
+      i, next, stage, name: REALMS[i][0], almost: next !== null && next - xp <= REVIEW_CAP, nextName: REALMS[i + 1]?.[0] ?? null,
       label: stage ? `${REALMS[i][0]} · ${stage}` : REALMS[i][0],
       pct: next === null ? 100 : Math.min(100, xp / next * 100),
     };

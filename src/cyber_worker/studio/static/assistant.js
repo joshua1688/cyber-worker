@@ -214,7 +214,7 @@
     if (d.status === "waiting") return chainHtml({ ...d, status: "done", steps: d.steps.slice(run.base || 0) });
     if (d.status === "running") {
       d = { ...d, steps: d.steps.slice(run.base || 0) };
-      return `<div class="assist-title"><span class="assist-spin sm"></span><span class="assist-shimmer">${me() ? esc(run.line || (run.line = pickOne(QUIPS.assistant.working))) : "正在规划……"}</span><small>${d.sec} 秒</small></div>
+      return `<div class="assist-title"><span class="assist-spin sm"></span><span class="assist-shimmer">${me() ? esc(run.line || (run.line = pickOne(QUIPS.assistant.voices[Growth.load()?.type?.slice(0, 2)]?.working || QUIPS.assistant.working))) : "正在规划……"}</span><small>${d.sec} 秒</small></div>
         ${chainHtml(d)}
         <div class="assist-acts"><button class="btn sm" type="button" data-stop>停下</button></div>`;
     }

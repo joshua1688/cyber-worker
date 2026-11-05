@@ -1507,7 +1507,7 @@ def test_apps_list_flows_with_their_last_run(client):
     (m,) = app["flows"]
     assert app["platform"] == "demo" and app["title"] == "Demo"
     assert m["id"] == sid and m["description"] == "在群里发一条消息" and m["last"] is None
-    assert m["steps"] >= 2 and app["today"] == {"runs": 0, "bad": 0}
+    assert m["steps"] >= 2 and app["today"] == {"runs": 0, "bad": 0, "done": 0}
 
     with client.websocket_connect(WS) as ws:
         client.post(f"/api/flows/{sid}/run", json={"dry_run": True})
@@ -1516,7 +1516,15 @@ def test_apps_list_flows_with_their_last_run(client):
     (app,) = client.get("/api/apps").json()
     last = app["flows"][0]["last"]
     assert last["dry_run"] and not last["bad"] and app["today"]["runs"] == 1
+    assert app["today"]["done"] == 0  # 空跑不算干完活
     assert client.get("/apps").status_code == 200
+
+    with client.websocket_connect(WS) as ws:
+        client.post(f"/api/flows/{sid}/run", json={"dry_run": False})
+        while ws.receive_json().get("state") != "done":
+            pass
+    (app,) = client.get("/api/apps").json()
+    assert app["today"]["runs"] == 2 and app["today"]["bad"] == 0 and app["today"]["done"] == 1
 
 
 def test_rename_from_the_app_page_keeps_run_history(client):

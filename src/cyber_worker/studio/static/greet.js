@@ -5,11 +5,17 @@
 const Greet = (() => {
   const LAST = "cw.greet.last";       // 上次说话的时间
   const BAD = "cw.greet.bad";         // 失败已经说过了：今天 + 次数，没变就不再说
-  const QUIET_MS = 10 * 60 * 1000;    // 这么久内再进来只跳不说
-  const STILL_MS = 30 * 1000;         // 这么久内再进来（点进应用又退回来）跳也不跳
+  const QUIET_MS = 10 * 60 * 1000;    // 这么久内再进来，什么都不做
+  const WAVED = "cw.greet.waved";     // 上次挥手的时间；这次打开程序挥过没有
+  const WAVE_GAP_MS = 2 * 3600 * 1000;  // 隔这么久没挥，再挥一次
+  const SIGNATURE_RATE = .2;          // 有人格的角色，这么高的机会说自己那句
+  const SAID = "cw.greet.said";       // 每类台词还没说过的：说完一轮才重复
+  const TRIED = "cw.greet.tried";     // 亲手放过的最高境界的招式
   const AWAY_MS = 3 * 24 * 3600 * 1000;  // 这么久没来算「很久没来」
-  const SHOW_MS = 7000;               // 气泡留多久（跳的时间不算）
-  const FIRST_MS = 11000;             // 第一次的气泡字多，留久一点
+  const SHOW_MS = 3000;               // 气泡留多久（跳的时间不算）
+  const LONG_MS = 7000;               // 第一次的自我介绍、失败提醒：字多，留久一点
+  const PLAY_RESET = 60 * 1000;       // 停手这么久，连续玩的次数重新算
+  const PLAY_TIERS = [3, 6, 10];      // 第几下开始换一种态度
   const CLEAR_MS = 2000;
   const DUST = [[-32, -5], [-18, -18], [0, -24], [18, -18], [32, -5]];
   const RING = 43;                    // 圆圈中心离右边、下边多远
@@ -27,7 +33,7 @@ const Greet = (() => {
   const SPOT = { 0: 170, 1: 250, 2: 260, 3: 280, 4: 250, 5: 470 };  // 放招时光圈开多大：刚好装下动作
   const SPOT_WAIT = 120;
 
-  const state = { timers: [], parts: [], fab: null, demo: null, off: [] };
+  const state = { timers: [], parts: [], fab: null, demo: null, off: [], plays: 0, playedAt: 0 };
 
   const later = (fn, ms) => { state.timers.push(setTimeout(fn, ms)); };
   const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
@@ -35,27 +41,102 @@ const Greet = (() => {
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const fits = (level) => innerHeight >= per(NEED_H, level) && innerWidth >= per(NEED_W, level);
 
-  // 说哪句：失败优先（要说正经话）；第一次自我介绍；很久没来；否则看现在几点。
-  function line(now, last, failed) {
-    if (failed) return { title: `${failed.title}今天失败了 ${failed.bad} 次`, sub: "点这里看看是哪一步。", href: `/apps?app=${encodeURIComponent(failed.platform)}`, plain: true };
-    const g = QUIPS.assistant.greet;
-    if (!last) return g.first;
-    if (now - last > AWAY_MS) return pickOne(g.back);
-    const h = new Date(now).getHours();
-    return pickOne(h < 6 || h >= 23 ? g.night : h < 10 ? g.morning : g.day);
+  // 每类台词洗一遍牌，说完一轮才重复，也不会连着两次说同一句。存下来：进页面是新页面，也要接着上次。
+  function pick(key, list) {
+    let said = {};
+    try { said = JSON.parse(localStorage.getItem(SAID)) || {}; } catch { /* 坏了就从头来 */ }
+    let bag = (said[key]?.bag || []).filter((i) => i < list.length);
+    if (!bag.length) bag = list.map((_, i) => i).filter((i) => list.length < 2 || i !== said[key]?.last);
+    const at = bag[Math.floor(Math.random() * bag.length)];
+    said[key] = { bag: bag.filter((i) => i !== at), last: at };
+    try { localStorage.setItem(SAID, JSON.stringify(said)); } catch { /* 存不下也能说话 */ }
+    return list[at];
   }
 
-  // 今天有失败、而且这个次数还没说过：取第一个。只在总览页说（进了应用，失败就在眼前）。
-  async function failure() {
-    if (new URLSearchParams(location.search).has("app")) return null;
+  // 角色的名字、境界、这会儿的真实情况填进台词
+  const moveName = (level) => QUIPS.moves[level]?.name || "";
+  function voiced(line, extra = {}) {
+    const p = Growth.load();
+    const fill = (text) => text?.replaceAll("{name}", p?.name || "我").replaceAll("{realm}", p ? Growth.realm(p.xp).name : "")
+      .replaceAll("{n}", extra.n ?? "").replaceAll("{move}", extra.move ?? "").replaceAll("{next}", extra.next ?? "");
+    return { ...line, title: fill(line.title), sub: fill(line.sub) };
+  }
+
+  // 把玩时的台词是一句话：合成一行，不分标题和小字
+  const oneLine = (line) => (line.sub ? { ...line, title: `${line.title}${/[？！。…]$/.test(line.title) ? "" : "，"}${line.sub}`, sub: undefined } : line);
+
+  // 进应用页说哪句：失败优先（说正经话）；第一次自我介绍；很久没来；有待审核就提一句；否则看现在几点。
+  function line(now, last, failed, level, ranOk) {
+    if (failed) return { title: `${failed.title}今天失败了 ${failed.bad} 次`, sub: "点这里看看是哪一步。", href: `/apps?app=${encodeURIComponent(failed.platform)}`, plain: true };
+    const g = QUIPS.assistant.greet;
+    if (!last) return voiced(g.first);
+    if (now - last > AWAY_MS) {
+      const code = Growth.load()?.type?.slice(0, 2);
+      const voice = QUIPS.assistant.voices[code];
+      return voice ? voiced(pick(`${code}-back`, voice.back)) : voiced(pick("back", g.back));
+    }
+    // 这会儿真发生的事：有就约三成机会提一句，多了也只说一件
+    const waiting = Growth.pendingReviews?.() || 0;
+    const p = Growth.load();
+    const r = p && Growth.realm(p.xp);
+    const news = [
+      untried(level) && ["fresh", { move: moveName(level) }],
+      r?.almost && waiting && ["almost", { next: r.nextName }],
+      ranOk && ["done", {}],
+      waiting && ["pending", { n: waiting }],
+    ].filter(Boolean);
+    if (news.length && Math.random() < .3) {
+      const [key, extra] = pickOne(news);
+      return voiced(pick(key, g[key]), extra);
+    }
+    const type = p?.type;
+    const voice = QUIPS.assistant.voices[type?.slice(0, 2)];
+    if (voice && Math.random() < SIGNATURE_RATE) return voiced({ title: QUIPS.assistant.signature[type] });
+    const h = new Date(now).getHours();
+    const when = h < 6 || h >= 23 ? "night" : h < 10 ? "morning" : "day";
+    return voice ? voiced(pick(`${type.slice(0, 2)}-${when}`, voice[when])) : voiced(pick(when, g[when]));
+  }
+
+  // 从某个应用退回总览：不打招呼，来回点才不烦。进了应用里面也不打招呼。
+  function walkingAround() {
+    if (new URLSearchParams(location.search).has("app")) return true;
     try {
-      const bad = (await api("GET", "/api/apps")).find((a) => a.today?.bad);
-      if (!bad) return null;
+      const from = new URL(document.referrer);
+      return from.origin === location.origin && from.pathname === "/apps" && from.searchParams.has("app");
+    } catch { return false; }
+  }
+
+  // 挥手是见面礼：这次打开程序第一次见，或者隔了很久才挥。来回点、刷新都不挥
+  function shouldWave(now) {
+    const fresh = !sessionStorage.getItem(WAVED);
+    const away = now - (Number(localStorage.getItem(WAVED)) || 0) > WAVE_GAP_MS;
+    if (!fresh && !away) return false;
+    sessionStorage.setItem(WAVED, "1");
+    localStorage.setItem(WAVED, String(now));
+    return true;
+  }
+
+  // 新招式放过没有。第一次见到的角色不算「新」：只有之后突破的才提醒
+  function untried(level) {
+    const seen = localStorage.getItem(TRIED);
+    if (seen === null) { localStorage.setItem(TRIED, String(level)); return false; }
+    return level > Number(seen);
+  }
+  const markTried = (level) => {
+    if (level > Number(localStorage.getItem(TRIED) || 0) || localStorage.getItem(TRIED) === null) localStorage.setItem(TRIED, String(level));
+  };
+
+  // 今天的情况。failed：有失败、而且这个次数还没说过，取第一个。ranOk：今天真跑完过活，一次失败也没有。
+  async function today() {
+    try {
+      const apps = await api("GET", "/api/apps");
+      const bad = apps.find((a) => a.today?.bad);
+      if (!bad) return { failed: null, ranOk: apps.some((a) => a.today?.done) };
       const key = `${new Date().toLocaleDateString("sv")}/${bad.platform}/${bad.today.bad}`;
-      if (localStorage.getItem(BAD) === key) return null;
+      if (localStorage.getItem(BAD) === key) return { failed: null, ranOk: false };
       localStorage.setItem(BAD, key);
-      return { platform: bad.platform, title: bad.title, bad: bad.today.bad };
-    } catch { return null; }
+      return { failed: { platform: bad.platform, title: bad.title, bad: bad.today.bad }, ranOk: false };
+    } catch { return { failed: null, ranOk: false }; }
   }
 
   function clear() {
@@ -170,17 +251,20 @@ const Greet = (() => {
       title.append(c);
     });
     const after = wait + .08 + [...say.title].length * .05;
-    if (!say.plain) {  // 报错不挥手
+    if (say.wave) {  // 只有打招呼才挥手：把玩时、报错时都不挥
       const hi = document.createElement("span");
       hi.className = "greet-hi";
       hi.textContent = "👋";
       hi.style.animationDelay = `${after + .2}s`;
       title.append(hi);
     }
-    const sub = document.createElement("small");
-    sub.textContent = say.sub;
-    sub.style.animationDelay = `${after + .1}s`;
-    b.append(title, sub);
+    b.append(title);
+    if (say.sub) {
+      const sub = document.createElement("small");
+      sub.textContent = say.sub;
+      sub.style.animationDelay = `${after + .1}s`;
+      b.append(sub);
+    }
     b.addEventListener("click", () => {
       if (say.href) { location.href = say.href; return; }
       open(b.getBoundingClientRect());
@@ -190,30 +274,34 @@ const Greet = (() => {
     return b;
   }
 
-  // fab：右下角的圆圈按钮；open(气泡的位置)：打开聊天窗。已经开着窗、正在干活、在看引导时不打招呼。
-  async function play(fab, level, open) {
-    if (document.hidden || document.querySelector(".tour-pop")) return;
-    const now = Date.now();
-    const last = Number(localStorage.getItem(LAST)) || 0;
-    const since = now - last;
-    if (last && since < STILL_MS) return;
-    const talk = !last || since >= QUIET_MS;
-    const moves = fab.classList.contains("is-me") && !calm() && fits(level);
-    const failed = talk ? await failure() : null;
-    if (fab.hidden) return;  // 等数据的时候窗口被打开了
-    stop();
-    localStorage.setItem(LAST, String(now));
-    if (moves) leap(fab, level);
-    if (!talk) { later(stop, per(DEMO_MS, level)); return; }
-    const wait = moves ? per(LEAP_S, level) : 0;
-    const b = bubble(line(now, last, failed), wait, open);
-    const show = last ? SHOW_MS : FIRST_MS;
+  // 放完招说话。气泡留一会儿；鼠标放上去就不走。
+  function talk(say, wait, open, show) {
+    const b = bubble(say, wait, open);
     let timer;
-    const leave = () => { b.classList.add("greet-bye"); later(stop, 400); };
+    const leave = () => { b.classList.add("greet-bye"); later(() => b.remove(), 400); };
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(leave, ms); state.timers.push(timer); };
     arm(wait * 1000 + show);
-    b.addEventListener("mouseenter", () => clearTimeout(timer));  // 正在看就不走
+    b.addEventListener("mouseenter", () => clearTimeout(timer));
     b.addEventListener("mouseleave", () => arm(CLEAR_MS));
+  }
+
+  // 进应用页：放招，放完冒泡提醒「我在这儿」。fab：右下角的圆圈按钮；open(气泡的位置)：打开聊天窗。
+  // 已经开着窗、正在干活、在看引导时不打招呼。
+  async function play(fab, level, open) {
+    if (document.hidden || document.querySelector(".tour-pop") || walkingAround()) return;
+    const now = Date.now();
+    const last = Number(localStorage.getItem(LAST)) || 0;
+    const moves = fab.classList.contains("is-me") && !calm() && fits(level);
+    const { failed, ranOk } = await today();
+    if (fab.hidden) return;  // 等数据的时候窗口被打开了
+    // 刚打过招呼就安静：来回点、刷新不打扰。新失败要说，这次打开程序第一次见也要有
+    if (!failed && sessionStorage.getItem(WAVED) && now - last < QUIET_MS) return;
+    stop();
+    localStorage.setItem(LAST, String(now));
+    if (moves && !failed) leap(fab, level);
+    const say = { ...line(now, last, failed, level, ranOk), wave: !failed && shouldWave(now) };
+    talk(say, moves && !failed ? per(LEAP_S, level) : 0, open, !last || failed ? LONG_MS : SHOW_MS);
+    later(() => { if (!state.parts.some((n) => n.classList.contains("greet-bubble") && n.isConnected)) clear(); }, per(DEMO_MS, level) + (!last || failed ? LONG_MS : SHOW_MS));
   }
 
   // 突破画面、图鉴：在右下角真的演示一遍，位置和以后看到的一样。ring：圆圈里放什么（HTML）。
@@ -258,12 +346,21 @@ const Greet = (() => {
     }, true);
   }
 
-  // 应用页的头像：按住放当前招式。
-  function bind(fab, level) {
+  // 应用页的头像：按住放当前招式，放完说一句；连着玩，态度越来越不一样。
+  function bind(fab, level, open) {
     hold(fab, () => fab.classList.contains("is-me") && !calm() && fits(level()), () => {
+      const now = Date.now();
+      state.plays = now - state.playedAt > PLAY_RESET ? 1 : state.plays + 1;
+      state.playedAt = now;
       clear();
       leap(fab, level());
-      later(clear, per(DEMO_MS, level()));
+      const tier = PLAY_TIERS.filter((n) => state.plays >= n).length;
+      const lv = level();
+      markTried(lv);
+      const own = tier < 2 && Math.random() < .5;  // 刚开始玩：一半是这个境界的语气（换了旧招式，语气还是现在的境界）
+      const tone = Growth.realm(Growth.load()?.xp ?? 0).i;
+      const said = own ? pick(`realm${tone}`, QUIPS.assistant.playRealm[tone]) : pick(`play${tier}`, QUIPS.assistant.play[tier]);
+      talk(oneLine(voiced(said, { move: moveName(lv) })), per(LEAP_S, lv), open, SHOW_MS);
     });
   }
 
@@ -320,7 +417,7 @@ const Greet = (() => {
       leap(fab, level);
       later(clear, per(DEMO_MS, level));
     };
-    hold(fab, () => true, release);
+    hold(fab, () => true, () => { markTried(level); release(); });
     later(release, TRY_WAIT);
     return true;
   }

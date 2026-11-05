@@ -288,7 +288,8 @@ class Studio:
             out.append({"platform": platform, "title": title,
                         "icon_custom": (self.root / platform / CUSTOM_ICON).is_file(),
                         "flows": flows, "last_at": max(runs_at, default=None),  # 「最近用过」排序用
-                        "today": {"runs": len(mine), "bad": sum(r["bad"] for r in mine)}})
+                        "today": {"runs": len(mine), "bad": sum(r["bad"] for r in mine),
+                                  "done": sum(not (r["bad"] or r["dry_run"] or r["stopped"]) for r in mine)}})
         return out
 
     def unique_stem(self, platform: str, stem: str) -> str:
