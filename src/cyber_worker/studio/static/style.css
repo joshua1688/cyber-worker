@@ -2288,3 +2288,145 @@ button.pn-pick:hover { border-color: var(--border-strong); }
 .fold-mini .icon { width: 14px; height: 14px; opacity: .85; }
 .fold-body { padding-bottom: 4px; }
 .fold-body .add-item { padding-left: 22px; }
+
+/* 助手打招呼：头像往左弧线跳出圆圈再跳回来，然后气泡。轨迹是算好的抛物线（水平匀速、竖直抛物），圆圈不跟着飞 */
+.assist-face { display: inline-grid; place-items: center; transform-origin: 50% 100%; }
+.assist-fab.is-me.greet-hop, .assist-fab.is-me.greet-hop .assist-me-sm { overflow: visible; }
+.assist-fab.is-me.greet-hop { animation: greet-ring 1.9s both; }
+.greet-hop .assist-face { animation: greet-leap 1.7s both; }
+@keyframes greet-leap {
+  0% { transform: none; }
+  5% { transform: translate(-3px, 0) rotate(-14deg); }
+  11.8% { transform: translate(-2px, 4px) rotate(-10deg) scale(1.16, .8); }
+  15.2% { transform: translate(-15.6px, -34.8px) rotate(-6.2deg) scale(1.068); }
+  18.5% { transform: translate(-29.1px, -60.8px) rotate(-11.6deg) scale(1.129); }
+  21.9% { transform: translate(-42.7px, -78.2px) rotate(-15.6deg) scale(1.173); }
+  25.2% { transform: translate(-56.2px, -86.9px) rotate(-17.7deg) scale(1.197); }
+  28.6% { transform: translate(-69.8px, -86.9px) rotate(-17.7deg) scale(1.197); }
+  31.9% { transform: translate(-83.3px, -78.2px) rotate(-15.6deg) scale(1.173); }
+  35.3% { transform: translate(-96.9px, -60.8px) rotate(-11.6deg) scale(1.129); }
+  38.6% { transform: translate(-110.4px, -34.8px) rotate(-6.2deg) scale(1.068); }
+  42% { transform: translate(-124px, 0); }
+  46% { transform: translate(-124px, 4px) scale(1.18, .8); }
+  50% { transform: translate(-124px, 0); }
+  53.3% { transform: translate(-110.2px, -23.7px) rotate(4.8deg) scale(1.068); }
+  56.5% { transform: translate(-96.4px, -41.5px) rotate(9.0deg) scale(1.129); }
+  59.8% { transform: translate(-82.7px, -53.3px) rotate(12.1deg) scale(1.173); }
+  63.1% { transform: translate(-68.9px, -59.3px) rotate(13.8deg) scale(1.197); }
+  66.3% { transform: translate(-55.1px, -59.3px) rotate(13.8deg) scale(1.197); }
+  69.6% { transform: translate(-41.3px, -53.3px) rotate(12.1deg) scale(1.173); }
+  72.9% { transform: translate(-27.6px, -41.5px) rotate(9.0deg) scale(1.129); }
+  76.1% { transform: translate(-13.8px, -23.7px) rotate(4.8deg) scale(1.068); }
+  79.4% { transform: none; }
+  84% { transform: translateY(4px) scale(1.18, .8); }
+  91% { transform: translateY(-5px) scale(.97, 1.05); }
+  100% { transform: none; }
+}
+@keyframes greet-ring { 0%, 10.5% { transform: none; } 13% { transform: scale(.92); } 20% { transform: scale(1.04); } 27%, 71% { transform: none; } 75% { transform: scale(1.14); } 82% { transform: scale(.96); } 90%, 100% { transform: none; } }
+.greet-dust { position: fixed; z-index: 149; width: 5px; height: 5px; border-radius: 50%; background: var(--text-2); pointer-events: none; animation: greet-dust .5s ease-out both; }
+@keyframes greet-dust { 0% { opacity: 0; transform: none; } 6% { opacity: .9; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.3); } }
+.greet-ripple { position: fixed; right: 16px; bottom: 16px; z-index: 149; width: 54px; height: 54px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; animation: greet-ripple .6s ease-out 1.35s both; }
+@keyframes greet-ripple { 0% { opacity: 0; transform: scale(1); } 1% { opacity: .9; } 100% { opacity: 0; transform: scale(1.55); } }
+.greet-bubble { position: fixed; right: 84px; bottom: 20px; z-index: 151; width: max-content; max-width: 290px; padding: 11px 14px; border-radius: 14px 14px 4px 14px; background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); font: inherit; font-size: 14px; line-height: 1.45; text-align: left; box-shadow: 0 8px 28px rgba(0, 0, 0, .3); transform-origin: 100% 100%; cursor: pointer; animation: greet-pop .42s cubic-bezier(.2, 1.5, .4, 1) both; }
+.greet-bubble::after { content: ""; position: absolute; right: -6px; bottom: 12px; width: 10px; height: 10px; background: var(--surface-2); border-right: 1px solid var(--border-strong); border-top: 1px solid var(--border-strong); transform: rotate(45deg); }
+.greet-bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.greet-bubble b { font-weight: 600; }
+.greet-bubble small { display: block; margin-top: 2px; color: var(--text-2); font-size: 13px; animation: greet-fade .3s ease-out both; }
+.greet-bubble.greet-bye { animation: greet-bye .32s ease-in both; }
+.greet-c { display: inline-block; animation: greet-c .34s cubic-bezier(.2, 1.7, .4, 1) both; }
+.greet-hi { display: inline-block; margin-left: 3px; font-size: 1.28em; line-height: 1; transform-origin: 70% 85%; animation: greet-hi 1.4s ease-in-out both; }
+@keyframes greet-pop { from { opacity: 0; transform: translateX(10px) scale(.6); } to { opacity: 1; transform: none; } }
+@keyframes greet-bye { to { opacity: 0; transform: translateX(26px) scale(.25); } }
+@keyframes greet-c { from { opacity: 0; transform: translateY(8px) scale(.5); } to { opacity: 1; transform: none; } }
+@keyframes greet-fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes greet-hi { 0% { opacity: 0; transform: scale(.3) rotate(-30deg); } 10% { opacity: 1; transform: scale(1.15); } 25% { transform: rotate(24deg); } 40% { transform: rotate(-14deg); } 55% { transform: rotate(24deg); } 70% { transform: rotate(-14deg); } 85% { transform: rotate(14deg); } 100% { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .assist-fab.is-me.greet-hop, .greet-hop .assist-face, .greet-bubble, .greet-bubble small, .greet-bubble.greet-bye, .greet-c, .greet-hi { animation: none; } }
+
+/* 每个境界一个招式。l1 用上面的 greet-leap。招式只是样子，和发送规则没有关系 */
+.greet-demo { pointer-events: none; }
+.assist-fab.greet-l0.greet-hop .assist-face { animation-name: greet-l0; }
+.assist-fab.greet-l2.greet-hop .assist-face { animation-name: greet-l2; }
+.assist-fab.greet-l3.greet-hop .assist-face { animation-name: greet-l3; }
+.assist-fab.greet-l4.greet-hop .assist-face { animation-name: greet-l4; }
+.assist-fab.greet-l5.greet-hop .assist-face { position: relative; animation: greet-l5 2.4s ease-in-out both; }
+.assist-fab.is-me.greet-l1.greet-hop { animation-name: greet-ring-l1; }
+.assist-fab.is-me.greet-l5.greet-hop { animation: greet-ring-l5 2.6s both; }
+@keyframes greet-l0 { 0% { transform: none; } 5% { transform: translate(-3px, 0) rotate(-14deg); } 11.8% { transform: translate(-2px, 4px) rotate(-10deg) scale(1.16, .8); } 15.2% { transform: translate(-8.7px, -11.9px) rotate(-6.2deg) scale(1.068); } 18.5% { transform: translate(-15.3px, -20.7px) rotate(-11.6deg) scale(1.129); } 21.9% { transform: translate(-22.0px, -26.7px) rotate(-15.6deg) scale(1.173); } 25.2% { transform: translate(-28.7px, -29.6px) rotate(-17.7deg) scale(1.197); } 28.6% { transform: translate(-35.3px, -29.6px) rotate(-17.7deg) scale(1.197); } 31.9% { transform: translate(-42.0px, -26.7px) rotate(-15.6deg) scale(1.173); } 35.3% { transform: translate(-48.7px, -20.7px) rotate(-11.6deg) scale(1.129); } 38.6% { transform: translate(-55.3px, -11.9px) rotate(-6.2deg) scale(1.068); } 42% { transform: translate(-62px, 0); } 46% { transform: translate(-62px, 4px) scale(1.18, .8); } 50% { transform: translate(-62px, 0); } 53.3% { transform: translate(-55.1px, -8.7px) rotate(4.8deg) scale(1.068); } 56.5% { transform: translate(-48.2px, -15.2px) rotate(9.0deg) scale(1.129); } 59.8% { transform: translate(-41.3px, -19.6px) rotate(12.1deg) scale(1.173); } 63.1% { transform: translate(-34.4px, -21.7px) rotate(13.8deg) scale(1.197); } 66.3% { transform: translate(-27.6px, -21.7px) rotate(13.8deg) scale(1.197); } 69.6% { transform: translate(-20.7px, -19.6px) rotate(12.1deg) scale(1.173); } 72.9% { transform: translate(-13.8px, -15.2px) rotate(9.0deg) scale(1.129); } 76.1% { transform: translate(-6.9px, -8.7px) rotate(4.8deg) scale(1.068); } 79.4% { transform: none; } 83% { transform: translateY(3px) scale(1.2, .76); } 87% { transform: rotate(-11deg); } 91% { transform: rotate(9deg); } 95% { transform: rotate(-5deg); } 100% { transform: none; } }
+@keyframes greet-l2 { 0% { transform: none; } 5% { transform: translate(-3px, 0) rotate(-14deg); } 11.8% { transform: translate(-2px, 4px) rotate(-10deg) scale(1.16, .8); } 13.2% { transform: translate(-8.2px, -16.6px) rotate(-4.1deg) scale(1.068); } 14.5% { transform: translate(-14.4px, -29.0px) rotate(-7.7deg) scale(1.129); } 15.9% { transform: translate(-20.7px, -37.3px) rotate(-10.4deg) scale(1.173); } 17.2% { transform: translate(-26.9px, -41.5px) rotate(-11.8deg) scale(1.197); } 18.6% { transform: translate(-33.1px, -41.5px) rotate(-11.8deg) scale(1.197); } 19.9% { transform: translate(-39.3px, -37.3px) rotate(-10.4deg) scale(1.173); } 21.3% { transform: translate(-45.6px, -29.0px) rotate(-7.7deg) scale(1.129); } 22.6% { transform: translate(-51.8px, -16.6px) rotate(-4.1deg) scale(1.068); } 24% { transform: translate(-58px, 0); } 26% { transform: translate(-58px, 4px) scale(1.18, .8); } 28% { transform: translate(-58px, 0); } 29.4% { transform: translate(-65.1px, -19.8px) rotate(-4.8deg) scale(1.068); } 30.9% { transform: translate(-72.2px, -34.6px) rotate(-9.0deg) scale(1.129); } 32.3% { transform: translate(-79.3px, -44.4px) rotate(-12.1deg) scale(1.173); } 33.8% { transform: translate(-86.4px, -49.4px) rotate(-13.8deg) scale(1.197); } 35.2% { transform: translate(-93.6px, -49.4px) rotate(-13.8deg) scale(1.197); } 36.7% { transform: translate(-100.7px, -44.4px) rotate(-12.1deg) scale(1.173); } 38.1% { transform: translate(-107.8px, -34.6px) rotate(-9.0deg) scale(1.129); } 39.6% { transform: translate(-114.9px, -19.8px) rotate(-4.8deg) scale(1.068); } 41% { transform: translate(-122px, 0); } 45% { transform: translate(-122px, 4px) scale(1.18, .8); } 49% { transform: translate(-122px, 0); } 52.4% { transform: translate(-108.4px, -32.4px) rotate(4.8deg) scale(1.068); } 55.8% { transform: translate(-94.9px, -56.7px) rotate(9.0deg) scale(1.129); } 59.1% { transform: translate(-81.3px, -72.9px) rotate(12.1deg) scale(1.173); } 62.5% { transform: translate(-67.8px, -81.0px) rotate(13.8deg) scale(1.197); } 65.9% { transform: translate(-54.2px, -81.0px) rotate(13.8deg) scale(1.197); } 69.3% { transform: translate(-40.7px, -72.9px) rotate(12.1deg) scale(1.173); } 72.6% { transform: translate(-27.1px, -56.7px) rotate(9.0deg) scale(1.129); } 76.0% { transform: translate(-13.6px, -32.4px) rotate(4.8deg) scale(1.068); } 79.4% { transform: none; } 84% { transform: translateY(4px) scale(1.18, .8); } 91% { transform: translateY(-5px) scale(.97, 1.05); } 100% { transform: none; } }
+@keyframes greet-l3 { 0% { transform: none; } 5% { transform: translate(-3px, 0) rotate(-14deg); } 11.8% { transform: translate(-2px, 4px) rotate(-10deg) scale(1.16, .8); } 15.2% { transform: translate(-17.3px, -47.4px) rotate(-6.2deg) scale(1.068); } 18.5% { transform: translate(-32.7px, -83.0px) rotate(-11.6deg) scale(1.129); } 21.9% { transform: translate(-48.0px, -106.7px) rotate(-15.6deg) scale(1.173); } 25.2% { transform: translate(-63.3px, -118.5px) rotate(-17.7deg) scale(1.197); } 28.6% { transform: translate(-78.7px, -118.5px) rotate(-17.7deg) scale(1.197); } 31.9% { transform: translate(-94.0px, -106.7px) rotate(-15.6deg) scale(1.173); } 35.3% { transform: translate(-109.3px, -83.0px) rotate(-11.6deg) scale(1.129); } 38.6% { transform: translate(-124.7px, -47.4px) rotate(-6.2deg) scale(1.068); } 42% { transform: translate(-140px, 0); } 46% { transform: translate(-140px, 4px) scale(1.18, .8); } 50% { transform: translate(-140px, 0); } 53.3% { transform: translate(-124.4px, -33.2px) rotate(4.8deg) scale(1.068); } 56.5% { transform: translate(-108.9px, -58.1px) rotate(9.0deg) scale(1.129); } 59.8% { transform: translate(-93.3px, -74.7px) rotate(12.1deg) scale(1.173); } 63.1% { transform: translate(-77.8px, -83.0px) rotate(13.8deg) scale(1.197); } 66.3% { transform: translate(-62.2px, -83.0px) rotate(13.8deg) scale(1.197); } 69.6% { transform: translate(-46.7px, -74.7px) rotate(12.1deg) scale(1.173); } 72.9% { transform: translate(-31.1px, -58.1px) rotate(9.0deg) scale(1.129); } 76.1% { transform: translate(-15.6px, -33.2px) rotate(4.8deg) scale(1.068); } 79.4% { transform: none; } 84% { transform: translateY(4px) scale(1.18, .8); } 91% { transform: translateY(-5px) scale(.97, 1.05); } 100% { transform: none; } }
+@keyframes greet-l4 { 0% { transform: none; opacity: 1; } 8% { transform: translateY(3px) scale(1.2, .76); opacity: 1; } 15% { transform: translateY(-6px) scale(.15, 1.7); opacity: 0; } 16%, 33% { transform: translate(-136px, -46px) scale(.15, 1.7); opacity: 0; } 38% { transform: translate(-136px, -46px) scale(1.34); opacity: 1; } 43% { transform: translate(-136px, -46px) scale(1.14); opacity: 1; } 47% { transform: translate(-136px, -52px) scale(1.14); } 52% { transform: translate(-136px, -46px) scale(1.14); } 56% { transform: translate(-136px, -52px) scale(1.14); opacity: 1; } 61% { transform: translate(-136px, -52px) scale(.15, 1.7); opacity: 0; } 62%, 74% { transform: translateY(-6px) scale(.15, 1.7); opacity: 0; } 79.4% { transform: scale(1.34); opacity: 1; } 86% { transform: scale(.94); opacity: 1; } 93% { transform: scale(1.04); } 100% { transform: none; opacity: 1; } }
+@keyframes greet-l5 { 0% { transform: none; opacity: 1; } 8% { transform: translateY(2px) scale(1.06, .94); } 15% { transform: scale(1.05); } 21% { transform: scale(1.04); opacity: 1; } 22.00% { transform: translate(0px, 0px) scale(1.04); opacity: 1; } 23.32% { transform: translate(0px, -4px) scale(.3, 1.4); opacity: 0; } 23.38% { transform: translate(-155px, -10px) scale(.3, 1.4); opacity: 0; } 24.16% { transform: translate(-155px, -10px) scale(.3, 1.4); opacity: 0; } 25.60% { transform: translate(-155px, -6px) scale(1.14); opacity: 1; } 27.10% { transform: translate(-155px, -6px) scale(1.04); opacity: 1; } 28.60% { transform: translate(-155px, -6px) scale(1.04); opacity: 1; } 29.92% { transform: translate(-155px, -10px) scale(.3, 1.4); opacity: 0; } 29.98% { transform: translate(-55px, -84px) scale(.3, 1.4); opacity: 0; } 30.76% { transform: translate(-55px, -84px) scale(.3, 1.4); opacity: 0; } 32.20% { transform: translate(-55px, -80px) scale(1.14); opacity: 1; } 33.70% { transform: translate(-55px, -80px) scale(1.04); opacity: 1; } 35.20% { transform: translate(-55px, -80px) scale(1.04); opacity: 1; } 36.52% { transform: translate(-55px, -84px) scale(.3, 1.4); opacity: 0; } 36.58% { transform: translate(-215px, -109px) scale(.3, 1.4); opacity: 0; } 37.36% { transform: translate(-215px, -109px) scale(.3, 1.4); opacity: 0; } 38.80% { transform: translate(-215px, -105px) scale(1.14); opacity: 1; } 40.30% { transform: translate(-215px, -105px) scale(1.04); opacity: 1; } 41.80% { transform: translate(-215px, -105px) scale(1.04); opacity: 1; } 43.12% { transform: translate(-215px, -109px) scale(.3, 1.4); opacity: 0; } 43.18% { transform: translate(-115px, -184px) scale(.3, 1.4); opacity: 0; } 43.96% { transform: translate(-115px, -184px) scale(.3, 1.4); opacity: 0; } 45.40% { transform: translate(-115px, -180px) scale(1.14); opacity: 1; } 46.90% { transform: translate(-115px, -180px) scale(1.04); opacity: 1; } 48.40% { transform: translate(-115px, -180px) scale(1.04); opacity: 1; } 49.72% { transform: translate(-115px, -184px) scale(.3, 1.4); opacity: 0; } 49.78% { transform: translate(-285px, -209px) scale(.3, 1.4); opacity: 0; } 50.56% { transform: translate(-285px, -209px) scale(.3, 1.4); opacity: 0; } 52.00% { transform: translate(-285px, -205px) scale(1.14); opacity: 1; } 53.50% { transform: translate(-285px, -205px) scale(1.04); opacity: 1; } 55.00% { transform: translate(-285px, -205px) scale(1.04); opacity: 1; } 56.32% { transform: translate(-285px, -209px) scale(.3, 1.4); opacity: 0; } 56.38% { transform: translate(0px, -319px) scale(.3, 1.4); opacity: 0; } 57.16% { transform: translate(0px, -319px) scale(.3, 1.4); opacity: 0; } 58.60% { transform: translate(0px, -315px) scale(1.14); opacity: 1; } 60.10% { transform: translate(0px, -315px) scale(1.04); opacity: 1; } 70.00% { transform: translate(0px, -315px) scale(1.04); opacity: 1; } 72.20% { transform: translate(0px, -319px) scale(.3, 1.4); opacity: 0; } 72.30% { transform: translate(0px, -4px) scale(.3, 1.4); opacity: 0; } 73.60% { transform: translate(0px, -4px) scale(.3, 1.4); opacity: 0; } 76.00% { transform: translate(0px, 0px) scale(1.14); opacity: 1; } 78.50% { transform: translate(0px, 0px) scale(1); opacity: 1; } 86% { transform: translateY(1px) scale(1.04, .97); opacity: 1; } 93% { transform: scale(.99, 1.01); } 100% { transform: none; opacity: 1; } }
+@keyframes greet-ring-l1 { 0%, 10.5% { transform: none; } 13% { transform: scale(.92); } 20% { transform: scale(1.04); } 27%, 71% { transform: none; } 75% { transform: scale(1.24); } 81% { transform: scale(.9); } 87% { transform: scale(1.05); } 93%, 100% { transform: none; } }
+@keyframes greet-ring-l5 { 0%, 67% { transform: none; filter: none; } 72% { transform: scale(1.05); filter: brightness(1.3); } 82%, 100% { transform: none; filter: none; } }
+.greet-dust.gold { background: var(--gold); }
+.greet-dust.small { width: 3px; height: 3px; }
+.greet-dust.quick { animation-duration: .28s; }
+.greet-ripple.gold { border-color: var(--gold); box-shadow: 0 0 18px var(--gold); }
+.greet-ripple.dim { border-color: var(--text-3); }
+.greet-ripple.grand { border: 0; background: radial-gradient(circle, rgba(255, 255, 255, .75) 0%, rgba(190, 150, 255, .5) 32%, rgba(110, 200, 255, .22) 52%, transparent 70%); animation: greet-bloom 1.2s ease-out both; }
+@keyframes greet-bloom { 0% { opacity: 0; transform: scale(.9); } 22% { opacity: .7; transform: scale(1.35); } 100% { opacity: 0; transform: scale(2.5); } }
+.greet-halo { position: fixed; right: 16px; bottom: 16px; z-index: 149; width: 54px; height: 54px; border-radius: 50%; pointer-events: none; background: conic-gradient(from 0deg, #ff6ec7, #ffd86e, #6effa8, #6ec8ff, #b86eff, #ff6ec7); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); animation: greet-halo 1.15s ease-out both; }
+@keyframes greet-halo { 0% { opacity: 0; transform: scale(1); } 14% { opacity: .6; } 100% { opacity: 0; transform: scale(2) rotate(36deg); } }
+.greet-spark { position: fixed; z-index: 152; right: 41px; bottom: 41px; width: 3px; height: 3px; border-radius: 50%; box-shadow: 0 0 6px currentColor; pointer-events: none; animation: greet-spark 1.1s cubic-bezier(.15, .7, .3, 1) both; }
+@keyframes greet-spark { 0% { opacity: 0; transform: none; } 8% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.4); } }
+.greet-ghost { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; filter: drop-shadow(0 0 7px var(--gold)); animation: greet-ghost 1.7s both; }
+.assist-fab.greet-l3 .assist-me-sm { position: relative; }
+@keyframes greet-ghost { 0%, 10% { opacity: 0; transform: none; } 14% { opacity: .55; } 38% { opacity: .4; transform: translateY(-3px); } 60% { opacity: .5; transform: translateY(2px); } 76% { opacity: .5; } 80%, 100% { opacity: 0; transform: scale(1.25); } }
+.greet-flash { position: fixed; z-index: 149; width: 54px; height: 54px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--gold) 85%, transparent), transparent 68%); animation: greet-flash .42s ease-out both; }
+@keyframes greet-flash { 0% { opacity: 0; transform: scale(.3); } 25% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0; transform: scale(1.7); } }
+.greet-line { position: fixed; z-index: 148; height: 2px; border-radius: 2px; pointer-events: none; transform-origin: 100% 50%; background: linear-gradient(90deg, transparent, var(--gold), transparent); animation: greet-line .34s ease-out both; }
+@keyframes greet-line { 0% { opacity: 0; } 30% { opacity: .95; } 100% { opacity: 0; } }
+.greet-wing { position: absolute; top: -13px; width: 36px; height: 40px; z-index: -1; pointer-events: none; filter: drop-shadow(0 0 4px rgba(190, 215, 255, .6)); animation: greet-wings 2.4s both; }
+.greet-wing.l { right: 62%; transform-origin: 100% 62%; }
+.greet-wing.r { left: 62%; transform-origin: 0% 62%; }
+.greet-wing i { display: block; width: 100%; height: 100%; }
+.greet-wing.l i { transform-origin: 100% 62%; animation: greet-flap-l .3s ease-in-out infinite alternate; }
+.greet-wing.r i { transform-origin: 0% 62%; animation: greet-flap-r .3s ease-in-out infinite alternate; }
+.greet-wing svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.greet-wing.r svg { transform: scaleX(-1); }
+@keyframes greet-wings { 0%, 7% { opacity: 0; transform: scale(.2); } 17% { opacity: 1; transform: scale(1.06); } 22% { transform: scale(1); } 82% { opacity: 1; transform: scale(1); } 95%, 100% { opacity: 0; transform: scale(.2); } }
+@keyframes greet-flap-l { from { transform: rotate(-14deg); } to { transform: scaleX(.72) rotate(18deg); } }
+@keyframes greet-flap-r { from { transform: rotate(14deg); } to { transform: scaleX(.72) rotate(-18deg); } }
+/* 炫光：一笔一个元素，比一串光点省得多 */
+.greet-streak { position: fixed; z-index: 148; height: 20px; margin-bottom: -10px; border-radius: 50%; pointer-events: none; transform-origin: 100% 50%; background: linear-gradient(270deg, var(--a), var(--b)); filter: blur(3px); mix-blend-mode: screen; animation: greet-streak .62s ease-out both; }
+.greet-streak::after { content: ""; position: absolute; left: 6%; right: 6%; top: 7px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, .78); }
+@keyframes greet-streak { 0% { opacity: 0; transform: scaleX(0); } 8% { opacity: .8; transform: scaleX(1); } 100% { opacity: 0; transform: scale(1, .3); } }
+.greet-glint { position: fixed; z-index: 149; width: 54px; height: 54px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, #fff 0%, rgba(190, 215, 255, .8) 28%, rgba(184, 110, 255, .3) 52%, transparent 72%); mix-blend-mode: screen; animation: greet-glint .36s ease-out both; }
+@keyframes greet-glint { 0% { opacity: 0; transform: scale(.5); } 30% { opacity: .45; transform: scale(1.15); } 100% { opacity: 0; transform: scale(1.6); } }
+.greet-feather { position: fixed; z-index: 150; width: 3px; height: 8px; border-radius: 60% 60% 50% 50%; background: rgba(255, 255, 255, .75); box-shadow: 0 0 5px #bcd7ff; pointer-events: none; animation: greet-feather 1.5s ease-out both; }
+@keyframes greet-feather { 0% { opacity: 0; transform: none; } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), 46px) rotate(var(--r)); } }
+.assist-fly { position: fixed; z-index: 160; display: grid; place-items: center; width: 54px; height: 54px; font-size: 30px; line-height: 1; pointer-events: none; }
+.assist-fly img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+[data-theme="light"] .greet-streak, [data-theme="light"] .greet-glint { mix-blend-mode: normal; }
+[data-theme="light"] .greet-streak::after { background: rgba(255, 255, 255, .55); }
+[data-theme="light"] .greet-glint { background: radial-gradient(circle, rgba(184, 110, 255, .55) 0%, rgba(110, 200, 255, .3) 45%, transparent 72%); }
+[data-theme="light"] .greet-wing { filter: drop-shadow(0 0 2px rgba(90, 70, 190, .75)); }
+[data-theme="light"] .greet-feather { background: rgba(120, 100, 210, .75); box-shadow: none; }
+/* 突破：解锁新招式 */
+.pn-up-move { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; margin: 2px 0 14px; border-radius: 12px; border: 1px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pn-up-move i { font-style: normal; font-size: 18px; color: var(--gold); }
+.pn-up-move b { display: block; font-size: 15px; font-weight: 600; color: var(--gold); }
+.pn-up-move small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--text-2); }
+[data-theme="light"] .pn-up-move b, [data-theme="light"] .pn-up-move i { color: #c9820a; }
+/* 人格页：阶梯写招式名，点开是图鉴 */
+.pn-ladder { padding: 10px 14px 10px 12px; margin: -10px 0 0 -12px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 42%, transparent); cursor: pointer; }
+.pn-ladder:hover { background: color-mix(in srgb, var(--bg) 62%, transparent); }
+.pn-ladder:focus-visible { outline: 2px solid var(--accent); }
+.pn-ladder small { margin-left: -2px; font-size: 12px; font-weight: 400; opacity: .85; }
+.pn-ladder .lock small { opacity: .55; }
+.pn-panel.moves { width: min(780px, 100%); }
+.pn-panel.moves > p { margin: -8px 0 14px; color: var(--text-2); font-size: 13px; }
+.pn-moves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pn-move { min-width: 0; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; text-align: left; }
+button.pn-move { cursor: pointer; }
+button.pn-move:hover { background: var(--hover); }
+.pn-move:focus-visible { outline: 2px solid var(--accent); }
+.pn-move b { font-size: 14px; font-weight: 600; }
+.pn-move em { float: right; font-style: normal; font-size: 11.5px; color: var(--text-3); }
+.pn-move small { display: block; min-height: 34px; margin: 2px 0 6px; color: var(--text-2); font-size: 12px; line-height: 1.4; }
+.pn-move .pic { display: grid; place-items: center; height: 96px; border-radius: 7px; background: var(--bg); color: var(--accent); font-size: 26px; }
+.pn-move .pic svg { height: 100%; }
+.pn-move.now { border-color: var(--gold); }
+.pn-move.now .pic { color: var(--gold); }
+.pn-move.lock b, .pn-move.lock small, .pn-move.lock .pic { color: var(--text-3); }
+@media (max-width: 700px) { .pn-moves { grid-template-columns: repeat(2, 1fr); } }

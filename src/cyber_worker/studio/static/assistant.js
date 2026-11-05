@@ -19,6 +19,7 @@
     return { name: p.name, portrait: p.portrait, realm: r.label, level: r.i };
   };
   const face = (m) => (m.portrait?.startsWith("data:") ? `<img src="${esc(m.portrait)}" alt="">` : esc(m.portrait || "🤖"));
+  const fabFace = (m) => `<span class="assist-me-sm"><span class="assist-face">${face(m)}</span></span>`;
   const FOLLOW_MS = 2000;
   const active = (d) => d?.status === "running" || d?.status === "waiting";  // waiting：它问了问题，在等你回答
   // 用户设定的说话风格：助手回答时用
@@ -166,9 +167,11 @@
     fab.classList.toggle("is-me", !!m && !running);
     fab.className = fab.className.replace(/\bme-l\d\b/g, "").trim();
     if (m && !running) fab.classList.add(`me-l${m.level}`);
-    fab.innerHTML = running
-      ? `${m ? `<span class="assist-me-sm">${face(m)}</span>` : `<span class="assist-spin sm"></span>`}${m ? "在干活" : "正在规划"} · ${S.run.data.sec} 秒`
-      : m ? `<span class="assist-me-sm">${face(m)}</span><i class="assist-dot"></i>` : `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
+    const inner = running
+      ? `${m ? fabFace(m) : `<span class="assist-spin sm"></span>`}${m ? "在干活" : "正在规划"} · ${S.run.data.sec} 秒`
+      : m ? `${fabFace(m)}<i class="assist-dot"></i>` : `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
+    if (inner !== S.fabInner) { S.fabInner = inner; fab.innerHTML = inner; }  // 重写会打断正在跳的头像
+    if (S.open || running) Greet.stop();
     fab.setAttribute("aria-label", running ? `打开${m ? m.name : "助手"}，看进度` : `打开${m ? m.name : "助手"}`);
     chip.style.right = S.open ? "" : `${innerWidth - fab.getBoundingClientRect().left + GAP}px`;  // 紧挨着按钮，按钮宽度会变
     live.classList.toggle("idle", !running);
@@ -525,4 +528,40 @@
     params.delete("assistant");
     history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : ""));
   }
+  // 点气泡：气泡展开成聊天窗，头像划一道弧线飞进标题栏
+  function enterChat(from) {
+    const face = fab.querySelector(".assist-face");
+    const start = face?.getBoundingClientRect();
+    const html = face?.innerHTML;
+    Greet.stop();
+    S.open = true;
+    S.openedAt = Date.now();
+    sync();
+    input.focus();
+    const seat = assist.querySelector(".assist-me");
+    if (!face || !seat || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const end = seat.getBoundingClientRect(), box = assist.getBoundingClientRect();
+    const T = 620;
+    assist.style.transformOrigin = "100% 100%";
+    assist.animate([{ opacity: 0, transform: `translate(${from.right - box.right}px, ${from.bottom - box.bottom}px) scale(${from.width / box.width}, ${from.height / box.height})` }, { opacity: 1, transform: "none" }], { duration: T, easing: "cubic-bezier(.2, 1.1, .3, 1)" });
+    seat.style.visibility = "hidden";
+    const fly = el(`<div class="assist-fly">${html}</div>`);
+    document.body.append(fly);
+    const sx = start.left + start.width / 2 - 27, sy = start.top + start.height / 2 - 27;
+    const dx = end.left + end.width / 2 - 27 - sx, dy = end.top + end.height / 2 - 27 - sy;
+    const frames = Array.from({ length: 21 }, (_, i) => {
+      const u = i / 20, s = Math.sin(Math.PI * u);
+      return { left: `${sx + dx * u}px`, top: `${sy + dy * u - 90 * s}px`, transform: `rotate(${-20 * s}deg) scale(${1 + .2 * s})` };
+    });
+    fly.animate(frames, { duration: T + 60, easing: "ease-in-out" }).onfinish = () => {
+      fly.remove();
+      seat.style.visibility = "";
+      seat.animate([{ transform: "scale(1.2, .8)" }, { transform: "scale(.96, 1.06)" }, { transform: "none" }], { duration: 300 });
+    };
+  }
+  // 进页面打个招呼。等引导、等第一次状态同步：正在干活就不打扰
+  setTimeout(() => {
+    const m = me();
+    if (!S.open && !(S.run && active(S.run.data))) Greet.play(fab, m ? m.level : 0, enterChat);
+  }, 700);
 })();
