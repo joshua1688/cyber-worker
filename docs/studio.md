@@ -156,16 +156,17 @@ uv run cyber-worker studio          # http://127.0.0.1:9999
 | 分类 | 设置项 | 写在 config.toml |
 | :--- | :--- | :--- |
 | 通用 | 外观：深色（默认）/ 浅色 / 跟随系统 | `[studio] theme` |
+| | 操作音效：执行和空跑时给操作配上声音。单击、双击是鼠标的按下 + 松开声，右键 / 中键音调低一点；长按、拖动的按下、松开分开响；滚轮每格一声「咔」；打字是青轴机械键盘声（8 下随机用）；Enter 是机械键盘的回车大键；退格 / 清空输入框更轻。鼠标和打字是录音（`flow/io/sound_assets/`），其余是程序合成的；几个声音能叠着响，不会切断开始时的提示音。和「显示操作效果」分开，可以只关声音；macOS 和 Windows 都有。上面的演示命令会一起放出声音 | `[executor] play_sounds` |
+| | 录制提示音：开始、停止录制时「叮」一声（在「声音」一组里，和执行提示音、助手音效、操作音效放在一起） | `[studio] record_chime` |
+| | 执行提示音：点空跑 / 执行或按空跑快捷键、排上队时「叮」一声 | `[studio] run_chime` |
+| | 助手音效：助手放招、飞进聊天窗时的声音，默认开 | `[studio] assistant_sounds` |
+| | 审计记录保留天数（默认 30 天；更早的记录和截图在下次启动 studio / 命令行执行时自动删掉） | `[audit] keep_days` |
 | 快捷键 | 开始 / 停止录制、空跑、急停（见上面「快捷键」）；下面列出页面内快捷键 | `[studio] record_hotkey`、`[studio] dry_run_hotkey`、`[executor] panic_hotkey` |
 | 录制与执行 | 录制延迟（和录制按钮旁 ▾ 里是同一个开关） | `[studio] record_delays` |
 | 录制与执行 | 重新录制时接在后面（关着时替换旧步骤，Ctrl+Z 能找回；和 ▾ 里「重新录制时：替换旧步骤 / 接在后面」是同一个设置） | `[studio] record_append` |
 | | 显示操作效果：执行和空跑时在屏幕上画出点击（双击两圈、右键橙色、中键蓝色）、长按（转圈）、拖动轨迹、滚动格数、按键和输入的内容、悬停（呼吸圆圈）。特效窗口点不到、不抢焦点、不进截图（页面核对、按图找、审计截图都拍不到），默认开；macOS 和 Windows 都有。看效果：Mac 上 `uv run python -m cyber_worker.flow.io.mac_overlay`，Windows 上 `uv run python -m cyber_worker.flow.io.win_overlay`（只画，不碰鼠标键盘） | `[executor] show_effects` |
-| | 操作音效：执行和空跑时给操作配上声音。单击、双击是鼠标的按下 + 松开声，右键 / 中键音调低一点；长按、拖动的按下、松开分开响；滚轮每格一声「咔」；打字是青轴机械键盘声（8 下随机用）；Enter 是机械键盘的回车大键；退格 / 清空输入框更轻。鼠标和打字是录音（`flow/io/sound_assets/`），其余是程序合成的；几个声音能叠着响，不会切断开始时的提示音。和「显示操作效果」分开，可以只关声音；macOS 和 Windows 都有。上面的演示命令会一起放出声音 | `[executor] play_sounds` |
-| | 录制提示音：开始、停止录制时「叮」一声（在「声音」一组里，和执行提示音、操作音效放在一起） | `[studio] record_chime` |
-| | 执行提示音：点空跑 / 执行或按空跑快捷键、排上队时「叮」一声 | `[studio] run_chime` |
 | | 开始前等你停手：点空跑 / 执行后等鼠标和键盘停几秒才开始（默认 2 秒） | `[studio] run_idle_sec` |
 | | 你在用电脑时让开（先等你停手再开始，跑起来以后你一动就停下）、无人值守执行开始前要你停手多久 | `[executor] pause_on_user_input`、`resume_after_idle_sec` |
-| | 审计记录保留天数（默认 30 天；更早的记录和截图在下次启动 studio / 命令行执行时自动删掉） | `[audit] keep_days` |
 | 关于 | 版本、配置文件位置、数据目录、重新看新手引导 | — |
 
 以 `config.toml` 为准：在别的浏览器里打开也是同样的设置；开着两个页面时，一边改了另一边跟着变。
@@ -220,7 +221,7 @@ uv run cyber-worker studio          # http://127.0.0.1:9999
 | GET / PUT | `/api/hotkeys` | 全局快捷键：实际生效的键、配置的键、默认键、自动避让说明 / 改键（有冲突返回 400；通过就写回 `config.toml` 并立即重新注册） |
 | POST | `/api/hotkeys/check` | 检查一个组合键：`ok` / `unknown` / `taken` / `reserved` / `duplicate` / `invalid` |
 | POST | `/api/hotkeys/suspend`、`/api/hotkeys/resume` | 录新键时临时放开全局快捷键（30 秒后自动恢复） |
-| GET / PATCH | `/api/settings` | 外观、录制与执行的设置，以及版本、配置文件和数据目录位置；PATCH 立即生效并写回 `config.toml` |
+| GET / PATCH | `/api/settings` | 通用（外观、声音、审计保留）、录制与执行的设置，以及版本、配置文件和数据目录位置；PATCH 立即生效并写回 `config.toml` |
 | GET / POST | `/api/audit`、`/api/audit/{entry_id}` | 审计列表 + 日报 / 标记 |
 | GET | `/api/audit/days` | 有记录的日子（保留期内），新的在前：`[{day, runs, bad}]` |
 | DELETE | `/api/audit/days/{YYYY-MM-DD}` | 清空这一天：记录和截图一起删，返回删了几条 |
