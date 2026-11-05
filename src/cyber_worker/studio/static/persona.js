@@ -16,30 +16,62 @@ const RHYTHM = [
   ["夜猫子", "晚上才上线，睡得晚", hoursOf([20, 24], [0, 2]), hoursOf([14, 18], [20, 24], [0, 2])],
   ["早起派", "早上精神好，晚上睡得早", hoursOf([6, 9], [12, 13], [19, 21]), hoursOf([6, 11], [15, 18])],
 ];
-// 形象库。现在是表情占位，正式形象定为抽象搞笑风，之后整套替换
-const PORTRAIT_LIB = {
-  打工人: ["🧑‍💻", "👨‍💻", "👩‍💻", "👨‍💼", "👩‍💼", "👷", "👩‍🔧", "👨‍🔧", "🧑‍🏫", "👩‍⚕️", "🧑‍🍳", "🕵️"],
-  学生: ["🧑‍🎓", "👩‍🎓", "👨‍🎓", "🧒", "👧", "👦"],
-  长辈: ["👵", "👴", "🧓"],
-  奇幻: ["🧙", "🧝", "🧛", "🧟", "🧞", "🥷", "🦸", "🦹", "🧚"],
-  动物: ["🦊", "🐱", "🐶", "🐼", "🐧", "🦉", "🐸", "🐵", "🐷", "🐯"],
-  抽象: ["🤖", "👽", "👻", "💀", "🤡", "👾", "🎃", "🗿", "🦄"],
+// 作息按人格定：[工作日, 周末]。标准是工作日 9-18 点、周末 7-24 点，每个人格在这个基础上调早晚。用户还能在作息设定里手动改
+const STANDARD_HOURS = [hoursOf([9, 18]), hoursOf([7, 24])];
+const PERSONA_HOURS = {
+  QNFH: [hoursOf([9, 18], [22, 24], [0, 2]), hoursOf([11, 24], [0, 2])],  // 孤魂野鬼
+  QNFK: [hoursOf([9, 18], [21, 24], [0, 2]), hoursOf([10, 24], [0, 2])],  // 午夜句号杀手
+  QNSH: [hoursOf([9, 18], [23, 24], [0, 3]), hoursOf([13, 24], [0, 3])],  // 深夜 emo 树洞
+  QNSK: [hoursOf([9, 24], [0, 3]), hoursOf([10, 24], [0, 3])],  // 夜班免费客服
+  QDFH: [hoursOf([7, 18]), hoursOf([9, 22])],  // 早八丧尸
+  QDFK: [hoursOf([9, 18]), hoursOf([7, 24])],  // 人形打卡机
+  QDSH: [hoursOf([6, 18]), hoursOf([6, 21])],  // 退休老干部
+  QDSK: [hoursOf([9, 21]), hoursOf([10, 23])],  // 满级牛马
+  LNFH: [hoursOf([9, 18], [21, 24], [0, 3]), hoursOf([11, 24], [0, 3])],  // 夜间弹幕机
+  LNFK: [hoursOf([9, 18], [20, 24], [0, 2]), hoursOf([10, 24], [0, 2])],  // 电子复读鸡
+  LNSH: [hoursOf([9, 18], [22, 24], [0, 4]), hoursOf([13, 24], [0, 4])],  // 凌晨小作文战神
+  LNSK: [hoursOf([9, 24], [0, 4]), hoursOf([9, 24], [0, 4])],  // 不眠陪聊永动机
+  LDFH: [hoursOf([7, 18]), hoursOf([7, 24])],  // 早八大喇叭
+  LDFK: [hoursOf([9, 20]), hoursOf([9, 24], [0, 1])],  // 气氛组头牌
+  LDSH: [hoursOf([9, 18], [20, 22]), hoursOf([8, 23])],  // 爹味职场哲学家
+  LDSK: [hoursOf([7, 24]), hoursOf([6, 24])],  // 卷王晚期
 };
-// 推荐只决定先后，其他分类随时能选
-function recommended(gender, age) {
-  const man = gender === "男", woman = gender === "女";
-  const pick3 = (m, w, n) => (man ? m : woman ? w : n);
-  const lists = {
-    "18 岁以下": [[pick3("👦", "👧", "🧒"), pick3("👨‍🎓", "👩‍🎓", "🧑‍🎓")]],
-    "18–24": [[pick3("👨‍🎓", "👩‍🎓", "🧑‍🎓"), pick3("👦", "👧", "🧒")]],
-    "25–34": [[pick3("👨‍💻", "👩‍💻", "🧑‍💻"), pick3("👨‍💼", "👩‍💼", "👷")]],
-    "35–44": [[pick3("👨‍💼", "👩‍💼", "🧑‍🏫"), pick3("👨‍💻", "👩‍💻", "🧑‍💻"), "🧓"]],
-    "45 岁以上": [[pick3("👴", "👵", "🧓"), "🧓", "🧑‍🏫"]],
-  }[age] || [[pick3("👨‍💻", "👩‍💻", "🧑‍💻")]];
-  const fantasy = pick3(["🕵️", "🧙", "🥷", "🦸"], ["🧝", "🧚", "🧞", "🦸"], ["🧙", "🧝", "🥷", "🦸"]);
-  const young = age === "18 岁以下" || age === "18–24";
-  const fun = young ? ["🐱", "🦄", "🐼", "🦊", "🐧", "👾"] : ["🗿", "🐶", "🐯", "🤖", "🦊", "🐸"];
-  return [...new Set([...lists[0], ...fantasy, ...fun, "🤖"])].slice(0, 12);
+// 形象库。现在是表情占位，正式形象定为抽象搞笑风，之后整套替换。
+// 头像是用户挑的；分类参考 Unicode 的表情分组，每类按全球使用频率排（Unicode 2019 榜单，榜上没有的在最后）
+const PORTRAIT_LIB = {
+  笑脸: ["😂", "😍", "🤣", "😭", "😘", "🤔", "🙄", "🤗", "😎", "😇", "😱", "😏", "🤩", "🙈", "😒", "🤭", "😜", "😡", "🤪", "🤤", "😝", "😴", "😬", "🙃", "😈", "🙊", "💀", "😤", "🤫", "😶", "🤬", "🤓", "😵", "🤠", "🤧", "🤑", "🤯", "🤢", "💩", "👻", "🤐", "🤮", "☠️", "👿", "👽", "🤡", "🙉", "🙀", "👹", "👾", "🤖", "🥴", "🫠", "🥸", "🥰", "🥺", "🥱", "🥳", "🥶", "🥵"],
+  人物: ["🤦", "🤦‍♀️", "🤦‍♂️", "🤷", "🙋", "💃", "🙆", "💁", "👶", "🕺", "👼", "👁️", "🧚", "👸", "👩", "👧", "👦", "🤴", "🧜", "🧟", "🧞", "🥷", "🧌"],
+  "动物与自然": ["🌹", "🌸", "🍀", "🌻", "🐶", "🦋", "🐷", "🐸", "🐱", "🐝", "🦄", "🐼", "🐻", "🐥", "🍄", "🐰", "🐍", "🦁", "🐣", "🐒", "🐴", "🐳", "🦅", "🦖", "🐉", "🐲", "🦠"],
+  "天气与物品": ["🔥", "☀️", "🌟", "⭐", "🌈", "⚡", "🌞", "🎈", "🍺", "💎", "🌚", "🌙", "🌝", "⛄"],
+};
+// 「推荐给你」：每个人格 12 个，按全球热度排。头 2 个看性别（一个动作、一个人物），其余符合这个人格，机器人永远在
+const PERSONA_PICKS = {
+  QNFH: "🙄 😒 😴 💀 😶 🌚 👻 🤐 🌙 ☠️ 🧟 🥱",
+  QNFK: "🙄 😏 😒 😴 😈 💀 😶 🌚 🤐 🌙 🥱 🥷",
+  QNSH: "😭 🌹 🙈 😴 😶 🌚 👻 🤐 🌙 🥺 🥱 🫠",
+  QNSK: "😭 🤗 😇 😴 😵 🌙 ☠️ 🐼 🐴 🤖 🥱 🫠",
+  QDFH: "😒 😴 💀 😤 🌞 😵 ☠️ 🐴 🧟 🥱 🥴 🫠",
+  QDFK: "🙄 🤷 😒 😴 ⭐ 🌞 😶 🤐 🐝 👾 🤖 🥱",
+  QDSH: "🤔 😇 🌹 😏 ☀️ 😴 🍀 🌻 😶 🍺 🤓 🤐",
+  QDSK: "😭 🤷 😴 😤 😵 🤧 🐷 🐝 🐴 🤖 🥱 🫠",
+  LNFH: "🤣 🔥 😜 🤪 💃 😈 ⚡ 🌚 🤯 🌙 🤡 👾",
+  LNFK: "😂 🤣 🙈 😜 🤪 😝 🐸 🤡 🐥 🐣 🤖 🥴",
+  LNSH: "😭 🔥 🤔 🌹 🤦 😱 🤓 🌚 🤯 🌙 🥺 🫠",
+  LNSK: "😂 😘 🔥 🤗 🤪 🌟 ⚡ 🌚 🌙 👾 🤖 🥰",
+  LDFH: "🔥 😎 🙋 🤪 💃 😈 😤 ⚡ 🌞 🤠 🤯 🤡",
+  LDFK: "😂 😍 🤣 🔥 🤩 😜 💃 🌈 🎈 🕺 🦄 🥳",
+  LDSH: "🤔 🙄 😎 🤦 🤷 😏 🌟 🤓 💎 🐍 🤴 🧞",
+  LDSK: "😭 🔥 😎 🤩 🌟 😤 ⚡ 💎 🐝 🦁 🤖 🐉",
+};
+const GENDER_PICKS = { 女: ["🤦‍♀️", "💃"], 男: ["🤦‍♂️", "🕺"] };
+const OTHER_GENDER = { 女: ["🕺"], 男: ["💃"] };
+const HOT_PICKS = "😂 😍 😎 😭 😈 💀 👻 🤷 🐶 🐱 🔥";  // 还没有人格（没做测试的老角色）
+function recommended(gender, type) {
+  const head = GENDER_PICKS[gender] || [];
+  const skip = [...head, ...(OTHER_GENDER[gender] || [])];
+  const rest = (PERSONA_PICKS[type] || HOT_PICKS).split(" ").filter((e) => !skip.includes(e));
+  const list = [...head, ...rest].slice(0, 12);
+  return list.includes("🤖") ? list : [...list.slice(0, 11), "🤖"];
 }
 const SAMPLE = {
   name: "小张", portrait: "🤖", xp: 1240, talk: 2, lively: 4, emoji: 1, quirks: ["哈哈哈", "确实"],
@@ -110,7 +142,6 @@ const wizPortrait = (w) => w.portrait || "🤖";
 const wizRealm = (w) => { const r = Growth.realm(w.xp || 0); return { cls: `pn-l${r.i}`, label: r.label }; };
 // 没手动选过时，卡片跟着性别和年龄换成最推荐的形象
 function followProfile(w) {
-  if (!w.portraitSet && (w.gender || w.age)) w.portrait = recommended(w.gender, w.age)[0];
 }
 function wizCard(w) {
   const answered = Object.keys(w.answers).length;
@@ -122,7 +153,7 @@ function wizCard(w) {
 function portraitChooser(p) {
   const tabs = ["推荐给你", ...Object.keys(PORTRAIT_LIB)];
   const tab = S.portraitTab;
-  const list = tab === "推荐给你" ? recommended(p.gender, p.age) : PORTRAIT_LIB[tab] || [];
+  const list = tab === "推荐给你" ? recommended(p.gender, p.type) : PORTRAIT_LIB[tab] || [];
   return `<div class="pn-ptabs">${tabs.map((t) => `<button class="${t === tab ? "on" : ""}" type="button" data-ptab="${t}">${t}</button>`).join("")}</div>
     <div class="pn-picks">${list.map((e) => `<button class="pn-pick ${p.portrait === e ? "on" : ""}" type="button" data-portrait="${e}"><span>${e}</span></button>`).join("")}</div>`;
 }
@@ -144,8 +175,8 @@ function wizQuestion(w) {
   if (step.kind === "who") return `<h1>先认识一下你</h1><input class="pn-name" id="wiz-name" maxlength="12" placeholder="给角色起个名字，比如：小张" value="${esc(w.name)}" autocomplete="off">
     <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wiz-gender")}
     <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}`;
-  if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ portrait: wizPortrait(w), gender: w.gender, age: w.age })}
-    <label class="btn pn-upload">${icon("spark")}传自己的图<input type="file" accept="image/*" id="portrait-file" hidden></label>`;
+  if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ type: Object.keys(w.answers || {}).length ? typeOf(w).code : undefined, portrait: wizPortrait(w), gender: w.gender, age: w.age })}
+    ${uploadRow("传自己的图", wizPortrait(w).startsWith("data:"))}`;
   if (step.kind === "likes") return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-wiz-like="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "likes")}</div>`;
   if (step.kind === "limits") return `<h1>你的雷区是什么？</h1><h4 class="pn-q-label">不喜欢的事</h4><div class="pn-slots wide">${[...new Set([...NO_CHOICES, ...w.noTopics])].map((t) => `<button class="pn-slot no ${w.noTopics.includes(t) ? "picked" : ""}" type="button" data-wiz-no="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "noTopics")}</div>
     <input class="pn-name small" id="wiz-people" maxlength="40" placeholder="不喜欢的人，比如：李四（可以不填）" value="${esc(w.people)}" autocomplete="off">`;
@@ -209,13 +240,10 @@ function characterOf(w) {
   const s = scoresOf(w);
   const voice = a ? { talk: a.talk, lively: a.talk, emoji: a.emoji } : { talk: clamp10(4 + s.talk), lively: clamp10(4 + s.lively), emoji: clamp10(2 + s.emoji) };
   const rhythm = rhythmOf(w);
-  const r = RHYTHM[rhythm ?? 0];
-  const weekend = w.answers.weekend === undefined ? 0 : QUIPS.quiz.weekend.options[w.answers.weekend].weekend;
-  const from = [0, 12, 15][weekend];
-  const rest = r[3].filter((h) => h >= from || h < 3);
+  const [work, rest] = PERSONA_HOURS[w.report?.code] || STANDARD_HOURS;
   return {
     name: w.name.trim() || "小张", gender: w.gender, age: w.age, portrait: wizPortrait(w), xp: 0, ...voice, quirks: a?.quirks || [], likes: [...w.likes].sort((x, y) => x.localeCompare(y, "zh")), skips: [], noTopics: w.noTopics,
-    noPeople: w.people.split(/[,，、\s]+/).filter(Boolean), rhythm, answers: w.answers, people: w.people, title: w.report?.title, type: w.report?.code, typeName: w.report?.type, summary: w.report?.summary, verdict: w.report?.verdict, reportMarks: w.report?.marks, work: r[2], rest: rest.length ? rest : r[3], learned: [], tasks: {},
+    noPeople: w.people.split(/[,，、\s]+/).filter(Boolean), rhythm, answers: w.answers, people: w.people, title: w.report?.title, type: w.report?.code, typeName: w.report?.type, summary: w.report?.summary, verdict: w.report?.verdict, reportMarks: w.report?.marks, work, rest, learned: [], tasks: {},
   };
 }
 // 鉴定报告：结果只由选项决定，同样的选择永远得到同样的报告，选得不一样结果就不一样
@@ -413,8 +441,8 @@ function dialogHtml(p, r) {
   if (S.dialog !== "portrait") return "";
   return `<div class="pn-dialog" data-close><div class="pn-panel wide"><article class="pn-card pn-l${r.i} small">${Growth.portrait(p)}<div class="pn-plate"><span class="pn-realm">${r.label}</span><h1>${esc(p.name)}</h1></div></article>
     <section><h2>换形象</h2>${portraitChooser(p)}
-      <label class="btn pn-upload">${icon("spark")}上传我自己的图<input type="file" accept="image/*" id="portrait-file" hidden></label>
-      <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></section></div></div>`;
+      ${uploadRow("上传我自己的图")}
+      <div class="pn-foot"><span class="grow"></span><button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-portrait-ok>好了</button></div></section></div></div>`;
 }
 function render() {
   if (S.wiz) return renderWizard();
@@ -598,7 +626,8 @@ MAIN.addEventListener("click", (e) => {
   const d = t.dataset;
   if ("close" in d) {
     if (t.classList.contains("pn-dialog") && e.target !== t) return;
-    S.dialog = null; render();
+    dropPortraitChange();
+    S.dialog = null; S.movePick = null; render();
     return;
   }
   if ("share" in d) { openShare(); return; }
@@ -607,6 +636,8 @@ MAIN.addEventListener("click", (e) => {
   if (d.test) { testLevel(d.test === "up" ? 1 : d.test === "down" ? -1 : "reset"); return; }
   if ("log" in d) { S.logOpen = !S.logOpen; render(); return; }
   if (d.ptab) { S.portraitTab = d.ptab; render(); return; }
+  if ("portraitUndo" in d) { undoUpload(); return; }
+  if ("portraitOk" in d) { S.portraitOpen = null; S.dialog = null; render(); return; }
   if (d.portrait) { setPortrait(d.portrait); return; }
   if (d.play !== undefined) {
     const p = Growth.load();
@@ -671,8 +702,28 @@ function commitWizAdd(input) {
   }
   renderWizard();
 }
+// 新手测试这一步没有「取消」：传过图就多一个「取消上传」，回到传图之前选的形象
+function uploadRow(label, undo) {
+  return `<div class="pn-upload-row"><label class="btn pn-upload">${icon("spark")}${label}<input type="file" accept="image/*" id="portrait-file" hidden></label>${undo ? `<button class="btn pn-upload" type="button" data-portrait-undo>取消上传</button>` : ""}</div>`;
+}
+function undoUpload() {
+  S.wiz.portrait = S.wiz.portraitBefore || null;
+  S.wiz.portraitBefore = null;
+  S.wiz.quip = "";
+  renderWizard();
+}
+// 换形象的框：选了马上看到效果，点「取消」、按 Esc 或点框外面，回到打开时的形象
+function dropPortraitChange() {
+  if (S.dialog === "portrait" && S.portraitOpen) {
+    const p = Growth.load();
+    p.portrait = S.portraitOpen;
+    Growth.save(p);
+  }
+  S.portraitOpen = null;
+}
 function setPortrait(value) {
   if (S.wiz) {
+    if (value.startsWith("data:") && !S.wiz.portrait?.startsWith("data:")) S.wiz.portraitBefore = S.wiz.portrait;
     S.wiz.portrait = value;
     S.wiz.portraitSet = true;
     S.wiz.quip = react(S.wiz, QUIPS.look, value.slice(0, 40));
@@ -708,8 +759,8 @@ MAIN.addEventListener("focusout", (e) => {
   if (e.target.id === "slot-input" && S.adding) commitSlot(e.target);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && S.dialog) { S.dialog = null; render(); }
-  if ((e.key === "Enter" || e.key === " ") && e.target.closest?.(".pn-ladder")) { e.preventDefault(); S.dialog = "moves"; render(); }
+  if (e.key === "Escape" && S.dialog) { dropPortraitChange(); S.dialog = null; S.movePick = null; render(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".pn-move[role=button], .pn-ladder")) { e.preventDefault(); e.target.click(); }
   else if (e.key === "Escape" && S.logOpen) { S.logOpen = false; render(); }
 });
 // 点别处收起最近修炼

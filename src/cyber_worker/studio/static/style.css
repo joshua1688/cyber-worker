@@ -1866,7 +1866,7 @@ a.sched-sub:hover { text-decoration: underline; }
 .pn-card { position: relative; display: block; height: 480px; border-radius: 20px; overflow: hidden; border: 1px solid var(--border-strong); background: var(--surface); }
 .pn-card::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, .06) 45%, transparent 56%); pointer-events: none; }
 .pn-art { position: absolute; inset: 0; overflow: hidden; }
-.pn-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pn-art img { position: absolute; left: 50%; top: 36%; width: 170px; height: 170px; transform: translate(-50%, -50%); border-radius: 50%; object-fit: cover; }  /* 自己传的图也是圆的，放在形象的位置 */
 .pn-bot { position: absolute; left: 50%; top: 36%; transform: translate(-50%, -50%); font-size: 150px; line-height: 1; }
 .pn-art i { position: absolute; display: none; width: 3px; height: 3px; border-radius: 50%; background: var(--text); opacity: .5; box-shadow: 34px 58px 0 var(--text), 92px 12px 0 var(--accent), 148px 76px 0 var(--text), 206px 30px 0 var(--violet), 250px 96px 0 var(--text); }
 .pn-art i:nth-of-type(1) { left: 22px; top: 26px; }
@@ -1987,14 +1987,14 @@ button.pn-slot { cursor: pointer; }
 .assist-me-sm { display: inline-grid; place-items: center; font-size: 22px; line-height: 1; }
 .assist-fab.is-me .assist-me-sm { font-size: 30px; }
 .assist-me-sm img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
-.assist-fab.is-me .assist-me-sm img { width: 48px; height: 48px; }
+.assist-fab.is-me .assist-me-sm img { display: block; width: 46px; height: 46px; }  /* 圈的内径最小 46：大了会偏到一边 */
 .assist-dot { position: absolute; right: 1px; bottom: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); border: 2px solid var(--bg); }
 /* 人格页：舞台 + 最近修炼 + 设定。形象不变，舞台跟着境界升级（.pn-s0 … .pn-s5） */
 .pn-page { padding-top: 16px; padding-bottom: 16px; }
 .pn-top { display: block; }
 .pn-stage { position: relative; height: clamp(490px, calc(100vh - 280px), 520px); border-radius: 20px; overflow: hidden; border: 1px solid var(--border-strong); background: linear-gradient(170deg, var(--surface-2), var(--surface)); }
 .pn-hero { position: absolute; z-index: 1; left: 50%; top: 150px; transform: translateX(-50%) translateY(-50%); display: grid; place-items: center; width: 190px; height: 190px; padding: 0; border: 0; background: none; font-size: 165px; line-height: 1; cursor: pointer; filter: drop-shadow(0 14px 30px color-mix(in srgb, var(--accent) 35%, transparent)); }
-.pn-hero img { width: 180px; height: 180px; border-radius: 26px; object-fit: cover; }
+.pn-hero img { width: 180px; height: 180px; border-radius: 50%; object-fit: cover; }
 .pn-stage > u { position: absolute; display: none; left: 50%; top: 150px; border-radius: 50%; transform: translate(-50%, -50%) rotateX(72deg); border: 1.5px solid var(--gold); opacity: .65; }
 .pn-stage > u:nth-of-type(1) { width: 300px; height: 300px; box-shadow: 0 0 14px var(--gold); }
 .pn-stage > u:nth-of-type(2) { width: 380px; height: 380px; opacity: .25; }
@@ -2130,6 +2130,7 @@ button.pn-slot { cursor: pointer; }
 .pn-marks b { color: var(--gold); font-weight: 400; letter-spacing: 1px; white-space: nowrap; }
 .pn-up-quip { color: var(--text) !important; font-size: 16px !important; margin-bottom: 16px !important; }
 .pn-wiz-card .pn-bot { font-size: 110px; }
+.pn-wiz-card .pn-art img { width: 124px; height: 124px; }
 .pn-q h1 { margin: 20px 0 18px; font-size: 28px; line-height: 1.4; font-weight: 400; }
 .pn-dots { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--text-3); font-size: 12.5px; }
 .pn-dots span { display: flex; align-items: center; gap: 6px; }
@@ -2167,6 +2168,7 @@ button.pn-slot { cursor: pointer; }
 .pn-reveal .pn-card { width: 320px; height: 460px; box-shadow: 0 0 44px var(--accent-soft); animation: pn-reveal var(--music, 2.9s) ease-out both; }
 .pn-reveal > .btn { animation: pn-reveal-btn var(--music, 2.9s) linear both; }
 .pn-reveal .pn-bot { font-size: 130px; }
+.pn-reveal .pn-art img { width: 148px; height: 148px; }
 /* 跟着进场音乐走：先现身，光慢慢亮到最亮，音乐结束时刚好落定，按钮这时才出现 */
 @keyframes pn-reveal { 0% { opacity: 0; transform: translateY(16px) scale(.94); box-shadow: 0 0 0 transparent; } 30% { opacity: 1; transform: none; } 50% { box-shadow: 0 0 70px color-mix(in srgb, var(--accent) 45%, transparent); } 100% { opacity: 1; transform: none; box-shadow: 0 0 44px var(--accent-soft); } }
 @keyframes pn-reveal-btn { 0%, 85% { opacity: 0; visibility: hidden; } 100% { opacity: 1; visibility: visible; } }
@@ -2181,7 +2183,8 @@ button.pn-slot { cursor: pointer; }
 .pn-share-pic img { display: block; height: min(62vh, 560px); border-radius: 12px; }
 .pn-card.small { height: 360px; }
 .pn-card.small .pn-bot { font-size: 104px; }
-.pn-picks { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; align-content: start; min-height: 190px; }
+.pn-card.small .pn-art img { width: 118px; height: 118px; }
+.pn-picks { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; align-content: start; height: min(330px, 48vh); overflow-y: auto; padding: 2px 6px 2px 2px; scrollbar-gutter: stable; }  /* 每个标签一样高，头像多了在里面滚动 */
 .pn-ptabs { display: flex; flex-wrap: wrap; gap: 4px 13px; margin-bottom: 11px; }
 .pn-ptabs button { padding: 0 0 3px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-3); font: inherit; font-size: 13px; cursor: pointer; }
 .pn-ptabs button.on { color: var(--gold); border-color: var(--gold); font-weight: 600; }
@@ -2193,11 +2196,13 @@ button.pn-pick:hover { border-color: var(--border-strong); }
 .pn-pick small { color: var(--text-3); font-size: 11px; }
 .pn-pick.on { border: 2px solid var(--gold); background: var(--gold-soft); }
 .pn-upload { margin-top: 12px; cursor: pointer; }
+.pn-upload-row { display: flex; flex-wrap: wrap; gap: 8px; }
 /* 突破 */
 .pn-up { position: fixed; z-index: 60; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; background: var(--bg); text-align: center; }
 .pn-evo { position: relative; width: 250px; height: min(340px, 44vh); margin-bottom: 18px; }
 .pn-evo .pn-card { position: absolute; inset: 0; height: auto; text-align: left; }
 .pn-evo .pn-bot { font-size: 104px; }
+.pn-evo .pn-art img { width: 118px; height: 118px; }
 .pn-evo .pn-plate { padding: 40px 16px 16px; }
 /* 踩着突破音乐走：五个音各亮一下，最后一个音（0.44 秒）变成新卡片，长尾音里慢慢落定 */
 .pn-evo .new { opacity: 0; }
@@ -2220,6 +2225,7 @@ button.pn-pick:hover { border-color: var(--border-strong); }
   .pn-wiz-side { padding-top: 0; }
   .pn-wiz-card { height: 92px; border-radius: 14px; }
   .pn-wiz-card .pn-bot { left: 46px; top: 50%; font-size: 54px; }
+  .pn-wiz-card .pn-art img { left: 46px; top: 50%; width: 62px; height: 62px; }
   .pn-wiz-card .pn-plate { left: 90px; right: 8px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 0 8px; background: none; }
   .pn-wiz-card .pn-plate h1 { margin: 3px 0 0; font-size: 20px; }
   .pn-wiz-card .pn-tags { display: none; }
@@ -2230,7 +2236,7 @@ button.pn-pick:hover { border-color: var(--border-strong); }
   .pn-foot { margin-top: 14px; flex-wrap: wrap; }
   .pn-slots.wide { grid-template-columns: repeat(6, 1fr); }
   .pn-slots.wide .pn-slot { aspect-ratio: auto; height: 62px; }
-  .pn-q .pn-picks { min-height: 0; }
+  .pn-q .pn-picks { height: min(300px, 44vh); }
   .pn-q .pn-pick { aspect-ratio: auto; height: 62px; }
   .pn-q .pn-pick > span { font-size: 36px; }
 }
