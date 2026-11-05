@@ -2397,6 +2397,15 @@ button.pn-pick:hover { border-color: var(--border-strong); }
 @keyframes greet-feather { 0% { opacity: 0; transform: none; } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), 46px) rotate(var(--r)); } }
 .assist-fly { position: fixed; z-index: 160; display: grid; place-items: center; width: 54px; height: 54px; font-size: 30px; line-height: 1; pointer-events: none; }
 .assist-fly img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+.assist-soul { filter: drop-shadow(0 0 3px var(--gold)) saturate(.6); }
+.assist-enter-ring { z-index: 159; pointer-events: none; }
+.assist-enter.gold-glow { width: 70px; height: 70px; margin: -35px; border-radius: 50%; background: radial-gradient(circle, var(--gold) 0, transparent 68%); }
+.assist-enter { position: fixed; z-index: 161; pointer-events: none; opacity: 0; }
+.assist-enter.dust { width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+.assist-enter.rip { width: 60px; height: 60px; margin: -30px; box-sizing: border-box; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .8); }
+.assist-enter.glint { width: 70px; height: 70px; margin: -35px; border-radius: 50%; background: radial-gradient(circle, #fff 0, #ffe9a8 28%, transparent 68%); }
+.assist-enter.streak { height: 4px; margin-top: -2px; border-radius: 2px; transform-origin: 0 50%; box-shadow: 0 0 8px currentColor; }
+.assist-enter.feather { width: 6px; height: 13px; margin: -6px -3px; border-radius: 60% 40%; background: #eef3ff; box-shadow: 0 0 5px #cfe0ff; }
 [data-theme="light"] .greet-streak, [data-theme="light"] .greet-glint { mix-blend-mode: normal; }
 [data-theme="light"] .greet-streak { filter: blur(1.5px) saturate(2.4) brightness(.72); }
 [data-theme="light"] .greet-streak::after { background: rgba(255, 255, 255, .8); }

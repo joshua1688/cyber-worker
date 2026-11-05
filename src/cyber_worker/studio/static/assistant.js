@@ -177,9 +177,9 @@
     live.classList.toggle("idle", !running);
     if (S.liveOpen) { placeLive(); wake(); }
   }
-  Greet.bind(fab, () => me()?.level ?? 0);  // 按住放招，单击照常打开
-  fab.addEventListener("click", () => { S.open = true; S.openedAt = Date.now(); sync(); input.focus(); });
-  assist.querySelector("[data-close]").addEventListener("click", () => { S.open = false; sync(); fab.focus(); });
+  Greet.bind(fab, () => me()?.move ?? 0, (from) => enterChat(from));  // 按住放招，单击照常打开
+  fab.addEventListener("click", () => enterChat(bubbleSpot()));
+  assist.querySelector("[data-close]").addEventListener("click", leaveChat);
   live.querySelector("[data-min]").addEventListener("click", () => { S.liveOpen = false; S.liveClosedByUser = true; sync(); });
   chip.addEventListener("click", () => { S.liveOpen = true; S.liveClosedByUser = false; sync(); });
   live.querySelector("[data-size]").addEventListener("click", (e) => {
@@ -529,36 +529,84 @@
     params.delete("assistant");
     history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : ""));
   }
-  // 点气泡：气泡展开成聊天窗，头像划一道弧线飞进标题栏
+  // 打开：气泡或头像展开成聊天窗，头像划一道弧线飞进标题栏。收起时倒着来。
+  const ZOOM_MS = 620;
+  // 没有气泡时（单击头像）也从气泡的位置和大小展开：从小圆圈放大是另一种感觉
+  const bubbleSpot = () => {
+    const width = 190, height = 56, right = innerWidth - 84, bottom = innerHeight - 20;
+    return { right, bottom, width, height, left: right - width, top: bottom - height };
+  };
+  const calmMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let stopEntering = null;
+  const centre = (r) => [r.left + r.width / 2, r.top + r.height / 2];
+  const centred = (r) => [r.left + r.width / 2 - 27, r.top + r.height / 2 - 27];
+  const growFrom = (rect) => {
+    const box = assist.getBoundingClientRect();
+    assist.style.transformOrigin = "100% 100%";
+    return [{ opacity: 0, transform: `translate(${rect.right - box.right}px, ${rect.bottom - box.bottom}px) scale(${rect.width / box.width}, ${rect.height / box.height})` }, { opacity: 1, transform: "none" }];
+  };
+  function flyFace(html, from, to, { lift, ms, ease, scale }, done) {
+    const fly = el(`<div class="assist-fly">${html}</div>`);
+    document.body.append(fly);
+    const dx = to[0] - from[0], dy = to[1] - from[1];
+    const frames = Array.from({ length: 21 }, (_, i) => {
+      const u = i / 20, s = Math.sin(Math.PI * u);
+      return { left: `${from[0] + dx * u}px`, top: `${from[1] + dy * u - lift * s}px`, transform: `rotate(${-20 * s}deg) scale(${scale[0] + (scale[1] - scale[0]) * u + .2 * s})` };
+    });
+    fly.animate(frames, { duration: ms, easing: ease }).onfinish = () => { done(); fly.remove(); };
+  }
   function enterChat(from) {
     const face = fab.querySelector(".assist-face");
-    const start = face?.getBoundingClientRect();
+    const start = face?.getBoundingClientRect();  // 放招放到一半点的：从它这会儿在的地方飞
+    Greet.stop();  // 放招放到一半点的：招式先收掉，再按这个境界的动作飞进去
     const html = face?.innerHTML;
-    Greet.stop();
     S.open = true;
     S.openedAt = Date.now();
     sync();
     input.focus();
+    if (calmMotion()) return;
+    assist.getAnimations().forEach((x) => x.cancel());  // 窗口自带的淡入会把它往下挪 8px：先关掉，不然量到的座位是偏的
     const seat = assist.querySelector(".assist-me");
-    if (!face || !seat || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const end = seat.getBoundingClientRect(), box = assist.getBoundingClientRect();
-    const T = 620;
-    assist.style.transformOrigin = "100% 100%";
-    assist.animate([{ opacity: 0, transform: `translate(${from.right - box.right}px, ${from.bottom - box.bottom}px) scale(${from.width / box.width}, ${from.height / box.height})` }, { opacity: 1, transform: "none" }], { duration: T, easing: "cubic-bezier(.2, 1.1, .3, 1)" });
+    const spot = seat?.getBoundingClientRect();  // 窗口开始缩放之前量：量晚了头像会飞错地方
+    assist.animate(growFrom(from), { duration: ZOOM_MS, easing: "cubic-bezier(.2, 1.1, .3, 1)" });
+    if (!face || !seat) return;
     seat.style.visibility = "hidden";
-    const fly = el(`<div class="assist-fly">${html}</div>`);
-    document.body.append(fly);
-    const sx = start.left + start.width / 2 - 27, sy = start.top + start.height / 2 - 27;
-    const dx = end.left + end.width / 2 - 27 - sx, dy = end.top + end.height / 2 - 27 - sy;
-    const frames = Array.from({ length: 21 }, (_, i) => {
-      const u = i / 20, s = Math.sin(Math.PI * u);
-      return { left: `${sx + dx * u}px`, top: `${sy + dy * u - 90 * s}px`, transform: `rotate(${-20 * s}deg) scale(${1 + .2 * s})` };
-    });
-    fly.animate(frames, { duration: T + 60, easing: "ease-in-out" }).onfinish = () => {
-      fly.remove();
+    const size = seat.querySelector("img") ? 56 / 48 : 50 / 30;  // 落座时正好是座位上的大小
+    stopEntering = Greet.enter(me()?.move ?? 0, html, centre(start), centre(spot), size, assist.querySelector(".assist-head"), () => {
+      stopEntering = null;
       seat.style.visibility = "";
-      seat.animate([{ transform: "scale(1.2, .8)" }, { transform: "scale(.96, 1.06)" }, { transform: "none" }], { duration: 300 });
+    });
+  }
+  // 收起：窗口和头像同时开始、同时结束，用同一条曲线，头像落进圆圈的那一刻圆圈才出现
+  const OUT_MS = 420, OUT_EASE = "cubic-bezier(.45, 0, .75, .6)";
+  let closing = false;
+  function leaveChat() {
+    const finish = () => { S.open = false; sync(); fab.focus(); };
+    if (closing) return;
+    stopEntering?.();  // 还没飞到就关：直接落座，再一起收回去
+    if (calmMotion()) { finish(); return; }
+    closing = true;
+    fab.hidden = false;
+    const home = fab.getBoundingClientRect();  // 按钮这时候藏着，先亮一下才量得到
+    fab.hidden = true;
+    const small = growFrom(home)[0].transform;  // 和头像一起收进圆圈
+    const out = { duration: OUT_MS, fill: "forwards" };
+    const shrink = assist.animate([{ transform: "none" }, { transform: small }], { ...out, easing: OUT_EASE });
+    const fade = assist.animate({ opacity: [1, 1, 0], offset: [0, .6, 1] }, out);
+    const seat = assist.querySelector(".assist-me");
+    const end = () => {
+      finish();
+      closing = false;
+      shrink.cancel();
+      fade.cancel();
+      if (seat) seat.style.visibility = "";
+      fab.querySelector(".assist-face")?.animate([{ transform: "scale(1.15, .85)" }, { transform: "scale(.96, 1.05)" }, { transform: "none" }], { duration: 260 });
     };
+    if (seat && S.run == null) {
+      const start = centred(seat.getBoundingClientRect());
+      flyFace(seat.innerHTML, start, centred(home), { lift: 40, ms: OUT_MS, ease: OUT_EASE, scale: [seat.querySelector("img") ? 56 / 48 : 50 / 30, 1] }, end);
+      seat.style.visibility = "hidden";
+    } else shrink.onfinish = end;
   }
   // 进页面打个招呼。等引导、等第一次状态同步：正在干活就不打扰
   setTimeout(() => {

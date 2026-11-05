@@ -325,24 +325,214 @@ const Greet = (() => {
     return true;
   }
 
-  // 图鉴里的路线小图（往左多少, 往上多少）
-  const arc = (x0, x1, h) => Array.from({ length: 10 }, (_, i) => { const u = i / 9; return [x0 + (x1 - x0) * u, 4 * h * u * (1 - u)]; });
-  const PATHS = {
+  // 图鉴的示意图：简约线条画真实路线。圆圈一样大，线一样粗，每张都按实际范围放在正中。
+  const SKETCH_W = 370, SKETCH_H = 190, HOME = 13;
+  const arc = (x0, x1, h) => Array.from({ length: 48 }, (_, i) => { const u = i / 47; return [x0 + (x1 - x0) * u, 4 * h * u * (1 - u)]; });
+  const LINES = {
     0: [...arc(0, 62, 30), ...arc(62, 0, 22)],
     1: [...arc(0, 124, 88), ...arc(124, 0, 60)],
     2: [...arc(0, 58, 42), ...arc(58, 122, 50), ...arc(122, 0, 82)],
-    3: [...arc(0, 140, 120), ...arc(140, 0, 84)],
-    4: [[0, 0], [136, 46], [136, 52], [0, 0]],
+    3: arc(0, 140, 120),
     5: [[0, 0], ...ASCEND, [0, 0]],
   };
+  const WIDTH = { 0: 150, 1: 175, 2: 175, 3: 158 };  // 看起来协调的大小；鲤鱼打挺本来就该最小
+  const sparkle = (x, y, r) => `<path class="fill" d="M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}Z"/>`;
+  const sketch = (body) => `<svg class="greet-sketch" viewBox="0 0 ${SKETCH_W} ${SKETCH_H}" aria-hidden="true">${body}</svg>`;
+  const home = (x, y) => `<circle class="home" cx="${x}" cy="${y}" r="${HOME}"/>`;
   function route(level) {
-    const path = PATHS[level];
-    const W = Math.max(...path.map((q) => q[0])) + 70, H = Math.max(...path.map((q) => q[1])) + 60;
-    const w = Math.max(W, 190), h = Math.max(H, 130), ox = w - 40, oy = h - 30;
-    const pts = path.map(([x, y]) => `${ox - x},${oy - y}`).join(" ");
-    const line = w > 300 ? 6 : 4;
-    return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="${line}" stroke-linejoin="round" stroke-linecap="round"${level === 4 ? ` stroke-dasharray="2 ${line * 3}"` : ""}/><circle cx="${ox}" cy="${oy}" r="${w > 300 ? 22 : 14}" fill="var(--bg)" stroke="currentColor" stroke-width="${line}"/></svg>`;
+    if (level === 4) {  // 这里一闪消失，那里一闪出现，路上没有身影
+      // 星星到点、点到点、点到圆圈的空隙都一样：先定点数和空隙，再倒推星星放多远
+      const star = 21, dash = 9, gap = 8, dots = 8, slope = 54 / 144;  // dash 含线头
+      const starEdge = star * .76, homeEdge = HOME + 1.8;  // 沿这个方向，星星和圆圈各占多长
+      const long = homeEdge + (dots + 1) * gap + dots * dash + starEdge;
+      const unitX = 1 / Math.hypot(1, slope), unitY = slope * unitX;
+      const dx = long * unitX, dy = long * unitY;
+      const ox = (SKETCH_W + dx + star - HOME) / 2, oy = (SKETCH_H + dy + star - HOME) / 2;
+      const marks = Array.from({ length: dots }, (_, i) => {
+        const from = homeEdge + gap + i * (dash + gap) + 2, to = from + dash - 4;  // 线头各占 2
+        return `M${(ox - from * unitX).toFixed(1)} ${(oy - from * unitY).toFixed(1)}L${(ox - to * unitX).toFixed(1)} ${(oy - to * unitY).toFixed(1)}`;
+      }).join("");
+      return sketch(`<path class="beads" d="${marks}"/>${sparkle(ox - dx, oy - dy, star)}${home(ox, oy)}${sparkle(ox, oy, 7.5)}`);
+    }
+    const pts = LINES[level];
+    const maxX = Math.max(...pts.map((q) => q[0])), maxY = Math.max(...pts.map((q) => q[1]));
+    const k = level === 5 ? (128 - HOME) / maxY : (WIDTH[level] - HOME) / maxX;
+    const left = level === 3 ? HOME : 0;  // 元神出窍：左边的真身也有大小
+    const ox = (SKETCH_W + maxX * k + left - HOME) / 2, oy = (SKETCH_H + maxY * k - HOME) / 2;
+    const line = (list) => list.map(([x, y]) => `${(ox - x * k).toFixed(1)},${(oy - y * k).toFixed(1)}`).join(" ");
+    const out = `<polyline points="${line(pts)}"/>`;
+    if (level !== 3) return sketch(out + home(ox, oy));
+    // 元神出窍：实线飞出去，虚线回来，外面是真身，圈里留虚影
+    return sketch(`${out}<polyline class="dash" points="${line(arc(140, 0, 84))}"/><circle class="fill" cx="${ox - 140 * k}" cy="${oy}" r="${HOME}"/>${home(ox, oy)}<circle class="dash" cx="${ox}" cy="${oy}" r="7"/>`);
   }
 
-  return { play, stop, demo, route, bind, unlock };
+
+  const ENTER_FADE = 1700;  // 落座后光效还要放多久
+  // 打开聊天窗时头像怎么飞进座位：每个境界是自己招式的短版（都在 0.9 秒内，这是最常用的操作）。
+  // from / to 是中心点，end 是落座时的大小。返回一个函数，中途要收掉就调它。
+  function enter(level, html, from, to, end, head, done) {
+    const parts = [];
+    let over = false;
+    // 头像到了就算结束，光效放完自己再收：不然辉光、尘土会被切掉
+    const finish = () => { if (over) return; over = true; fly.remove(); done(); setTimeout(() => parts.forEach((n) => n.remove()), ENTER_FADE); };
+    const add = (cls, [x, y], css = "") => {
+      const n = document.createElement("div");
+      n.className = cls;
+      n.style.cssText = `left:${x}px;top:${y}px;${css}`;
+      document.body.append(n);
+      parts.push(n);
+      return n;
+    };
+    const fly = add("assist-fly", [0, 0]);
+    fly.innerHTML = html;
+    MoveSound.enter(level);
+    const size = (s) => (s <= 1 ? s : 1 + (s - 1) * (end - 1) / .4);  // 动作按落座 1.4 倍设计，实际大小按比例；比原来小的不换算，不然会变成负的
+    const lerp = (a, b, u) => a + (b - a) * u;
+    const mix = (p, q, u) => [lerp(p[0], q[0], u), lerp(p[1], q[1], u)];
+    const at = ([x, y], o = {}) => ({ x, y, sx: size(o.s ?? o.sx ?? 1), sy: size(o.s ?? o.sy ?? 1), r: o.r || 0, o: o.o ?? 1 });
+    const jump = (p, q, h, ms, s0, s1, ease = (u) => u) => ({ ms, pts: Array.from({ length: 15 }, (_, i) => {
+      const e = ease(i / 14), a = mix(p, q, e);
+      return at([a[0], a[1] - h * 4 * e * (1 - e)], { s: lerp(s0, s1, e) });
+    }) });
+    const stay = (ms, pt) => ({ ms, pts: [pt] });
+    const go = (segs) => {
+      const total = segs.reduce((n, s) => n + s.ms, 0);
+      let t = 0;
+      const frames = [];
+      if (segs[0].pts.length === 1) segs[0].pts = [segs[0].pts[0], segs[0].pts[0]];  // 开头先停着：不然会从第一帧一路滑过去
+      for (const s of segs) {
+        s.pts.forEach((p, i) => frames.push({
+          offset: (t + s.ms * (s.pts.length > 1 ? i / (s.pts.length - 1) : 1)) / total,
+          opacity: p.o,
+          transform: `translate(${p.x - 27}px, ${p.y - 27}px) rotate(${p.r}deg) scale(${p.sx}, ${p.sy})`,
+        }));
+        t += s.ms;
+      }
+      frames[0].offset = 0;
+      frames[frames.length - 1].offset = 1;
+      fly.animate(frames, { duration: total, fill: "both" }).onfinish = finish;
+    };
+    const effect = (cls, spot, delay, frames, ms, css) => add(`assist-enter ${cls}`, spot, css).animate(frames, { duration: ms, delay, fill: "forwards", easing: "ease-out" });
+    const ripple = (spot, delay, css = "") => effect("rip", spot, delay, [{ opacity: .9, transform: "scale(.4)" }, { opacity: 0, transform: "scale(1.5)" }], 420, css);
+    const glint = (spot, delay, ms = 240) => effect("glint", spot, delay, [{ opacity: 0, transform: "scale(.3)" }, { opacity: 1, transform: "scale(1)", offset: .3 }, { opacity: 0, transform: "scale(1.3)" }], ms);
+    const dust = (spot, delay, n = 6) => {
+      for (let k = 0; k < n; k++) {
+        const a = Math.PI * (k / (n - 1));
+        effect("dust", spot, delay, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translate(${Math.cos(a) * 30}px, ${-Math.sin(a) * 18}px) scale(.3)` }], 380);
+      }
+    };
+    const streak = (p, q, delay, color) => {
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]), turn = Math.atan2(q[1] - p[1], q[0] - p[0]);
+      effect("streak", p, delay, [
+        { opacity: 0, transform: `rotate(${turn}rad) scaleX(0)` },
+        { opacity: 1, transform: `rotate(${turn}rad) scaleX(1)`, offset: .35 },
+        { opacity: 0, transform: `rotate(${turn}rad) scaleX(1)` },
+      ], 260, `width:${len}px;background:linear-gradient(90deg,transparent,${color});color:${color}`);
+    };
+    // 窗口盖住右下角时，圆圈先留着，人走了再淡去。圆圈只看真实境界，和用哪一招无关
+    const ring = (ms) => {
+      const n = add(`assist-fab is-me me-l${Growth.realm(Growth.load()?.xp ?? 0).i} assist-enter-ring`, [0, 0], "left:auto;top:auto;");
+      n.innerHTML = '<span class="assist-me-sm"></span>';
+      n.animate({ opacity: [1, 1, 0], offset: [0, ms / (ms + 60), 1] }, { duration: ms + 60, fill: "both" });
+    };
+    if (level === 0) {  // 鲤鱼打挺：笨拙地蹦两下，落座摇晃
+      const mid = mix(from, to, .45);
+      go([jump(from, mid, 44, 230, 1, 1.15), stay(50, at(mid, { sx: 1.35, sy: .85 })), jump(mid, to, 64, 300, 1.15, 1.4),
+        stay(70, at(to, { sx: 1.75, sy: 1.05 })), stay(90, at(to, { s: 1.4, r: 14 })), stay(90, at(to, { s: 1.4, r: -10 })), stay(80, at(to, { s: 1.4, r: 6 })), stay(70, at(to, { s: 1.4 }))]);
+    } else if (level === 1) {  // 泰山压顶：跃起悬一下，砸进座位，标题栏跟着震
+      const top = [to[0], Math.max(34, to[1] - 78)];
+      go([jump(from, top, 40, 330, 1, 1.65, (u) => 1 - (1 - u) * (1 - u)), stay(70, at(top, { s: 1.65 })),
+        { ms: 90, pts: [at(top, { s: 1.65 }), at(to, { sx: 1.3, sy: 1.9 })] }, stay(60, at(to, { sx: 2, sy: .95 })), stay(60, at(to, { sx: 1.28, sy: 1.5 })), stay(60, at(to, { s: 1.4 }))]);
+      ripple(to, 490);
+      head?.animate([{ transform: "none" }, { transform: "translateY(5px)" }, { transform: "translateY(-3px)" }, { transform: "translateY(1px)" }, { transform: "none" }], { duration: 240, delay: 490 });
+    } else if (level === 2) {  // 蜻蜓点水：小跳、小跳、大跳，落地扬尘
+      const a = mix(from, to, .17), b = mix(from, to, .34);
+      go([jump(from, a, 26, 170, 1, 1.05), jump(a, b, 26, 170, 1.05, 1.1), jump(b, to, 86, 350, 1.1, 1.4), stay(60, at(to, { sx: 1.7, sy: 1.1 })), stay(80, at(to, { s: 1.4 }))]);
+      dust(a, 170);
+      dust(b, 340);
+      dust(to, 690, 8);
+    } else if (level === 3) {  // 元神出窍：窗口到位后座位上浮现虚影，实体在圆圈里蓄力，瞬身过去，慢慢合体
+      const BLINK = 540;
+      ring(BLINK);
+      fly.style.zIndex = 160;
+      const soul = add("assist-fly assist-soul", [0, 0]);
+      soul.innerHTML = html;
+      const seated = (s) => `translate(${to[0] - 27}px, ${to[1] - 27}px) scale(${size(s)})`;
+      soul.animate([
+        { opacity: 0, transform: seated(1.3) },
+        { opacity: .32, transform: seated(1.4), offset: .35 },
+        { opacity: .32, transform: seated(1.4), offset: .7 },
+        { opacity: 0, transform: seated(1.48) },
+      ], { duration: 520, delay: 290, fill: "both", easing: "ease-out" });
+      fly.animate({ filter: ["none", "drop-shadow(0 0 8px var(--gold))", "drop-shadow(0 0 8px var(--gold))", "none"], offset: [0, .55, .68, 1] }, { duration: 850, fill: "both" });
+      const charge = Array.from({ length: 9 }, (_, i) => at(from, { s: lerp(1, 1.15, i / 8) }));
+      go([{ ms: BLINK, pts: charge }, stay(60, at(from, { s: .3, o: 0 })), stay(1, at(to, { s: 1, o: 0 })), stay(100, at(to, { s: 1.5 })), stay(160, at(to, { s: 1.4 }))]);
+      effect("gold-glow", from, BLINK + 5, [{ opacity: 0, transform: "scale(.5)" }, { opacity: .8, transform: "scale(1)", offset: .3 }, { opacity: 0, transform: "scale(1.3)" }], 240);
+      ripple(to, BLINK + 70, "border-color:var(--gold)");
+    } else if (level === 4) {  // 金光瞬移：和招式同一套，压一下、收成一道竖光消失，一道金线，闪光里现身
+      const seat = (k) => at(to, { s: 1 + (end * k - 1) * .4 / (end - 1) });
+      go([stay(1, at(from)), stay(90, at(from, { sx: 1.2, sy: .76 })), stay(70, at(from, { sx: .15, sy: 1.7, o: 0 })), stay(300, at(from, { sx: .15, sy: 1.7, o: 0 })),
+        stay(1, at(to, { sx: .15, sy: 1.7, o: 0 })), stay(60, seat(1.34)), stay(90, seat(.94)), stay(70, seat(1.04)), stay(70, seat(1))]);
+      const spot = ([x, y]) => `left:auto;top:auto;z-index:161;right:${innerWidth - x - 27}px;bottom:${innerHeight - y - 27}px;`;
+      // 传送门：一条线一扇门，和招式里线与头像的位置一模一样。
+      // 粗细、颜色都不改：和招式是同一条线
+      // 出发：线从头像中心往左，高出中心 15。到达：头像在线的左端，线比中心低 31（招式里落点在线左端上方 46-15）。
+      const LINE = 136;
+      const line = (rightX, y) => add("greet-line", [0, 0], `left:auto;top:auto;z-index:161;right:${innerWidth - rightX}px;bottom:${innerHeight - y}px;width:${LINE}px;animation-delay:.18s;`);
+      line(from[0], from[1] - 15);
+      line(to[0] + LINE, to[1] + 31);
+      ring(170);  // 人一走圆圈就淡去：这边不再留光，光都在落地那边
+      add("greet-flash", [0, 0], `left:auto;top:auto;z-index:161;width:88px;height:88px;right:${innerWidth - to[0] - 44}px;bottom:${innerHeight - to[1] - 44}px;animation-delay:.44s;`);
+      add("greet-ripple gold", [0, 0], `${spot(to)}animation-delay:.47s;`);
+    } else {  // 羽化登仙：展翅，冲上天，横闪一下，从天上落进座位，落座收翅
+      // 和招式一样闪够六下，左右折返往上，最后一闪到座位正上方，再落下来
+      // 和招式一样的双 Z，越往后越舒展：最后一笔冲到座位左外侧，折回座位正上方，再笔直砸下。落差要够，重击才配得上
+      const dx = from[0] - to[0], top = Math.max(50, to[1] - 250), rise = from[1] - top;
+      const route = [from, ...[[.18, .02], [.04, .14], [.6, .26], [.2, .5], [1.4, .75], [1, 1]].map(([u, v]) => [Math.max(40, from[0] - dx * u), from[1] - rise * v]), to];  // 窗口窄时不飞出页面
+      const each = 110, land = 130 + each * 5 + 180;
+      // 和长按一样：落地后翅膀还展开着，停一下才收起
+      const WING_HOLD = land + 200, WING_ALL = WING_HOLD + 160;
+      for (const side of ["l", "r"]) {
+        const w = document.createElement("div");
+        w.className = `greet-wing ${side}`;
+        w.style.animation = "none";
+        w.innerHTML = `<i>${WING(`enter-wing-${side}`)}</i>`;
+        fly.append(w);
+        w.animate([{ opacity: 0, transform: "scale(.2)" }, { opacity: 1, transform: "scale(1.1)", offset: .1 }, { opacity: 1, transform: "scale(1)", offset: .15 }, { opacity: 1, transform: "scale(1)", offset: WING_HOLD / WING_ALL }, { opacity: 0, transform: "scale(.2)" }], { duration: WING_ALL, fill: "both" });
+      }
+      // 每一闪和招式一样：连人带翅膀收成一道竖光消失，到那边弹出来。闪的时刻不变，声音才对得上
+      const BLINK_OUT = 25, POP = 30, SETTLE = 20;
+      const gone = { sx: .3, sy: 1.4, o: 0 };
+      const segs = [stay(130 - BLINK_OUT, at(from, { s: 1.1 }))];
+      route.slice(1).forEach((q, i) => {
+        const s = lerp(1.1, 1.5, (i + 1) / 7);
+        segs.push(stay(BLINK_OUT, at(route[i], gone)), stay(1, at(q, gone)), stay(POP, at(q, { s: s * 1.1 })));
+        if (i < 6) segs.push(stay(SETTLE, at(q, { s })), stay((i === 5 ? 180 : each) - BLINK_OUT - 1 - POP - SETTLE, at(q, { s })));
+      });
+      go([...segs, stay(70, at(to, { sx: 1.75, sy: 1.15 })), stay(90, at(to, { s: 1.4 })), stay(WING_ALL - land - 160 - POP, at(to, { s: 1.4 }))]);
+      // 辉光和招式是同一套：闪光、彩色光痕、羽毛、落地的光晕和火星
+      const above = "z-index:161;";
+      const centred = ([x, y]) => `right:${innerWidth - x - 27}px;bottom:${innerHeight - y - 27}px;`;
+      const late = (ms) => `animation-delay:${ms / 1000}s;`;
+      route.slice(1).forEach((q, i) => {
+        const p = route[i], delay = 130 + each * Math.min(i, 5) + (i === 6 ? 180 : 0);
+        const hue = (u) => 290 - (i + u) / 7 * 110;
+        add("greet-glint", [0, 0], `left:auto;top:auto;${above}${centred(p)}${late(delay)}`);
+        add("greet-streak", [0, 0], `left:auto;top:auto;${above}right:${innerWidth - p[0]}px;bottom:${innerHeight - p[1]}px;width:${Math.hypot(q[0] - p[0], q[1] - p[1])}px;rotate:${Math.atan2(q[1] - p[1], q[0] - p[0]) - Math.PI}rad;${late(delay + 50)}--a:hsl(${hue(0)} 78% 74%);--b:hsl(${hue(1)} 78% 74%);`);
+        add("greet-glint", [0, 0], `left:auto;top:auto;${above}${centred(q)}${late(delay + 90)}`);
+      });
+      for (let k = 0; k < 6; k++) {
+        add("greet-feather", [0, 0], `left:auto;top:auto;${above}right:${innerWidth - to[0] + (k - 2.5) * 12}px;bottom:${innerHeight - to[1] + ((k * 7) % 5) * 6 - 12}px;--dx:${(k - 2.5) * 13}px;--r:${(k - 2.5) * 50}deg;${late(land)}`);
+      }
+      add("greet-ripple grand", [0, 0], `left:auto;top:auto;${above}${centred(to)}${late(land)}`);
+      add("greet-halo", [0, 0], `left:auto;top:auto;${above}${centred(to)}${late(land)}`);
+      for (let i = 0; i < 14; i++) {
+        const a = i / 14 * Math.PI * 2, r = 62 + (i % 3) * 22, c = SPARK[i % 5];
+        add("greet-spark", [0, 0], `left:auto;top:auto;${above}right:${innerWidth - to[0] - 1.5}px;bottom:${innerHeight - to[1] - 1.5}px;background:${c};color:${c};--dx:${Math.cos(a) * r}px;--dy:${Math.sin(a) * r}px;${late(land + 60)}`);
+      }
+    }
+    return finish;
+  }
+
+  return { enter, play, stop, demo, route, bind, unlock };
 })();
