@@ -2057,7 +2057,7 @@ button.pn-slot { cursor: pointer; }
 .pn-log > span.no { background: var(--orange-soft); color: var(--orange); }
 .pn-log > span.ok { background: var(--accent-soft); color: var(--accent); }
 .pn-go { justify-content: center; margin-top: 12px; text-decoration: none; }
-.pn-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 14px; }
+.pn-tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-top: 14px; }
 .pn-tile { min-width: 0; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .pn-tile:hover { border-color: var(--border-strong); background: var(--hover); }
 .pn-tile > b { display: block; margin-top: 8px; font-weight: 500; }
@@ -2439,21 +2439,24 @@ button.pn-pick:hover { border-color: var(--border-strong); }
 .pn-ladder { padding: 10px 14px 10px 12px; margin: -10px 0 0 -12px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 42%, transparent); cursor: pointer; }
 .pn-ladder:hover { background: color-mix(in srgb, var(--bg) 62%, transparent); }
 .pn-ladder:focus-visible { outline: 2px solid var(--accent); }
-.pn-ladder small { margin-left: -2px; font-size: 12px; font-weight: 400; opacity: .85; }
-.pn-ladder .lock small { opacity: .55; }
 .pn-panel.moves { width: min(780px, 100%); }
 .pn-panel.moves > p { margin: -8px 0 14px; color: var(--text-2); font-size: 13px; }
 .pn-moves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .pn-move { min-width: 0; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; text-align: left; }
-button.pn-move { cursor: pointer; }
-button.pn-move:hover { background: var(--hover); }
-.pn-move:focus-visible { outline: 2px solid var(--accent); }
 .pn-move b { font-size: 14px; font-weight: 600; }
 .pn-move em { float: right; font-style: normal; font-size: 11.5px; color: var(--text-3); }
 .pn-move small { display: block; min-height: 34px; margin: 2px 0 6px; color: var(--text-2); font-size: 12px; line-height: 1.4; }
-.pn-move .pic { display: grid; place-items: center; height: 96px; border-radius: 7px; background: var(--bg); color: var(--accent); font-size: 26px; }
-.pn-move .pic svg { height: 100%; }
-.pn-move.now { border-color: var(--gold); }
-.pn-move.now .pic { color: var(--gold); }
+.pn-move .pic { display: grid; place-items: center; height: 110px; border-radius: 7px; background: var(--bg); color: var(--accent); font-size: 26px; }
+.pn-move .pic svg { width: 100%; height: 100%; overflow: visible; }
+.greet-sketch * { fill: none; stroke: currentColor; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+.greet-sketch .home { fill: var(--bg); }
+.greet-sketch .dash { stroke-width: 4; stroke-dasharray: 5 12; }
+.greet-sketch .beads { stroke-width: 4; }
+.greet-sketch .fill { fill: currentColor; stroke: none; }
+.pn-move.now { border-color: var(--gold); box-shadow: 0 0 14px var(--gold-soft); }
+.pn-move.now em { color: var(--gold); font-weight: 600; }
+.pn-move[role="button"] { cursor: pointer; }
+.pn-move[role="button"]:hover { background: var(--hover); }
+.pn-move:focus-visible { outline: 2px solid var(--accent); }
 .pn-move.lock b, .pn-move.lock small, .pn-move.lock .pic { color: var(--text-3); }
 @media (max-width: 700px) { .pn-moves { grid-template-columns: repeat(2, 1fr); } }

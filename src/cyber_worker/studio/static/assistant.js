@@ -16,7 +16,7 @@
     const p = Growth.load();
     if (!p) return null;
     const r = Growth.realm(p.xp);
-    return { name: p.name, portrait: p.portrait, realm: r.label, level: r.i };
+    return { name: p.name, portrait: p.portrait, realm: r.label, level: r.i, move: Growth.moveOf(p) };
   };
   const face = (m) => (m.portrait?.startsWith("data:") ? `<img src="${esc(m.portrait)}" alt="">` : esc(m.portrait || "🤖"));
   const fabFace = (m) => `<span class="assist-me-sm"><span class="assist-face">${face(m)}</span></span>`;
@@ -563,6 +563,6 @@
   // 进页面打个招呼。等引导、等第一次状态同步：正在干活就不打扰
   setTimeout(() => {
     const m = me();
-    if (!S.open && !(S.run && active(S.run.data))) Greet.play(fab, m ? m.level : 0, enterChat);
+    if (!S.open && !(S.run && active(S.run.data))) Greet.play(fab, m ? m.move : 0, enterChat);
   }, 700);
 })();

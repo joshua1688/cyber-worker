@@ -318,7 +318,7 @@ function startRetest() {
 }
 function finishRetest(w) {
   const old = Growth.load();
-  return Growth.save({ ...characterOf(w), xp: old.xp, tasks: old.tasks, learned: old.learned, edits: old.edits, day: old.day, reviewToday: old.reviewToday });
+  return Growth.save({ ...characterOf(w), xp: old.xp, move: old.move, tasks: old.tasks, learned: old.learned, edits: old.edits, day: old.day, reviewToday: old.reviewToday });
 }
 
 /* ---------- 平时：角色卡 + 设定 ---------- */
@@ -349,6 +349,7 @@ function testLevel(step) {
   const to = Math.max(0, Math.min(Growth.REALMS.length - 1, step === "reset" ? 0 : now + step));
   if (to === now) return;
   p.xp = Growth.REALMS[to][1];
+  if (to > now) delete p.move;  // 和真的突破一样：用上新招式
   Growth.save(p);
   render();
   if (to > now) Growth.celebrate(p, now);
@@ -367,11 +368,7 @@ function renderDaily(p) {
   const r = Growth.realm(p.xp);
   const left = Growth.pendingReviews();
   const today = Growth.todayGain(p);
-  const ladder = [...Growth.REALMS.keys()].reverse().map((i) => {
-    const near = i <= r.i + 1;  // 再往后的招式先不揭晓
-    const move = i === r.i + 1 ? `下一招 · 还差 ${(Growth.REALMS[i][1] - p.xp).toLocaleString()}` : near ? QUIPS.moves[i].name : "？？？";
-    return `<div class="${i < r.i ? "d" : i === r.i ? "n" : near ? "" : "lock"}"><i></i>${Growth.REALMS[i][0]}<small>${move}</small></div>`;
-  }).join("");
+  const ladder = [...Growth.REALMS.keys()].reverse().map((i) => `<div class="${i < r.i ? "d" : i === r.i ? "n" : ""}"><i></i>${Growth.REALMS[i][0]}</div>`).join("");
   const logs = (p.log || []).slice(0, 3).map((l) => `<div class="pn-log"><span class="${l.kind}">${LOG_KIND[l.kind]}</span><div><b>${esc(l.what)}</b><small>${esc(l.note)}</small></div><em>${l.plus ? `+${l.plus}` : ""}</em></div>`).join("") || `<p class="pn-empty">还没修炼过，去审核几条就有了。</p>`;
   const tile = (key, mark, tone, name, body) => `<button class="pn-tile" type="button" data-edit="${key}"><span class="sched-mark ${tone}">${mark}</span><b>${name}</b>${body}</button>`;
   const sub = (t) => `<small>${esc(t)}</small>`;
@@ -390,20 +387,24 @@ function renderDaily(p) {
       ${tile("like", "趣", "t3", "兴趣", sub(p.likes.join("、") || "还没选"))}
       ${tile("time", "时", "t4", "作息", strip(p.work, "pn-mini"))}
       ${tile("line", "界", "t2", "边界", sub([...p.noTopics, ...p.noPeople].length ? `不聊${[...p.noTopics, ...p.noPeople].join("、")}` : "还没设"))}
+      <button class="pn-tile" type="button" data-dialog="moves"><span class="sched-mark t2">招</span><b>招式</b>${sub(QUIPS.moves[Growth.moveOf(p)].name)}</button>
     </div>
     ${TEST_TOOLS ? `<div class="pn-testbar"><span>测试用</span><button class="btn sm" type="button" data-test="up" ${r.next === null ? "disabled" : ""}>升一级</button><button class="btn sm" type="button" data-test="down" ${r.i === 0 ? "disabled" : ""}>降一级</button><button class="btn sm ghost" type="button" data-test="reset" ${r.i === 0 ? "disabled" : ""}>回到炼气</button></div>` : ""}
     ${dialogHtml(p, r)}`;
   document.getElementById("slot-input")?.focus();
 }
+function moveTag(i, using, picked) { return i === using ? "使用中" : i === picked ? "选中" : "已解锁"; }
 function movesDialog(p, r) {
+  const using = Growth.moveOf(p), picked = S.movePick ?? using;
   const cells = QUIPS.moves.map((m, i) => {
     const realm = Growth.REALMS[i][0];
     if (i > r.i + 1) return `<div class="pn-move lock"><em>未解锁</em><b>${realm} · ？？？</b><small>继续修炼才能揭晓。</small><div class="pic">？</div></div>`;
-    const tag = i === r.i ? "现在" : i < r.i ? "已解锁" : `还差 ${(Growth.REALMS[i][1] - p.xp).toLocaleString()} 修为`;
-    return `<button class="pn-move ${i === r.i ? "now" : ""}" type="button" data-play="${i}" title="看一遍"><em>${tag}</em><b>${realm} · ${esc(m.name)}</b><small>${esc(m.say)}</small><div class="pic">${Greet.route(i)}</div></button>`;
+    const body = `<b>${realm} · ${esc(m.name)}</b><small>${esc(m.say)}</small><div class="pic">${Greet.route(i)}</div>`;
+    if (i > r.i) return `<div class="pn-move lock" data-play="${i}" role="button" tabindex="0" title="还没解锁，点一下看演示"><em>还差 ${(Growth.REALMS[i][1] - p.xp).toLocaleString()} 修为</em>${body}</div>`;
+    return `<div class="pn-move ${i === picked ? "now" : ""}" data-pick-move="${i}" role="button" tabindex="0" title="点一下看演示"><em>${moveTag(i, using, picked)}</em>${body}</div>`;
   }).join("");
-  return `<div class="pn-dialog" data-close><div class="pn-panel moves"><h2>招式</h2><p>进应用页时它会用现在的招式打招呼，也可以按住右下角的头像随时放。点一招，看右下角。</p><div class="pn-moves">${cells}</div>
-    <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
+  return `<div class="pn-dialog" data-close><div class="pn-panel moves"><h2>招式</h2><p>打招呼、按住头像、打开聊天窗，都用现在这一招。点一招看演示，点“好了”才换上。</p><div class="pn-moves">${cells}</div>
+    <div class="pn-foot"><span class="grow"></span><button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-move-ok>好了</button></div></div></div>`;
 }
 function dialogHtml(p, r) {
   if (S.dialog === "share") return shareDialog();
@@ -592,7 +593,7 @@ function wizClick(t) {
 }
 MAIN.addEventListener("click", (e) => {
   if (e.target.closest("[data-wiz-skip]")) localStorage.setItem("cw.persona.skip", "1");
-  const t = e.target.closest("button, [data-close], .pn-ladder");
+  const t = e.target.closest("button, [data-close], [data-play], [data-pick-move], .pn-ladder");
   if (!t) return;
   const d = t.dataset;
   if ("close" in d) {
@@ -612,7 +613,26 @@ MAIN.addEventListener("click", (e) => {
     Greet.demo(Number(d.play), p.portrait?.startsWith("data:") ? `<img src="${p.portrait}" alt="">` : esc(p.portrait || "🤖"));
     return;
   }
-  if (d.dialog) { S.dialog = d.dialog; S.portraitTab = "推荐给你"; render(); return; }
+  if (d.pickMove !== undefined) {  // 只是试：点「好了」才换上，所以直接改样子，不存
+    S.movePick = Number(d.pickMove);
+    const p = Growth.load(), using = Growth.moveOf(p);
+    document.querySelectorAll("[data-pick-move]").forEach((n) => {
+      const i = Number(n.dataset.pickMove);
+      n.classList.toggle("now", i === S.movePick);
+      n.querySelector("em").textContent = moveTag(i, using, S.movePick);
+    });
+    Greet.demo(S.movePick, p.portrait?.startsWith("data:") ? `<img src="${p.portrait}" alt="">` : esc(p.portrait || "🤖"));
+    return;
+  }
+  if ("moveOk" in d) {
+    const i = S.movePick;
+    S.dialog = null;
+    S.movePick = null;
+    if (i === null || i === undefined) render();
+    else update((p) => { p.move = i; });
+    return;
+  }
+  if (d.dialog) { S.dialog = d.dialog; S.movePick = null; S.portraitOpen = d.dialog === "portrait" ? Growth.load().portrait : null; S.portraitTab = "推荐给你"; render(); return; }
   if (S.wiz) return wizClick(t);
   if ("retest" in d) { confirmClick(t, QUIPS.retest.confirm, () => { clearDraft(); location.href = "/init?reset=1"; }); return; }
   if (d.setGender) { update((p) => { p.gender = d.setGender; }); return; }
@@ -739,9 +759,9 @@ MAIN.addEventListener("change", (e) => {
 function startTour() {
   Tour.start([
     { el: ".pn-stage", title: "这是你的角色", body: "点形象可以换图，点名字可以改名字。进度条走满就能突破到下一个境界。" },
-    { el: ".pn-ladder", title: "境界和招式", body: "每个境界有一个打招呼的招式，点这里看。升一级解锁一招，只是样子不同，能做的事不变。" },
+    { el: ".pn-ladder", title: "境界", body: "修为涨够就突破，每个境界解锁一招，点这里看。招式只是样子不同，能做的事不变。" },
     { el: ".pn-badge", title: "最近修炼", body: "点开看它最近学到了什么。你审核得越多，它学得越多。" },
-    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。" },
+    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。解锁的招式也在这里换。" },
   ], "cw.tour.persona", () => render());
 }
 

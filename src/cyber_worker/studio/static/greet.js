@@ -221,7 +221,8 @@ const Greet = (() => {
     stop();
     if (calm() || !fits(level)) return;
     const fab = document.createElement("div");
-    fab.className = `assist-fab is-me me-l${level} greet-demo`;
+    const frame = Growth.realm(Growth.load()?.xp ?? 0).i;  // 头像框是修炼出来的，只看真实境界；招式才换
+    fab.className = `assist-fab is-me me-l${frame} greet-demo`;
     fab.innerHTML = `<span class="assist-me-sm"><span class="assist-face">${ring}</span></span>`;
     document.body.append(fab);
     state.demo = fab;

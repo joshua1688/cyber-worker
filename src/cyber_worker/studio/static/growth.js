@@ -38,6 +38,12 @@ const Growth = (() => {
     };
   }
 
+  // 现在用哪一招：换过就用换的，没换过或者比现在的境界高，就用这个境界的招式
+  const moveOf = (p) => {
+    const top = realm(p.xp).i;
+    return Number.isInteger(p.move) && p.move <= top ? p.move : top;
+  };
+
   // 加修为；跨过境界就庆祝
   // 示例阶段：待审核条数。审核页打开过就用它记下的，否则是示例总数
   const pendingReviews = () => Number(sessionStorage.getItem("cw.sample.review") ?? SAMPLE_REVIEWS);
@@ -47,8 +53,10 @@ const Growth = (() => {
     p.today = (p.today || 0) + points;
     const before = realm(p.xp).i;
     p.xp += points;
+    const up = realm(p.xp).i > before;
+    if (up) delete p.move;  // 突破了就用新招式，想用旧的再换回去
     save(p);
-    if (realm(p.xp).i > before) celebrate(p, before);
+    if (up) celebrate(p, before);
   }
 
   // 改了多少：去掉头尾相同的部分，看中间变了几成
@@ -195,5 +203,5 @@ const Growth = (() => {
   }
 
   renderPill();
-  return { REALMS, load, save, realm, earn, reviewed, portrait, celebrate, pendingReviews, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
+  return { REALMS, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
 })();
