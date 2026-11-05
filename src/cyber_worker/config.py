@@ -32,6 +32,7 @@ class StudioConfig(BaseModel):
     run_idle_sec: float = 2.0  # 在 studio 里点空跑 / 执行后，等鼠标和键盘停下几秒才开始
     pack_screenshots: bool = True  # 导出平台包时带上录制时的窗口截图（参考图、每一步的画面）
     record_chime: bool = True  # 开始 / 停止录制时响一声提示音
+    assistant_sounds: bool = True  # 助手放招、飞进聊天窗时的声音
     run_chime: bool = True  # 点空跑 / 执行时响一声提示音
 
 

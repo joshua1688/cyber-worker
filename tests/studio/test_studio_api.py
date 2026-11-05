@@ -1337,6 +1337,10 @@ def test_record_reports_steps_it_could_not_give_a_page(client):
 
 def test_chimes_can_be_switched_off(client, tmp_path):
     """设置里关掉「录制提示音」「执行提示音」：录制开始 / 停止、空跑都不再响；立即生效，写进 config.toml。"""
+    assert client.get("/api/settings").json()["assistant_sounds"] is True  # 默认开
+    r = client.patch("/api/settings", json={"assistant_sounds": False}).json()
+    assert r["assistant_sounds"] is False and r["play_sounds"] is True  # 和操作音效各管各的
+    assert "assistant_sounds = false" in (tmp_path / "config.toml").read_text(encoding="utf-8")
     r = client.patch("/api/settings", json={"record_chime": False, "run_chime": False}).json()
     assert r["record_chime"] is False and r["run_chime"] is False
     assert "record_chime = false" in (tmp_path / "config.toml").read_text(encoding="utf-8")

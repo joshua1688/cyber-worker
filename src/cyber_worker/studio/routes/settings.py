@@ -21,6 +21,7 @@ FIELDS = {
     "run_idle_sec": ("studio", "run_idle_sec"),
     "pack_screenshots": ("studio", "pack_screenshots"),
     "record_chime": ("studio", "record_chime"),
+    "assistant_sounds": ("studio", "assistant_sounds"),
     "run_chime": ("studio", "run_chime"),
     "pause_on_user_input": ("executor", "pause_on_user_input"),
     "resume_after_idle_sec": ("executor", "resume_after_idle_sec"),
@@ -37,6 +38,7 @@ class SettingsPatch(BaseModel):
     run_idle_sec: float | None = Field(None, ge=0, le=60)
     pack_screenshots: bool | None = None
     record_chime: bool | None = None
+    assistant_sounds: bool | None = None
     run_chime: bool | None = None
     pause_on_user_input: bool | None = None
     resume_after_idle_sec: float | None = Field(None, ge=0, le=3600)

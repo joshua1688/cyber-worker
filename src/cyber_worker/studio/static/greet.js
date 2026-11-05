@@ -59,6 +59,7 @@ const Greet = (() => {
   }
 
   function clear() {
+    MoveSound.stop();
     state.timers.splice(0).forEach(clearTimeout);
     state.parts.splice(0).forEach((n) => n.remove());
     state.fab?.classList.remove("greet-hop", ...[0, 1, 2, 3, 4, 5].map((i) => `greet-l${i}`));
@@ -130,6 +131,7 @@ const Greet = (() => {
     void fab.offsetWidth;  // 重新播
     fab.classList.add("greet-hop", `greet-l${level}`);
     state.fab = fab;
+    MoveSound.move(level);
     if (level === 5) { ascend(fab); return; }
     if (level === 4) {  // 金光瞬移：化作金光，闪过去悬停，再闪回来
       flash("greet-flash", 0, 0, .2);

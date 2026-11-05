@@ -105,7 +105,7 @@ const Growth = (() => {
     pill.innerHTML = `<span>${r.name}</span><div><b style="width:${r.pct}%"></b></div>`;
   }
 
-  // 两种音效，跟随设置里的「操作音效」开关：突破是一串明亮的上行音，测完进新手村是一段暖和的小旋律
+  // 两段音乐，次数很少又是奖励，不受开关影响：突破是一串明亮的上行音，测完进新手村是一段暖和的小旋律
   function tone(ctx, out, f, at, len, { wave = "sine", vol = 0.2, attack = 0.012, vib = 0 } = {}) {
     const t = ctx.currentTime + at, osc = ctx.createOscillator(), env = ctx.createGain();
     osc.type = wave;
@@ -157,8 +157,6 @@ const Growth = (() => {
   };
   async function sound(name) {
     try {
-      const st = await api("GET", "/api/settings").catch(() => null);
-      if (st && st.play_sounds === false) return;
       const ctx = new AudioContext();
       const out = ctx.createDynamicsCompressor();
       out.connect(ctx.destination);
