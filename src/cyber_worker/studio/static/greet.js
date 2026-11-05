@@ -121,7 +121,7 @@ const Greet = (() => {
     fab.classList.add("greet-hop", `greet-l${level}`);
     state.fab = fab;
     if (level === 5) { ascend(fab); return; }
-    if (level === 4) {  // 瞬移：化作金光，闪过去悬停，再闪回来
+    if (level === 4) {  // 金光瞬移：化作金光，闪过去悬停，再闪回来
       flash("greet-flash", 0, 0, .2);
       ray("greet-line", [0, 15], [136, 15], .24);
       flash("greet-flash", 136, 46, .58);
