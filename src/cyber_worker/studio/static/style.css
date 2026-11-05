@@ -3,15 +3,15 @@
  */
 
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --surface-2: #f2f3f6;
-  --hover: #eceef2;
-  --border: #e3e5ea;
-  --border-strong: #cfd3da;
-  --text: #16181d;
-  --text-2: #565b68;
-  --text-3: #8b909c;
+  --bg: #f8f6f1;
+  --surface: #fffdf9;
+  --surface-2: #f2efe8;
+  --hover: #ece8df;
+  --border: #e6e1d7;
+  --border-strong: #d4cdc0;
+  --text: #211d16;
+  --text-2: #5f584b;
+  --text-3: #928a7b;
   --accent: #0f9f77;
   --accent-hover: #0c8a67;
   --accent-soft: rgba(15, 159, 119, .1);
@@ -29,7 +29,7 @@
   --teal: #12857f;
   --teal-soft: rgba(18, 133, 127, .1);
   --violet-soft: rgba(124, 77, 219, .1);
-  --canvas-bg: #e9ebef;
+  --canvas-bg: #ece8df;
   --mask: rgba(15, 17, 21, .55);
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
   --shadow: 0 8px 24px rgba(16, 24, 40, .1), 0 2px 6px rgba(16, 24, 40, .06);
@@ -1020,14 +1020,14 @@ code.path {
 .theme-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tc-preview { position: relative; display: block; height: 72px; border-radius: 8px; overflow: hidden; }
 .tc-preview.dark { background: #0e0f11; }
-.tc-preview.light { background: #f6f7f9; border: 1px solid #e3e5ea; }
+.tc-preview.light { background: #f8f6f1; border: 1px solid #e6e1d7; }
 .tc-preview.system { background: linear-gradient(135deg, #f6f7f9 50%, #0e0f11 50%); }
 .tc-preview i { position: absolute; display: block; border-radius: 4px; }
 .tc-preview i:nth-child(1) { left: 8px; top: 8px; width: 40%; height: 8px; }
 .tc-preview i:nth-child(2) { left: 8px; top: 24px; right: 8px; height: 22px; }
 .tc-preview i:nth-child(3) { left: 8px; bottom: 8px; width: 28%; height: 8px; background: #0f9f77; }
 .tc-preview.dark i:nth-child(-n+2) { background: #26292e; }
-.tc-preview.light i:nth-child(-n+2) { background: #ffffff; box-shadow: 0 1px 2px rgba(16, 24, 40, .1); }
+.tc-preview.light i:nth-child(-n+2) { background: #fffdf9; box-shadow: 0 1px 2px rgba(60, 50, 30, .12); }
 .tc-preview.system i:nth-child(-n+2) { background: rgba(128, 130, 140, .45); }
 .tc-name { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .tc-name .icon { width: 14px; height: 14px; color: var(--accent); }
@@ -2398,10 +2398,20 @@ button.pn-pick:hover { border-color: var(--border-strong); }
 .assist-fly { position: fixed; z-index: 160; display: grid; place-items: center; width: 54px; height: 54px; font-size: 30px; line-height: 1; pointer-events: none; }
 .assist-fly img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
 [data-theme="light"] .greet-streak, [data-theme="light"] .greet-glint { mix-blend-mode: normal; }
-[data-theme="light"] .greet-streak::after { background: rgba(255, 255, 255, .55); }
-[data-theme="light"] .greet-glint { background: radial-gradient(circle, rgba(184, 110, 255, .55) 0%, rgba(110, 200, 255, .3) 45%, transparent 72%); }
-[data-theme="light"] .greet-wing { filter: drop-shadow(0 0 2px rgba(90, 70, 190, .75)); }
-[data-theme="light"] .greet-feather { background: rgba(120, 100, 210, .75); box-shadow: none; }
+[data-theme="light"] .greet-streak { filter: blur(1.5px) saturate(2.4) brightness(.72); }
+[data-theme="light"] .greet-streak::after { background: rgba(255, 255, 255, .8); }
+[data-theme="light"] .greet-glint { background: radial-gradient(circle, rgba(170, 90, 255, .8) 0%, rgba(90, 160, 255, .45) 45%, transparent 72%); }
+[data-theme="light"] .greet-spark { box-shadow: 0 0 3px currentColor; filter: saturate(1.8) brightness(.78); }
+[data-theme="light"] .greet-ripple { border-width: 3px; }
+[data-theme="light"] .greet-wing { filter: drop-shadow(0 0 2px rgba(70, 50, 170, .9)); }
+[data-theme="light"] .greet-feather { background: #7a64d8; box-shadow: none; }
+[data-theme="light"] .greet-flash { background: radial-gradient(circle, rgba(214, 150, 20, .95) 0%, rgba(214, 150, 20, .4) 45%, transparent 70%); }
+[data-theme="light"] .greet-line { background: linear-gradient(90deg, transparent, #b8860b, transparent); }
+[data-theme="light"] .greet-dust.gold, [data-theme="light"] .assist-enter.dust { background: #b8860b; box-shadow: none; }
+[data-theme="light"] .assist-enter.rip { border-color: var(--gold); }
+[data-theme="light"] .assist-enter.glint { background: radial-gradient(circle, rgba(255, 190, 70, .95) 0, rgba(245, 165, 40, .5) 32%, transparent 68%); }
+[data-theme="light"] .assist-enter.feather { background: #7a64d8; box-shadow: none; }
+[data-theme="light"] .assist-soul { filter: drop-shadow(0 0 3px var(--gold)) saturate(.8); }
 /* 按住放招：圆圈走满 */
 .greet-hold { position: fixed; right: 5px; bottom: 5px; z-index: 151; width: 76px; height: 76px; pointer-events: none; }
 .greet-hold svg { display: block; transform: rotate(-90deg); }

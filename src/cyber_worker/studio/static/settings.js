@@ -146,6 +146,17 @@ const Settings = (() => {
               <span class="tc-name">${data.theme === v ? icon("check") : ""}${name}</span>
             </button>`).join("")}
         </div>
+      </div>
+      <div class="set-group">
+        <div class="set-group-head"><b>声音</b></div>
+        ${row("录制提示音", "开始、停止录制时「叮」一声，用快捷键录制时能听出按成功了没有", sw("record_chime"))}
+        ${row("执行提示音", "点空跑 / 执行（或按空跑快捷键）时「叮」一声，表示已经排上队", sw("run_chime"))}
+        ${row("操作音效", "执行和空跑时给操作配上声音：单击、双击是鼠标按键声，滚轮「咔咔」，打字是青轴机械键盘声，Enter 是键盘回车大键。晚上无人值守时可以只关声音、保留画面效果", sw("play_sounds"))}
+        ${row("助手音效", "助手放招、飞进聊天窗时的声音", sw("assistant_sounds"))}
+      </div>
+      <div class="set-group">
+        <div class="set-group-head"><b>审计</b></div>
+        ${row("审计记录保留", "更早的审计记录和截图，下次启动程序时自动删掉。想马上删某一天，在审计页右上角点垃圾桶「清空这一天」", days("audit_keep_days", 1, 3650))}
       </div>`;
   }
 
@@ -295,7 +306,7 @@ const Settings = (() => {
         ${row("重新录制时接在后面", "新步骤接在已有步骤后面。关着时替换掉旧步骤，录完按 Ctrl+Z 能找回。录制按钮旁的 ▾ 里也能切换", sw("record_append"))}
       </div>
       <div class="set-group">
-        <div class="set-group-head"><b>分享</b></div>
+        <div class="set-group-head"><b>应用包</b></div>
         ${row("导出时带上截图", "导出应用包时带上录制时的窗口截图（参考图、每一步的画面），别人导入后能看到每一步在哪操作。截图里可能有聊天内容，不想分享就关掉；执行不受影响", sw("pack_screenshots"))}
       </div>
       <div class="set-group">
@@ -305,16 +316,6 @@ const Settings = (() => {
         ${row("你在用电脑时让开", "先等你停手再开始；跑起来以后你一动鼠标或键盘就停下。关掉就完全不管你在不在用", sw("pause_on_user_input"))}
         ${row("无人值守时等你停手多久", "无人值守执行开始前，要等你停手才开始（在页面上点的空跑 / 执行，看上面的「开始前等你停手」）", secs("resume_after_idle_sec", 0, 3600, 5),
           data.pause_on_user_input ? "" : "disabled")}
-      </div>
-      <div class="set-group">
-        <div class="set-group-head"><b>声音</b></div>
-        ${row("录制提示音", "开始、停止录制时「叮」一声，用快捷键录制时能听出按成功了没有", sw("record_chime"))}
-        ${row("执行提示音", "点空跑 / 执行（或按空跑快捷键）时「叮」一声，表示已经排上队", sw("run_chime"))}
-        ${row("操作音效", "执行和空跑时给操作配上声音：单击、双击是鼠标按键声，滚轮「咔咔」，打字是青轴机械键盘声，Enter 是键盘回车大键。晚上无人值守时可以只关声音、保留画面效果", sw("play_sounds"))}
-      </div>
-      <div class="set-group">
-        <div class="set-group-head"><b>审计</b></div>
-        ${row("审计记录保留", "更早的审计记录和截图，下次启动程序时自动删掉。想马上删某一天，在审计页右上角点垃圾桶「清空这一天」", days("audit_keep_days", 1, 3650))}
       </div>`;
   }
 
