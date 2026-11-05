@@ -471,7 +471,8 @@ function shareData() {
   const p = Growth.load();
   const type = p.typeName || titleOf(p).split(" · ")[0];
   const summary = p.summary || (p.type && QUIPS.types[p.type]?.[1]) || "";
-  return { name: p.name, portrait: p.portrait, type, summary, verdict: p.verdict || "", marks: p.reportMarks || [] };
+  const level = Growth.realm(p.xp).i;
+  return { name: p.name, portrait: p.portrait, type, summary, verdict: QUIPS.shareCard.verdicts[level], marks: p.reportMarks || [], level };
 }
 function wrapText(ctx, text, width) {
   const lines = [];
@@ -500,55 +501,182 @@ function drawFakeQr(g, x, y, size) {
     g.fillStyle = "#111"; g.fillRect(px + cell * 2, py + cell * 2, cell * 3, cell * 3);
   });
 }
+// 晒图的画面，每个境界照人设页的舞台画，只有头像不变灰（晒图要好看，人设页的炼气才是灰的）：炼气素净；筑基绿光；金丹一道、元婴两道金环；化神金圈，光芒在圈里；飞升长光和翅膀
+// 晒图 1080×1440（3:4）：小红书竖图的标准比例，朋友圈、微博也不变形。下面的坐标都按 750×1000 写，画的时候放大
+const SHARE_PX = 1080, SHARE_W = 750, SHARE_H = 1000;
+const SHARE_X = 375, SHARE_Y = 270;
+function shareGlow(g, x, y, rx, ry, rgb, alpha) {
+  g.save();
+  g.translate(x, y);
+  g.scale(1, ry / rx);
+  const r = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+  r.addColorStop(0, `rgba(${rgb},${alpha})`);
+  r.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = r;
+  g.fillRect(-rx, -rx, rx * 2, rx * 2);
+  g.restore();
+}
+function shareOrbit(g, rx, ry, color) {
+  g.save();
+  g.lineWidth = 2.5;
+  g.strokeStyle = color;
+  g.shadowBlur = 14;
+  g.shadowColor = color;
+  g.beginPath();
+  g.ellipse(SHARE_X, SHARE_Y + 6, rx, ry, 0, 0, Math.PI * 2);
+  g.stroke();
+  g.restore();
+}
+// 光芒从头像往外射，在标题之前淡完：单独画一层再盖上去，不然会漏到下面的字上
+function shareRays(g, rgb, alpha) {
+  const R = 470, n = 24;
+  const o = document.createElement("canvas");
+  o.width = g.canvas.width;
+  o.height = g.canvas.height;
+  const k = o.getContext("2d");
+  const zoom = SHARE_PX / SHARE_W;
+  k.scale(zoom, zoom);
+  const wedge = (r, t, w) => {
+    k.beginPath();
+    k.moveTo(0, 0);
+    k.lineTo(r * Math.cos(t - w), r * Math.sin(t - w));
+    k.lineTo(r * Math.cos(t + w), r * Math.sin(t + w));
+    k.closePath();
+    k.fill();
+  };
+  k.translate(SHARE_X, SHARE_Y);
+  const body = k.createRadialGradient(0, 0, 150, 0, 0, R);
+  body.addColorStop(0, `rgba(${rgb},${alpha})`);
+  body.addColorStop(0.55, `rgba(${rgb},${alpha * 0.55})`);
+  body.addColorStop(1, `rgba(${rgb},0)`);
+  k.fillStyle = body;
+  for (let i = 0; i < n; i += 2) wedge(R, i / n * Math.PI * 2, Math.PI / n);
+  k.setTransform(zoom, 0, 0, zoom, 0, 0);
+  k.globalCompositeOperation = "destination-in";
+  const mask = k.createLinearGradient(0, 400, 0, 500);
+  mask.addColorStop(0, "#000");
+  mask.addColorStop(1, "transparent");
+  k.fillStyle = mask;
+  k.fillRect(0, 0, SHARE_W, SHARE_H);
+  g.drawImage(o, 0, 0, SHARE_W, SHARE_H);
+}
+function shareWing(g, side) {
+  g.save();
+  g.translate(SHARE_X + side * 57, SHARE_Y + 6);
+  g.scale(side * 5.2, 5.2);
+  g.shadowBlur = 14;
+  g.shadowColor = "rgba(150,180,255,.7)";
+  [[40, 35, 6], [26, 33, 6.5], [11, 29, 6.5], [-5, 24, 6], [-22, 17, 5]].forEach(([a, l, r]) => {
+    g.save();
+    g.rotate(-a * Math.PI / 180);
+    const f = g.createLinearGradient(0, 0, l, 0);
+    f.addColorStop(0, "#fff");
+    f.addColorStop(0.7, "#e6f0ff");
+    f.addColorStop(1, "#c4bcff");
+    g.fillStyle = f;
+    g.beginPath();
+    g.ellipse(l / 2, 0, l / 2, r, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  });
+  g.restore();
+}
+function shareStage(g, level, light) {
+  const gold = light ? "#c9920f" : "#e8b64c";
+  const violet = light ? "170,130,255" : "150,100,255", blue = light ? "110,180,255" : "70,130,240", green = light ? "47,201,142" : "52,211,153";
+  if (level >= 2) shareGlow(g, 90, 60, 430, 300, violet, [0, 0, 0.28, 0.5, 0.5, 0.6][level]);
+  if (level >= 3) shareGlow(g, 690, 160, 400, 280, blue, [0, 0, 0, 0.42, 0.2, 0.5][level]);
+  if (level === 1) shareGlow(g, SHARE_X, 280, 310, 230, green, 0.3);
+  if (level >= 1 && level <= 3) shareGlow(g, SHARE_X, 400, 156, 31, green, level === 1 ? 0.55 : 0.4);
+  if (level === 2) shareOrbit(g, 185, 44, gold);
+  if (level === 3) { shareOrbit(g, 262, 70, gold); shareOrbit(g, 189, 46, gold); }
+  if (level === 4) {  // 和人设页一样：光芒都在金圈里面
+    const r = 170, step = 20, wide = 8;  // 和舞台一样：每 20 度一道，每道 8 度
+    g.save();
+    g.beginPath();
+    g.arc(SHARE_X, SHARE_Y, r, 0, Math.PI * 2);
+    g.clip();
+    g.fillStyle = light ? "rgba(214,150,20,.5)" : "rgba(232,182,76,.5)";
+    for (let d = 0; d < 360; d += step) {
+      const t = d * Math.PI / 180, w = wide / 2 * Math.PI / 180;
+      g.beginPath();
+      g.moveTo(SHARE_X, SHARE_Y);
+      g.lineTo(SHARE_X + r * Math.cos(t - w), SHARE_Y + r * Math.sin(t - w));
+      g.lineTo(SHARE_X + r * Math.cos(t + w), SHARE_Y + r * Math.sin(t + w));
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+    g.save();
+    g.lineWidth = 6;
+    g.strokeStyle = gold;
+    g.shadowBlur = 40;
+    g.shadowColor = gold;
+    g.beginPath();
+    g.arc(SHARE_X, SHARE_Y, r, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  }
+  if (level === 5) {
+    shareRays(g, light ? "165,125,245" : "255,235,170", light ? 0.36 : 0.34);
+    shareWing(g, -1);
+    shareWing(g, 1);
+  }
+}
+// 深色、浅色都适配。d.level：人设页的晒图，跟境界变；新手测试结束那张没有 level，内容始终是最初的样子
 async function drawShare(d) {
-  const W = 750, H = 1200, gold = "#e8b64c", font = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+  const level = d.level ?? null, light = document.documentElement.dataset.theme === "light";
+  const ink = light ? "33,29,22" : "255,255,255";
+  const W = SHARE_W, H = SHARE_H, gold = light ? "#a97b12" : "#e8b64c", font = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
   const c = document.createElement("canvas");
-  c.width = W; c.height = H;
+  c.width = SHARE_PX; c.height = SHARE_PX * H / W;
   const g = c.getContext("2d");
+  g.scale(SHARE_PX / W, SHARE_PX / W);
   const bg = g.createLinearGradient(0, 0, W * 0.4, H);
-  bg.addColorStop(0, "#2c1f4d"); bg.addColorStop(0.72, "#0d0e10");
+  bg.addColorStop(0, light ? "#fff4d9" : "#2c1f4d"); bg.addColorStop(0.72, light ? "#f8f6f1" : "#0d0e10");
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  const glow = g.createRadialGradient(W / 2, 330, 20, W / 2, 330, 340);
-  glow.addColorStop(0, "rgba(232,182,76,.38)"); glow.addColorStop(1, "rgba(232,182,76,0)");
-  g.fillStyle = glow; g.fillRect(0, 0, W, 800);
+  const glow = g.createRadialGradient(W / 2, SHARE_Y + 10, 20, W / 2, SHARE_Y + 10, 310);
+  glow.addColorStop(0, `rgba(232,182,76,${level === null ? 0.38 : [0, 0, 0.26, 0.3, 0.4, 0.4][level]})`); glow.addColorStop(1, "rgba(232,182,76,0)");
+  g.fillStyle = glow; g.fillRect(0, 0, W, 660);
+  if (level !== null) shareStage(g, level, light);
   g.textBaseline = "alphabetic";
-  g.fillStyle = "rgba(255,255,255,.8)"; g.font = `30px ${font}`; g.textAlign = "left";
-  g.fillText("🤖 赛博打工人", 54, 78);
+  g.fillStyle = `rgba(${ink},.8)`; g.font = `30px ${font}`; g.textAlign = "left";
+  g.fillText("🤖 赛博打工人", 54, 66);
   g.textAlign = "center";
   if (d.portrait?.startsWith("data:")) {
     const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = d.portrait; });
-    g.save(); g.beginPath(); g.arc(W / 2, 320, 150, 0, Math.PI * 2); g.clip();
-    const s = Math.max(300 / img.width, 300 / img.height);
-    g.drawImage(img, W / 2 - img.width * s / 2, 320 - img.height * s / 2, img.width * s, img.height * s);
+    g.save(); g.beginPath(); g.arc(W / 2, SHARE_Y, 138, 0, Math.PI * 2); g.clip();
+    const s = Math.max(276 / img.width, 276 / img.height);
+    g.drawImage(img, W / 2 - img.width * s / 2, SHARE_Y - img.height * s / 2, img.width * s, img.height * s);
     g.restore();
   } else {
-    g.font = `230px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", ${font}`;
-    g.fillStyle = "#fff"; g.fillText(d.portrait || "🤖", W / 2, 400);
+    g.font = `210px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", ${font}`;
+    g.fillStyle = "#fff"; g.fillText(d.portrait || "🤖", W / 2, SHARE_Y + 74);
   }
   g.fillStyle = gold; g.font = `bold 78px ${font}`;
   let size = 78;
   while (g.measureText(d.type).width > W - 90 && size > 40) { size -= 4; g.font = `bold ${size}px ${font}`; }
-  g.fillText(d.type, W / 2, 600);
-  g.fillStyle = "#fff"; g.font = `33px ${font}`;
-  let y = 676;
-  wrapText(g, d.summary, W - 120).slice(0, 3).forEach((t) => { g.fillText(t, W / 2, y); y += 48; });
+  g.fillText(d.type, W / 2, 520);
+  g.fillStyle = `rgb(${ink})`; g.font = `33px ${font}`;
+  let y = 586;
+  wrapText(g, d.summary, W - 120).slice(0, 3).forEach((t) => { g.fillText(t, W / 2, y); y += 44; });
   if (d.verdict) {
     g.fillStyle = gold; g.font = `29px ${font}`;
     y += 2;
-    wrapText(g, d.verdict, W - 120).slice(0, 2).forEach((t) => { g.fillText(t, W / 2, y); y += 42; });
+    wrapText(g, d.verdict, W - 120).slice(0, 2).forEach((t) => { g.fillText(t, W / 2, y); y += 38; });
   }
-  y = Math.max(y + 28, 800);
+  y = Math.max(y + 16, 690);
   d.marks.slice(0, 3).forEach(([name, n]) => {
-    g.textAlign = "left"; g.fillStyle = "rgba(255,255,255,.85)"; g.font = `31px ${font}`; g.fillText(name, 70, y);
+    g.textAlign = "left"; g.fillStyle = `rgba(${ink},.85)`; g.font = `31px ${font}`; g.fillText(name, 70, y);
     g.textAlign = "right"; g.font = `33px ${font}`;
-    g.fillStyle = "rgba(255,255,255,.22)"; g.fillText("★★★★★", W - 70, y);
+    g.fillStyle = `rgba(${ink},.22)`; g.fillText("★★★★★", W - 70, y);
     const full = g.measureText("★★★★★").width, part = full * n / 5;
     g.save(); g.beginPath(); g.rect(W - 70 - full, y - 40, part, 56); g.clip();
     g.fillStyle = gold; g.fillText("★★★★★", W - 70, y); g.restore();
-    y += 56;
+    y += 44;
   });
-  g.textAlign = "left"; g.fillStyle = "#fff"; g.font = `bold 36px ${font}`; g.fillText("快来领取你的赛博牛马", 70, H - 92);
-  g.fillStyle = "rgba(255,255,255,.65)"; g.font = `27px ${font}`; g.fillText("扫码看看你是哪种牛马", 70, H - 48);
+  g.textAlign = "left"; g.fillStyle = `rgb(${ink})`; g.font = `bold ${level === null ? 36 : 34}px ${font}`; g.fillText(level === null ? "快来领取你的赛博牛马" : QUIPS.shareCard.lines[level], 70, H - 92);
+  g.fillStyle = `rgba(${ink},.65)`; g.font = `27px ${font}`; g.fillText(level === null ? "扫码看看你是哪种牛马" : QUIPS.shareCard.invite, 70, H - 48);
   drawFakeQr(g, W - 70 - 124, H - 164, 124);
   return c;
 }
