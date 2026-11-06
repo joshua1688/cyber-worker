@@ -35,6 +35,8 @@ const Tour = {
       else if (act === "go") this.go(+e.target.closest("[data-step]").dataset.step);
     });
     this._key = (e) => {
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && e.key !== "Escape") return;
       if (e.key === "Escape") this.stop(true);
       else if (e.key === "ArrowRight" || e.key === "Enter") this.next();
       else if (e.key === "ArrowLeft") this.go(this.i - 1);

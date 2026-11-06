@@ -5,9 +5,9 @@
 const Greet = (() => {
   const LAST = "cw.greet.last";       // 上次说话的时间
   const BAD = "cw.greet.bad";         // 失败已经说过了：今天 + 次数，没变就不再说
-  const QUIET_MS = 10 * 60 * 1000;    // 这么久内再进来，什么都不做
+  const QUIET_MS = 5 * 60 * 1000;     // 这么久内再进来，什么都不做
   const WAVED = "cw.greet.waved";     // 上次挥手的时间；这次打开程序挥过没有
-  const WAVE_GAP_MS = 2 * 3600 * 1000;  // 隔这么久没挥，再挥一次
+  const WAVE_GAP_MS = 3600 * 1000;  // 隔这么久没挥，再挥一次
   const SIGNATURE_RATE = .2;          // 有人格的角色，这么高的机会说自己那句
   const SAID = "cw.greet.said";       // 每类台词还没说过的：说完一轮才重复
   const TRIED = "cw.greet.tried";     // 亲手放过的最高境界的招式

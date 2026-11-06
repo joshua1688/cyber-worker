@@ -330,7 +330,7 @@ function startInlineEdit(pencil) {
     if (e.key === "Enter") finish(true);
     else if (e.key === "Escape") finish(false);
   });
-  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("blur", () => finish(false));  // 点别处 = 不改（全站规矩：只有回车才算数）
 }
 
 // 点菜单外面就关掉。用点击那一刻的路径判断：第一次点「删除」时按钮的内容会被换成「确认删除…」，
@@ -421,7 +421,7 @@ function startTour() {
       body: "一个应用就是一个软件或网站，比如 QQ。点进一个应用，能看到它的各种流程（刷动态、群聊天…）：每个流程是做什么的、最近一次跑得怎么样，点卡片就进去编辑。" },
     { el: ".app-new", title: "新建应用",
       body: "点这张卡片，再去点一下要自动化的程序窗口，就会建好应用并开始录第一个流程。进了某个应用以后，右上角是「录一个新流程」，导出、删除应用在它旁边的 ⋯ 里。" },
-  ], "cw.tour.apps");
+  ], "cw.tour.apps", () => dispatchEvent(new Event("cw:tour-end")));  // 引导时助手不说话，看完再打招呼
 }
 $("#btn-tour").addEventListener("click", startTour);
 

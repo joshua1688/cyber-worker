@@ -1487,9 +1487,16 @@ $("#pane-step").addEventListener("focusout", (e) => {
     renderStepPane();
   });
 });
+// 点别处 = 不改（全站规矩：只有回车才算数）：失焦前先把字放回去，change 就不会提交
+$("#pane-step").addEventListener("change", (e) => {
+  if (!e.target.matches(".text-chip.editing") || e.target.dataset.ok) return;
+  e.target.value = e.target.defaultValue;
+  e.stopImmediatePropagation();
+}, true);
 $("#pane-step").addEventListener("keydown", (e) => {
   if (e.target.matches(".text-chip.editing") && (e.key === "Enter" || e.key === "Escape")) {
     if (e.key === "Escape") e.target.value = e.target.defaultValue;
+    else e.target.dataset.ok = "1";
     e.stopPropagation();
     e.target.blur();
   }

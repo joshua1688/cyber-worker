@@ -232,13 +232,16 @@ function confirmClick(btn, text, action) {
   btn.dataset.label = btn.innerHTML;
   btn.classList.add("armed");
   btn.innerHTML = escapeHtml(text);
-  setTimeout(() => {
-    if (btn.dataset.armed) {
-      delete btn.dataset.armed;
-      btn.classList.remove("armed");
-      btn.innerHTML = btn.dataset.label;
-    }
-  }, 4000);
+  const disarm = () => {
+    document.removeEventListener("pointerdown", away, true);
+    if (!btn.dataset.armed) return;
+    delete btn.dataset.armed;
+    btn.classList.remove("armed");
+    btn.innerHTML = btn.dataset.label;
+  };
+  const away = (e) => { if (!btn.contains(e.target)) disarm(); };  // 点别处 = 取消
+  document.addEventListener("pointerdown", away, true);
+  setTimeout(disarm, 4000);
 }
 
 // 快捷键显示：Windows 写 Ctrl+Alt+R，macOS 用 ⌃⌥⇧⌘ 符号

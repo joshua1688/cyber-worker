@@ -222,11 +222,15 @@ document.addEventListener("DOMContentLoaded", () => {
   pane.addEventListener("mousedown", (e) => {  // 点「在画面上选」时别先提交，免得面板重画按钮没了
     if (e.target.closest("[data-tok-pick]")) e.preventDefault();
   });
-  pane.addEventListener("focusout", (e) => { if (e.target.dataset.tokText) ctlCommit(e.target); });
+  pane.addEventListener("focusout", (e) => {  // 回车才算数，点别处 = 不改
+    if (!e.target.dataset.tokText) return;
+    if (e.target.dataset.ok) ctlCommit(e.target);
+    else if (CTL.edit != null) { CTL.edit = null; renderStepPane(); }
+  });
   pane.addEventListener("keydown", (e) => {
     if (!e.target.dataset?.tokText) return;
     e.stopPropagation();
-    if (e.key === "Enter") e.target.blur();
+    if (e.key === "Enter") { e.target.dataset.ok = "1"; e.target.blur(); }
     if (e.key === "Escape") { CTL.edit = null; renderStepPane(); }
   });
   document.addEventListener("mousedown", (e) => {
