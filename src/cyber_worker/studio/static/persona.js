@@ -86,7 +86,7 @@ const SAMPLE = {
   ],
 };
 
-const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false };
+const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false, mem: null };
 const esc = escapeHtml;
 const iconOf = (t) => EMOJI[t] || "✦";
 
@@ -100,6 +100,8 @@ function voiceText(p) {
 
 /* ---------- 第一次：创建角色 ---------- */
 // 每答一题就更新一次对用户的推测，最后给出鉴定和初始设定
+// 选形象时，点卡片上的头像就能传自己的图
+const CARD_UPLOAD = `<label class="pn-card-upload" title="本地上传"><span>本地上传</span><input type="file" accept="image/*" class="portrait-file" hidden></label>`;
 const STEPS = [
   { kind: "who", group: "你是谁" },
   { kind: "look", group: "长啥样" },
@@ -147,7 +149,7 @@ function wizCard(w) {
   const answered = Object.keys(w.answers).length;
   const tags = [...w.likes.slice(0, 3)];
   const realm = wizRealm(w);
-  return `<div class="pn-wiz-side">${w.quip ? `<div class="pn-quip" role="status">${esc(w.quip)}</div>` : ""}<article class="pn-card ${realm.cls} pn-wiz-card">${Growth.portrait({ portrait: wizPortrait(w) })}<div class="pn-plate"><span class="pn-realm">${realm.label}</span>
+  return `<div class="pn-wiz-side">${w.quip ? `<div class="pn-quip" role="status">${esc(w.quip)}</div>` : ""}<article class="pn-card ${realm.cls} pn-wiz-card">${Growth.portrait({ portrait: wizPortrait(w) })}${STEPS[w.step]?.kind === "look" && !w.view ? CARD_UPLOAD : ""}<div class="pn-plate"><span class="pn-realm">${realm.label}</span>
     <h1>${esc(w.name || "你的角色")}</h1>${answered ? `<span class="pn-title">疑似：${esc(typeOf(w).name)}</span>` : ""}<div class="pn-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join("")}</div></div></article></div>`;
 }
 function portraitChooser(p) {
@@ -176,7 +178,7 @@ function wizQuestion(w) {
     <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wiz-gender")}
     <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}`;
   if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ type: Object.keys(w.answers || {}).length ? typeOf(w).code : undefined, portrait: wizPortrait(w), gender: w.gender, age: w.age })}
-    ${uploadRow("传自己的图", wizPortrait(w).startsWith("data:"))}`;
+    ${wizPortrait(w).startsWith("data:") ? `<button class="btn pn-upload" type="button" data-portrait-undo>取消上传</button>` : ""}`;
   if (step.kind === "likes") return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-wiz-like="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "likes")}</div>`;
   if (step.kind === "limits") return `<h1>你的雷区是什么？</h1><h4 class="pn-q-label">不喜欢的事</h4><div class="pn-slots wide">${[...new Set([...NO_CHOICES, ...w.noTopics])].map((t) => `<button class="pn-slot no ${w.noTopics.includes(t) ? "picked" : ""}" type="button" data-wiz-no="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "noTopics")}</div>
     <input class="pn-name small" id="wiz-people" maxlength="40" placeholder="不喜欢的人，比如：李四（可以不填）" value="${esc(w.people)}" autocomplete="off">`;
@@ -351,7 +353,7 @@ function finishRetest(w) {
 
 /* ---------- 平时：角色卡 + 设定 ---------- */
 function strip(on, cls = "", hours = "") {
-  return `<div class="pn-strip ${cls}" ${hours ? `data-hours="${hours}"` : ""}>${Array.from({ length: 24 }, (_, h) => `<i class="${on.includes(h) ? "on" : ""}" data-h="${h}"></i>`).join("")}</div>`;
+  return `<div class="pn-strip ${cls}" ${hours ? `data-hours="${hours}"` : ""}>${Array.from({ length: 24 }, (_, h) => `<i class="${on.includes(h) ? "on" : ""}" data-h="${h}" data-t="${h}:00–${h + 1}:00"></i>`).join("")}</div>`;
 }
 function stat(key, name, low, high, v) {
   return `<div class="pn-stat"><div><b>${name}</b><span>${v <= 5 ? low : high}</span></div><div class="pn-pips">${Array.from({ length: 10 }, (_, i) => `<button type="button" class="${i < v ? "on" : ""}" data-stat="${key}" data-v="${i + 1}" aria-label="${name} ${i + 1}"></button>`).join("")}</div></div>`;
@@ -412,9 +414,10 @@ function renderDaily(p) {
 </div>
     <div class="pn-tiles">
       ${tile("voice", "风", "t1", "风格", sub(voiceText(p)))}
+      ${tile("line", "界", "t2", "边界", sub([...p.noTopics, ...p.noPeople].length ? `不聊${[...p.noTopics, ...p.noPeople].join("、")}` : "还没设"))}
+      <button class="pn-tile" type="button" data-dialog="memory"><span class="sched-mark t1">忆</span><b>记忆</b>${sub(memSummary())}</button>
       ${tile("like", "趣", "t3", "兴趣", sub(p.likes.join("、") || "还没选"))}
       ${tile("time", "时", "t4", "作息", strip(p.work, "pn-mini"))}
-      ${tile("line", "界", "t2", "边界", sub([...p.noTopics, ...p.noPeople].length ? `不聊${[...p.noTopics, ...p.noPeople].join("、")}` : "还没设"))}
       <button class="pn-tile" type="button" data-dialog="moves"><span class="sched-mark t2">招</span><b>招式</b>${sub(QUIPS.moves[Growth.moveOf(p)].name)}</button>
     </div>
     ${TEST_TOOLS ? `<div class="pn-testbar"><span>测试用</span><button class="btn sm" type="button" data-test="up" ${r.next === null ? "disabled" : ""}>升一级</button><button class="btn sm" type="button" data-test="down" ${r.i === 0 ? "disabled" : ""}>降一级</button><button class="btn sm ghost" type="button" data-test="reset" ${r.i === 0 ? "disabled" : ""}>回到炼气</button></div>` : ""}
@@ -434,14 +437,135 @@ function movesDialog(p, r) {
   return `<div class="pn-dialog" data-close><div class="pn-panel moves"><h2>招式</h2><p>打招呼、按住头像、打开聊天窗，都用现在这一招。点一招看演示，点“好了”才换上。</p><div class="pn-moves">${cells}</div>
     <div class="pn-foot"><span class="grow"></span><button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-move-ok>好了</button></div></div></div>`;
 }
+// ---------- 记忆：它记得的关于你的事、它用软件学会的（/api/memory，存在 state.db） ----------
+function memSummary() {
+  const m = S.mem;
+  if (!m) return "…";
+  const learned = m.lessons.length + m.kept.length;
+  const parts = [m.about.length ? `记得 ${m.about.length} 件事` : "还没记住什么", learned ? `学会 ${learned} 条` : ""];
+  return parts.filter(Boolean).join(" · ") + (m.pending.length ? ` · 新 ${m.pending.length}` : "");
+}
+async function loadMem() {
+  try { S.mem = await api("GET", "/api/memory"); } catch { S.mem = null; }
+  render();
+}
+async function memDo(method, url, body) {
+  try { S.mem = await api(method, url, body); render(); }
+  catch (e) { toast(advise(e) || "没改成，再试一次", true); }
+}
+const KIND_MARK = { "social-chat": "聊", "content-community": "帖", shopping: "购", "office-docs": "文", tools: "工",
+  "system-settings": "设", browser: "网", media: "影", games: "游", finance: "钱" };  // 大类的经验用一个字标出是哪一类
+// 记忆弹窗：左边侧栏（关于你 / 学会的本事：新学到、大类、每个应用），右边是选中那一组的清单（系统设置那种分组列表）
+function memGroups(m) {
+  const apps = {};
+  (m.apps || []).forEach((a) => { if (!a.fixed) apps[a.program] = []; });
+  m.lessons.forEach((l) => (apps[l.program] = apps[l.program] || []).push(l));
+  const cats = {};
+  m.kept.forEach((k) => (cats[k.category] = cats[k.category] || []).push(k));
+  return { apps, cats };
+}
+function memSelected(m, g) {  // 选中的那一组；选的那组没了（删光了）就回到第一组
+  const ok = (k) => k === "about" || (k === "new" && m.pending.length) || (k?.startsWith("cat:") && g.cats[k.slice(4)])
+    || (k?.startsWith("app:") && g.apps[k.slice(4)]);
+  if (ok(S.memSel)) return S.memSel;
+  return m.pending.length ? "new" : "about";
+}
+function memMark(name, big = false) {
+  const n = String(name || "").replace(/^练习/, "").trim();
+  return `<span class="pn-mm${big ? " lg" : ""}" style="--h:${hueOf(n)}">${esc([...n][0] || "?")}</span>`;
+}
+function memoryDialog() {
+  const m = S.mem || { about: [], lessons: [], kept: [], pending: [], apps: [], categories: [] };
+  const g = memGroups(m);
+  const sel = memSelected(m, g);
+  const short = (n) => n.replace(/^练习/, "");
+  const title = (k) => (m.categories || []).find((c) => c.key === k)?.title || k;
+  const item = (key, mark, label, count) => `<button type="button" class="pn-ms-it ${sel === key ? "on" : ""}" data-mem-sel="${esc(key)}">${mark}<span>${esc(label)}</span><i>${count}</i></button>`;
+  const side = `<nav class="pn-ms">
+    <div class="pn-ms-sec">关于你</div>${item("about", memMark("我"), "记得你的事", m.about.length)}
+    <div class="pn-ms-sec">学会的本事</div>
+    ${m.pending.length ? item("new", `<span class="pn-mm new">新</span>`, "新学到的", m.pending.length) : ""}
+    ${Object.entries(g.cats).map(([k, x]) => item(`cat:${k}`, `<span class="pn-mm kind">${esc(KIND_MARK[k] || "类")}</span>`, `${title(k)}类软件`, x.length)).join("")}
+    ${Object.entries(g.apps).map(([n, x]) => item(`app:${n}`, memMark(n), short(n), x.length)).join("")}
+    ${!Object.keys(g.apps).length && !Object.keys(g.cats).length && !m.pending.length ? `<p class="pn-ms-none">用软件时走过弯路，会自己记在这里</p>` : ""}
+  </nav>`;
+  const more = (key) => `<button type="button" class="pn-mr-more" data-mem-menu="${esc(key)}" aria-label="更多">${icon("more")}</button>
+    ${S.memMenu === key ? `<div class="menu pn-mr-menu"><button type="button" class="ctx-item" data-mem-edit="${esc(key)}">改一改</button><button type="button" class="ctx-item danger" data-mem-del="${esc(key)}">删掉</button></div>` : ""}`;
+  const ta = (field, value, rows, ph) => `<textarea class="pn-mr-ed" data-mem-field="${field}" rows="${rows}" placeholder="${ph}">${esc(value)}</textarea>`;
+  const editActs = `<div class="pn-mr-acts"><button type="button" class="btn" data-mem-cancel>取消</button><button type="button" class="btn primary" data-mem-save>保存</button></div>`;
+  const lessonRow = (store, l) => {
+    const key = `${store}|${l.i}`;
+    if (S.memEdit === key) return `<div class="pn-mr editing" data-mem-row="${esc(key)}"><div class="pn-mr-t">${ta("situation", l.situation, 1, "遇到什么")}${ta("action", l.action, 2, "怎么做")}${editActs}</div></div>`;
+    return `<div class="pn-mr" data-mem-row="${esc(key)}"><div class="pn-mr-t"><b>${esc(l.action)}</b><p>遇到：${esc(l.situation)}</p></div>${more(key)}</div>`;
+  };
+  let head, rows;
+  if (sel === "about") {
+    head = `${memMark("我", true)}<div><h3>记得你的事</h3><small>你说过的、它会一直记着的事</small></div>`;
+    rows = m.about.slice().reverse().map((a) => {
+      const key = `about|${a.i}`;
+      const text = a.content.replace(/^用户/, "");
+      if (S.memEdit === key) return `<div class="pn-mr editing" data-mem-row="${key}"><div class="pn-mr-t">${ta("content", text, 1, "它记得的事")}${editActs}</div></div>`;
+      const said = a.quote && a.quote !== a.content ? `<p>你说过：「${esc(a.quote)}」</p>` : "";
+      return `<div class="pn-mr" data-mem-row="${key}"><div class="pn-mr-t"><b>${esc(text)}</b>${said}</div>${a.at ? `<small>${esc(String(a.at).slice(5).replace("-", "/"))}</small>` : ""}${more(key)}</div>`;
+    }).join("") + (S.memAdding
+      ? `<div class="pn-mr editing"><div class="pn-mr-t"><input id="mem-input" class="pn-mr-ed" maxlength="200" placeholder="比如：我家在徐汇"></div></div>`
+      : `<button type="button" class="pn-mr-add" data-mem-adding>＋ 告诉它一件事</button>`);
+  } else if (sel === "new") {
+    head = `<span class="pn-mm new lg">新</span><div><h3>新学到的</h3><small>好几个同类软件都遇到过；留下以后，这一类软件都照着做</small></div>`;
+    rows = m.pending.map((d) => `<div class="pn-mr"><div class="pn-mr-t"><b>${esc(d.action)}</b><p>遇到：${esc(d.situation)} · ${esc(title(d.category))}类，${esc((d.programs || []).map(short).join("、"))}都遇到过</p></div>
+      <span class="pn-mr-pick"><button type="button" class="btn" data-mem-reject="${esc(d.category)}" data-i="${d.i}">不要</button><button type="button" class="btn primary" data-mem-keep="${esc(d.category)}" data-i="${d.i}">留下</button></span></div>`).join("");
+  } else if (sel.startsWith("cat:")) {
+    const k = sel.slice(4);
+    head = `<span class="pn-mm kind lg">${esc(KIND_MARK[k] || "类")}</span><div><h3>${esc(title(k))}类软件</h3><small>这一类软件都会照着做</small></div>`;
+    rows = g.cats[k].map((l) => lessonRow(`@${k}`, l)).join("");
+  } else {
+    const n = sel.slice(4);
+    const kind = (m.apps || []).find((a) => a.program === n);
+    const pick = kind && !kind.fixed ? `<div class="dd pn-mem-dd"><button type="button" class="pn-mem-pick" data-mem-kind-dd aria-expanded="${!!S.memKindDd}">${esc(kind.category ? title(kind.category) : "没归类")}${icon("chevron")}</button>
+        <div class="menu dd-pop" ${S.memKindDd ? "" : "hidden"}>${(m.categories || []).map((c) => `<button type="button" class="ctx-item dd-item ${c.key === kind.category ? "on" : ""}" data-mem-kind="${esc(c.key)}"><span>${esc(c.title)}</span>${c.key === kind.category ? icon("check") : ""}</button>`).join("")}</div></div>`
+      : esc(kind?.category ? title(kind.category) : "没归类");
+    head = `${memMark(n, true)}<div><h3>${esc(short(n))}</h3><small class="pn-mr-kind">当成 ${pick} 类软件</small></div>`;
+    rows = (g.apps[n] || []).map((l) => lessonRow(n, l)).join("") || `<p class="pn-mr-none">这个软件还没学到什么</p>`;
+  }
+  return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit pn-mem-panel"><h2>记忆</h2>
+    <div class="pn-mem-wrap">${side}<div class="pn-mem-main"><div class="pn-mem-head">${head}</div><div class="pn-mem-group">${rows}</div></div></div>
+    <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
+}
+function memSaveRow(row) {  // 「保存」或回车：改的是哪一条、哪几格
+  const key = row.dataset.memRow;
+  const [store, i] = [key.slice(0, key.lastIndexOf("|")), key.slice(key.lastIndexOf("|") + 1)];
+  const val = (f) => row.querySelector(`[data-mem-field="${f}"]`)?.value.trim() || "";
+  S.memEdit = null;
+  if (store === "about") {
+    const content = val("content");
+    if (!content) return toast("写点什么再保存", true);
+    return memDo("PUT", `/api/memory/about/${i}`, { content });
+  }
+  const situation = val("situation"), action = val("action");
+  if (!situation || !action) return toast("「遇到什么」和「怎么做」都要写", true);
+  memDo("PUT", `/api/memory/lessons/${encodeURIComponent(store)}/${i}`, { situation, action });
+}
+function memFocusEdit() {
+  const el = document.querySelector(".pn-mr.editing [data-mem-field='action'], .pn-mr.editing [data-mem-field='content']");
+  if (!el) return;
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  document.querySelectorAll(".pn-mr-ed").forEach(memGrow);
+}
+function memGrow(el) {  // 输入框随字长高，整句都看得见
+  if (el.tagName !== "TEXTAREA") return;
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
 function dialogHtml(p, r) {
+  if (S.dialog === "memory") return memoryDialog();
   if (S.dialog === "share") return shareDialog();
   if (S.dialog === "edit") return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit"><h2>${EDIT_TITLE[S.edit]}</h2><div class="pn-edit-body">${editBody(p, S.edit)}</div><div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
   if (S.dialog === "moves") return movesDialog(p, r);
   if (S.dialog !== "portrait") return "";
-  return `<div class="pn-dialog" data-close><div class="pn-panel wide"><article class="pn-card pn-l${r.i} small">${Growth.portrait(p)}<div class="pn-plate"><span class="pn-realm">${r.label}</span><h1>${esc(p.name)}</h1></div></article>
+  return `<div class="pn-dialog" data-close><div class="pn-panel wide"><article class="pn-card pn-l${r.i} small">${Growth.portrait(p)}${CARD_UPLOAD}<div class="pn-plate"><span class="pn-realm">${r.label}</span><h1>${esc(p.name)}</h1></div></article>
     <section><h2>换形象</h2>${portraitChooser(p)}
-      ${uploadRow("上传我自己的图")}
       <div class="pn-foot"><span class="grow"></span><button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-portrait-ok>好了</button></div></section></div></div>`;
 }
 function render() {
@@ -706,7 +830,7 @@ async function copyShare() {
   try {
     const blob = await new Promise((ok) => S.shareCanvas.toBlob(ok, "image/png"));
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-    toast("图片已复制，去微信粘贴吧", "info");
+    toast("图片已复制，快去分享吧", "info");
   } catch (e) {
     toast("这个浏览器不让复制图片：点「保存图片」吧", true);
   }
@@ -749,6 +873,8 @@ function wizClick(t) {
 }
 MAIN.addEventListener("click", (e) => {
   if (e.target.closest("[data-wiz-skip]")) localStorage.setItem("cw.persona.skip", "1");
+  if (S.memKindDd && !e.target.closest(".pn-mem-dd")) { S.memKindDd = false; render(); if (!e.target.closest("[data-close]")) return; }
+  if (S.memMenu && !e.target.closest(".pn-mr-menu, [data-mem-menu]")) { S.memMenu = null; render(); if (!e.target.closest("[data-close], [data-mem-sel]")) return; }
   const t = e.target.closest("button, [data-close], [data-play], [data-pick-move], .pn-ladder");
   if (!t) return;
   const d = t.dataset;
@@ -759,6 +885,22 @@ MAIN.addEventListener("click", (e) => {
     return;
   }
   if ("share" in d) { openShare(); return; }
+  if (d.memSel !== undefined) { S.memSel = d.memSel; S.memEdit = null; S.memMenu = null; S.memKindDd = false; S.memAdding = false; render(); return; }
+  if (d.memMenu !== undefined) { S.memMenu = S.memMenu === d.memMenu ? null : d.memMenu; render(); return; }
+  if (d.memEdit !== undefined) { S.memEdit = d.memEdit; S.memMenu = null; render(); memFocusEdit(); return; }
+  if (d.memDel !== undefined) {
+    S.memMenu = null;
+    const [store, i] = [d.memDel.slice(0, d.memDel.lastIndexOf("|")), d.memDel.slice(d.memDel.lastIndexOf("|") + 1)];
+    memDo("DELETE", store === "about" ? `/api/memory/about/${i}` : `/api/memory/lessons/${encodeURIComponent(store)}/${i}`);
+    return;
+  }
+  if ("memSave" in d) { memSaveRow(t.closest("[data-mem-row]")); return; }
+  if ("memCancel" in d) { S.memEdit = null; render(); return; }
+  if ("memKindDd" in d) { S.memKindDd = !S.memKindDd; render(); return; }
+  if (d.memKind !== undefined) { S.memKindDd = false; memDo("PUT", `/api/memory/apps/${encodeURIComponent(S.memSel.slice(4))}`, { category: d.memKind }); return; }
+  if ("memAdding" in d) { S.memAdding = true; render(); document.getElementById("mem-input")?.focus(); return; }
+  if (d.memKeep !== undefined) { S.memSel = `cat:${d.memKeep}`; memDo("POST", `/api/memory/pending/${encodeURIComponent(d.memKeep)}/${d.i}/keep`); return; }
+  if (d.memReject !== undefined) { memDo("DELETE", `/api/memory/pending/${encodeURIComponent(d.memReject)}/${d.i}`); return; }
   if ("shareSave" in d) { saveShare(); return; }
   if ("shareCopy" in d) { copyShare(); return; }
   if (d.test) { testLevel(d.test === "up" ? 1 : d.test === "down" ? -1 : "reset"); return; }
@@ -791,7 +933,7 @@ MAIN.addEventListener("click", (e) => {
     else update((p) => { p.move = i; });
     return;
   }
-  if (d.dialog) { S.dialog = d.dialog; S.movePick = null; S.portraitOpen = d.dialog === "portrait" ? Growth.load().portrait : null; S.portraitTab = "推荐给你"; render(); return; }
+  if (d.dialog) { if (d.dialog === "memory") { S.memSel = null; S.memKindDd = false; S.memMenu = null; S.memEdit = null; S.memAdding = false; } S.dialog = d.dialog; S.movePick = null; S.portraitOpen = d.dialog === "portrait" ? Growth.load().portrait : null; S.portraitTab = "推荐给你"; render(); return; }
   if (S.wiz) return wizClick(t);
   if ("retest" in d) { confirmClick(t, QUIPS.retest.confirm, () => { clearDraft(); location.href = "/init?reset=1"; }); return; }
   if (d.setGender) { update((p) => { p.gender = d.setGender; }); return; }
@@ -831,9 +973,6 @@ function commitWizAdd(input) {
   renderWizard();
 }
 // 新手测试这一步没有「取消」：传过图就多一个「取消上传」，回到传图之前选的形象
-function uploadRow(label, undo) {
-  return `<div class="pn-upload-row"><label class="btn pn-upload">${icon("spark")}${label}<input type="file" accept="image/*" id="portrait-file" hidden></label>${undo ? `<button class="btn pn-upload" type="button" data-portrait-undo>取消上传</button>` : ""}</div>`;
-}
 function undoUpload() {
   S.wiz.portrait = S.wiz.portraitBefore || null;
   S.wiz.portraitBefore = null;
@@ -882,11 +1021,19 @@ MAIN.addEventListener("keydown", (e) => {
     renderWizard();
   }
 });
+// 点输入框以外的地方 = 取消（全站规矩：回车才算数）
 MAIN.addEventListener("focusout", (e) => {
-  if (e.target.id === "wiz-add" && S.wiz?.adding) commitWizAdd(e.target);
-  if (e.target.id === "slot-input" && S.adding) commitSlot(e.target);
+  const t = e.target, to = e.relatedTarget;
+  if (t.id === "wiz-add" && S.wiz?.adding) { S.wiz.adding = null; renderWizard(); }
+  if (t.id === "slot-input" && S.adding) { S.adding = null; render(); }
+  if (t.id === "mem-input" && S.memAdding) { S.memAdding = false; render(); }
+  const box = t.closest?.(".pn-mr.editing");
+  if (box && S.memEdit && !(to && box.contains(to))) { S.memEdit = null; render(); }  // 两格之间切换、点「保存」不算离开
 });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && S.dialog === "memory" && (S.memKindDd || S.memMenu || S.memEdit || e.target.id === "mem-input")) {  // 先收起菜单 / 取消新增、改字，再按一次才关窗
+    S.memKindDd = false; S.memMenu = null; S.memEdit = null; S.memAdding = false; render(); return;
+  }
   if (e.key === "Escape" && S.dialog) { dropPortraitChange(); S.dialog = null; S.movePick = null; render(); }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".pn-move[role=button], .pn-ladder")) { e.preventDefault(); e.target.click(); }
   else if (e.key === "Escape" && S.logOpen) { S.logOpen = false; render(); }
@@ -919,7 +1066,7 @@ document.addEventListener("pointerup", () => {
 const MAX_PORTRAIT = 1500000;
 // 上传形象：缩小后存本机
 MAIN.addEventListener("change", (e) => {
-  if (e.target.id !== "portrait-file" || !e.target.files[0]) return;
+  if (!e.target.classList?.contains("portrait-file") || !e.target.files[0]) return;
   const img = new Image();
   img.onload = () => {
     const scale = Math.min(1, 640 / Math.max(img.width, img.height));
@@ -940,7 +1087,7 @@ function startTour() {
     { el: ".pn-stage", title: "这是你的角色", body: "点形象可以换图，点名字可以改名字。进度条走满就能突破到下一个境界。" },
     { el: ".pn-ladder", title: "境界", body: "修为涨够就突破，每个境界解锁一招，点这里看。招式只是样子不同，能做的事不变。" },
     { el: ".pn-badge", title: "最近修炼", body: "点开看它最近学到了什么。你审核得越多，它学得越多。" },
-    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。解锁的招式也在这里换。" },
+    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。「记忆」里是它记得的你和它学会的本事，解锁的招式也在这里换。" },
   ], "cw.tour.persona", () => render());
 }
 
@@ -986,3 +1133,16 @@ if (goTo) {
     if (!Tour.seen("cw.tour.persona")) startTour();
   }
 }
+loadMem();
+MAIN.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  if (e.target.id === "mem-input" && e.key === "Enter") {
+    const text = e.target.value.trim();
+    S.memAdding = false;
+    if (text) memDo("POST", "/api/memory/about", { content: text }); else render();
+    return;
+  }
+  const row = e.target.closest?.(".pn-mr.editing[data-mem-row]");
+  if (row && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); memSaveRow(row); }  // 回车保存，Shift+回车换行
+});
+MAIN.addEventListener("input", (e) => { if (e.target.classList?.contains("pn-mr-ed")) memGrow(e.target); });

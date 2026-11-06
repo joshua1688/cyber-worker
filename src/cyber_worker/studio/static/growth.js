@@ -46,7 +46,7 @@ const Growth = (() => {
 
   // 加修为；跨过境界就庆祝
   // 示例阶段：待审核条数。审核页打开过就用它记下的，否则是示例总数
-  const pendingReviews = () => Number(sessionStorage.getItem("cw.sample.review") ?? SAMPLE_REVIEWS);
+  const pendingReviews = () => Number(sessionStorage.getItem("cw.sample.review") ?? 0);
   const todayGain = (p) => (p.day === dayKey() ? p.today || 0 : 0);
   function earn(p, points) {
     if (p.day !== dayKey()) { p.day = dayKey(); p.today = 0; p.reviewToday = 0; }
