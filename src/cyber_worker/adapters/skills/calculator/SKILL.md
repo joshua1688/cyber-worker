@@ -1,6 +1,14 @@
 ---
-display: 计算器
-aliases: [计算器, Calculator, 算一下, 算下]
+name: calculator
+description: 系统自带的计算器：加减乘除。用户要算一个算式时使用
+metadata:
+  title: 计算器
+  extends: tools
+  aliases:
+  - 计算器
+  - Calculator
+  - 算一下
+  - 算下
 ---
 ## 是什么
 系统自带的计算器。

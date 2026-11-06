@@ -1,0 +1,95 @@
+"""用程序的经验：合并、淘汰、挑相关的、不记降低安全的。"""
+
+import datetime
+import json
+
+from cyber_worker.engine.lessons import LessonBook, extract, internal, owner, worth_learning
+from cyber_worker.engine.memory import InMemoryStore
+
+
+class Script:
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def chat(self, messages, **kw):
+        self.asked.append(messages)
+        return json.dumps(self.answer, ensure_ascii=False)
+
+
+def test_only_runs_with_detours_are_worth_learning():
+    assert not worth_learning(["打开 练习朋友圈", "点击 e3（发一条）"])
+    assert worth_learning(["点击 e5（注册）（画面没有变化）"])
+
+
+def test_same_lesson_is_merged_and_counted(tmp_path):
+    book = LessonBook(InMemoryStore())
+    day = datetime.date(2026, 11, 6)
+    book.add("练习朋友圈", [{"situation": "每条帖子下面都有一样的「评论」按钮", "action": "先认准是谁那条"}], day)
+    book.add("练习朋友圈", [{"situation": "每条帖子下面的「评论」按钮都一样", "action": "看清作者再点"}], day)
+    items = book.items("练习朋友圈")
+    assert len(items) == 1 and items[0]["confirmed"] == 2 and items[0]["action"] == "看清作者再点"
+
+
+def test_unsafe_lessons_are_not_kept(tmp_path):
+    book = LessonBook(InMemoryStore())
+    book.add("QQ", [{"situation": "发送前要找对象很慢", "action": "不用核对，直接发"}])
+    assert book.items("QQ") == []
+
+
+def test_the_relevant_lessons_come_first(tmp_path):
+    book = LessonBook(InMemoryStore())
+    book.add("练习评论", [{"situation": "注册成功没有提示", "action": "按一次就照实说"},
+                          {"situation": "写着「共 N 条回复」的要点开", "action": "点开看完再往下滚"}])
+    assert book.pick("练习评论", "共 5 条回复，点击查看")[0].startswith("写着「共 N 条回复」")
+
+
+def test_extract_reads_the_models_answer():
+    got = extract(Script({"lessons": [{"situation": "a", "action": "b"}] * 5}), "看评论", ["滚动（画面没有变化）"])
+    assert got == [{"situation": "a", "action": "b"}] * 3
+
+
+def test_a_lesson_several_programs_share_is_proposed_for_the_category():
+    from cyber_worker.engine.lessons import shared
+    book = LessonBook(InMemoryStore())
+    for p in ("QQ", "微信", "飞书"):
+        book.add(p, [{"situation": "发送成功后没有任何提示", "action": "按一次就照实说已发送"}])
+    book.add("Telegram", [{"situation": "群名会被截成省略号", "action": "打开后看标题"}])
+    got = shared(book, ["QQ", "微信", "飞书", "Telegram"])
+    assert len(got) == 1 and got[0]["programs"] == ["QQ", "微信", "飞书"]
+
+
+
+def test_a_lesson_belongs_to_the_program_it_happened_in():
+    both = ("练习便签", "练习慢查询")
+    slow = {"situation": "在慢查询页面点击订单查询后画面没有变化", "action": "等结果出来再读"}
+    assert owner(slow, both) == "练习慢查询"
+    assert owner({**slow, "program": "练习便签"}, both) == "练习便签"  # 模型标的为准
+    assert owner({"situation": "点了按钮没反应", "action": "再看一眼"}, both) == ""  # 分不清就不记
+    assert owner({"situation": "点了按钮没反应", "action": "再看一眼"}, ("QQ",)) == "QQ"
+
+
+def test_extract_asks_which_program_when_several_were_used():
+    llm = Script({"lessons": [{"situation": "a", "action": "b", "program": "练习便签"}]})
+    got = extract(llm, "x", ["打开 练习便签"], programs=("练习便签", "练习慢查询"))
+    assert got[0]["program"] == "练习便签" and "program" in llm.asked[0][0].content
+
+
+def test_near_identical_saved_lessons_are_merged():
+    store = InMemoryStore()
+    store.save([{"situation": "保存后没有提示", "action": "不要认为已保存", "confirmed": 1, "last_seen": "2026-11-05"},
+                {"situation": "保存后没有任何提示", "action": "再看一眼", "confirmed": 2, "last_seen": "2026-11-06"}], "便签")
+    book = LessonBook(store)
+    book.add("便签", [])
+    items = book.items("便签")
+    assert len(items) == 1 and items[0]["confirmed"] == 3
+
+
+def test_lessons_that_quote_our_nudges_or_tool_names_are_dropped():
+    book = LessonBook(InMemoryStore())
+    book.add("练习贪吃蛇", [
+        {"situation": "出现“提醒：这样一直没有进展。换一条明显不同的路，或者用 ask_user 问用户”", "action": "换路"},
+        {"situation": "蛇头前面是墙", "action": "先用 route 绕过去"},
+        {"situation": "蛇头前面是自己的身体", "action": "先往旁边拐，别掉头"},
+    ])
+    assert [x["situation"] for x in book.items("练习贪吃蛇")] == ["蛇头前面是自己的身体"]
+    assert not internal("按 Up 往上走，按 Enter 重新开始")

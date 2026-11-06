@@ -1,6 +1,15 @@
 ---
-display: 哔哩哔哩
-aliases: [B站, b站, 哔哩哔哩, bilibili, bilibili.com]
+name: bilibili
+description: 哔哩哔哩（B站）：看视频、看评论和楼中楼、点赞、发评论。用户要在 B站找视频、看评论时使用
+metadata:
+  title: 哔哩哔哩
+  extends: content-community
+  aliases:
+  - B站
+  - b站
+  - 哔哩哔哩
+  - bilibili
+  - bilibili.com
 ---
 ## 是什么
 视频网站，在电脑上用浏览器打开 https://www.bilibili.com 。

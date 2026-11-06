@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 
@@ -12,11 +13,17 @@ from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from cyber_worker.adapters.knowledge_store import KnowledgeStore
+from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.bootstrap import App
+from cyber_worker.engine.lessons import LessonBook, shared
+from cyber_worker.engine.lessons import extract as extract_lessons
+from cyber_worker.engine.lessons import owner as lesson_owner
+from cyber_worker.engine.memory import InMemoryStore as MemoryStoreInMemory
 from cyber_worker.engine.memory import MemoryBook, extract
-from cyber_worker.engine.planner import Situation, judge_outcome, plan
-from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable
+from cyber_worker.engine.planner import Situation, classify_app, judge_outcome, plan, tidy_steps
+from cyber_worker.engine.planner_eval import record_miss
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
+from cyber_worker.engine.review import Review
 from cyber_worker.flow.live import LiveError, LiveRunner
 from cyber_worker.flow.runner import Cancelled
 from cyber_worker.studio.guard import LocalOnly
@@ -28,10 +35,12 @@ from cyber_worker.studio.routes import (
     edit,
     hotkeys,
     llm,
+    memory,
     monitors,
     packs,
     preview,
     record,
+    review,
     run,
     settings,
 )
@@ -71,23 +80,68 @@ def _warm_ocr(app: App) -> None:
     threading.Thread(target=load, name="ocr-warmup", daemon=True).start()
 
 
-def _planner(app):
-    """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。"""
+def _planner(app, api_state: dict | None = None):
+    """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。api_state：后面才建好的东西（待审队列）放这里。"""
+    api_state = api_state if api_state is not None else {}
 
-    book = MemoryBook(app.config.paths.user_data / "memory.json")
-    knowledge = KnowledgeStore()
+    book = MemoryBook(app.memory_store or MemoryStoreInMemory())
+    skills = SkillStore()
 
-    def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note=""):
+    def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
+             groups=None, fresh=frozenset(), thoughts=()):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         if llm is None or not llm.model:
             raise LiveError("还没选模型", "到 ⚙ 设置 › 模型服务 里选一个，再试一次。")
+        why: list[str] = []
+        programs = tuple(x[3:] for x in done if x.startswith("打开 ") and "失败" not in x)
+        classes = {p: c for p in programs if (c := (class_store.load(p) or [{}])[0].get("category"))}
+        for p in skills.unknown(programs):  # 没见过的程序：问模型一次是哪一类，存下来，以后不再问
+            if p in classes:
+                continue
+            try:
+                options = {k: f"{skills.title_of(k)}：{c.description}" for k, c in skills.categories.items()}
+                got = classify_app(llm, p, task, options)
+            except (LLMUnavailable, LLMError, LLMTooLong):
+                got = ""
+            class_store.save([{"category": got or "none"}], p)
+            classes[p] = got
+        layers = skills.layers(" ".join([task, *steers, building or ""]), programs, classes)
+        review = api_state.get("review")
+        taught = review.feedback() if review else ""  # 审核里用户怎么改你写的回复：写回复时照着学
+        taught_block = (f"【你以前拟的回复，用户是怎么处理的】\n{taught}",) if taught else ()
+        context = " ".join([task, *(t for _, t in screen)])
+        learn_on = app.config.assistant.learn  # 人格页 › 记忆里能关掉
+        kinds = [e for e in layers.entries if e.group]
+        # 大类的经验在前（你在人格页点过「留下」的），再是具体程序的
+        sources = [(f"@{c.key}", f"{c.name}类软件") for c in kinds] + [(p, p) for p in programs]
+        learned = tuple(f"【{title} 的经验（以前走过的弯路）】\n" + "\n".join(f"- {x}" for x in got)
+                        for key, title in sources if learn_on and (got := lesson_book.pick(key, context)))
+        situation = Situation(task=task, operations=operations, building=building, variables=variables,
+                              done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
+                              persona=persona, memory=book.lines() if app.config.assistant.remember else (),
+                              skills=(*layers.texts(), *learned, *taught_block),
+                              allowed_tools=layers.tools, tolerant=layers.tolerant,
+                              groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts))
         try:
-            return plan(llm, Situation(task=task, operations=operations, building=building, variables=variables,
-                                           done=done, screen=screen, screen_note=note, history=history, steers=steers,
-                                           persona=persona,
-                                           memory=book.lines(),
-                                           knowledge=tuple(f"【{e.display}】{e.body}" for e in knowledge.match(
-                                               " ".join([task, *steers, building or "", *done])))))
+            try:
+                decided = plan(llm, situation, why=why)
+            except (LLMUnavailable, LLMTooLong) as e:  # 可能正忙，也可能这一步想太久：催一下再问一次
+                if isinstance(e, LLMTooLong) and e.partial:  # 记下来：打转的样子，好查原因
+                    with suppress(OSError):
+                        log = app.config.paths.user_data / "eval" / "too_long.jsonl"
+                        log.parent.mkdir(parents=True, exist_ok=True)
+                        with log.open("a", encoding="utf-8") as f:
+                            f.write(json.dumps({"task": task, "tail": e.partial}, ensure_ascii=False) + "\n")
+                decided = plan(llm, situation, why=why, hurry=True)
+            if why:  # 被硬规矩拦过：存成一道题，以后改说明书先跑它
+                category = next((e.key for e in layers.entries if e.group), "")
+                record_miss(app.config.paths.user_data / "eval" / "auto_cases.jsonl", situation, why, category)
+            if decided is None:
+                reason = why[-1] if why else "模型的回答读不懂"
+                raise LiveError(f"这一步拿不定主意：{reason}", "换个说法再试一次。")
+            return decided
+        except LLMTooLong as e:
+            raise LiveError(str(e), "把这件事拆小一点，或者换个说法再试。") from e
         except LLMUnavailable as e:
             raise LiveError(f"连不上模型服务：{e}", "看看那台机器开着没有、网络通不通，再试一次。") from e
         except LLMError as e:
@@ -96,16 +150,50 @@ def _planner(app):
     def judge(goal, answer):
         try:
             return judge_outcome(app.llm, goal, answer)
-        except (LLMUnavailable, LLMError):
+        except (LLMUnavailable, LLMError, LLMTooLong):
             return "unknown"  # 判不了不算没办成
 
     def learn(said):
+        if not app.config.assistant.remember:
+            return
         try:
             extract(app.llm, book, said)
-        except (LLMUnavailable, LLMError):
+        except (LLMUnavailable, LLMError, LLMTooLong):
             pass  # 这次没记上不影响什么
 
-    return step, judge, learn
+    lesson_book = LessonBook(app.lesson_store or MemoryStoreInMemory())
+    class_store = app.class_store or MemoryStoreInMemory()  # 程序 → 大类（问过模型的），用户以后可以改
+    proposal_store = app.proposal_store or MemoryStoreInMemory()  # 提议升级到大类技能的经验，等用户点头
+
+    def lessons(goal, trace):
+        programs = {x[3:] for x in trace if x.startswith("打开 ") and "失败" not in x}
+        if not programs or not app.config.assistant.learn:
+            return
+        layers = skills.layers(goal, tuple(programs))
+        fields = next((e.lesson_fields for e in layers.entries if e.lesson_fields), ())
+        names = tuple(sorted(programs))
+        try:
+            got = extract_lessons(app.llm, goal, trace, fields, names)
+        except (LLMUnavailable, LLMError, LLMTooLong):
+            return  # 这次没整理上，不影响什么
+        for program in names:  # 一条经验只记在发生它的那个程序下
+            mine = [x for x in got if lesson_owner(x, names) == program]
+            if mine:
+                lesson_book.add(program, mine)
+        for cat in {e.key for e in layers.entries if e.group}:  # 好几个同类程序都学到的：提议升级到大类
+            same_kind = [p for p in lesson_book.store.names()
+                         if cat in {e.key for e in skills.layers(p, (p,), {}).entries if e.group}]
+            proposals = shared(lesson_book, same_kind)
+            if proposals:
+                proposal_store.save(proposals, cat)
+
+    def tidy(goal, labels, log):
+        try:
+            return tidy_steps(app.llm, goal, labels, log)
+        except (LLMUnavailable, LLMError, LLMTooLong):
+            return None  # 整理不了就不存，下次再学
+
+    return step, judge, learn, tidy, lessons
 
 
 def _reader(app):
@@ -113,7 +201,17 @@ def _reader(app):
 
     def read(image):
         ocr = app.runner.ocr
-        return "\n".join(b.text for b in ocr.read(image)) if ocr else ""
+        if not ocr:
+            return ""
+        try:  # 聊天、评论这类按头像整理成「谁：说了什么」，模型不用自己猜哪句是谁说的
+            from cyber_worker.flow.vision.read import read_region
+            h, w = image.shape[:2]
+            blocks = read_region(image, 1.0, (0, 0, w, h), ocr.read, read_line=ocr.read_line)
+        except Exception:  # noqa: BLE001 —— 整理不了就退回一行行的字，不能因此读不到
+            blocks = []
+        if blocks:
+            return "\n".join(f"{b.who}：{b.text}" if b.who else b.text for b in blocks)
+        return "\n".join(b.text for b in ocr.read(image))
 
     return read
 
@@ -139,17 +237,28 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     studio_cfg = app.config.studio
     api.state.studio = Studio(app, run_idle_sec=studio_cfg.run_idle_sec if run_idle_sec is None else run_idle_sec,
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
-    step, judge, learn = _planner(app)
+    planner_state: dict = {}
+    step, judge, learn, tidy, lessons = _planner(app, planner_state)
+    holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
+    service = None
+    if app.review is not None:
+        service = Review(app.review, lambda text: holder["live"].start(text), lambda: holder["live"].state())
     api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
-                                       agent=app.live_agent, plan=step, judge=judge, learn=learn,
-                                       read_text=_reader(app))
+                                       agent=app.live_agent, plan=step, judge=judge, learn=learn, tidy=tidy, lessons=lessons,
+                                       read_text=_reader(app), review=service.add if service else None)
+    holder["live"] = api.state.studio.live
+    api.state.studio.review = service
+    planner_state["review"] = service
+    if service is not None and app.live is not None:  # 用户点了「确认发送」的，后台排着交给助手去发
+        threading.Thread(target=service.run_forever, daemon=True, name="review-send").start()
     app.prune_audit(date.today())  # 保留期以前的审计记录和截图
     api.state.studio.migrate_layout()  # 以前的 templates/ 挪成 flows/
     api.state.studio.collect_garbage()  # 流程目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）
     hotkeys.bind(api.state.studio)  # 全局快捷键：配置的键被占用时自动换一个，界面上会提示
     _warm_ocr(app)
 
-    for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router,
+    for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router, review.router,
+              memory.router,
               settings.router, packs.router, monitors.router, llm.router, assistant.router):
         api.include_router(r)
 

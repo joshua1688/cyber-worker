@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
-
-import yaml
 
 from cyber_worker.engine.ports.llm import LLM
 from cyber_worker.engine.tone.generator import Draft, Edit, Item, Persona, draft
 
-CASES = Path(__file__).parent / "reply_cases.yaml"
+CASES = Path(__file__).parent / "reply_cases.jsonl"  # 一行一道题
+PERSONA = Path(__file__).parent / "reply_persona.json"  # 题里没写人格时用的
 
 
 @dataclass(frozen=True)
@@ -22,9 +22,11 @@ class Outcome:
 
 
 def load(path: Path = CASES, split: str | None = None) -> tuple[dict, list[dict]]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    cases = [c for c in data["cases"] if split is None or c.get("partition", "tune") == split]
-    return data["persona"], cases
+    """题目内容和名字都是虚构的。want：reply 该不该回；not_has / has_any 草稿里的字；check 要有核对项。
+    partition: holdout = 保留题，只在决定能不能用时才看。"""
+    cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    persona = json.loads(PERSONA.read_text(encoding="utf-8"))
+    return persona, [c for c in cases if split is None or c.get("partition", "tune") == split]
 
 
 def persona_of(base: dict, case: dict) -> Persona:

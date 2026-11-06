@@ -1,17 +1,20 @@
-"""规划评测：同一批指令问模型，看它选的工具和参数对不对。只测决策，不操作电脑。"""
+"""规划评测：同一批指令问模型，看它选的工具和参数对不对。只测决策，不操作电脑。
+
+题在 planner_cases.jsonl，一行一道。画面都是假的，名字都是虚构的。flows：现有流程（name / description / inputs / sends）；
+want：期望的工具和参数。partition: holdout = 保留题，只在决定能不能用时才看，不拿来调提示词；调过就挪走，另出新题。
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
 from pathlib import Path
-
-import yaml
 
 from cyber_worker.engine.planner import Decision, Situation, plan
 from cyber_worker.engine.ports.llm import LLM
 from cyber_worker.engine.ports.platform import Operation
 
-CASES = Path(__file__).parent / "planner_cases.yaml"
+CASES = Path(__file__).parent / "planner_cases.jsonl"  # 一行一道题（JSONL，评测题集的通用格式）
 
 
 @dataclass(frozen=True)
@@ -25,8 +28,16 @@ class Outcome:
 def load_cases(path: Path = CASES, split: str | None = None) -> list[dict]:
     """split：tune = 调提示词时看的题；holdout = 保留题，只在决定能不能用时才看，不拿来调提示词，
     否则分数再高也可能只是背会了这些题。None = 全部。"""
-    cases = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cases = _read_lines(path)
     return [c for c in cases if split is None or c.get("partition", "tune") == split]
+
+
+def _read_lines(path: Path) -> list[dict]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
 def situation(case: dict) -> Situation:
@@ -35,7 +46,9 @@ def situation(case: dict) -> Situation:
     return Situation(task=case["task"], operations=ops, building=case.get("building"),
                      variables=case.get("variables", {}), done=tuple(case.get("done", [])),
                      screen=tuple(tuple(x) for x in case.get("screen", [])),
-                     history=tuple(tuple(x) for x in case.get("history", [])))
+                     history=tuple(tuple(x) for x in case.get("history", [])),
+                     steers=tuple(case.get("steers", [])), thoughts=tuple(case.get("thoughts", [])),
+                     tolerant=bool(case.get("tolerant", False)))
 
 
 def _same(a: object, b: object) -> bool:
@@ -84,10 +97,49 @@ def judge(want: dict, d: Decision | None) -> str:
     return ""
 
 
-def evaluate(llm: LLM, cases: list[dict] | None = None, on_case=None) -> list[Outcome]:
+AUTO_MAX = 300  # 自动记下的题最多留多少
+
+
+def record_miss(path: Path, s: Situation, rejected: list[str], category: str = "") -> None:
+    """真实使用时被硬规矩拦下的一步，存成一道题：以后改说明书、提示词，先跑这些，看还会不会再犯。"""
+    cases = _read_lines(path)
+    key = f"{s.task}|{rejected[0]}"
+    if any(c.get("key") == key for c in cases):
+        return
+    cases.append({"id": f"自动-{len(cases) + 1}", "key": key, "task": s.task, "building": s.building,
+                  "variables": dict(s.variables), "done": list(s.done[-8:]),
+                  "screen": [list(x) for x in s.screen[:60]], "rejected": rejected[:3], "want": {"first_try": True},
+                  **({"category": category} if category else {})})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cases[-AUTO_MAX:]), encoding="utf-8")
+
+
+def with_skills(case: dict, store) -> Situation:
+    """题目加上真实使用时会给的技能层（大类 → 小类 → 具体程序）：改技能以后跑评测才看得出影响。"""
+    s = situation(case)
+    if store is None:
+        return s
+    programs = tuple(x[3:] for x in s.done if x.startswith("打开 ") and "失败" not in x)
+    layers = store.layers(" ".join([s.task, *s.steers, s.building or ""]), programs)
+    return replace(s, skills=layers.texts(), allowed_tools=layers.tools,
+                   tolerant=bool(case.get("tolerant", layers.tolerant)))
+
+
+def evaluate(llm: LLM, cases: list[dict] | None = None, on_case=None, skills=None) -> list[Outcome]:
+    """skills：SkillStore，给了就照真实使用那样带上技能层。"""
     out = []
     for case in cases if cases is not None else load_cases():
-        d = plan(llm, situation(case))
+        if case["want"].get("first_try"):  # 自动记下的题：一次就给出合规矩的回答才算过
+            stopped: list[str] = []
+            d = plan(llm, with_skills(case, skills), why=stopped)
+            why = "" if d is not None and not stopped else f"又被拦下：{(stopped or ['没有回答'])[0]}"
+            got = f"{d.tool} {d.args}" if d else "（无）"
+            outcome = Outcome(case["id"], not why, why, got)
+            out.append(outcome)
+            if on_case:
+                on_case(outcome)
+            continue
+        d = plan(llm, with_skills(case, skills))
         why = judge(case["want"], d)
         got = f"{d.tool} {d.args}" if d else "（无）"
         outcome = Outcome(case["id"], not why, why, got)

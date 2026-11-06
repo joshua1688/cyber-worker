@@ -1,6 +1,14 @@
 ---
-display: 微信
-aliases: [微信, WeChat, weixin, 朋友圈]
+name: wechat
+description: 微信电脑版：聊天、群聊、朋友圈。用户要在微信里找人、看消息、发消息、看朋友圈时使用
+metadata:
+  title: 微信
+  extends: social-chat
+  aliases:
+  - 微信
+  - WeChat
+  - weixin
+  - 朋友圈
 ---
 ## 是什么
 微信电脑版，聊天程序。

@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import socket
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from typing import ClassVar
 
 import pytest
 
-from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable, Message
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message
+from cyber_worker.infra.llm import client as client_module
 from cyber_worker.infra.llm.client import OpenAICompatLLM, api_key, strip_think
 
 
@@ -107,3 +109,64 @@ def test_api_key_from_env_file(tmp_path, monkeypatch):
     assert api_key(env) is None
     monkeypatch.setenv("LLM_API_KEY", "from-env")
     assert api_key(env) == "from-env"
+
+
+class _Streaming(BaseHTTPRequestHandler):
+    chunks: ClassVar[list] = []
+    gap = 0.0
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for delta in type(self).chunks:
+            time.sleep(type(self).gap)
+            self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": delta}]}).encode() + b"\n\n")
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+@pytest.fixture
+def streaming():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Streaming)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}/v1"
+    srv.shutdown()
+
+
+def test_answer_is_read_as_it_is_written(streaming):
+    _Streaming.chunks, _Streaming.gap = [{"reasoning_content": "想"}, {"content": "你"}, {"content": "好"}], 0.0
+    assert OpenAICompatLLM(streaming, "m").chat([Message("user", "问")], think=True) == "你好"
+
+
+def test_slow_writing_is_not_a_lost_connection(streaming):
+    _Streaming.chunks, _Streaming.gap = [{"reasoning_content": "想"}] * 4 + [{"content": "好"}], 0.2
+    assert OpenAICompatLLM(streaming, "m", timeout=0.5).chat([Message("user", "问")], think=True) == "好"
+
+
+def test_a_quick_answer_that_runs_on_is_stopped_early(streaming, monkeypatch):
+    monkeypatch.setattr(client_module, "MAX_QUICK", 0.1)  # 不想的回答本该几秒写完：一直写就是在打转
+    _Streaming.chunks, _Streaming.gap = [{"content": "按"}] * 8, 0.05
+    with pytest.raises(LLMTooLong):
+        OpenAICompatLLM(streaming, "m").chat([Message("user", "问")])
+    _Streaming.chunks = [{"content": "按"}] * 8
+    assert OpenAICompatLLM(streaming, "m").chat([Message("user", "问")], think=True) == "按" * 8
+
+
+def test_thinking_too_long_says_so(streaming, monkeypatch):
+    monkeypatch.setattr(client_module, "MAX_THINK", 0.1)
+    _Streaming.chunks, _Streaming.gap = [{"reasoning_content": "想"}] * 8, 0.05
+    with pytest.raises(LLMTooLong, match="还没想完"):
+        OpenAICompatLLM(streaming, "m").chat([Message("user", "问")], think=True)
+
+
+
+def test_a_call_written_as_text_is_read_once_instead_of_looping(streaming):
+    loop = '{"think": "发好了", "tool": "finish", "args": {"result": "好"}} </parameter> </function> </tool_call> '
+    _Streaming.chunks, _Streaming.gap = [{"content": loop}] * 50, 0.0
+    got = OpenAICompatLLM(streaming, "m").chat_tool([Message("user", "问")], [])
+    assert got == ("finish", {"result": "好", "think": "发好了"})

@@ -1,6 +1,14 @@
 ---
-display: 小红书
-aliases: [小红书, xhs, xiaohongshu, xiaohongshu.com]
+name: xiaohongshu
+description: 小红书：搜笔记、看笔记和评论、收藏。用户要在小红书找内容、翻评论时使用
+metadata:
+  title: 小红书
+  extends: content-community
+  aliases:
+  - 小红书
+  - xhs
+  - xiaohongshu
+  - xiaohongshu.com
 ---
 ## 是什么
 内容社区，在电脑上用浏览器打开 https://www.xiaohongshu.com 。

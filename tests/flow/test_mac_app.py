@@ -189,3 +189,122 @@ def test_confirm_that_does_nothing_lets_a_second_enter_be_a_real_key(monkeypatch
     assert fake.sent == ["AXConfirm"]
     a.press_key("enter")
     assert fake.sent == ["AXConfirm", "到前台"]
+
+
+def test_chinese_program_names_are_found_from_the_bundle(tmp_path):
+    import plistlib
+
+    from cyber_worker.flow.io.mac_live import _bundle_by_chinese_name
+
+    res = tmp_path / "Font Book.app/Contents/Resources"
+    res.mkdir(parents=True)
+    names = {"zh_CN": {"CFBundleDisplayName": "字体册"}, "en": {"CFBundleName": "Font Book"}}
+    (res / "InfoPlist.loctable").write_bytes(plistlib.dumps(names))
+    (res.parent / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.apple.FontBook"}))
+    assert _bundle_by_chinese_name("字体册", (str(tmp_path),)) == "com.apple.FontBook"
+    assert _bundle_by_chinese_name("没有这个", (str(tmp_path),)) == ""
+
+
+def test_tapping_stops_when_a_window_pops_up(monkeypatch):
+    a, _ = app(monkeypatch, E("AXButton", "开始"))
+    a.elements()
+    counts = iter([1, 1, 1, 2])
+    monkeypatch.setattr(a, "_window_count", lambda: next(counts))
+    posted = []
+    monkeypatch.setattr(m.Quartz, "CGEventPostToPid", lambda pid, event: posted.append(event), raising=False)
+    a.tap("right")  # 按完记下 1 个窗口
+    a.tap("right")  # 还是 1 个，按完再记
+    assert len(posted) == 4
+    with pytest.raises(m.LiveError, match="窗口变了"):
+        a.tap("right")
+    assert len(posted) == 4  # 弹窗以后没再按
+
+
+def test_a_locked_screen_says_so(monkeypatch):
+    a, _ = app(monkeypatch, E("AXButton", "开始"))
+    monkeypatch.setattr(a, "_arrived", lambda x: False)
+    monkeypatch.setattr(a, "_move_while_active", lambda *_: False)
+    monkeypatch.setattr(m, "_screen_locked", lambda: True)
+    monkeypatch.setattr(m.AX, "AXValueCreate", lambda *_: 0, raising=False)
+    monkeypatch.setattr(m.AX, "kAXValueCGPointType", 1, raising=False)
+    with pytest.raises(m.LiveError, match="屏幕锁着"):
+        a.move_to(0, 0)
+
+
+def test_a_dialog_in_front_is_not_the_main_window(monkeypatch):
+    a, _ = app(monkeypatch, E("AXButton", "继续"))
+    def box(x, w, h):
+        return {"kCGWindowOwnerPID": 1, "kCGWindowLayer": 0, "kCGWindowBounds": {"X": x, "Y": 0, "Width": w, "Height": h}}
+
+    listed = [box(900, 300, 150), box(700, 700, 500)]  # 系统按从前到后列
+    monkeypatch.setattr(m.Quartz, "CGWindowListCopyWindowInfo", lambda *_: listed, raising=False)
+    assert a._real_rect()[0] == 700
+
+
+def scroller(monkeypatch, changes):
+    a, fake = app(monkeypatch, E("AXButton", "开始"))
+    left = iter(changes)
+    a._changed = lambda before: next(left)
+    a._post_key = lambda key: fake.sent.append(key)
+    a.scroll_at = lambda *_: fake.sent.append("滚轮")
+    return a, fake
+
+
+def test_scroll_tries_the_page_key_first(monkeypatch):
+    a, fake = scroller(monkeypatch, [True])
+    a.scroll("down")
+    assert fake.sent == ["PageDown"]
+
+
+def test_scroll_falls_back_to_the_wheel_then_to_the_front_only_when_asked_again(monkeypatch):
+    a, fake = scroller(monkeypatch, [False, False])
+    a.scroll("down")
+    assert fake.sent == ["PageDown", "滚轮"]
+    a.scroll("down")
+    assert fake.sent == ["PageDown", "滚轮", "到前台", "滚轮"]
+
+
+def test_scroll_gives_focus_to_the_block_it_should_move(monkeypatch):
+    a, fake = scroller(monkeypatch, [True])
+    text, pane = E("AXStaticText", "第3条消息"), E("AXGroup", "聊天记录")
+    text.attrs["AXParent"] = pane
+    def set_attr(element, name, value):
+        if element is pane:
+            pane.attrs[name] = value
+            return 0
+        return -25205  # 一段字接不住焦点
+    monkeypatch.setattr(m.AX, "AXUIElementSetAttributeValue", set_attr)
+    a._element = lambda ref: text
+    a.scroll("down", ref="e1")
+    assert pane.attrs.get("AXFocused") is True and fake.sent == ["PageDown"]
+
+
+
+def test_a_table_is_not_listed_twice_by_columns(monkeypatch):
+    cell = E("AXStaticText", value="苹果")
+    table = E("AXTable", children=(E("AXRow", children=(cell,)), E("AXColumn", children=(E("AXStaticText", value="苹果"),))))
+    a, _ = app(monkeypatch, table)
+    assert [t for _, t in a.elements()] == ["苹果"]
+
+
+def test_a_long_block_of_text_is_not_cut_at_the_button_limit(monkeypatch):
+    board = "第0行 口口口口口口口口 " * 7 + "第7行 口口口口口口果口"
+    a, _ = app(monkeypatch, E("AXStaticText", value=board), E("AXButton", "很长" * 50))
+    texts = [t for _, t in a.elements()]
+    assert texts[0].endswith("果口") and texts[1].endswith("…（没显示完）") and len(texts[1]) < 80
+
+
+@pytest.mark.parametrize(("key", "code"), [
+    ("a", 0), ("v", 9), ("b", 11), ("r", 15), ("t", 17), ("1", 18), ("5", 23), ("0", 29), ("o", 31), ("p", 35),
+    ("cmd+w", 13), ("Up", 126)])
+def test_keys_have_the_real_macos_key_codes(key, code):
+    assert m.key_event(key)[0] == code
+
+
+
+def test_items_of_one_entry_are_grouped_by_layout(monkeypatch):
+    rows = {"a": (0, 0, 40, 17), "b": (0, 18, 200, 17), "c": (0, 37, 20, 19), "d": (30, 37, 20, 19), "e": (0, 80, 40, 17)}
+    monkeypatch.setattr(m, "_rect", lambda e: rows[e])
+    monkeypatch.setattr(m, "_attr", lambda e, name: None)
+    groups = m._group({k: k for k in rows})
+    assert groups == {"a": 1, "b": 1, "c": 1, "d": 1, "e": 2}

@@ -1,6 +1,13 @@
 ---
-display: Telegram
-aliases: [Telegram, TG, 电报]
+name: telegram
+description: Telegram 电脑版：聊天、群组、频道。用户要在 Telegram 里看消息、发消息时使用
+metadata:
+  title: Telegram
+  extends: social-chat
+  aliases:
+  - Telegram
+  - TG
+  - 电报
 ---
 ## 是什么
 Telegram 电脑版，聊天程序。

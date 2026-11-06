@@ -8,6 +8,7 @@ import time
 import numpy as np
 import pytest
 
+from cyber_worker.flow import live as live_module
 from cyber_worker.flow.io.base import CalibrationError, WindowGeometry
 from cyber_worker.flow.live import (
     BackgroundIO,
@@ -17,9 +18,15 @@ from cyber_worker.flow.live import (
     Recorded,
     _Recording,
     expected,
+    just_moves,
+    off_screen,
     parse_sum,
+    remember_viewed,
+    said_names,
     same_number,
     target_moved,
+    typed_stale,
+    typed_unseen,
     unseen_numbers,
 )
 
@@ -344,6 +351,9 @@ class FakeDriver:
     def press_key(self, key):
         self.calls.append(("key", key))
 
+    def tap(self, key):
+        self.calls.append(("tap", key))
+
     def scroll(self, direction, amount=5, ref=None):
         self.calls.append(("scroll", direction, amount, ref))
         self.page.append(("s", "滚了"))
@@ -387,9 +397,10 @@ def agent_runner(answers, driver=None, library=None):
     asked = []
     queue = list(answers)
 
-    def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note=""):
+    def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
+             viewed=(), groups=None, fresh=frozenset(), thoughts=()):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
-                      "steers": steers, "persona": persona, "note": note})
+                      "steers": steers, "persona": persona, "note": note, "thoughts": thoughts})
         return queue.pop(0) if queue else D("finish", result="完")
 
     r = LiveRunner(lambda: (display, FakeTarget()), library or FakeLibrary(), sleep=lambda s: None,
@@ -440,7 +451,7 @@ def test_same_answer_gets_a_nudge_then_a_stop():
 
 
 def test_steps_are_capped_whatever_the_model_says():
-    answers = [D("open", target="计算器"), *[D("click", target=f"x{i}") for i in range(40)]]
+    answers = [D("open", target="计算器"), *[D("click", target=f"x{i}") for i in range(80)]]
     r, driver, _, _ = agent_runner(answers)
     r.start("做点事")
     st = wait_end(r)
@@ -549,6 +560,16 @@ def test_steps_that_changed_nothing_are_not_saved():
     r.start("做点事")
     wait_end(r)
     assert lib.saved is None  # 一步都没起作用：不存空流程
+
+
+def test_a_submit_click_is_saved_even_when_nothing_visible_changed():
+    lib, driver = FakeLibrary(), FakeDriver(page=(("e1", "注册"), ("e2", "用户名")))
+    driver.click = lambda ref: None  # 注册成功也没有提示
+    r, _, _, _ = agent_runner([D("create_flow", name="x", inputs={}), D("open", target="y"), D("click", target="e1"),
+                               D("save_flow"), D("finish", result="好")], driver, lib)
+    r.start("注册")
+    wait_end(r)
+    assert lib.saved and [s[0] for s in lib.saved[3]] == ["点「注册」"]
 
 
 def test_flow_the_assistant_built_replays_backstage_without_the_model():
@@ -829,6 +850,195 @@ def test_batch_runs_in_one_answer_and_stops_at_a_failure():
     assert ("open", "记事本") in driver.calls  # 新建后不用问就打开
 
 
+def test_run_of_plain_keys_only_looks_at_the_last_one():
+    driver = FakeDriver()
+    keys = [{"tool": "press_key", "args": {"key": k}} for k in ("Right", "Right", "Down", "Enter", "cmd+a", "Up")]
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="游戏", inputs={}), D("steps", list=keys),
+                                   D("finish", result="好")], driver)
+    r.start("走")
+    wait_end(r)
+    sent = [c for c in driver.calls if c[0] in ("tap", "key")]
+    # 回车和组合键要看结果，单独的 Up 没有下一下可连
+    assert sent == [("tap", "Right"), ("tap", "Right"), ("key", "Down"), ("key", "Enter"), ("key", "cmd+a"), ("key", "Up")]
+    assert len(asked) == 3
+
+
+def test_a_note_stays_for_the_next_questions():
+    driver = FakeDriver()
+    noted = D("click", target="e1")
+    noted.note = "第一页：大胡要退款"
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="记事本", inputs={}), noted, D("finish", result="好")], driver)
+    r.start("看评论")
+    wait_end(r)
+    assert any("记下：第一页：大胡要退款" in str(q) for q in asked)
+
+
+def tidied_runner(lib, keep, driver=None):
+    driver = driver or FakeDriver()
+    answers = [D("create_flow", name="写", app="记事本", inputs={}), D("click", target="e1"), D("click", target="e2"),
+               D("finish", result="好")]
+    r, _, _, _ = agent_runner(answers, driver, lib)
+    r._tidy = keep
+    return r
+
+
+def test_only_steps_the_tidy_keeps_are_saved():
+    lib, seen = FakeLibrary(), {}
+    def keep(goal, labels, log):
+        seen.update(goal=goal, labels=labels)
+        return [2]
+    r = tidied_runner(lib, keep)
+    r.start("写")
+    wait_end(r)
+    assert seen["goal"] == "写" and len(seen["labels"]) == 2
+    assert lib.saved and lib.saved[0] == "写" and len(lib.saved[3]) == 1
+
+
+@pytest.mark.parametrize("answer", [[], None])  # 没值得存的、判断不了：都不存
+def test_nothing_is_saved_without_a_kept_step(answer):
+    lib = FakeLibrary()
+    r = tidied_runner(lib, lambda *_: answer)
+    r.start("写")
+    st = wait_end(r)
+    assert st["status"] == "done" and not lib.saved
+
+
+def test_what_scrolled_away_is_still_remembered():
+    viewed = {}
+    remember_viewed(viewed, (("e1", "大胡：我要退款"), ("e2", "下一页"), ("e3", "x")))
+    remember_viewed(viewed, (("e1", "阿南：在申请退款"), ("e2", "下一页")))
+    assert off_screen(viewed, (("e1", "阿南：在申请退款"), ("e2", "下一页"))) == ("大胡：我要退款",)
+
+
+def test_too_much_viewed_keeps_the_newest(monkeypatch):
+    monkeypatch.setattr(live_module, "VIEWED_MAX", 5)
+    viewed = dict.fromkeys(["旧的内容很长很长", "新的", "最新"])
+    assert off_screen(viewed, ()) == ("新的", "最新")
+
+
+def test_replay_that_stops_before_sending_hands_the_send_back():
+    lib, driver = FakeLibrary(), FakeDriver()
+    lib.result = ("held", "")
+    lib.backstage = lambda name: ("f1", "朋友圈")
+    answers = [D("reuse_flow", flow="评论", inputs={"算式": "好"}), D("finish", result="好")]
+    r, _, _, asked = agent_runner(answers, driver, lib)
+    r.start("评论张三：好")
+    wait_end(r)
+    told = asked[-1]["done"]
+    assert any("发送前停下了，还没发" in x for x in told) and not any("做完了" in x for x in told)
+
+
+def test_a_button_that_repeats_on_every_row_ends_the_fixed_path():
+    shot = np.zeros((100, 200, 3), np.uint8)
+    for top in (10, 60):  # 两行一样的按钮
+        shot[top:top + 20, 20:60] = 200
+        shot[top + 5:top + 15, 30:50] = 50
+    rec = _Recording()
+    rec.geo = WindowGeometry(0, 0, 200, 100, scale=1.0)
+    rec.steps.append(Recorded("点「打开」", shot))
+    rec.click("点「加入购物车」", shot, (20, 10, 40, 20))
+    rec.click("点「去结算」", shot, (0, 0, 10, 10))
+    assert rec.steps[1].lookalike and [s.label for s in rec.fixed({})] == ["点「打开」"]
+
+
+def test_a_program_that_quits_after_a_click_is_not_clicked_again():
+    driver = FakeDriver()
+    driver.gone = lambda: ("click", "e1") in driver.calls
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="记事本", inputs={}), D("click", target="e1"),
+                                   D("finish", result="好")], driver)
+    r.start("保存")
+    wait_end(r)
+    assert any("程序就退出了" in x for x in asked[-1]["done"])
+
+
+def test_a_scroll_that_moves_nothing_says_the_end_is_reached():
+    driver = FakeDriver()
+    driver.scroll = lambda *a, **k: driver.calls.append(("scroll",))  # 滚不动
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="记事本", inputs={}), D("scroll", direction="down"),
+                                   D("finish", result="好")], driver)
+    r.start("看完")
+    wait_end(r)
+    assert any("到头了" in x for x in asked[-1]["done"])
+
+
+def test_route_presses_the_whole_way_in_one_go():
+    driver = FakeDriver(page=(("e1", "第0行： 口 口 果"), ("e2", "第1行： 头 墙 口")))
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="游戏", inputs={}),
+                                   D("route", to="果", me="头", avoid=["墙"]), D("finish", result="好")], driver)
+    r.start("吃果子")
+    wait_end(r)
+    sent = [c for c in driver.calls if c[0] in ("tap", "key")]
+    assert sent == [("tap", "Up"), ("tap", "Right"), ("key", "Right")] and len(asked) == 3
+    assert any("走到「果」：按了 Up Right Right" in x for x in asked[-1]["done"])
+
+
+def test_read_all_opens_folds_then_scrolls_to_the_end():
+    driver = FakeDriver(page=[("e1", "一楼：好"), ("e2", "共 2 条回复，点击查看")])
+    def click(ref):
+        driver.calls.append(("click", ref))
+        if ref == "e2":
+            driver.page[:] = [("e1", "一楼：好"), ("e3", "回复：我要退款"), ("e4", "收起")]
+    driver.click = click
+    driver.scroll = lambda *a, **k: driver.calls.append(("scroll",))  # 滚不动：到头了
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="社区", inputs={}), D("read_all"),
+                                   D("finish", result="好")], driver)
+    r.start("看完全部评论")
+    wait_end(r)
+    told = asked[-1]
+    assert ("click", "e2") in driver.calls and ("click", "e4") not in driver.calls  # 收起不点
+    assert any("到头了" in x for x in told["done"]) and "回复：我要退款" in str(told)
+
+
+def test_a_stated_total_must_match_what_read_all_counted():
+    page = [(f"e{i}", f"{i}楼：评论{i}") for i in range(40)]
+    driver = FakeDriver(page=page)
+    driver.scroll = lambda *a, **k: driver.calls.append(("scroll",))
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="社区", inputs={}), D("read_all"),
+                                   D("finish", result="全部 12 条评论都看了"), D("finish", result="找到 2 条")], driver)
+    r.start("看完全部评论")
+    wait_end(r)
+    assert any("一共读到 40 段" in x for x in asked[-1]["done"])
+    assert any("一共 12" in x and "40 段" in x for x in asked[-1]["done"])
+
+
+def test_read_all_keeps_each_entry_together():
+    from cyber_worker.flow.live import _entries
+    seen = {"e1": "3楼 甲一", "e2": "我要退款", "e3": "4楼 老陈", "e4": "太真实了"}
+    assert _entries(seen, {"e1": 1, "e2": 1, "e3": 2, "e4": 2}) == [("e1", "3楼 甲一 | 我要退款"), ("e3", "4楼 老陈 | 太真实了")]
+
+
+def test_a_send_waits_when_the_user_just_said_something():
+    driver = FakeDriver(page=(("e1", "输入框："), ("e2", "发表")))
+    batch = D("steps", list=[{"tool": "click", "args": {"target": "e1"}}, {"tool": "type", "args": {"text": "今天天气真好"}},
+                             {"tool": "click", "args": {"target": "e2"}}])
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), batch, D("finish", result="好")], driver)
+    original = driver.type_char
+    driver.type_char = lambda ch: (original(ch), r._inbox.put("等一下，改成：今天下雨了") if ch == "好" else None)
+    r.start("发一条：今天天气真好")
+    wait_end(r)
+    assert ("click", "e2") not in driver.calls  # 没发出去
+    assert any("用户又说了话" in x for x in asked[-1]["done"]) and "今天下雨了" in str(asked[-1])
+
+
+def test_a_number_never_seen_is_not_typed_without_a_second_look():
+    driver = FakeDriver(page=(("e1", "订单状态：已发货，单号 SF778899"), ("e2", "输入框：")))
+    made_up = D("steps", list=[{"tool": "click", "args": {"target": "e2"}}, {"tool": "type", "args": {"text": "SO-2024-0001"}}])
+    right = D("type", text="SF778899")
+    plan = [D("create_flow", name="x", app="便签", inputs={}), made_up, right, D("finish", result="写好了")]
+    r, _, _, asked = agent_runner(plan, driver)
+    r.start("把单号写进便签")
+    wait_end(r)
+    typed = "".join(c[1] for c in driver.calls if c[0] == "type")
+    assert "SO-2024" not in typed and "SF778899" in typed
+    assert any("2024" in x and "没有" in x for x in asked[2]["done"])
+
+
+def test_typed_unseen_fills_in_variables():
+    assert typed_unseen({"tool": "type", "args": {"text": "{单号}"}}, {"单号": "123456"}, ["随便"]) == ["123456"]
+    assert typed_unseen({"tool": "type", "args": {"text": "{单号}"}}, {"单号": "123456"}, ["单号 123456"]) == []
+    assert typed_unseen({"tool": "click", "args": {"target": "e1"}}, {}, []) == []
+
+
 def test_finish_saves_the_flow_without_another_question():
     lib, driver = FakeLibrary(), FakeDriver()
     answers = [D("create_flow", name="写", app="记事本", inputs={}), D("click", target="e1"), D("finish", result="好")]
@@ -957,3 +1167,123 @@ def test_finish_with_nothing_operated_is_sent_back_once():
     st = wait_end(r)
     assert any("还没有操作过" in x for x in asked[-1]["done"])
     assert st["status"] == "done" and st["note"] == "打开了"
+
+
+def test_said_names_finds_the_users_full_name_for_a_program():
+    assert said_names("扫雷", ["打开练习扫雷，点开所有没有雷的格子"]) == ["练习扫雷"]
+    assert said_names("便签", ["打开练习便签，把单号写进去"]) == ["练习便签"]
+    assert said_names("练习扫雷", ["打开练习扫雷"]) == []
+    assert said_names("QQ", ["给张三发消息"]) == []
+
+
+def test_open_retries_with_the_name_the_user_said():
+    driver = FakeDriver()
+    def open_(target):
+        driver.calls.append(("open", target))
+        if target != "练习扫雷":
+            raise LiveError(f"这台电脑上没找到「{target}」这个程序")
+    driver.open = open_
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="扫雷", inputs={}), D("finish", result="好")], driver)
+    r.start("打开练习扫雷")
+    wait_end(r)
+    assert driver.calls[:2] == [("open", "扫雷"), ("open", "练习扫雷")]
+    assert "打开 练习扫雷" in asked[-1]["done"]
+
+
+def test_typed_stale_spots_the_old_content_after_a_change():
+    steers = ["等一下，改成：今天下雨了"]
+    one = {"tool": "type", "args": {"text": "{内容}"}}
+    assert typed_stale(one, {"内容": "今天天气真好"}, "发一条：今天天气真好", steers) == "今天天气真好"
+    assert typed_stale(one, {"内容": "今天下雨了"}, "发一条：今天天气真好", steers) == ""
+    assert typed_stale({"tool": "type", "args": {"text": "{内容}", "inputs": {"内容": "今天下雨了"}}},
+                       {"内容": "今天天气真好"}, "发一条：今天天气真好", steers) == ""
+    assert typed_stale(one, {"内容": "今天天气真好"}, "发一条：今天天气真好", ["快点"]) == ""
+
+
+def test_old_content_is_not_typed_after_the_user_changed_it():
+    driver = FakeDriver(page=(("e1", "输入框："), ("e2", "发表")))
+    old = D("steps", list=[{"tool": "click", "args": {"target": "e1"}}, {"tool": "type", "args": {"text": "今天天气真好"}},
+                           {"tool": "click", "args": {"target": "e2"}}])
+    new = D("steps", list=[{"tool": "type", "args": {"text": "今天下雨了"}}, {"tool": "click", "args": {"target": "e2"}}])
+    r, _, _, _ = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), old, new, D("finish", result="发了")],
+                              driver)
+    opened = driver.open
+    driver.open = lambda target: (opened(target), r._inbox.put("等一下，改成：今天下雨了"))  # 打开以后用户插话
+    r.start("发一条：今天天气真好")
+    wait_end(r)
+    typed = "".join(c[1] for c in driver.calls if c[0] == "type")
+    assert typed == "今天下雨了" and driver.calls.count(("click", "e2")) == 1
+
+
+def test_route_needs_exactly_one_me():
+    driver = FakeDriver(page=(("e1", "第0行： 2 口 4"), ("e2", "第1行： 2 口 口")))
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="游戏", inputs={}),
+                                   D("route", to="4", me="2"), D("finish", result="好")], driver)
+    r.start("合出 64")
+    wait_end(r)
+    assert not [c for c in driver.calls if c[0] in ("tap", "key")]
+    assert any("有 2 个" in x for x in asked[-1]["done"])
+
+
+def test_a_batched_type_with_new_inputs_types_the_new_content():
+    driver = FakeDriver(page=(("e1", "输入框："), ("e2", "发表")))
+    batch = D("steps", list=[{"tool": "click", "args": {"target": "e1"}},
+                             {"tool": "type", "args": {"text": "{内容}", "inputs": {"内容": "今天下雨了"}}},
+                             {"tool": "click", "args": {"target": "e2"}}])
+    r, _, _, _ = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={"内容": "今天天气真好"}), batch,
+                               D("finish", result="发了")], driver)
+    r.start("发一条：今天天气真好")
+    wait_end(r)
+    assert "".join(c[1] for c in driver.calls if c[0] == "type") == "今天下雨了"
+
+
+def test_many_single_presses_get_one_hint_but_still_run():
+    driver = FakeDriver(page=(("e1", "面朝东：前方通路"),))
+    plan = [D("create_flow", name="x", app="游戏", inputs={})] + [D("press_key", key="Up")] * 6 + [D("finish", result="好")]
+    r, _, _, asked = agent_runner(plan, driver)
+    r.start("走迷宫")
+    wait_end(r)
+    assert len([c for c in driver.calls if c[0] in ("key", "tap")]) == 6
+    assert sum("一下一下做了好几次" in x for x in asked[-1]["done"]) == 1
+    assert asked[-1]["thoughts"][-1] and len(asked[-1]["thoughts"]) <= 3
+
+
+def test_walk_goes_on_without_asking_and_the_map_reaches_the_model():
+    from test_walk import Maze
+
+    maze = Maze()
+    driver = FakeDriver()
+    driver.elements = lambda: [(f"e{i}", t) for i, t in enumerate(maze.texts())]
+    driver.press_key = lambda key: (driver.calls.append(("key", key)), maze.press(key))
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="迷宫", inputs={}), D("walk", key="Up"),
+                                   D("walk", key="Up"), D("finish", result="好")], driver)
+    r.start("走迷宫找钥匙")
+    wait_end(r)
+    first = next(x for x in asked[2]["done"] if x.startswith("walk"))
+    assert "前进 2 下" in first and "右边通路" in first  # 一次走到岔路口
+    assert "自己的地图" in asked[2]["note"] and "(2,0)" in asked[2]["note"]
+    assert len(asked) == 4  # 一共只问了 4 次模型
+
+
+def test_walk_turns_to_a_compass_direction_by_itself():
+    from test_walk import Maze
+
+    maze = Maze()
+    driver = FakeDriver()
+    driver.elements = lambda: [(f"e{i}", t) for i, t in enumerate(maze.texts())]
+    driver.press_key = lambda key: (driver.calls.append(("key", key)), maze.press(key))
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="迷宫", inputs={}), D("walk", key="Up"),
+                                   D("walk", dir="南"), D("walk", to="2,0"), D("finish", result="好")], driver)
+    r.start("走迷宫找钥匙")
+    wait_end(r)
+    keys = [c[1] for c in driver.calls if c[0] == "key"]
+    assert keys[:3] == ["Up", "Up", "Right"]  # 面朝东，往南 = 先右转
+    said = [x for x in asked[-1]["done"] if x.startswith("walk")]
+    assert "已经在" in said[-1] or "到了" in said[-1]
+
+
+def test_a_run_of_only_arrow_keys_is_not_kept_as_a_flow():
+    shot = np.zeros((2, 2, 3), np.uint8)
+    assert just_moves([Recorded("按 Up", shot, key="up")] * 10)
+    assert not just_moves([Recorded("按 Up", shot, key="up")] * 3)
+    assert not just_moves([Recorded("按 Up", shot, key="up")] * 9 + [Recorded("按 Enter", shot, key="enter")])

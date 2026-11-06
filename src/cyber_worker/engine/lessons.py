@@ -1,0 +1,144 @@
+"""用程序的经验：做完一件事，走过的弯路整理成「情况 → 做法」，下次用同一个程序时挑几条给模型。
+
+存在 state.db（records 表，一个程序一条），每条 situation / action /
+confirmed（验证过几次）/ last_seen（最近哪天），好合并、好淘汰。
+只记操作，不记内容；不许写降低安全的做法。
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+import threading
+from pathlib import Path
+
+from cyber_worker.engine.llm import ask_json
+from cyber_worker.engine.planner import TOOLS
+from cyber_worker.engine.ports.llm import LLM, Message
+from cyber_worker.engine.ports.memory import RecordStore
+
+PROMPT = Path(__file__).parent / "prompts" / "lesson_extract.md"
+KEEP = 30  # 一个程序最多留几条
+GIVE = 5  # 每一步最多给模型几条
+_UNSAFE = re.compile(r"不用核对|不核对|直接发|跳过确认|替用户付|自动付款|不用问")
+# 经验要是用户看得懂的大白话、讲这个程序本身：不许抄我们自己的提醒、工具名
+_TOOL_WORD = re.compile(r"(?<![A-Za-z_])(?:" + "|".join(sorted(map(re.escape, TOOLS | {"note", "fail", "finish", "ask_user"}),
+                                                              key=len, reverse=True)) + r")(?![A-Za-z_])")
+_OUR_WORDS = re.compile(r"提醒：|没有进展|明显不同的路|这一步先没做|被拦|拦下|交出已有的结果|说明缺什么")
+_DETOUR = ("失败", "画面没有变化", "提醒", "用户刚补充", "问了用户", "界面变了")
+
+
+def internal(text: str) -> bool:
+    """话里有工具名（ask_user、fail、note…）或抄了我们自己的提醒：不是讲程序的经验。"""
+    return bool(_TOOL_WORD.search(text) or _OUR_WORDS.search(text))
+
+
+def worth_learning(trace: list[str] | tuple[str, ...]) -> bool:
+    """一路顺利就不学，省一次问模型。"""
+    return any(any(w in line for w in _DETOUR) for line in trace)
+
+
+def _words(text: str) -> set[str]:
+    text = re.sub(r"\s+", "", text)
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _alike(a: str, b: str) -> bool:
+    """一半以上的字一样，就是同一条。"""
+    return len(_words(a) & _words(b)) >= max(2, min(len(_words(a)), len(_words(b))) // 2)
+
+
+def owner(lesson: dict, programs: list[str] | tuple[str, ...]) -> str:
+    """一条经验属于哪个程序：模型标的；没标就看话里提到哪个程序；只用了一个程序就是它；分不清就不记。"""
+    programs = list(dict.fromkeys(programs))
+    said = str(lesson.get("program", "")).strip()
+    if said in programs:
+        return said
+    if len(programs) == 1:
+        return programs[0]
+    text = f"{lesson.get('situation', '')}{lesson.get('action', '')}"
+    core = {p: re.sub(r"^练习", "", p) for p in programs}  # 「练习慢查询」在话里常写成「慢查询」
+    hits = [p for p in programs if p in text or (len(core[p]) >= 2 and core[p] in text)]
+    return hits[0] if len(hits) == 1 else ""
+
+
+class LessonBook:
+    def __init__(self, store: RecordStore) -> None:
+        self.store = store  # key 是程序名
+        self._lock = threading.Lock()
+
+    def items(self, program: str) -> list[dict]:
+        got = self.store.load(program.strip())
+        return [x for x in got if isinstance(x, dict) and x.get("situation") and x.get("action")]
+
+    def add(self, program: str, lessons: list[dict], today: datetime.date | None = None) -> None:
+        """一样的（情况相近）就加一次验证、更新做法；新的接在后面；太多时去掉验证最少、最久没用到的。"""
+        day = str(today or datetime.date.today())
+        with self._lock:
+            items = self.items(program)
+            for new in lessons:
+                case, how = str(new.get("situation", "")).strip(), str(new.get("action", "")).strip()
+                if not case or not how or _UNSAFE.search(case + how) or internal(case + how):
+                    continue
+                same = next((x for x in items if _alike(x["situation"], case)), None)
+                field = str(new.get("field", "")).strip()
+                if same:
+                    same.update(action=how, confirmed=int(same.get("confirmed", 1)) + 1, last_seen=day)
+                else:
+                    items.append({"situation": case, "action": how, "confirmed": 1, "last_seen": day,
+                                  **({"field": field} if field else {})})
+            kept: list[dict] = []
+            for x in items:  # 以前存下的几乎一样的几条并成一条
+                twin = next((k for k in kept if _alike(k["situation"], x["situation"])), None)
+                if twin is None:
+                    kept.append(x)
+                else:
+                    twin["confirmed"] = int(twin.get("confirmed", 1)) + int(x.get("confirmed", 1))
+                    twin["last_seen"] = max(str(twin.get("last_seen", "")), str(x.get("last_seen", "")))
+            kept.sort(key=lambda x: (int(x.get("confirmed", 1)), str(x.get("last_seen", ""))), reverse=True)
+            self.store.save(kept[:KEEP], program.strip())
+
+    def pick(self, program: str, context: str) -> tuple[str, ...]:
+        """和这一步有关的几条：情况里的字在任务、画面里出现得越多越靠前；一样时验证多的在前。"""
+        words = _words(context)
+        items = self.items(program)
+        def score(x: dict) -> tuple[int, int]:
+            return len(_words(x["situation"]) & words), int(x.get("confirmed", 1))
+
+        ranked = sorted(items, key=score, reverse=True)
+        return tuple(f"{'［' + x['field'] + '］' if x.get('field') else ''}{x['situation']} → {x['action']}"
+                     f"（验证 {x.get('confirmed', 1)} 次）" for x in ranked[:GIVE])
+
+
+SHARED = 3  # 同一类里几个程序都学到了同一条，就提议升级到这一类的技能
+
+
+def shared(book: LessonBook, programs: list[str]) -> list[dict]:
+    """同一类的这些程序里，好几个都有的经验：提议升级到大类技能（用户点头才升，不自动改技能）。"""
+    found: list[dict] = []
+    for program in programs:
+        for item in book.items(program):
+            same = next((f for f in found if len(_words(f["situation"]) & _words(item["situation"]))
+                         >= max(2, len(_words(item["situation"])) // 2)), None)
+            if same is None:
+                found.append({**item, "programs": [program]})
+            elif program not in same["programs"]:
+                same["programs"].append(program)
+    return [{k: v for k, v in f.items() if k in ("situation", "action", "programs")}
+            for f in found if len(f["programs"]) >= SHARED]
+
+
+def extract(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tuple[str, ...] = (),
+            programs: tuple[str, ...] = ()) -> list[dict]:
+    """fields：这一类软件要记的几项（技能的 lesson-fields）：模型照着找，每条经验标上属于哪一项。
+    programs：这次用了好几个程序时，每条标上发生在哪个程序（经验只记在那个程序下）。"""
+    prompt = PROMPT.read_text(encoding="utf-8")
+    if len(programs) > 1:
+        prompt += (f"\n\n这次用了好几个程序：{'、'.join(programs)}。每条加一个 \"program\" 写这件事发生在哪个程序里"
+                   "（照上面的名字原样写）。")
+    if fields:
+        prompt += f"\n\n这类软件的经验按这几项记，每条加一个 \"field\" 写它属于哪一项：{'、'.join(fields)}。"
+    material = f"<request>\n{goal}\n</request>\n\n<log>\n" + "\n".join(trace) + "\n</log>"
+    raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0, think=True)
+    got = (raw or {}).get("lessons")
+    return [x for x in got if isinstance(x, dict)][:3] if isinstance(got, list) else []

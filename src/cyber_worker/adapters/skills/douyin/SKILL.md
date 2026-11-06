@@ -1,6 +1,13 @@
 ---
-display: 抖音
-aliases: [抖音, douyin, douyin.com]
+name: douyin
+description: 抖音电脑版或网页版：刷短视频、看评论、点赞。用户要在抖音看视频、翻评论时使用
+metadata:
+  title: 抖音
+  extends: content-community
+  aliases:
+  - 抖音
+  - douyin
+  - douyin.com
 ---
 ## 是什么
 短视频平台，在电脑上用浏览器打开 https://www.douyin.com ，或用抖音电脑版。

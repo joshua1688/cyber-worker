@@ -15,6 +15,14 @@ class Message:
     content: str
 
 
+class LLMTooLong(Exception):
+    """连得上，也一直在写，就是想得太久还没写完。partial：已经写出来的最后一段（查它在哪打转）。"""
+
+    def __init__(self, message: str = "", partial: str = "") -> None:
+        super().__init__(message)
+        self.partial = partial
+
+
 class LLMUnavailable(RuntimeError):
     """连不上（地址不对、本地服务器没开、超时）：稍后再试，别当成模型说了什么。"""
 

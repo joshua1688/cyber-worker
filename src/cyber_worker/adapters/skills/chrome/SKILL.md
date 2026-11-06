@@ -1,6 +1,15 @@
 ---
-display: Chrome
-aliases: [Chrome, 谷歌浏览器, 浏览器, 百度, 网页]
+name: chrome
+description: Chrome 浏览器：打开网址、搜索、在网页里操作。用户要上网、打开某个网站时使用
+metadata:
+  title: Chrome
+  extends: browser
+  aliases:
+  - Chrome
+  - 谷歌浏览器
+  - 浏览器
+  - 百度
+  - 网页
 ---
 ## 是什么
 Chrome 浏览器，用来打开网页。

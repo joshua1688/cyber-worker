@@ -202,13 +202,40 @@ def cmd_plan_eval(args) -> int:
                 return 2
             llm.model = models[0]
         print(f"模型：{llm.model}，地址：{llm.base_url}")
-        results = evaluate(llm, load_cases(split=None if args.split == "all" else args.split), on_case=show)
+        if args.split == "auto":  # 真实使用时被拦下过的步骤
+            auto = Path(Config.load(args.config).paths.user_data) / "eval" / "auto_cases.jsonl"
+            cases = load_cases(auto) if auto.exists() else []
+        else:
+            cases = load_cases(split=None if args.split == "all" else args.split)
+        if args.category:  # 只跑这一类软件的题：改了这一类的技能，先跑它
+            from cyber_worker.adapters.skill_store import SkillStore
+            store = SkillStore()
+
+            def category_of(case: dict) -> str:
+                if case.get("category"):
+                    return case["category"]
+                return " ".join(e.key for e in store.layers(case.get("task", "")).entries if e.group)
+
+            cases = [c for c in cases if args.category in category_of(c).split()]  # 写大类也算上它下面的小类
+            print(f"{args.category} 类：{len(cases)} 道")
+        from cyber_worker.adapters.skill_store import SkillStore
+        results = evaluate(llm, cases, on_case=show, skills=SkillStore())
     except LLMUnavailable as e:
         print(f"连不上大模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
         return 2
     good = sum(r.ok for r in results)
     print(f"\n通过 {good} / {len(results)}")
     return 0 if good == len(results) else 1
+
+
+def cmd_skills(args) -> int:
+    from cyber_worker.adapters.skill_store import tree
+
+    text, problems = tree(detail=args.detail)
+    print(text)
+    for p in problems:
+        print(f"⚠ {p}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 def cmd_llm(args) -> int:
@@ -322,10 +349,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑")
     p.set_defaults(func=cmd_reply_eval)
 
+    p = sub.add_parser("skills", help="把技能的层级画成一棵树（通用 → 大类 → 小类 → 具体程序），并检查 extends 有没有写错")
+    p.add_argument("--detail", action="store_true", help="每个技能后面写上能用的工具和认名字的叫法")
+    p.set_defaults(func=cmd_skills)
+
     p = sub.add_parser("plan-eval", help="评测大模型的规划：只看决策，不操作电脑")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
-    p.add_argument("--split", choices=["tune", "holdout", "all"], default="tune",
-                   help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑")
+    p.add_argument("--split", choices=["tune", "holdout", "all", "auto"], default="tune",
+                   help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑；"
+                        "auto = 真实使用时被拦下、自动记下的题")
+    p.add_argument("--category", help="只跑这一类软件的题（技能名，如 games、social-chat）")
     p.set_defaults(func=cmd_plan_eval)
 
     args = parser.parse_args(argv)

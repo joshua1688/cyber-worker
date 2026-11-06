@@ -1,6 +1,13 @@
 ---
-display: 飞书
-aliases: [飞书, Feishu, Lark]
+name: feishu
+description: 飞书：工作聊天、群聊、文档。用户要在飞书里找人、看消息、发消息时使用
+metadata:
+  title: 飞书
+  extends: social-chat
+  aliases:
+  - 飞书
+  - Feishu
+  - Lark
 ---
 ## 是什么
 飞书电脑版，办公协作程序：聊天、日历、云文档、视频会议。

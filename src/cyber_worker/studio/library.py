@@ -20,6 +20,7 @@ from cyber_worker.flow.screenshot.storage import write_image
 from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.studio.state import platform_slug, safe_stem
 
+SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)  # 这一步把东西发出去：回放到这里要停
 
 def _gesture_step(sid: str, rec: Recorded, shot: str):
     """双击、右键、悬停、拖动、滚动存成普通步骤：编辑器里看到的就是它们。"""
@@ -93,7 +94,7 @@ class StudioLibrary:
                 x, y, w, h = rec.box
                 target = save_target_crop(path, sid, rec.crop, (x, y, w, h), scale)
                 built.append(Click(id=sid, x=x + w / 2, y=y + h / 2, locate="image", target=target,
-                                   note=rec.label, shot=shot))
+                                   note=rec.label, shot=shot, sends=bool(SEND_WORD.search(rec.label))))
             else:
                 built.append(TypeText(id=sid, text=rec.text, clear_first=False, expected_page=page,
                                       note=rec.label, shot=shot))
@@ -164,7 +165,12 @@ class StudioLibrary:
         pages = PageBook.load(flow.pages_path) if flow.pages_path else None
         app = st.app
         runner = type(app.runner)(io, app.storage, app.audit, ocr=app.runner.ocr, typo_prob=0)
-        result = runner.run(flow, pages=pages, variables=variables, gate=gate, platform=path.parent.parent.name)
+        sends = any(getattr(s, "sends", False) for s in flow.steps)
+        # 会发出去的流程走到「发送」前就停：回放不看是发给谁的，发不发要模型看过画面再定
+        result = runner.run(flow, pages=pages, variables=variables, gate=gate, platform=path.parent.parent.name,
+                            dry_run=sends)
         if result.status == RunStatus.OK:
             return "ok", ""
+        if result.status == RunStatus.DRY_RUN_STOPPED:
+            return "held", ""
         return ("cancelled" if result.status == RunStatus.CANCELLED else "failed"), result.reason

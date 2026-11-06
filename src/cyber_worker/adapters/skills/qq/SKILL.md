@@ -1,6 +1,12 @@
 ---
-display: QQ
-aliases: [QQ, 腾讯QQ]
+name: qq
+description: QQ 电脑版：聊天、群聊、发消息。用户要在 QQ 里找人、看群消息、发消息时使用
+metadata:
+  title: QQ
+  extends: social-chat
+  aliases:
+  - QQ
+  - 腾讯QQ
 ---
 ## 是什么
 QQ 电脑版，聊天程序。

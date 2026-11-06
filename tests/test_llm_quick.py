@@ -14,11 +14,11 @@ def _client(behave):
     llm = OpenAICompatLLM("http://x/v1", "m")
     sent = []
 
-    def request(method, path, body=None):
+    def stream(body, limit=None):
         sent.append(body)
-        return behave(body)
+        return behave(body)["choices"][0]["message"]["content"]
 
-    llm._request = request
+    llm._stream = stream
     return llm, sent
 
 

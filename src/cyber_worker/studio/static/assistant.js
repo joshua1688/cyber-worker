@@ -14,7 +14,8 @@
   // 助手就是用户的角色：名字、形象、境界都跟角色卡走；还没有角色时是普通的「助手」
   const me = () => {
     const p = Growth.load();
-    if (!p) return null;
+    // 跳过了新手测试：还是那个机器人，和测试页左边摆的一样
+    if (!p) return { name: "助手", portrait: "🤖", realm: Growth.realm(0).label, level: 0, move: 0 };
     const r = Growth.realm(p.xp);
     return { name: p.name, portrait: p.portrait, realm: r.label, level: r.i, move: Growth.moveOf(p) };
   };
@@ -250,6 +251,13 @@
       S.typed = { text: now, t: S.typed?.step === i ? S.typed.t : performance.now(), last: performance.now(), step: i };
     });
   }
+  // 工具一口气按的键（连续走、走到某处）：每多按一下就响一声，和单按一下一样
+  function keyEffect(steps, before) {
+    steps.forEach((step, i) => {
+      const had = before?.steps[i]?.keys?.length || 0, now = step.keys || [];
+      now.slice(had).forEach((label, n) => setTimeout(() => sound({ kind: "key", label }), n * 60));
+    });
+  }
   const typedText = (t) => `输入  ${t.length <= TYPED_MAX ? t : `…${t.slice(1 - TYPED_MAX)}`}`.replaceAll("\n", "⏎");
   const typedAlive = (now) => S.typed && now - S.typed.last < TYPED_MS + TYPED_FADE;
   function closeStream() {
@@ -314,8 +322,9 @@
       moveCursor(last.at[0], last.at[1]);
       if (last.hit && !prev?.hit && last.action === "click") S.ripples.push({ x: last.at[0], y: last.at[1], t: performance.now() });  // 到位、真的按下去才有
     }
-    if (last?.hit && !before?.steps[d.steps.length - 1]?.hit) play(last);  // 点击、按键、滚动都有声音
+    if (last?.hit && !before?.steps[d.steps.length - 1]?.hit && !last.keys?.length) play(last);  // 点击、按键、滚动都有声音
     typedEffect(d.steps, before);
+    keyEffect(d.steps, before);
     if (last && last.name !== S.label?.text) S.label = { text: last.name, t: performance.now() };
     run.data = d;
     const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
@@ -608,9 +617,11 @@
       seat.style.visibility = "hidden";
     } else shrink.onfinish = end;
   }
-  // 进页面打个招呼。等引导、等第一次状态同步：正在干活就不打扰
-  setTimeout(() => {
+  // 进页面打个招呼。等第一次状态同步：正在干活就不打扰。第一次来有新手引导，等它结束
+  const greet = () => {
     const m = me();
     if (!S.open && !(S.run && active(S.run.data))) Greet.play(fab, m ? m.move : 0, enterChat);
-  }, 700);
+  };
+  addEventListener("cw:tour-end", () => setTimeout(greet, 300));
+  if (Tour.seen("cw.tour.apps")) setTimeout(greet, 700);
 })();

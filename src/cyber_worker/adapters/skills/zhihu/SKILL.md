@@ -1,6 +1,13 @@
 ---
-display: 知乎
-aliases: [知乎, zhihu, zhihu.com]
+name: zhihu
+description: 知乎：搜问题、看回答和评论。用户要在知乎找答案、看评论时使用
+metadata:
+  title: 知乎
+  extends: content-community
+  aliases:
+  - 知乎
+  - zhihu
+  - zhihu.com
 ---
 ## 是什么
 问答社区，在电脑上用浏览器打开 https://www.zhihu.com 。

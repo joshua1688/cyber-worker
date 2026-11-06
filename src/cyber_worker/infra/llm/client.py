@@ -9,10 +9,14 @@ import json
 import os
 import re
 import socket
+import time
 import urllib.error
 import urllib.request
 
-from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable, Message
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message
+
+MAX_THINK = 150.0  # 一次回答最多写多久（50 token/秒 约 7500 个）：再久多半是想绕了
+MAX_QUICK = 40.0  # 不写思考时的回答只有几百字（实测 3 秒）：写这么久多半是在原地打转，停下重问
 
 # 千问等会先写一段思考：<think>…</think>。有的服务把开头的 <think> 放进了提示词模板，回答里只剩结尾的 </think>
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
@@ -25,13 +29,60 @@ def strip_think(text: str) -> str:
     return text.strip()
 
 
+def _whole_answer(raw: bytes, calls: dict[int, dict] | None = None) -> str:
+    try:
+        message = json.loads(raw)["choices"][0]["message"]
+    except (ValueError, KeyError, IndexError, TypeError) as e:
+        raise LLMError(f"大模型回的内容读不懂：{raw[:200]!r}") from e
+    if calls is not None:
+        for i, call in enumerate(message.get("tool_calls") or []):
+            fn = call.get("function") or {}
+            calls[i] = {"name": fn.get("name", ""), "arguments": fn.get("arguments", "")}
+    return message.get("content") or ""
+
+
+def _delta(payload: bytes, calls: dict[int, dict] | None = None) -> str:
+    try:
+        delta = json.loads(payload)["choices"][0]["delta"]
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return ""  # 有的服务夹着用量之类的块，跳过
+    if calls is not None:
+        for call in delta.get("tool_calls") or []:
+            got = calls.setdefault(int(call.get("index", 0)), {"name": "", "arguments": ""})
+            fn = call.get("function") or {}
+            got["name"] += fn.get("name") or ""
+            got["arguments"] += fn.get("arguments") or ""
+    return delta.get("content") or ""
+
+
+WRITTEN_END = "</tool_call>"
+
+
+def _written_call(text: str) -> tuple[str, dict] | None:
+    """回答里写着的第一段 {"tool": …, "args": {…}}：变成（工具名, 参数），think / note 放进参数里，和原生调用一样。"""
+    start = text.find("{")
+    while start != -1:
+        try:
+            got, _ = json.JSONDecoder().raw_decode(text[start:])
+        except ValueError:
+            start = text.find("{", start + 1)
+            continue
+        if isinstance(got, dict) and isinstance(got.get("tool"), str):
+            args = got.get("args") if isinstance(got.get("args"), dict) else {}
+            extra = {k: got[k] for k in ("think", "note") if k in got}
+            return got["tool"], {**args, **extra}
+        start = text.find("{", start + 1)
+    return None
+
+
 class OpenAICompatLLM:
     def __init__(self, base_url: str, model: str, *, api_key: str | None = None, timeout: float = 60) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
-        self.timeout = timeout
+        self.timeout = timeout  # 多久没有一点动静算断线：模型还在写就一直等，只受 MAX_THINK 限制
         self.quick = True  # 不写思考过程
+        self.tools_ok = True  # 服务支持原生 tool calling；不支持时第一次报错就记下来
 
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         url = f"{self.base_url}{path}"
@@ -63,24 +114,87 @@ class OpenAICompatLLM:
             body["max_tokens"] = max_tokens
         if temperature is not None:
             body["temperature"] = temperature
-        data = self._ask(body, think)
-        try:
-            content = data["choices"][0]["message"]["content"] or ""
-        except (KeyError, IndexError, TypeError) as e:
-            raise LLMError(f"大模型回的内容读不懂：{str(data)[:200]}") from e
-        return strip_think(content)
+        return strip_think(self._ask(body, think))
 
-    def _ask(self, body: dict, think: bool = False) -> dict:
+    def _ask(self, body: dict, think: bool = False) -> str:
         """没要求思考就请模型别写思考过程（同一个回答快 3 倍多，实测 2.6 秒 → 0.7 秒）。不认这个字段的服务报错就不再带。"""
         if think or not self.quick:
-            return self._request("POST", "/chat/completions", body)
+            return self._stream(body)  # 要想，或服务不认「别想」：可能会想很久
         try:
-            return self._request("POST", "/chat/completions", {**body, "chat_template_kwargs": {"enable_thinking": False}})
+            return self._stream({**body, "chat_template_kwargs": {"enable_thinking": False}}, limit=MAX_QUICK)
         except LLMError as e:
             if e.status not in (400, 422):
                 raise
             self.quick = False
-            return self._request("POST", "/chat/completions", body)
+            return self._stream(body)
+
+    def chat_tool(self, messages: list[Message], tools: list[dict], *, temperature: float | None = None,
+                  think: bool = False) -> tuple[str, dict] | None:
+        """原生 tool calling：tools 是 OpenAI 格式的工具定义，模型必须调一个。返回（工具名, 参数）；没调工具返回 None。
+        服务不支持（报 400 / 422 / 500）就记下来，以后不再试，调用方退回让模型写 JSON。"""
+        if not self.model:
+            raise LLMError("还没选模型：在 config.toml 的 [llm] 里填 model")
+        if not self.tools_ok:
+            return None
+        body: dict = {"model": self.model, "messages": [{"role": m.role, "content": m.content} for m in messages],
+                      "tools": tools, "tool_choice": "required"}
+        if temperature is not None:
+            body["temperature"] = temperature
+        if not think and self.quick:
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        calls: dict[int, dict] = {}
+        try:
+            text = self._stream(body, calls, limit=MAX_QUICK if not think and self.quick else MAX_THINK)
+        except LLMError as e:
+            if e.status in (400, 422, 500, 501):
+                self.tools_ok = False
+                return None
+            raise
+        if not calls:
+            return _written_call(strip_think(text))  # 模型把调用写成了字（服务没认出来）：照字面读
+        first = calls[min(calls)]
+        try:
+            args = json.loads(first.get("arguments") or "{}")
+        except ValueError:
+            args = None
+        return (first.get("name", ""), args if isinstance(args, dict) else {"_bad": first.get("arguments", "")})
+
+    def _stream(self, body: dict, calls: dict[int, dict] | None = None, limit: float | None = None) -> str:
+        """边写边收：本地模型想得久是常事，只要还在写就不算断线。服务不支持流式就按整段读。
+        calls：给了就把工具调用（名字、一段段的参数）收进去。"""
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        data = json.dumps({**body, "stream": True}, ensure_ascii=False).encode()
+        req = urllib.request.Request(f"{self.base_url}/chat/completions", data=data, headers=headers, method="POST")
+        began = time.monotonic()
+        parts: list[str] = []
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                if "event-stream" not in resp.headers.get("Content-Type", ""):
+                    return _whole_answer(resp.read(), calls)
+                for line in resp:
+                    cap = MAX_THINK if limit is None else limit
+                    if time.monotonic() - began > cap:
+                        tail = "".join(parts)[-600:] + "".join(c.get("arguments", "") for c in (calls or {}).values())[-600:]
+                        raise LLMTooLong(f"模型想了 {cap:.0f} 秒还没想完", tail)
+                    if not line.startswith(b"data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == b"[DONE]":
+                        break
+                    parts.append(_delta(payload, calls))
+                    if calls is not None and not calls and WRITTEN_END in parts[-1] and _written_call("".join(parts)):
+                        break  # 把调用写成了字，写完一遍还会接着重复写：读到一遍就够了
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            raise LLMError(f"大模型服务报错（{e.code}）：{detail}", e.code) from e
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as e:
+            reason = getattr(e, "reason", e)
+            if isinstance(reason, TimeoutError):  # socket.timeout 也是它
+                raise LLMUnavailable(f"大模型 {self.timeout:.0f} 秒没有动静（{self.base_url}）") from e
+            raise LLMUnavailable(f"连不上大模型（{self.base_url}）：{reason}") from e
+        return "".join(parts)
 
     def models(self) -> list[str]:
         """服务上有哪些模型（设置里选模型用）。"""

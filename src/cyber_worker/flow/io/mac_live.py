@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import plistlib
 import re
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import CoreMedia
 import cv2
@@ -36,7 +39,7 @@ STREAM_FPS = 25
 FIRST_FRAME_WAIT = 15.0  # 抓屏服务第一次启动可能要好几秒
 BGRA = 1111970369  # kCVPixelFormatType_32BGRA
 JPEG_QUALITY = 75
-OPEN_WAIT = 8.0
+OPEN_WAIT = 15.0
 SERIAL = 0x43574C56
 
 objc.registerMetaDataForSelector(b"CGVirtualDisplayMode", b"initWithWidth:height:refreshRate:",
@@ -236,6 +239,8 @@ def _read_tree(element, budget, out, urgent=False, depth=0) -> None:
         out.append((element, role, urgent))
     if role == "AXMenuItem" and not _attr(element, "AXSelected"):  # 没展开的子菜单：屏幕上没有
         return
+    if role == "AXColumn":  # 表格按行列过一遍了，按列再列一遍是重复的，表一大就把别的内容挤出去
+        return
     for child in _attr(element, "AXChildren") or []:
         _read_tree(child, budget, out, urgent, depth + 1)
 
@@ -283,7 +288,8 @@ _INPUTS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
 _TOGGLES = {"AXCheckBox", "AXRadioButton"}
 _SHEETS = {"AXSheet", "AXPopover", "AXMenu"}
 _DIALOGS = {"AXDialog", "AXSystemDialog", "AXFloatingWindow"}
-_LETTERS = dict(zip("asdfhgzxcvbqweryt123465=97-80]ou[ip", range(35), strict=True))  # macOS 虚拟键码（顺序就是键码）
+# macOS 虚拟键码，顺序就是键码。10 是部分键盘才有的 § 键：漏了它，b 以后的字母和数字全错一位（按 R 发出去的是 E）
+_LETTERS = {k: v for k, v in zip("asdfhgzxcv§bqweryt123465=97-80]ou[ip", range(36), strict=True) if k != "§"}
 _KEYS = {**{k: v for k, v in _LETTERS.items() if k not in "]["}, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
          "minus": 27, "plus": 24, "equal": 24, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "\\": 42, "`": 50, "[": 33, "]": 30,
          "enter": 36, "return": 36, "回车": 36, "tab": 48, "space": 49, "空格": 49, "backspace": 51, "delete": 51, "退格": 51,
@@ -301,8 +307,11 @@ _BUTTONS = {"left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Qu
             "middle": (Quartz.kCGMouseButtonCenter, Quartz.kCGEventOtherMouseDown, Quartz.kCGEventOtherMouseUp,
                        Quartz.kCGEventOtherMouseDragged)}
 MAX_ELEMENTS = 80  # 只给模型看这么多，够用又省
-LABEL_CHARS = 60  # 按钮、文字每项给模型多少字
+LABEL_CHARS = 60  # 按钮每项给模型多少字
+TEXT_CHARS = 400  # 一段文字给多少：评论、棋盘这类一大段，截在 60 字就看不到后半截（贪吃蛇的果子在后几行）
 INPUT_CHARS = 1500  # 输入框、大块文字
+PAGE_KEYS = {"down": "PageDown", "up": "PageUp"}
+FOCUS_UP = 8  # 给要滚的那一块焦点时，最多往外找几层
 AX_POLL, AX_POLLS = 0.05, 8  # 按完看程序有没有反应：一变就走，一直没变才等满（慢的程序也不会被当成没反应）
 MOVE_TRIES = 3  # 搬窗口试几次
 ACTIVE_TRIES = 8  # 到前台后最多试几次（每次 0.1 秒）
@@ -327,7 +336,44 @@ def _bundle_of(name: str) -> str:
             if got and got != "(null)":
                 return got
     got = subprocess.run(["osascript", "-e", f'id of application "{clean}"'], capture_output=True, text=True, timeout=10)
-    return got.stdout.strip() if got.returncode == 0 else ""
+    if got.returncode == 0:
+        return got.stdout.strip()
+    return _bundle_by_chinese_name(clean)
+
+
+_APP_DIRS = ("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities")
+
+
+def _chinese_names(app: Path) -> set[str]:
+    """程序自带的中文名。英文系统语言下，Spotlight 和 AppleScript 都只认英文名（「字体册」要叫 Font Book）。"""
+    table = app / "Contents/Resources/InfoPlist.loctable"
+    if not table.is_file():
+        return set()
+    try:
+        names = plistlib.loads(table.read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return set()
+    found = set()
+    for locale in ("zh_CN", "zh-Hans", "zh_Hans"):
+        entry = names.get(locale) if isinstance(names, dict) else None
+        if isinstance(entry, dict):
+            found |= {v for k, v in entry.items() if k in ("CFBundleDisplayName", "CFBundleName") and isinstance(v, str)}
+    return found
+
+
+def _bundle_by_chinese_name(name: str, dirs=_APP_DIRS) -> str:
+    for folder in dirs:
+        for app in sorted(Path(folder).glob("*.app")):
+            if name in _chinese_names(app):
+                try:
+                    return plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("CFBundleIdentifier", "")
+                except (OSError, ValueError, plistlib.InvalidFileException):
+                    continue
+    return ""
+
+
+def _screen_locked() -> bool:
+    return bool((Quartz.CGSessionCopyCurrentDictionary() or {}).get("CGSSessionScreenIsLocked"))
 
 
 def _front_bundle() -> str:
@@ -360,8 +406,62 @@ def _text_of(element, limit: int = 60) -> str:
     for name in ("AXValue", "AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp"):
         value = _attr(element, name)
         if isinstance(value, str) and value.strip():
-            return " ".join(value.split())[:limit]
+            text = " ".join(value.split())
+            return text if len(text) <= limit else text[:limit] + "…（没显示完）"
     return ""
+
+
+GROUP_MAX = 8  # 一组最多几项：再多就是整个列表，不算一条
+GROUP_UP = 6  # 往外找几层
+
+
+def _group(seen: dict) -> dict[str, int]:
+    """每一项往外找：第一个把两项以上（又不太多）包在一起的那层，就是它所在的那一条。"""
+    chains = {}
+    for ref, element in seen.items():
+        chain, at = [], element
+        for _ in range(GROUP_UP):
+            at = _attr(at, "AXParent")
+            if at is None or _attr(at, "AXRole") in ("AXWindow", "AXWebArea", "AXApplication"):
+                break
+            chain.append(at)
+        chains[ref] = chain
+    count: dict = {}
+    for chain in chains.values():
+        for at in chain:
+            count[at] = count.get(at, 0) + 1
+    ids: dict = {}
+    out = {}
+    for ref, chain in chains.items():
+        fits = [at for at in chain if 2 <= count[at] <= GROUP_MAX]
+        row = next((at for at in fits if _attr(at, "AXRole") == "AXRow"), None)  # 表格：一整行是一条，不按格子分
+        box = row or (fits[0] if fits else None)
+        if box is not None:
+            out[ref] = ids.setdefault(box, len(ids) + 1)
+    if len(out) * 2 >= len(seen):
+        return out
+    return _group_by_layout(seen)  # 网页常把一条帖子的外框省掉：按排版分，挨得紧的是一条
+
+
+def _group_by_layout(seen: dict) -> dict[str, int]:
+    """按屏幕顺序：和上一项同一行、或者上下几乎贴着（空隙不到半行），就是同一条；空出一截就是下一条。"""
+    rects = {ref: _rect(e) for ref, e in seen.items()}
+    heights = sorted(r[3] for r in rects.values() if r and r[3] > 0)
+    if not heights:
+        return {}
+    line = heights[len(heights) // 2]
+    out, gid, last = {}, 0, None
+    for ref in seen:
+        r = rects[ref]
+        if r is None:
+            continue
+        overlap = 0 if last is None else min(r[1] + r[3], last[1] + last[3]) - max(r[1], last[1])
+        same_line = last is not None and overlap >= 0.5 * min(r[3], last[3])
+        if last is None or (not same_line and r[1] >= last[1] + last[3] + line * 0.5):
+            gid += 1
+        out[ref] = gid
+        last = r if last is None or r[1] + r[3] >= last[1] + last[3] else last
+    return out if gid > 1 else {}
 
 
 class MacApp:
@@ -370,6 +470,7 @@ class MacApp:
     def __init__(self, capture) -> None:
         self._capture = capture  # ScreenIO.capture：截窗口自己的画面
         self._opened: list[dict] = []  # 这次任务自己开的程序，收尾时只关这些
+        self._launched: set[str] = set()  # 这次任务自己启动过的程序（包括窗口没出来的）
         self._now: dict = {}
         self._pid = 0
         self._win = None
@@ -381,6 +482,7 @@ class MacApp:
         self._refs: dict[object, str] = {}  # 控件 → 编号：同一个控件一直是同一个编号，编号也不会给别的控件
         self._unsure = None  # 上一下发出去了但画面没变；模型看过画面还要再来，才换到前台做
         self._hidden = 0
+        self._groups: dict[str, int] = {}
         self._complete = True
         self._wanted = ""  # find 要找的字：找到的排在最前面
 
@@ -392,15 +494,17 @@ class MacApp:
         raw = target.strip().removesuffix(".app")
         bundle = _bundle_of(APP_NAMES.get(raw.casefold(), raw))
         if not bundle:
-            raise LiveError(f"这台电脑上没找到「{target}」这个程序")
+            raise LiveError(f"这台电脑上没找到「{target}」这个程序。换它的英文名或别的叫法再试一次，还没有再告诉用户")
         if bundle in NEVER_OPEN:
             raise LiveError(f"「{target}」不能交给助手操作，碰错了后果太大")
         for mine in self._opened:  # 这次任务自己开过的，切回去就行
             if mine["bundle"] == bundle:
                 self._use(mine)
                 return
-        if NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
+        mine_already = bundle in self._launched  # 这次自己开的，只是窗口还没出来：接着等，不当成用户的
+        if not mine_already and NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
             raise LiveError(f"{target}已经开着了，可能是用户自己在用的，我不碰它")
+        self._launched.add(bundle)
         subprocess.run(["open", "-g", "-b", bundle], capture_output=True)
         deadline = time.monotonic() + OPEN_WAIT
         nudged = False
@@ -421,7 +525,7 @@ class MacApp:
                     self._opened.append(self._now)
                     return
             time.sleep(0.1)
-        raise LiveError(f"{target}打开了，但没有出现窗口")
+        raise LiveError(f"{target}打开了，但窗口一直没出来。再用 open 打开一次试试")
 
     def _use(self, mine: dict) -> None:
         self._screen_at = None
@@ -464,6 +568,8 @@ class MacApp:
         if self._move_while_active(x, y, value):
             self._screen_at = (x, y)
             return self._real_rect()
+        if _screen_locked():  # 不是程序的问题，模型换什么办法都没用
+            raise LiveError("屏幕锁着，窗口搬不动。解锁以后再试一次")
         raise LiveError("这个程序的窗口搬不到虚拟屏上，为了不动你的屏幕，这次不操作它")
 
     def _move_while_active(self, x: float, y: float, value) -> bool:
@@ -519,7 +625,7 @@ class MacApp:
                 break
             looked += 1
             # 大块文字（比如系统信息的详情）截短了就读不到内容
-            text = _text_of(element, INPUT_CHARS if role in _INPUTS else LABEL_CHARS)
+            text = _text_of(element, INPUT_CHARS if role in _INPUTS else TEXT_CHARS if role == "AXStaticText" else LABEL_CHARS)
             if text or role in _INPUTS:
                 chosen.append((at, element, role, text))
         self._hidden = len(found) - looked
@@ -531,11 +637,16 @@ class MacApp:
             if role in _INPUTS:  # 点中输入框界面不会变：写明白，不然模型以为没点上
                 text = f"{_ROLES[role]}{'（已选中）' if element == self._input else ''}：{text}"
             out.append((ref, f"{text}{_toggle_mark(element, role)}"))
+        self._groups = _group(self._seen)
         return out
+
+    def groups(self) -> dict[str, int]:
+        """编号 → 第几组：同一条帖子、同一行里的字和按钮是一组。模型才分得清「评论」按钮是谁那条的。"""
+        return dict(self._groups)
 
     def screen_note(self) -> str:
         """当前画面没列全时要告诉模型：不说的话，它会以为没有。"""
-        notes = []
+        notes = [note] if (note := self.focus_note()) else []
         if self._hidden:
             notes.append(f"还有约 {self._hidden} 项没列出，要找什么用 find")
         if not self._complete:
@@ -669,10 +780,12 @@ class MacApp:
         return True
 
     def _cg_window(self) -> dict:
-        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
-            if w.get("kCGWindowOwnerPID") == self._pid and w.get("kCGWindowLayer") == 0:
-                return w
-        raise LiveError("找不到这个程序的窗口")
+        listed = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+        mine = [w for w in listed if w.get("kCGWindowOwnerPID") == self._pid and w.get("kCGWindowLayer") == 0]
+        if not mine:
+            raise LiveError("找不到这个程序的窗口")
+        # 弹出的对话框排在最前面，但它不是主窗口：认错了会以为窗口跑了
+        return max(mine, key=lambda w: w["kCGWindowBounds"]["Width"] * w["kCGWindowBounds"]["Height"])
 
     def app_name(self) -> str:
         return str(self._cg_window()["kCGWindowOwnerName"])
@@ -762,7 +875,45 @@ class MacApp:
         if err != 0:
             raise LiveError("这个输入框写不进去")
 
+    _tapped: int | None = None  # 连按上一下之后有几个窗口
+
+    def tap(self, key: str) -> None:
+        """连按里的一下：模型已经想好了一串，只发键，不等反应，也不算「没按上」。"""
+        self._unsure = None
+        parsed = key_event(key)
+        if parsed is None:
+            raise LiveError(f"不认识这个按键：{key}")
+        self._same_windows()
+        self._post_key(key)
+        self._fresh = False
+        self._tapped = self._window_count()
+
+    def gone(self) -> bool:
+        """程序自己退出了（比如点了保存就关）：再看画面也看不到，不是没按上。"""
+        if not self._pid:
+            return False
+        try:  # 问系统进程还在不在：后台线程里程序列表不会及时更新
+            os.kill(self._pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        return False
+
+    def _window_count(self) -> int:
+        """窗口和弹窗一共几个：读这个很快，连按时每一下都看得起。"""
+        windows = _attr(AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        sheets = [c for w in windows for c in _attr(w, "AXChildren") or [] if _attr(c, "AXRole") in _SHEETS]
+        return len(windows) + len(sheets)
+
+    def _same_windows(self) -> None:
+        """连按途中弹了窗就不按了：后面的键会按到弹窗上。"""
+        tapped, self._tapped = self._tapped, None
+        if tapped is not None and self._window_count() != tapped:
+            raise LiveError("窗口变了（可能弹了窗），这一下没按，看看现在的画面")
+
     def press_key(self, key: str) -> None:
+        self._same_windows()
         again = self._unsure == key.casefold()
         self._unsure = None
         parsed = key_event(key)
@@ -800,9 +951,59 @@ class MacApp:
         return (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
 
     def scroll(self, direction: str, amount: int = 5, ref: str | None = None) -> None:
+        """后台窗口不理滚轮，翻页键却能收到：先翻一屏，不行再滚轮；都不行就记下，模型再要才到前台。"""
         dy = {"up": amount, "down": -amount}.get(direction, 0)
         dx = {"left": amount, "right": -amount}.get(direction, 0)
-        self.scroll_at(*self._center(ref), dy, dx)
+
+        def wheel() -> None:
+            self.scroll_at(*self._center(ref), dy, dx)
+
+        again = self._unsure == f"滚动 {direction}"
+        self._unsure = None
+        if ref:
+            self._focus_on(ref)
+        if again:  # 模型看过画面还要滚：可能真的只有到前台才行
+            self._while_front(wheel)
+            return
+        before = self._looks()
+        key = PAGE_KEYS.get(direction)
+        if key:
+            self._post_key(key)
+            if self._changed(before):
+                return
+        wheel()
+        if not self._changed(before):  # 也可能已经到头了
+            self._unsure = f"滚动 {direction}"
+
+    def _focus_on(self, ref: str) -> None:
+        """翻页键只滚焦点所在的那一块：从要滚的内容往外找，第一个接得住焦点的就是它。不用到前台，也不动鼠标。"""
+        element = self._element(ref)
+        for _ in range(FOCUS_UP):
+            if element is None:
+                return
+            AX.AXUIElementSetMessagingTimeout(element, AX_TIMEOUT)
+            if AX.AXUIElementSetAttributeValue(element, "AXFocused", True) == 0 and _attr(element, "AXFocused"):
+                return
+            element = _attr(element, "AXParent")
+
+    def focus_note(self) -> str:
+        """键盘焦点在哪：翻页只滚有焦点的那一块，模型要知道。"""
+        focused = _attr(AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement")
+        if focused is None:
+            return ""
+        role = _attr(focused, "AXRole")
+        name = _text_of(focused).strip()
+        if role in _INPUTS:
+            return f"键盘焦点在输入框「{name[:20]}」，要翻内容就在 scroll 的 target 写那块内容里的一段字"
+        return f"键盘焦点在「{name[:20]}」" if name else ""
+
+    def _post_key(self, key: str) -> None:
+        code, flags = key_event(key)
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+            Quartz.CGEventSetFlags(event, flags)
+            Quartz.CGEventPostToPid(self._pid, event)
+            time.sleep(0.02)
 
     def scroll_at(self, x: float, y: float, dy: int, dx: int = 0) -> None:
         event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
@@ -873,7 +1074,11 @@ class MacApp:
                                capture_output=True, timeout=5)
             else:
                 mine["app"].terminate()  # 只关这次自己打开的
+        for bundle in self._launched - {mine["bundle"] for mine in self._opened}:  # 开了却没出窗口的也关掉
+            for running in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
+                running.terminate()
         self._opened, self._now, self._pid, self._win = [], {}, 0, None
+        self._launched = set()
 
 
 class MacCalculator:

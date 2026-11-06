@@ -1,6 +1,13 @@
 ---
-display: 微博
-aliases: [微博, weibo, weibo.com]
+name: weibo
+description: 微博：看热搜、刷微博、看评论、转发。用户要在微博看内容、翻评论时使用
+metadata:
+  title: 微博
+  extends: content-community
+  aliases:
+  - 微博
+  - weibo
+  - weibo.com
 ---
 ## 是什么
 社交平台，在电脑上用浏览器打开 https://weibo.com 。
