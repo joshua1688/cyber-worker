@@ -1,4 +1,4 @@
-"""state.db 连接与建表：审计、监控的读取记录。待确认队列、行为记忆后续也放这里。"""
+"""state.db 连接与建表：审计、监控的读取记录、待审队列、记忆和经验。"""
 
 from __future__ import annotations
 
@@ -38,6 +38,38 @@ CREATE TABLE IF NOT EXISTS monitor_runs (
     tail     TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS monitor_runs_key ON monitor_runs (key, id);
+CREATE TABLE IF NOT EXISTS review_queue (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    app         TEXT NOT NULL,
+    "to"        TEXT NOT NULL,
+    draft       TEXT NOT NULL,
+    said        TEXT NOT NULL DEFAULT '',
+    why         TEXT NOT NULL DEFAULT '',
+    flow        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'pending',
+    final       TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    result      TEXT NOT NULL DEFAULT '',
+    decided_at  TEXT NOT NULL DEFAULT '',
+    run_id      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS review_queue_status ON review_queue (status, id);
+CREATE TABLE IF NOT EXISTS records (
+    kind        TEXT NOT NULL,           -- memory / lesson
+    key         TEXT NOT NULL DEFAULT '',-- lesson：程序名
+    data        TEXT NOT NULL,           -- JSON 列表
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+CREATE TABLE IF NOT EXISTS records_history (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind  TEXT NOT NULL,
+    key   TEXT NOT NULL,
+    data  TEXT NOT NULL,
+    at    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS monitor_state (
     key   TEXT PRIMARY KEY,
     tail  TEXT                       -- 读到哪了（最后几段，JSON）；NULL = 下次只记下现在的

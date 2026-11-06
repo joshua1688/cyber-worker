@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cyber_worker.adapters.knowledge_store import KnowledgeStore
+from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.engine.memory import MemoryBook
 
 
@@ -30,16 +30,31 @@ def test_update_and_forget_by_number(tmp_path):
     assert book.lines() == ("用户住上海",)
 
 
-def test_knowledge_is_given_only_for_programs_in_use():
-    store = KnowledgeStore()
+def test_skills_are_given_only_for_programs_in_use():
+    store = SkillStore()
     assert [e.display for e in store.match("打开 QQ 发消息")] == ["QQ"]
     assert [e.display for e in store.match("帮我算一下 1+1")] == ["计算器"]
     assert store.match("你好") == ()
     assert len(store.match("微信 QQ B站 抖音 小红书 知乎")) == 3
 
 
-def test_knowledge_describes_the_desktop_programs():
+def test_skills_describe_the_desktop_programs():
     """这是电脑软件：说明书里不该有手机的说法，也不该教用接口读数据（只操作屏幕）。"""
-    for e in KnowledgeStore().entries:
+    for e in SkillStore().entries:
         for word in ("包名", "底部标签", "手机", "下拉刷新", "接口", "cookie"):
             assert word not in e.body, f"{e.display}: {word}"
+
+
+def test_games_and_tools_are_tolerant_but_chat_is_not():
+    store = SkillStore()
+    assert store.layers("打开练习贪吃蛇", ("练习贪吃蛇",)).tolerant
+    assert not store.layers("打开 QQ 发消息").tolerant
+    assert not store.layers("你好").tolerant
+
+
+
+def test_an_unknown_program_uses_the_stored_category():
+    store = SkillStore()
+    assert store.unknown(("某某助手", "QQ", "练习贪吃蛇")) == ["某某助手"]
+    layers = store.layers("帮我看看", ("某某助手",), {"某某助手": "social-chat"})
+    assert [e.key for e in layers.entries] == ["social-chat"]

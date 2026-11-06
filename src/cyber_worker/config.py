@@ -36,6 +36,11 @@ class StudioConfig(BaseModel):
     run_chime: bool = True  # 点空跑 / 执行时响一声提示音
 
 
+class AssistantConfig(BaseModel):
+    remember: bool = True  # 记住你说过的事（人格页 › 记忆 › 关于你）
+    learn: bool = True  # 从用过的软件里学经验（人格页 › 记忆 › 学会的）
+
+
 class AuditConfig(BaseModel):
     keep_days: int = 30  # 审计记录和截图保留多少天，更早的在启动时自动删掉
 
@@ -59,6 +64,7 @@ class Config(BaseModel, extra="allow"):
     executor: ExecutorConfig = ExecutorConfig()
     studio: StudioConfig = StudioConfig()
     audit: AuditConfig = AuditConfig()
+    assistant: AssistantConfig = AssistantConfig()
     monitor: MonitorSettings = MonitorSettings()
     llm: LLMConfig = LLMConfig()
     paths: PathsConfig = PathsConfig()

@@ -16,6 +16,8 @@ from cyber_worker.adapters.screen_adapter import ScreenAdapter
 from cyber_worker.config import Config
 from cyber_worker.engine.monitor import MonitorLoop
 from cyber_worker.engine.ports.llm import LLM
+from cyber_worker.engine.ports.memory import RecordStore
+from cyber_worker.engine.ports.review import ReviewQueue
 from cyber_worker.flow.executor import Executor
 from cyber_worker.flow.io.base import ActivityMonitor, ScreenIO
 from cyber_worker.flow.io.effects import EffectsIO, NullOverlay, Overlay
@@ -30,7 +32,9 @@ from cyber_worker.flow.vision.ocr import Ocr
 from cyber_worker.infra.llm.client import from_config as llm_from_config
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.infra.sqlite.memory_store import SqliteRecordStore
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
+from cyber_worker.infra.sqlite.review_queue import SqliteReviewQueue
 
 # 录制监听：阻塞到 stop 被置位，期间把真实输入喂给 builder
 Listen = Callable[[RecordingBuilder, threading.Event], None]
@@ -62,6 +66,12 @@ class App:
     # 直播：建虚拟屏 + 被操作的程序。None = 这个平台还不支持（Windows、测试）
     live: Callable[[], tuple] | None = None
     live_agent: Callable[[], tuple] | None = None  # 模型操作程序用的虚拟屏 + 程序
+    # 待审队列、记忆、经验（state.db）。None = 测试里没给，用的地方自己退回内存或文件
+    review: ReviewQueue | None = None
+    memory_store: RecordStore | None = None
+    lesson_store: RecordStore | None = None
+    class_store: RecordStore | None = None  # 没见过的程序问模型属于哪一类，存下来
+    proposal_store: RecordStore | None = None  # 好几个同类程序都学到的经验：提议升级到大类，等用户点头
 
     @property
     def user_data(self) -> Path:
@@ -169,6 +179,18 @@ def _platform_live(io):
     return None
 
 
+def _move_old_memory(path: Path, store: RecordStore) -> None:
+    """以前的记忆存在 memory.json：搬进 state.db 一次，旧文件改名留着。"""
+    if not path.exists():
+        return
+    from cyber_worker.engine.memory import JsonFileStore
+
+    old = JsonFileStore(path).load()
+    if old and not store.load():
+        store.save(old)
+    path.rename(path.with_suffix(".json.moved"))
+
+
 def build(config_path: str | Path = "config.toml") -> App:
     from cyber_worker.flow.io.hotkeys import platform_backend
     from cyber_worker.flow.io.pynput_input import InputActivityMonitor, wait_for_click
@@ -213,5 +235,11 @@ def build(config_path: str | Path = "config.toml") -> App:
                             flow, inputs, dry, idle, on_wait),
                         data / "monitor_signals", idle_remaining=app.executor.idle_remaining, ocr=ocr)
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
+    app.review = SqliteReviewQueue(conn)
+    app.memory_store = SqliteRecordStore(conn, "memory")
+    app.lesson_store = SqliteRecordStore(conn, "lesson")
+    app.class_store = SqliteRecordStore(conn, "app_class")
+    app.proposal_store = SqliteRecordStore(conn, "lesson_proposal")
+    _move_old_memory(data / "memory.json", app.memory_store)
     app.monitor.paused = config.monitor.paused
     return app

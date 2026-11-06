@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import threading
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
+from cyber_worker.engine.ports.memory import RecordStore
 
 PROMPT = Path(__file__).parent / "prompts" / "memory_extract.md"
 MAX_ITEMS = 200
@@ -17,17 +19,50 @@ KINDS = {"fact", "preference", "procedure"}
 _SECRET = re.compile(r"密码|验证码|卡号|身份证|password|\d{6,}", re.I)
 
 
-class MemoryBook:
+class JsonFileStore:
+    """存成一个 JSON 文件：测试用，也用来读以前的 memory.json。"""
+
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._lock = threading.Lock()
 
-    def items(self) -> list[dict]:
+    def load(self, key: str = "") -> list[dict]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
         return data if isinstance(data, list) else []
+
+    def names(self) -> list[str]:
+        return [""]
+
+    def save(self, items: list[dict], key: str = "") -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+class InMemoryStore:
+    """不落盘：测试、没接数据库时用。"""
+
+    def __init__(self) -> None:
+        self.data: dict[str, list[dict]] = {}
+
+    def load(self, key: str = "") -> list[dict]:
+        return list(self.data.get(key, []))
+
+    def save(self, items: list[dict], key: str = "") -> None:
+        self.data[key] = list(items)
+
+    def names(self) -> list[str]:
+        return sorted(self.data)
+
+
+class MemoryBook:
+    def __init__(self, store: RecordStore | Path) -> None:
+        self.store = JsonFileStore(store) if isinstance(store, Path) else store
+        self._lock = threading.Lock()
+
+    def items(self) -> list[dict]:
+        return self.store.load()
 
     def lines(self) -> tuple[str, ...]:
         return tuple(i["content"] for i in self.items()[-SHOWN:])
@@ -50,14 +85,14 @@ class MemoryBook:
                 if not content or not quote or quote not in said or _SECRET.search(content + quote):
                     continue
                 if kind == "add" and op.get("kind") in KINDS:
-                    items.append({"kind": op["kind"], "content": content[:200], "quote": quote})
+                    items.append({"kind": op["kind"], "content": content[:200], "quote": quote,
+                                  "at": datetime.date.today().isoformat()})
                     changed += 1
                 elif kind == "update" and index is not None and before[index] in items:
                     items[items.index(before[index])] = {**before[index], "content": content[:200], "quote": quote}
                     changed += 1
             if changed:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                self.path.write_text(json.dumps(items[-MAX_ITEMS:], ensure_ascii=False, indent=1), encoding="utf-8")
+                self.store.save(items[-MAX_ITEMS:])
         return changed
 
 
