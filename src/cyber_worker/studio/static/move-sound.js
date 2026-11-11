@@ -1,5 +1,5 @@
 // 招式的声音：跟着动作的卡点放，跟随设置里的「助手音效」。
-// 前四招是合成的俏皮音效；金光瞬移是录音 move-teleport.wav；羽化登仙是合成的「咻」，落地叠录音 move-stone.mp3（都是 CC0，见 sounds/NOTICE.md）。
+// 前四招是合成的俏皮音效；金光瞬移是录音 move-teleport.wav；羽化登仙是合成的「咻」，落地叠录音 move-stone.mp3。
 const MoveSound = (() => {
   const VOLUME = 0.6;
   const LOUDNESS = 0.55;  // 放招和飞入一样响：打开聊天窗是最常用的操作，声音要轻

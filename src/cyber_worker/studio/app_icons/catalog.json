@@ -131,7 +131,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 64
 },
 {
@@ -310,8 +309,7 @@
 "domains": [],
 "aka": [],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "腾讯地图",
@@ -455,7 +453,6 @@
 ],
 "group": "生活出行",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -511,7 +508,6 @@
 ],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 512
 },
 {
@@ -590,7 +586,6 @@
 ],
 "group": "社交社区",
 "hand": true,
-"source": "网站",
 "px": 512
 },
 {
@@ -656,8 +651,7 @@
 "携程"
 ],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "酷狗音乐",
@@ -729,8 +723,7 @@
 "饿了么"
 ],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "虎扑",
@@ -744,7 +737,6 @@
 "aka": [],
 "group": "社交社区",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -773,7 +765,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 48
 },
 {
@@ -843,7 +834,6 @@
 "aka": [],
 "group": "生活出行",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -939,7 +929,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -1035,7 +1024,6 @@
 "aka": [],
 "group": "办公招聘",
 "hand": true,
-"source": "网站",
 "px": 48
 },
 {
@@ -1050,7 +1038,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 114
 },
 {
@@ -1091,7 +1078,6 @@
 "aka": [],
 "group": "生活出行",
 "hand": true,
-"source": "网站",
 "px": 64
 },
 {
@@ -1106,7 +1092,6 @@
 "aka": [],
 "group": "影音阅读",
 "hand": true,
-"source": "网站",
 "px": 192
 },
 {
@@ -1260,8 +1245,7 @@
 "飞猪"
 ],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "百词斩",
@@ -1290,7 +1274,6 @@
 ],
 "group": "影音阅读",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -1344,8 +1327,7 @@
 ],
 "aka": [],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "招商银行",
@@ -1371,8 +1353,7 @@
 ],
 "aka": [],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "即梦",
@@ -1425,8 +1406,7 @@
 "朴朴"
 ],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "前程无忧",
@@ -1478,8 +1458,7 @@
 ],
 "aka": [],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "贝壳找房",
@@ -1533,8 +1512,7 @@
 "樊登读书"
 ],
 "group": "学习",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "美颜相机",
@@ -1599,8 +1577,7 @@
 "花小猪"
 ],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "叮咚买菜",
@@ -1614,7 +1591,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -1750,7 +1726,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 135
 },
 {
@@ -1831,7 +1806,6 @@
 "aka": [],
 "group": "影音阅读",
 "hand": true,
-"source": "网站",
 "px": 48
 },
 {
@@ -1885,7 +1859,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 192
 },
 {
@@ -1914,7 +1887,6 @@
 "aka": [],
 "group": "社交社区",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -1955,7 +1927,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 288
 },
 {
@@ -1984,7 +1955,6 @@
 "aka": [],
 "group": "社交社区",
 "hand": true,
-"source": "网站",
 "px": 48
 },
 {
@@ -2025,7 +1995,6 @@
 "aka": [],
 "group": "电商",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -2065,8 +2034,7 @@
 ],
 "aka": [],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "扇贝单词",
@@ -2305,8 +2273,7 @@
 ],
 "aka": [],
 "group": "电商",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "WiFi万能钥匙",
@@ -2355,8 +2322,7 @@
 "domains": [],
 "aka": [],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "腾讯微云",
@@ -2447,8 +2413,7 @@
 ],
 "aka": [],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "中华万年历",
@@ -2617,8 +2582,7 @@
 ],
 "aka": [],
 "group": "生活出行",
-"hand": true,
-"source": "archive"
+"hand": true
 },
 {
 "name": "墨迹天气",
@@ -2710,7 +2674,6 @@
 "aka": [],
 "group": "办公招聘",
 "hand": true,
-"source": "网站",
 "px": 32
 },
 {
@@ -4440,8 +4403,7 @@
 "aka": [],
 "group": "国外社交",
 "hand": true,
-"region": "intl",
-"source": "site"
+"region": "intl"
 },
 {
 "name": "Reddit",
@@ -4819,8 +4781,7 @@
 "aka": [],
 "group": "国外商城",
 "hand": true,
-"region": "intl",
-"source": "site"
+"region": "intl"
 },
 {
 "name": "Walmart",
@@ -4878,8 +4839,7 @@
 "aka": [],
 "group": "国外商城",
 "hand": true,
-"region": "intl",
-"source": "site"
+"region": "intl"
 },
 {
 "name": "Best Buy",
@@ -5487,7 +5447,6 @@
 ],
 "group": "国外商城",
 "hand": true,
-"region": "intl",
-"source": "site"
+"region": "intl"
 }
 ]
