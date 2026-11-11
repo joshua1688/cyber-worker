@@ -348,7 +348,7 @@ const Greet = (() => {
 
   // 应用页的头像：按住放当前招式，放完说一句；连着玩，态度越来越不一样。
   function bind(fab, level, open) {
-    hold(fab, () => fab.classList.contains("is-me") && !calm() && fits(level()), () => {
+    hold(fab, () => fab.classList.contains("is-me") && !fab.classList.contains("is-busy") && !calm() && fits(level()), () => {
       const now = Date.now();
       state.plays = now - state.playedAt > PLAY_RESET ? 1 : state.plays + 1;
       state.playedAt = now;
@@ -460,7 +460,8 @@ const Greet = (() => {
     const out = `<polyline points="${line(pts)}"/>`;
     if (level !== 3) return sketch(out + home(ox, oy));
     // 元神出窍：实线飞出去，虚线回来，外面是真身，圈里留虚影
-    return sketch(`${out}<polyline class="dash" points="${line(arc(140, 0, 84))}"/><circle class="fill" cx="${ox - 140 * k}" cy="${oy}" r="${HOME}"/>${home(ox, oy)}<circle class="dash" cx="${ox}" cy="${oy}" r="7"/>`);
+    // 小圆圈的虚线：一段 5 + 空 12 = 17，圆周按 51 算（pathLength）正好排 3 段，首尾接上的地方间隔才和别处一样
+    return sketch(`${out}<polyline class="dash" points="${line(arc(140, 0, 84))}"/><circle class="fill" cx="${ox - 140 * k}" cy="${oy}" r="${HOME}"/>${home(ox, oy)}<circle class="dash" pathLength="51" cx="${ox}" cy="${oy}" r="7"/>`);
   }
 
 
@@ -512,12 +513,6 @@ const Greet = (() => {
     const effect = (cls, spot, delay, frames, ms, css) => add(`assist-enter ${cls}`, spot, css).animate(frames, { duration: ms, delay, fill: "forwards", easing: "ease-out" });
     const ripple = (spot, delay, css = "") => effect("rip", spot, delay, [{ opacity: .9, transform: "scale(.4)" }, { opacity: 0, transform: "scale(1.5)" }], 420, css);
     const glint = (spot, delay, ms = 240) => effect("glint", spot, delay, [{ opacity: 0, transform: "scale(.3)" }, { opacity: 1, transform: "scale(1)", offset: .3 }, { opacity: 0, transform: "scale(1.3)" }], ms);
-    const dust = (spot, delay, n = 6) => {
-      for (let k = 0; k < n; k++) {
-        const a = Math.PI * (k / (n - 1));
-        effect("dust", spot, delay, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translate(${Math.cos(a) * 30}px, ${-Math.sin(a) * 18}px) scale(.3)` }], 380);
-      }
-    };
     const streak = (p, q, delay, color) => {
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]), turn = Math.atan2(q[1] - p[1], q[0] - p[0]);
       effect("streak", p, delay, [
@@ -544,10 +539,19 @@ const Greet = (() => {
       head?.animate([{ transform: "none" }, { transform: "translateY(5px)" }, { transform: "translateY(-3px)" }, { transform: "translateY(1px)" }, { transform: "none" }], { duration: 240, delay: 490 });
     } else if (level === 2) {  // 蜻蜓点水：小跳、小跳、大跳，落地扬尘
       const a = mix(from, to, .17), b = mix(from, to, .34);
-      go([jump(from, a, 26, 170, 1, 1.05), jump(a, b, 26, 170, 1.05, 1.1), jump(b, to, 86, 350, 1.1, 1.4), stay(60, at(to, { sx: 1.7, sy: 1.1 })), stay(80, at(to, { s: 1.4 }))]);
-      dust(a, 170);
-      dust(b, 340);
-      dust(to, 690, 8);
+      // 落地：一碰到座位就压扁，再往上弹一点回原样。压扁、拉长都以脚底为准，往下补回中心的位移，不然头像会悬在座位上方
+      const half = /<img/.test(html) ? 24 : 15;  // 头像本身的半高（图片 48px，表情 30px）
+      const feet = (sx, sy) => at([to[0], to[1] + half * (size(1.4) - size(sy))], { sx, sy });
+      go([jump(from, a, 26, 170, 1, 1.05), jump(a, b, 26, 170, 1.05, 1.1), jump(b, to, 86, 350, 1.1, 1.4),
+        stay(25, feet(1.55, 1.25)), stay(55, feet(1.32, 1.5)), stay(60, at(to, { s: 1.4 }))]);
+      // 落地和长按放招是同一套：两次小跳落地，脚底扬几粒小金点；落进座位时，像落回圆圈那样四周荡开一圈金环
+      const kick = ([x, y], s, delay, cls) => DUST.forEach(([dx, dy]) =>
+        add(`greet-dust gold ${cls}`, [x - 2.5, y + half * size(s) - 2.5], `z-index:161;--dx:${dx}px;--dy:${dy}px;animation-delay:${delay / 1000}s`));
+      kick(a, 1.05, 170, "quick");
+      kick(b, 1.1, 340, "quick");  // 落进座位那次不扬尘：标题栏太挤，金点散不开，会贴在头像下巴上像花纹
+      add("greet-ripple gold", [to[0] - 27, to[1] - 27], "right:auto;bottom:auto;z-index:161;animation-delay:.69s");
+      // 和泰山压顶一样：落进座位那一下，标题栏跟着震一下
+      head?.animate([{ transform: "none" }, { transform: "translateY(5px)" }, { transform: "translateY(-3px)" }, { transform: "translateY(1px)" }, { transform: "none" }], { duration: 240, delay: 690 });
     } else if (level === 3) {  // 元神出窍：窗口到位后座位上浮现虚影，实体在圆圈里蓄力，瞬身过去，慢慢合体
       const BLINK = 540;
       ring(BLINK);
@@ -631,5 +635,159 @@ const Greet = (() => {
     return finish;
   }
 
-  return { enter, play, stop, demo, route, bind, unlock };
+  // ---------- 干活时被把玩 ----------
+  // 干活时来回点开、缩小：到第 3 / 6 / 10 下分别扭头、跺脚、腿软，做完动作再冒气泡说一句。
+  // 只是样子：不碰任务，也不改任何发送规则。和打招呼分开存，干活时 sync 会 stop() 打招呼那一套。
+  const busy = { n: 0, at: 0, quietTill: 0, timers: [], parts: [], anims: [], run: 0 };
+  const BUSY_QUIET = 2 * 60 * 1000;  // 三档说完安静这么久
+  const BEAT_IN = 80, BEAT_OUT = 60, MOVE_MS = 680;  // 落座 → 停一拍 → 小动作 → 停一拍 → 气泡
+  const MOVE_LONG = { sag: 1400 };  // 腿软要蹲一会儿才有感觉
+  // 预备（反方向蓄一下）→ 动作 → 收势回正
+  const BUSY_MOVES = {
+    turn: [{ transform: "none" }, { transform: "rotate(6deg)", offset: .12 }, { transform: "rotate(-16deg) translateX(-3px)", offset: .4 }, { transform: "rotate(14deg) translateX(3px)", offset: .7 }, { transform: "rotate(-3deg)", offset: .88 }, { transform: "none" }],
+    stomp: [{ transform: "none" }, { transform: "translateY(2px) scaleY(.9)", offset: .12 }, { transform: "translateY(-10px)", offset: .3 }, { transform: "scaleY(.84)", offset: .48 }, { transform: "translateY(-8px)", offset: .66 }, { transform: "scaleY(.9)", offset: .84 }, { transform: "none" }],
+    shake: [{ transform: "none" }, { transform: "translateX(-2px)", offset: .12 }, { transform: "translateX(4px) rotate(5deg)", offset: .25 }, { transform: "translateX(-4px) rotate(-5deg)", offset: .4 }, { transform: "translateX(4px) rotate(5deg)", offset: .55 }, { transform: "translateX(-3px) rotate(-4deg)", offset: .7 }, { transform: "translateX(1px)", offset: .85 }, { transform: "none" }],
+    // 腿软：一下软下去，蹲在那儿哆嗦一会儿（站不起来），再晃晃悠悠撑起来。比别的动作长，不然没感觉
+    sag: [{ transform: "none" }, { transform: "translateY(-3px)", offset: .07 },
+      { transform: "translateY(10px) scaleY(.78) rotate(-9deg)", offset: .2 },
+      { transform: "translateY(10px) scaleY(.8) rotate(-6deg)", offset: .32 }, { transform: "translateY(11px) scaleY(.77) rotate(-8deg)", offset: .4 },
+      { transform: "translateY(10px) scaleY(.8) rotate(-5deg)", offset: .48 }, { transform: "translateY(11px) scaleY(.78) rotate(-7deg)", offset: .56 },
+      { transform: "translateY(6px) scaleY(.88) rotate(6deg)", offset: .7 }, { transform: "translateY(8px) scaleY(.85) rotate(3deg)", offset: .78 },
+      { transform: "translateY(2px) rotate(-2deg)", offset: .9 }, { transform: "none" }],
+    nod: [{ transform: "none" }, { transform: "translateY(-2px)", offset: .12 }, { transform: "translateY(5px) rotate(4deg)", offset: .35 }, { transform: "translateY(-1px)", offset: .55 }, { transform: "translateY(4px) rotate(3deg)", offset: .75 }, { transform: "none" }],
+    // 闪身躲开（化神、飞升）：压一下、收成一道竖光消失，在旁边闪出来停一下，再闪回原位。dx 由 dodgeFrames 填
+    dodge: null,
+  };
+  const tierMove = (tier, realm) => (tier === 1 ? "turn" : tier === 2 ? "stomp" : realm < 2 ? "shake" : realm < 4 ? "sag" : "dodge");
+  const dodgeFrames = (dx) => [
+    { transform: "none", opacity: 1 }, { transform: "scale(1.08, .92)", opacity: 1, offset: .1 },
+    { transform: "scale(.3, 1.4)", opacity: 0, offset: .2 }, { transform: `translateX(${dx}px) scale(.3, 1.4)`, opacity: 0, offset: .3 },
+    { transform: `translateX(${dx}px)`, opacity: 1, offset: .38 }, { transform: `translateX(${dx}px)`, opacity: 1, offset: .58 },
+    { transform: `translateX(${dx}px) scale(.3, 1.4)`, opacity: 0, offset: .66 }, { transform: "scale(.3, 1.4)", opacity: 0, offset: .74 },
+    { transform: "scale(1.06)", opacity: 1, offset: .86 }, { transform: "none", opacity: 1 },
+  ];
+  // 闪的两处各亮一下金光
+  function dodgeSparks(body, dx) {
+    const r = body.getBoundingClientRect();
+    for (const [at, x] of [[.18, 0], [.62, dx]]) {
+      const n = document.createElement("span");
+      n.className = "greet-dodge";
+      n.textContent = "✦";
+      n.style.left = `${r.left + r.width / 2 + x}px`;
+      n.style.top = `${r.top + r.height / 2}px`;
+      document.body.append(n);
+      busy.parts.push(n);
+      const a = n.animate([{ opacity: 0, transform: "translate(-50%, -50%) scale(.4)" }, { opacity: 1, transform: "translate(-50%, -50%) scale(1)", offset: .4 },
+        { opacity: 0, transform: "translate(-50%, -50%) scale(1.4)" }], { duration: 220, delay: at * MOVE_MS, fill: "both" });
+      busy.anims.push(a);
+    }
+  }
+
+  // 收掉正在放的（中途又点了：不等它放完）
+  function hush() {
+    busy.run++;
+    busy.timers.splice(0).forEach(clearTimeout);
+    busy.anims.splice(0).forEach((a) => a.cancel());
+    busy.parts.splice(0).forEach((n) => n.remove());
+  }
+
+  // 干活时点了一下（开或关）。返回这次是第几档，0 = 不说话。到了三档就安静一阵、重新数
+  function poke(working) {
+    hush();
+    const now = Date.now();
+    if (!working || now < busy.quietTill) return 0;
+    busy.n = now - busy.at > PLAY_RESET ? 1 : busy.n + 1;
+    busy.at = now;
+    const tier = PLAY_TIERS.filter((n) => busy.n >= n).length;
+    if (tier === 3) { busy.quietTill = now + BUSY_QUIET; busy.n = 0; }
+    return tier;
+  }
+
+  function busyLine(tier) {
+    const p = Growth.load();
+    const b = QUIPS.assistant.busy;
+    if (tier === 3) {
+      const r = Growth.realm(p?.xp ?? 0).i;
+      return voiced(pick(`busy3-${r}`, b.realm[r]));
+    }
+    const code = p?.type?.slice(0, 2);
+    const list = b.voices[code]?.[tier - 1] || b.plain[tier - 1];
+    return voiced(pick(`busy${tier}-${b.voices[code] ? code : "plain"}`, list));
+  }
+
+  // 气泡冒在头像正上方，尖角对着头像；挤不下就往里收，尖角跟着挪
+  function aim(b, face) {
+    const r = face.getBoundingClientRect();
+    const cx = r.left + r.width / 2, w = b.offsetWidth, h = b.offsetHeight;
+    const size = 6, half = size / 2;  // 小尖角：一个字的气泡也不显得尖角太宽
+    const tip = Math.min(22, (w - size) / 2);  // 气泡多大就多大，只挪尖角：靠右下对着头像，窄时往中间收，不出边框
+    const left = Math.min(Math.max(16, cx + tip + half - w), innerWidth - 16 - w);
+    b.style.left = `${left}px`;
+    b.style.right = "auto";
+    b.style.bottom = `${Math.min(innerHeight - r.top + 12, innerHeight - h - 8)}px`;
+    b.style.setProperty("--tip-size", `${size}px`);
+    b.style.setProperty("--tip", `${Math.min(Math.max(8, left + w - cx - half), w - 8 - size)}px`);
+  }
+
+  // 开窗 / 收窗的动画放完以后调：先做小动作，做完再冒气泡。face：头像现在在哪（标题栏或圆圈里）；body：动的那一块（圈不动）
+  function tease(tier, face, body, open) {
+    if (!tier) return;
+    const realm = Growth.realm(Growth.load()?.xp ?? 0).i;
+    act(busyLine(tier), tierMove(tier, realm), face, body, open);
+  }
+
+  // 按人格挑一句（ack / wait）
+  function voicedPick(kind) {
+    const b = QUIPS.assistant.busy[kind];
+    const code = Growth.load()?.type?.slice(0, 2);
+    return voiced(pick(`${kind}-${b.voices[code] ? code : "plain"}`, b.voices[code] || b.plain));
+  }
+  // 干活时插的话它读到了：点一下头，说它回的那句；模型没回就说一句「收到」
+  function ack(face, body, open, text = "") {
+    const say = text ? { title: text } : voicedPick("ack");
+    act(say, "nod", face, body, open);
+    return say.title;  // 实际说出口的那句：链里照这个记
+  }
+  // 干活时你一发话：马上回一个通用的「等一下」（它可能在想，也可能在做）。不做动作，立刻冒
+  function waitWord(face, open) {
+    busy.run++;
+    busy.timers.splice(0).forEach(clearTimeout);
+    act(voicedPick("wait"), null, face, null, open);
+  }
+
+  // 先做小动作，做完再冒气泡
+  function act(say, move, face, body, open) {
+    if (!face?.isConnected) return;
+    busy.parts.splice(0).forEach((n) => n.remove());  // 永远只有一个气泡
+    const my = busy.run;
+    const wait = (ms, fn) => busy.timers.push(setTimeout(() => { if (my === busy.run) fn(); }, ms));
+    const talk = () => {
+      const b = bubble(say, 0, open);
+      state.parts.splice(state.parts.indexOf(b), 1);  // 归这边管：打招呼的 stop() 不收它
+      busy.parts.push(b);
+      b.classList.add("greet-tease");
+      aim(b, face);
+      let timer;
+      const leave = () => { b.classList.add("greet-bye"); busy.timers.push(setTimeout(() => b.remove(), 400)); };
+      const typed = ([...say.title].length * .05 + .2) * 1000;
+      const arm = (ms) => { clearTimeout(timer); timer = setTimeout(leave, ms); busy.timers.push(timer); };
+      arm(typed + SHOW_MS);
+      b.addEventListener("mouseenter", () => clearTimeout(timer));
+      b.addEventListener("mouseleave", () => arm(CLEAR_MS));
+    };
+    if (calm() || !body) { talk(); return; }
+    wait(BEAT_IN, () => {
+      let frames = BUSY_MOVES[move];
+      if (move === "dodge") {  // 往有地方的那边闪：靠右边的（右下角圆圈）往左，靠左的（标题栏头像）往右
+        const r = body.getBoundingClientRect(), dx = r.right > innerWidth - 120 ? -34 : 34;
+        frames = dodgeFrames(dx);
+        dodgeSparks(body, dx);
+      }
+      const a = body.animate(frames, { duration: MOVE_LONG[move] || MOVE_MS, easing: "ease-in-out" });
+      busy.anims.push(a);
+      a.onfinish = () => wait(BEAT_OUT, talk);
+    });
+  }
+
+  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, waitWord, hush };
 })();

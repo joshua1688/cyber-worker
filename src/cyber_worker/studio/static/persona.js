@@ -86,7 +86,8 @@ const SAMPLE = {
   ],
 };
 
-const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false, mem: null };
+const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false, mem: null,
+  memFold: new Set(), memTreeFold: new Set(), memSort: { by: "n", dir: -1 } };  // 记忆弹窗里收起的组、收起的分类
 const esc = escapeHtml;
 const iconOf = (t) => EMOJI[t] || "✦";
 
@@ -455,7 +456,10 @@ async function memDo(method, url, body) {
 }
 const KIND_MARK = { "social-chat": "聊", "content-community": "帖", shopping: "购", "office-docs": "文", tools: "工",
   "system-settings": "设", browser: "网", media: "影", games: "游", finance: "钱" };  // 大类的经验用一个字标出是哪一类
-// 记忆弹窗：左边侧栏（关于你 / 学会的本事：新学到、大类、每个应用），右边是选中那一组的清单（系统设置那种分组列表）
+// 记忆弹窗：两个标签「关于你 / 学会的本事」。本事：左边分类树（大类 › 小类 › 应用），右边是选中那一项的表格
+// （遇到什么 → 怎么做 · 踩过 · 学会；按「哪方面」分组，组内踩过多的在前）。点字就地改，行尾 🗑 点两次才删。
+const ABOUT_KINDS = [["fact", "你的情况"], ["preference", "喜好"], ["procedure", "做事习惯"]];
+const OTHER_FIELD = "其他";
 function memGroups(m) {
   const apps = {};
   (m.apps || []).forEach((a) => { if (!a.fixed) apps[a.program] = []; });
@@ -464,93 +468,237 @@ function memGroups(m) {
   m.kept.forEach((k) => (cats[k.category] = cats[k.category] || []).push(k));
   return { apps, cats };
 }
-function memSelected(m, g) {  // 选中的那一组；选的那组没了（删光了）就回到第一组
-  const ok = (k) => k === "about" || (k === "new" && m.pending.length) || (k?.startsWith("cat:") && g.cats[k.slice(4)])
+function memCats(m) {
+  const by = {};
+  (m.categories || []).forEach((c) => { by[c.key] = c; });
+  return by;
+}
+function memPath(by, key) {  // 从大类到这一类：[游戏, 益智解谜]
+  const out = [];
+  for (let k = key, n = 0; k && by[k] && n < 10; k = by[k].parent, n++) out.unshift(by[k]);
+  return out;
+}
+function memFields(by, key) {  // 本事的分组顺序：离它最近、定了分组的那一层
+  for (const c of memPath(by, key).reverse()) if (c.fields?.length) return c.fields;
+  return [];
+}
+function memAppKind(m, program) { return (m.apps || []).find((a) => a.program === program); }
+function memTree(m, g, by) {  // 分类树：只留下面有东西的分类；应用挂在自己的分类下，未分类的放最后
+  const kids = {}, apps = {};
+  Object.keys(g.apps).forEach((n) => {
+    const k = by[memAppKind(m, n)?.category] ? memAppKind(m, n).category : "";
+    (apps[k] = apps[k] || []).push(n);
+  });
+  (m.categories || []).forEach((c) => { (kids[c.parent] = kids[c.parent] || []).push(c.key); });
+  const has = (k) => g.cats[k]?.length || apps[k]?.length || (kids[k] || []).some(has);
+  return { kids, apps, has };
+}
+function memSelected(m, g) {  // 选中的那一项；没了（删光了）就回到第一项
+  const ok = (k) => (k === "new" && m.pending.length) || (k?.startsWith("cat:") && g.cats[k.slice(4)]?.length)
     || (k?.startsWith("app:") && g.apps[k.slice(4)]);
   if (ok(S.memSel)) return S.memSel;
-  return m.pending.length ? "new" : "about";
+  if (m.pending.length) return "new";
+  const first = Object.keys(g.apps)[0];
+  if (first) return `app:${first}`;
+  const cat = Object.keys(g.cats).find((k) => g.cats[k].length);
+  return cat ? `cat:${cat}` : null;
 }
 function memMark(name, big = false) {
   const n = String(name || "").replace(/^练习/, "").trim();
   return `<span class="pn-mm${big ? " lg" : ""}" style="--h:${hueOf(n)}">${esc([...n][0] || "?")}</span>`;
 }
-function memoryDialog() {
-  const m = S.mem || { about: [], lessons: [], kept: [], pending: [], apps: [], categories: [] };
-  const g = memGroups(m);
-  const sel = memSelected(m, g);
-  const short = (n) => n.replace(/^练习/, "");
-  const title = (k) => (m.categories || []).find((c) => c.key === k)?.title || k;
-  const item = (key, mark, label, count) => `<button type="button" class="pn-ms-it ${sel === key ? "on" : ""}" data-mem-sel="${esc(key)}">${mark}<span>${esc(label)}</span><i>${count}</i></button>`;
-  const side = `<nav class="pn-ms">
-    <div class="pn-ms-sec">关于你</div>${item("about", memMark("我"), "记得你的事", m.about.length)}
-    <div class="pn-ms-sec">学会的本事</div>
-    ${m.pending.length ? item("new", `<span class="pn-mm new">新</span>`, "新学到的", m.pending.length) : ""}
-    ${Object.entries(g.cats).map(([k, x]) => item(`cat:${k}`, `<span class="pn-mm kind">${esc(KIND_MARK[k] || "类")}</span>`, `${title(k)}类软件`, x.length)).join("")}
-    ${Object.entries(g.apps).map(([n, x]) => item(`app:${n}`, memMark(n), short(n), x.length)).join("")}
-    ${!Object.keys(g.apps).length && !Object.keys(g.cats).length && !m.pending.length ? `<p class="pn-ms-none">用软件时走过弯路，会自己记在这里</p>` : ""}
-  </nav>`;
-  const more = (key) => `<button type="button" class="pn-mr-more" data-mem-menu="${esc(key)}" aria-label="更多">${icon("more")}</button>
-    ${S.memMenu === key ? `<div class="menu pn-mr-menu"><button type="button" class="ctx-item" data-mem-edit="${esc(key)}">改一改</button><button type="button" class="ctx-item danger" data-mem-del="${esc(key)}">删掉</button></div>` : ""}`;
-  const ta = (field, value, rows, ph) => `<textarea class="pn-mr-ed" data-mem-field="${field}" rows="${rows}" placeholder="${ph}">${esc(value)}</textarea>`;
-  const editActs = `<div class="pn-mr-acts"><button type="button" class="btn" data-mem-cancel>取消</button><button type="button" class="btn primary" data-mem-save>保存</button></div>`;
-  const lessonRow = (store, l) => {
-    const key = `${store}|${l.i}`;
-    if (S.memEdit === key) return `<div class="pn-mr editing" data-mem-row="${esc(key)}"><div class="pn-mr-t">${ta("situation", l.situation, 1, "遇到什么")}${ta("action", l.action, 2, "怎么做")}${editActs}</div></div>`;
-    return `<div class="pn-mr" data-mem-row="${esc(key)}"><div class="pn-mr-t"><b>${esc(l.action)}</b><p>遇到：${esc(l.situation)}</p></div>${more(key)}</div>`;
-  };
-  let head, rows;
-  if (sel === "about") {
-    head = `${memMark("我", true)}<div><h3>记得你的事</h3><small>你说过的、它会一直记着的事</small></div>`;
-    rows = m.about.slice().reverse().map((a) => {
-      const key = `about|${a.i}`;
-      const text = a.content.replace(/^用户/, "");
-      if (S.memEdit === key) return `<div class="pn-mr editing" data-mem-row="${key}"><div class="pn-mr-t">${ta("content", text, 1, "它记得的事")}${editActs}</div></div>`;
-      const said = a.quote && a.quote !== a.content ? `<p>你说过：「${esc(a.quote)}」</p>` : "";
-      return `<div class="pn-mr" data-mem-row="${key}"><div class="pn-mr-t"><b>${esc(text)}</b>${said}</div>${a.at ? `<small>${esc(String(a.at).slice(5).replace("-", "/"))}</small>` : ""}${more(key)}</div>`;
-    }).join("") + (S.memAdding
-      ? `<div class="pn-mr editing"><div class="pn-mr-t"><input id="mem-input" class="pn-mr-ed" maxlength="200" placeholder="比如：我家在徐汇"></div></div>`
-      : `<button type="button" class="pn-mr-add" data-mem-adding>＋ 告诉它一件事</button>`);
-  } else if (sel === "new") {
-    head = `<span class="pn-mm new lg">新</span><div><h3>新学到的</h3><small>好几个同类软件都遇到过；留下以后，这一类软件都照着做</small></div>`;
-    rows = m.pending.map((d) => `<div class="pn-mr"><div class="pn-mr-t"><b>${esc(d.action)}</b><p>遇到：${esc(d.situation)} · ${esc(title(d.category))}类，${esc((d.programs || []).map(short).join("、"))}都遇到过</p></div>
-      <span class="pn-mr-pick"><button type="button" class="btn" data-mem-reject="${esc(d.category)}" data-i="${d.i}">不要</button><button type="button" class="btn primary" data-mem-keep="${esc(d.category)}" data-i="${d.i}">留下</button></span></div>`).join("");
-  } else if (sel.startsWith("cat:")) {
+const memShort = (n) => String(n).replace(/^练习/, "");
+const memName = (c) => String(c?.title || c?.key || "").split(" › ").pop();  // 小类的名字不带大类前缀
+function memDay(s) {  // 2026-11-07 → 11月7日
+  const d = String(s || "").match(/^\d{4}-(\d{2})-(\d{2})/);
+  return d ? `${+d[1]}月${+d[2]}日` : "";
+}
+function memHit(text) {  // 搜索时把搜到的字标出来
+  const q = (S.memQ || "").trim();
+  const t = esc(text);
+  return q ? t.split(esc(q)).join(`<mark>${esc(q)}</mark>`) : t;
+}
+function memCell(key, field, text, cls) {
+  const editing = S.memEdit === `${key}#${field}`;
+  const inner = editing ? `<textarea class="pn-mt-ed" data-mem-field="${field}" rows="1">${esc(text)}</textarea>` : memHit(text);
+  return `<td class="${cls}${editing ? " editing" : ""}" data-mem-cell="${field}"${editing ? "" : ` title="${esc(text)}"`}>${inner}</td>`;  // 一行放不下就省略，停上去看整句
+}
+function memDel(key) {
+  return `<button type="button" class="pn-mt-del" data-mem-del="${esc(key)}" aria-label="删除">${icon("trash")}</button>`;
+}
+function lessonRows(sel) {  // 表格内容（搜索时只换这一块，不重画输入框）
+  const m = S.mem, g = memGroups(m), by = memCats(m);
+  const q = (S.memQ || "").trim();
+  let store, items, fields;
+  if (sel === "new") {
+    const rows = m.pending.filter((d) => !q || `${d.situation}${d.action}`.includes(q)).map((d) => `<tr>
+      <td class="s">${memHit(d.situation)}<small>${esc((d.programs || []).map(memShort).join("、"))}都遇到过</small></td><td class="ar">→</td><td class="a">${memHit(d.action)}</td><td class="n"></td>
+      <td class="d"><span class="pn-mt-pick"><button type="button" class="btn" data-mem-reject="${esc(d.category)}" data-i="${d.i}">不要</button><button type="button" class="btn primary" data-mem-keep="${esc(d.category)}" data-i="${d.i}">留下</button></span></td></tr>`);
+    return rows.join("") || memNone(q);
+  }
+  if (sel.startsWith("cat:")) {
     const k = sel.slice(4);
-    head = `<span class="pn-mm kind lg">${esc(KIND_MARK[k] || "类")}</span><div><h3>${esc(title(k))}类软件</h3><small>这一类软件都会照着做</small></div>`;
-    rows = g.cats[k].map((l) => lessonRow(`@${k}`, l)).join("");
+    store = `@${k}`; items = g.cats[k] || []; fields = memFields(by, k);
   } else {
     const n = sel.slice(4);
-    const kind = (m.apps || []).find((a) => a.program === n);
-    const pick = kind && !kind.fixed ? `<div class="dd pn-mem-dd"><button type="button" class="pn-mem-pick" data-mem-kind-dd aria-expanded="${!!S.memKindDd}">${esc(kind.category ? title(kind.category) : "没归类")}${icon("chevron")}</button>
-        <div class="menu dd-pop" ${S.memKindDd ? "" : "hidden"}>${(m.categories || []).map((c) => `<button type="button" class="ctx-item dd-item ${c.key === kind.category ? "on" : ""}" data-mem-kind="${esc(c.key)}"><span>${esc(c.title)}</span>${c.key === kind.category ? icon("check") : ""}</button>`).join("")}</div></div>`
-      : esc(kind?.category ? title(kind.category) : "没归类");
-    head = `${memMark(n, true)}<div><h3>${esc(short(n))}</h3><small class="pn-mr-kind">当成 ${pick} 类软件</small></div>`;
-    rows = (g.apps[n] || []).map((l) => lessonRow(n, l)).join("") || `<p class="pn-mr-none">这个软件还没学到什么</p>`;
+    store = n; items = g.apps[n] || []; fields = memFields(by, memAppKind(m, n)?.category);
   }
-  return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit pn-mem-panel"><h2>记忆</h2>
-    <div class="pn-mem-wrap">${side}<div class="pn-mem-main"><div class="pn-mem-head">${head}</div><div class="pn-mem-group">${rows}</div></div></div>
+  items = items.filter((l) => !q || `${l.situation}${l.action}`.includes(q));
+  if (!items.length) return memNone(q);
+  const groups = {};
+  items.forEach((l) => {
+    const f = fields.includes(l.field) ? l.field : OTHER_FIELD;
+    (groups[f] = groups[f] || []).push(l);
+  });
+  const order = [...fields, OTHER_FIELD].filter((f) => groups[f]);
+  const titled = order.length > 1 || order[0] !== OTHER_FIELD;  // 全都没分组的，就不画组名
+  return order.map((f) => {
+    const fold = S.memFold.has(`${sel}|${f}`) && !q;
+    const head = titled ? `<tr class="pn-mt-g"><td colspan="5"><button type="button" data-mem-fold="${esc(`${sel}|${f}`)}">${icon("chevron", fold ? "" : "open")}${esc(f)}<i>${groups[f].length}</i></button></td></tr>` : "";
+    if (fold) return head;
+    const rows = groups[f].slice().sort(memOrder).map((l) => {
+      const key = `${store}|${l.i}`, n = l.confirmed || 1;
+      return `<tr data-mem-row="${esc(key)}">${memCell(key, "situation", l.situation, "s")}<td class="ar">→</td>${memCell(key, "action", l.action, "a")}
+        <td class="n${n >= 3 ? " many" : ""}">${n} 回</td><td class="d"><div class="pn-mt-end"><span class="when">${memDay(l.created || l.last_seen)}</span>${memDel(key)}</div></td></tr>`;
+    }).join("");
+    return head + rows;
+  }).join("");
+}
+function memOrder(a, b) {  // 点栏头换排序：踩过（默认多的在前）或学会的日期
+  const { by, dir } = S.memSort;
+  const v = (l) => (by === "day" ? String(l.created || l.last_seen || "") : l.confirmed || 1);
+  const x = v(a), y = v(b);
+  return (x < y ? -1 : x > y ? 1 : 0) * dir;
+}
+function memSortHead(by, label) {
+  const on = S.memSort.by === by;
+  return `<th class="sortable${on ? " on" : ""}${by === "n" ? " num" : ""}"><button type="button" data-mem-sort="${by}">${label}${on ? icon("chevron", S.memSort.dir < 0 ? "" : "up") : ""}</button></th>`;
+}
+function memNone(q) {
+  return `<tr class="pn-mt-none"><td colspan="5">${q ? `没有带「${esc(q)}」的本事` : "这里还没学到什么"}</td></tr>`;
+}
+function aboutRows() {
+  const m = S.mem, q = (S.memQ || "").trim();
+  const items = m.about.filter((a) => !q || a.content.includes(q));
+  if (!m.about.length && !S.memAdding) return "";
+  const known = ABOUT_KINDS.map(([k]) => k);
+  const groups = ABOUT_KINDS.map(([k, title]) => [title, items.filter((a) => (known.includes(a.kind) ? a.kind : "fact") === k)]).filter(([, x]) => x.length);
+  const rows = groups.map(([title, list]) => `<div class="pn-ab-g">${esc(title)}<i>${list.length}</i></div>` + list.slice().reverse().map((a) => {
+    const key = `about|${a.i}`, text = a.content.replace(/^用户/, "");
+    const editing = S.memEdit === `${key}#content`;
+    const body = editing ? `<textarea class="pn-mt-ed" data-mem-field="content" rows="1">${esc(text)}</textarea>` : memHit(text);
+    return `<div class="pn-ab-r${editing ? " editing" : ""}" data-mem-row="${key}"><span class="t" data-mem-cell="content"${editing ? "" : ` title="${esc(text)}"`}>${body}</span><span class="d"><span class="when">${memDay(a.at)}</span>${memDel(key)}</span></div>`;
+  }).join("")).join("") || (q ? `<p class="pn-ab-none">没有带「${esc(q)}」的事</p>` : "");
+  const add = S.memAdding
+    ? `<div class="pn-ab-r editing"><input id="mem-input" class="pn-mt-ed" maxlength="200" placeholder="比如：我家在徐汇"></div>`
+    : `<button type="button" class="pn-ab-add" data-mem-adding>＋ 告诉它一件事</button>`;
+  return rows + (q ? "" : add);
+}
+function memSearch(ph) {
+  return `<label class="pn-mt-q">${icon("search")}<input id="mem-q" type="text" placeholder="${ph}" value="${esc(S.memQ || "")}" autocomplete="off">
+    <button type="button" class="pn-mt-clr" data-mem-clear ${S.memQ ? "" : "hidden"} aria-label="清空">${icon("x")}</button></label>`;
+}
+function treeHtml(m, g, by, sel) {
+  const t = memTree(m, g, by), aq = (S.memAppQ || "").trim();
+  const item = (key, mark, label, count, depth, caret = "") => `<div class="pn-ms-it ${sel === key ? "on" : ""}" style="--d:${depth}">${caret}<button type="button" data-mem-sel="${esc(key)}">${mark}<span>${esc(label)}</span>${count ? `<i>${count}</i>` : ""}</button></div>`;
+  if (aq) {  // 搜应用：只列名字里带这几个字的应用
+    const hits = Object.keys(g.apps).filter((n) => memShort(n).includes(aq));
+    return hits.map((n) => item(`app:${n}`, memMark(n), memShort(n), g.apps[n].length, 0)).join("") || `<p class="pn-ms-none">没有叫「${esc(aq)}」的应用</p>`;
+  }
+  const node = (k, depth) => {
+    if (!t.has(k)) return "";
+    const c = by[k], open = !S.memTreeFold.has(k);
+    const caret = `<button type="button" class="pn-ms-car" data-mem-tree="${esc(k)}" aria-label="${open ? "收起" : "展开"}">${icon("chevron", open ? "open" : "")}</button>`;
+    const own = g.cats[k]?.length || 0;
+    const head = own
+      ? item(`cat:${k}`, "", memName(c), own, depth, caret)
+      : `<div class="pn-ms-it plain" style="--d:${depth}">${caret}<button type="button" data-mem-tree="${esc(k)}"><span>${esc(memName(c))}</span></button></div>`;
+    if (!open) return head;
+    return head + (t.kids[k] || []).map((x) => node(x, depth + 1)).join("")
+      + (t.apps[k] || []).map((n) => item(`app:${n}`, memMark(n), memShort(n), g.apps[n].length, depth + 1, `<span class="pn-ms-car"></span>`)).join("");
+  };
+  const roots = (t.kids[""] || []).map((k) => node(k, 0)).join("");
+  const loose = (t.apps[""] || []).map((n) => item(`app:${n}`, memMark(n), memShort(n), g.apps[n].length, 0, `<span class="pn-ms-car"></span>`)).join("");
+  const fresh = m.pending.length ? item("new", `<span class="pn-mm new">新</span>`, "新学到的", m.pending.length, 0, `<span class="pn-ms-car"></span>`) : "";
+  return fresh + roots + (loose ? `<div class="pn-ms-sec">未分类</div>${loose}` : "")
+    || `<p class="pn-ms-none">用软件时走过弯路，会自己记在这里</p>`;
+}
+function memHeadHtml(m, g, by, sel) {
+  if (sel === "new") return `<span class="pn-mm new lg">新</span><div><h3>新学到的</h3><small>好几个同类软件都遇到过，留下以后这一类软件都照着做</small></div>`;
+  if (sel.startsWith("cat:")) {
+    const k = sel.slice(4);
+    return `<span class="pn-mm kind lg">${esc(KIND_MARK[memPath(by, k)[0]?.key] || "类")}</span><div><h3>${esc(memName(by[k]) || k)}</h3><small>通用</small></div>`;
+  }
+  const n = sel.slice(4), kind = memAppKind(m, n);
+  const path = (k) => memPath(by, k).map(memName).join(" › ") || "未分类";
+  return `${memMark(n, true)}<div><h3>${esc(memShort(n))}</h3><small>${esc(path(kind?.category))}</small></div>`;  // 分类只显示在名字下面，不让选
+}
+const MEM_COLS = '<colgroup><col class="c-s"><col class="c-ar"><col><col class="c-n"><col class="c-d"></colgroup>';  // 表头和内容是两张表，列宽一样
+const HAND_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5a2 2 0 0 1 4 0v5M13 10V4a2 2 0 0 1 4 0v7M17 8a2 2 0 0 1 4 0v6a8 8 0 0 1-8 8h-1a8 8 0 0 1-6.6-3.5L3 15a2 2 0 0 1 3.4-2L9 15V7"/></svg>';
+function memoryDialog() {
+  const m = S.mem || { about: [], lessons: [], kept: [], pending: [], apps: [], categories: [] };
+  const tab = S.memTab = S.memTab || (m.about.length || !(m.lessons.length + m.kept.length + m.pending.length) ? "about" : "skill");  // 记住上次看的标签
+  const tabs = `<div class="pn-mem-tabs" role="tablist"><button type="button" role="tab" class="${tab === "about" ? "on" : ""}" data-mem-tab="about">关于你</button>
+    <button type="button" role="tab" class="${tab === "skill" ? "on" : ""}" data-mem-tab="skill">学会的本事${m.pending.length ? `<i class="pn-mem-dot"></i>` : ""}</button></div>`;
+  let body;
+  if (tab === "about") {
+    const rows = aboutRows();
+    body = rows
+      ? `<div class="pn-mem-main full">${memSearch("搜你说过的事")}<div class="pn-ab" id="mem-rows">${rows}</div></div>`
+      : `<div class="pn-mem-main full"><div class="pn-ab-empty">${icon("chat")}<b>还没记住你的事</b><p>跟它聊天时说的喜好、习惯、身边的人，会记在这里。<br>比如「回复别太长」「给张三发消息前先问我」。</p><button type="button" class="btn" data-mem-adding>＋ 告诉它一件事</button></div></div>`;
+    if (!rows && S.memAdding) body = `<div class="pn-mem-main full"><div class="pn-ab" id="mem-rows">${`<div class="pn-ab-r editing"><input id="mem-input" class="pn-mt-ed" maxlength="200" placeholder="比如：我家在徐汇"></div>`}</div></div>`;
+  } else {
+    const g = memGroups(m), by = memCats(m), sel = memSelected(m, g);
+    const side = `<nav class="pn-ms"><label class="pn-ms-q">${icon("search")}<input id="mem-appq" type="text" placeholder="搜应用" value="${esc(S.memAppQ || "")}" autocomplete="off"></label><div class="pn-ms-tree" id="mem-tree">${treeHtml(m, g, by, sel)}</div></nav>`;
+    const main = sel
+      ? `<div class="pn-mem-main"><div class="pn-mem-head">${memHeadHtml(m, g, by, sel)}</div>${memSearch("搜「遇到什么」或「怎么做」里的字")}
+        <div class="pn-mt"><div class="pn-mt-hw"><table>${MEM_COLS}<thead><tr><th>${icon("eye")}遇到什么</th><th></th><th>${HAND_ICON}怎么做</th>${memSortHead("n", "踩过")}${memSortHead("day", "学会")}</tr></thead></table></div>
+        <div class="pn-mt-b"><table>${MEM_COLS}<tbody id="mem-rows">${lessonRows(sel)}</tbody></table></div></div></div>`
+      : `<div class="pn-mem-main"><p class="pn-mt-empty">用软件时走过弯路，会自己记在这里</p></div>`;
+    body = `<div class="pn-mem-wrap">${side}${main}</div>`;
+  }
+  return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit pn-mem-panel"><div class="pn-mem-top"><h2>记忆</h2>${tabs}</div>
+    ${body}
     <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
 }
-function memSaveRow(row) {  // 「保存」或回车：改的是哪一条、哪几格
+function memRefreshRows() {  // 搜索时只换表格内容，不碰输入框（输入法打字时重画输入框会吞字）
+  const box = document.getElementById("mem-rows");
+  if (!box || !S.mem) return;
+  if (box.classList.contains("pn-ab")) box.innerHTML = aboutRows();
+  else { const g = memGroups(S.mem), sel = memSelected(S.mem, g); if (sel) box.innerHTML = lessonRows(sel); }
+  const clr = document.querySelector("[data-mem-clear]");
+  if (clr) clr.hidden = !S.memQ;
+}
+function memRefreshTree() {
+  const box = document.getElementById("mem-tree");
+  if (!box || !S.mem) return;
+  const g = memGroups(S.mem);
+  box.innerHTML = treeHtml(S.mem, g, memCats(S.mem), memSelected(S.mem, g));
+}
+function memItem(store, i) {
+  const m = S.mem;
+  if (store === "about") return m.about.find((a) => a.i === +i);
+  if (store.startsWith("@")) return m.kept.find((k) => k.category === store.slice(1) && k.i === +i);
+  return m.lessons.find((l) => l.program === store && l.i === +i);
+}
+function memSaveRow(row) {  // 回车：只改点开的那一格，另一格照旧
   const key = row.dataset.memRow;
   const [store, i] = [key.slice(0, key.lastIndexOf("|")), key.slice(key.lastIndexOf("|") + 1)];
-  const val = (f) => row.querySelector(`[data-mem-field="${f}"]`)?.value.trim() || "";
+  const ed = row.querySelector("[data-mem-field]");
+  if (!ed) return;
+  const value = ed.value.trim(), field = ed.dataset.memField, old = memItem(store, i);
   S.memEdit = null;
-  if (store === "about") {
-    const content = val("content");
-    if (!content) return toast("写点什么再保存", true);
-    return memDo("PUT", `/api/memory/about/${i}`, { content });
-  }
-  const situation = val("situation"), action = val("action");
-  if (!situation || !action) return toast("「遇到什么」和「怎么做」都要写", true);
-  memDo("PUT", `/api/memory/lessons/${encodeURIComponent(store)}/${i}`, { situation, action });
+  if (!value) { render(); return toast("写点什么再保存", true); }
+  if (store === "about") return memDo("PUT", `/api/memory/about/${i}`, { content: value });
+  const next = { situation: old?.situation || "", action: old?.action || "", [field]: value };
+  memDo("PUT", `/api/memory/lessons/${encodeURIComponent(store)}/${i}`, next);
 }
 function memFocusEdit() {
-  const el = document.querySelector(".pn-mr.editing [data-mem-field='action'], .pn-mr.editing [data-mem-field='content']");
+  const el = document.querySelector(".pn-mem-panel .pn-mt-ed");
   if (!el) return;
   el.focus();
-  el.setSelectionRange(el.value.length, el.value.length);
-  document.querySelectorAll(".pn-mr-ed").forEach(memGrow);
+  if (el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length);
+  memGrow(el);
 }
 function memGrow(el) {  // 输入框随字长高，整句都看得见
   if (el.tagName !== "TEXTAREA") return;
@@ -570,6 +718,22 @@ function dialogHtml(p, r) {
 }
 function render() {
   if (S.wiz) return renderWizard();
+  if (S.dialog === "memory") return memKeep(renderPage);
+  renderPage();
+}
+function memKeep(draw) {  // 重画记忆弹窗时留住表格、侧栏滚到的位置和搜索框里的光标
+  const top = (sel) => document.querySelector(sel)?.scrollTop || 0;
+  const rows = top(".pn-mt-b, .pn-ab"), tree = top(".pn-ms-tree");
+  const focus = document.activeElement?.id, caret = document.activeElement?.selectionStart;
+  draw();
+  const set = (sel, v) => { const el = document.querySelector(sel); if (el) el.scrollTop = v; };
+  set(".pn-mt-b, .pn-ab", rows); set(".pn-ms-tree", tree);
+  if (focus === "mem-q" || focus === "mem-appq") {
+    const el = document.getElementById(focus);
+    if (el) { el.focus(); el.setSelectionRange(caret ?? el.value.length, caret ?? el.value.length); }
+  }
+}
+function renderPage() {
   const p = Growth.load();
   if (!p) {
     S.wiz = S.wiz || newWiz();
@@ -873,8 +1037,11 @@ function wizClick(t) {
 }
 MAIN.addEventListener("click", (e) => {
   if (e.target.closest("[data-wiz-skip]")) localStorage.setItem("cw.persona.skip", "1");
-  if (S.memKindDd && !e.target.closest(".pn-mem-dd")) { S.memKindDd = false; render(); if (!e.target.closest("[data-close]")) return; }
-  if (S.memMenu && !e.target.closest(".pn-mr-menu, [data-mem-menu]")) { S.memMenu = null; render(); if (!e.target.closest("[data-close], [data-mem-sel]")) return; }
+  const cell = e.target.closest("[data-mem-cell]");
+  if (cell && !cell.querySelector(".pn-mt-ed")) {  // 点那段字 = 就地改这一格
+    const row = cell.closest("[data-mem-row]");
+    if (row) { S.memEdit = `${row.dataset.memRow}#${cell.dataset.memCell}`; render(); memFocusEdit(); return; }
+  }
   const t = e.target.closest("button, [data-close], [data-play], [data-pick-move], .pn-ladder");
   if (!t) return;
   const d = t.dataset;
@@ -885,21 +1052,22 @@ MAIN.addEventListener("click", (e) => {
     return;
   }
   if ("share" in d) { openShare(); return; }
-  if (d.memSel !== undefined) { S.memSel = d.memSel; S.memEdit = null; S.memMenu = null; S.memKindDd = false; S.memAdding = false; render(); return; }
-  if (d.memMenu !== undefined) { S.memMenu = S.memMenu === d.memMenu ? null : d.memMenu; render(); return; }
-  if (d.memEdit !== undefined) { S.memEdit = d.memEdit; S.memMenu = null; render(); memFocusEdit(); return; }
+  if (d.memTab !== undefined) { S.memTab = d.memTab; S.memQ = ""; S.memEdit = null; S.memAdding = false; render(); return; }
+  if (d.memSel !== undefined) { S.memSel = d.memSel; S.memQ = ""; S.memEdit = null; render(); document.querySelector(".pn-mt-b")?.scrollTo(0, 0); return; }
+  if (d.memTree !== undefined) { S.memTreeFold.has(d.memTree) ? S.memTreeFold.delete(d.memTree) : S.memTreeFold.add(d.memTree); memRefreshTree(); return; }
+  if (d.memSort !== undefined) {
+    S.memSort = S.memSort.by === d.memSort ? { by: d.memSort, dir: -S.memSort.dir } : { by: d.memSort, dir: -1 };
+    render(); return;
+  }
+  if (d.memFold !== undefined) { S.memFold.has(d.memFold) ? S.memFold.delete(d.memFold) : S.memFold.add(d.memFold); memRefreshRows(); return; }
+  if ("memClear" in d) { S.memQ = ""; const q = document.getElementById("mem-q"); if (q) { q.value = ""; q.focus(); } memRefreshRows(); return; }
   if (d.memDel !== undefined) {
-    S.memMenu = null;
     const [store, i] = [d.memDel.slice(0, d.memDel.lastIndexOf("|")), d.memDel.slice(d.memDel.lastIndexOf("|") + 1)];
-    memDo("DELETE", store === "about" ? `/api/memory/about/${i}` : `/api/memory/lessons/${encodeURIComponent(store)}/${i}`);
+    confirmClick(t, "再点一下删除", () => memDo("DELETE", store === "about" ? `/api/memory/about/${i}` : `/api/memory/lessons/${encodeURIComponent(store)}/${i}`));
     return;
   }
-  if ("memSave" in d) { memSaveRow(t.closest("[data-mem-row]")); return; }
-  if ("memCancel" in d) { S.memEdit = null; render(); return; }
-  if ("memKindDd" in d) { S.memKindDd = !S.memKindDd; render(); return; }
-  if (d.memKind !== undefined) { S.memKindDd = false; memDo("PUT", `/api/memory/apps/${encodeURIComponent(S.memSel.slice(4))}`, { category: d.memKind }); return; }
   if ("memAdding" in d) { S.memAdding = true; render(); document.getElementById("mem-input")?.focus(); return; }
-  if (d.memKeep !== undefined) { S.memSel = `cat:${d.memKeep}`; memDo("POST", `/api/memory/pending/${encodeURIComponent(d.memKeep)}/${d.i}/keep`); return; }
+  if (d.memKeep !== undefined) { memDo("POST", `/api/memory/pending/${encodeURIComponent(d.memKeep)}/${d.i}/keep`); return; }
   if (d.memReject !== undefined) { memDo("DELETE", `/api/memory/pending/${encodeURIComponent(d.memReject)}/${d.i}`); return; }
   if ("shareSave" in d) { saveShare(); return; }
   if ("shareCopy" in d) { copyShare(); return; }
@@ -933,7 +1101,7 @@ MAIN.addEventListener("click", (e) => {
     else update((p) => { p.move = i; });
     return;
   }
-  if (d.dialog) { if (d.dialog === "memory") { S.memSel = null; S.memKindDd = false; S.memMenu = null; S.memEdit = null; S.memAdding = false; } S.dialog = d.dialog; S.movePick = null; S.portraitOpen = d.dialog === "portrait" ? Growth.load().portrait : null; S.portraitTab = "推荐给你"; render(); return; }
+  if (d.dialog) { if (d.dialog === "memory") { S.memEdit = null; S.memAdding = false; S.memQ = ""; S.memAppQ = ""; } S.dialog = d.dialog; S.movePick = null; S.portraitOpen = d.dialog === "portrait" ? Growth.load().portrait : null; S.portraitTab = "推荐给你"; render(); return; }
   if (S.wiz) return wizClick(t);
   if ("retest" in d) { confirmClick(t, QUIPS.retest.confirm, () => { clearDraft(); location.href = "/init?reset=1"; }); return; }
   if (d.setGender) { update((p) => { p.gender = d.setGender; }); return; }
@@ -1027,12 +1195,11 @@ MAIN.addEventListener("focusout", (e) => {
   if (t.id === "wiz-add" && S.wiz?.adding) { S.wiz.adding = null; renderWizard(); }
   if (t.id === "slot-input" && S.adding) { S.adding = null; render(); }
   if (t.id === "mem-input" && S.memAdding) { S.memAdding = false; render(); }
-  const box = t.closest?.(".pn-mr.editing");
-  if (box && S.memEdit && !(to && box.contains(to))) { S.memEdit = null; render(); }  // 两格之间切换、点「保存」不算离开
+  if (t.classList?.contains("pn-mt-ed") && t.id !== "mem-input" && S.memEdit) { S.memEdit = null; render(); }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && S.dialog === "memory" && (S.memKindDd || S.memMenu || S.memEdit || e.target.id === "mem-input")) {  // 先收起菜单 / 取消新增、改字，再按一次才关窗
-    S.memKindDd = false; S.memMenu = null; S.memEdit = null; S.memAdding = false; render(); return;
+  if (e.key === "Escape" && S.dialog === "memory" && (S.memEdit || e.target.id === "mem-input")) {  // 先收起菜单 / 取消新增、改字，再按一次才关窗
+    S.memEdit = null; S.memAdding = false; render(); return;
   }
   if (e.key === "Escape" && S.dialog) { dropPortraitChange(); S.dialog = null; S.movePick = null; render(); }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".pn-move[role=button], .pn-ladder")) { e.preventDefault(); e.target.click(); }
@@ -1142,7 +1309,16 @@ MAIN.addEventListener("keydown", (e) => {
     if (text) memDo("POST", "/api/memory/about", { content: text }); else render();
     return;
   }
-  const row = e.target.closest?.(".pn-mr.editing[data-mem-row]");
+  const row = e.target.classList?.contains("pn-mt-ed") && e.target.closest("[data-mem-row]");
   if (row && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); memSaveRow(row); }  // 回车保存，Shift+回车换行
 });
-MAIN.addEventListener("input", (e) => { if (e.target.classList?.contains("pn-mr-ed")) memGrow(e.target); });
+MAIN.addEventListener("input", (e) => {
+  if (e.target.classList?.contains("pn-mt-ed")) memGrow(e.target);
+  if (e.isComposing) return;  // 输入法还在拼字：等 compositionend
+  if (e.target.id === "mem-q") { S.memQ = e.target.value; memRefreshRows(); }
+  if (e.target.id === "mem-appq") { S.memAppQ = e.target.value; memRefreshTree(); }
+});
+MAIN.addEventListener("compositionend", (e) => {
+  if (e.target.id === "mem-q") { S.memQ = e.target.value; memRefreshRows(); }
+  if (e.target.id === "mem-appq") { S.memAppQ = e.target.value; memRefreshTree(); }
+});

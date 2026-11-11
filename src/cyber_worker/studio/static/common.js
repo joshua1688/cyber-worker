@@ -4,6 +4,18 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+// ---------------- 滚动条：滚动时出现，停下一会儿淡出 ----------------
+
+const SCROLLBAR_STAY_MS = 1000;  // 停下以后再留多久
+const scrollTimers = new WeakMap();
+document.addEventListener("scroll", (e) => {
+  const box = e.target === document ? document.documentElement : e.target;
+  if (!(box instanceof Element)) return;
+  box.classList.add("is-scrolling");
+  clearTimeout(scrollTimers.get(box));
+  scrollTimers.set(box, setTimeout(() => box.classList.remove("is-scrolling"), SCROLLBAR_STAY_MS));
+}, { capture: true, passive: true });
+
 // ---------------- 图标（24×24 线性图标，stroke 由 CSS 控制） ----------------
 
 const ICON_PATHS = {
@@ -27,6 +39,8 @@ const ICON_PATHS = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   skip: '<path d="M5 5l8 7-8 7zM19 5v14"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
   diamond: '<path d="M12 3l9 9-9 9-9-9z"/>',
   star4: '<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -67,6 +81,8 @@ const ICON_PATHS = {
   logo: '<path d="M7 8l-3 4 3 4M17 8l3 4-3 4M14 5l-4 14"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   upload: '<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>',
+  chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  replay: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',  // 照存好的流程再做一遍
 };
 
 function icon(name, cls = "") {
