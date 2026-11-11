@@ -1541,7 +1541,8 @@ class LiveRunner:
                 shot = rec.steps[-1].shot if rec.steps else rec.before(driver)
                 if shot is not None:
                     rec.steps.extend(Recorded(f"按 {k}", shot, key=k.casefold()) for k in keys)
-            return f"走到「{to}」：按了 {' '.join(keys)}（{len(keys)} 步）"
+            return (f"走到「{to}」：按了 {' '.join(keys)}（{len(keys)} 步）。"
+                    "还要去地图上别的地方，接着用 route 就行，不用自己数格子按方向键")
         if d.tool == "walk":
             return self._walk(run, d, driver, rec)
         if d.tool == "wait_for":
