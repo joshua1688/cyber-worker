@@ -52,6 +52,13 @@ def test_games_and_tools_are_tolerant_but_chat_is_not():
     assert not store.layers("你好").tolerant
 
 
+def test_turn_based_games_still_think():
+    store = SkillStore()
+    assert store.layers("打开练习数独", ("练习数独",)).turn_based  # 益智：回合制
+    assert store.layers("打开练习井字棋", ("练习井字棋",)).turn_based  # 棋牌：轮流
+    assert not store.layers("打开练习贪吃蛇", ("练习贪吃蛇",)).turn_based  # 实时
+
+
 
 def test_an_unknown_program_uses_the_stored_category():
     store = SkillStore()

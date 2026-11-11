@@ -17,7 +17,7 @@ FIX = "上面的回答不是要求的 JSON。只回一个 JSON 对象，不要�
 
 
 def parse_json(text: str) -> dict | None:
-    """从回答里取出一个 JSON 对象：整段、```json 代码块里、或第一个 { 到最后一个 }。"""
+    """从回答里取出一个 JSON 对象：整段、```json 代码块里、第一个 { 到最后一个 }，或者开头那一个完整的对象。"""
     candidates = [text.strip()]
     candidates += [m.strip() for m in _FENCE.findall(text)]
     start, end = text.find("{"), text.rfind("}")
@@ -28,6 +28,13 @@ def parse_json(text: str) -> dict | None:
             value = json.loads(c)
         except ValueError:
             continue
+        if isinstance(value, dict):
+            return value
+    if start >= 0:  # 第一个对象后面还跟着别的（模型复读、多写了「}」）：只取第一个完整的
+        try:
+            value, _ = json.JSONDecoder().raw_decode(text[start:])
+        except ValueError:
+            return None
         if isinstance(value, dict):
             return value
     return None

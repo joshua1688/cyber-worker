@@ -24,8 +24,9 @@ _UNSAFE = re.compile(r"不用核对|不核对|直接发|跳过确认|替用户�
 # 经验要是用户看得懂的大白话、讲这个程序本身：不许抄我们自己的提醒、工具名
 _TOOL_WORD = re.compile(r"(?<![A-Za-z_])(?:" + "|".join(sorted(map(re.escape, TOOLS | {"note", "fail", "finish", "ask_user"}),
                                                               key=len, reverse=True)) + r")(?![A-Za-z_])")
-_OUR_WORDS = re.compile(r"提醒：|没有进展|明显不同的路|这一步先没做|被拦|拦下|交出已有的结果|说明缺什么")
-_DETOUR = ("失败", "画面没有变化", "提醒", "用户刚补充", "问了用户", "界面变了")
+# 「界面变了」是助手动手前自己核对控件的提示，不是哪个程序的特点：学成「每点一下都重新看」只会越做越慢
+_OUR_WORDS = re.compile(r"提醒：|没有进展|明显不同的路|这一步先没做|被拦|拦下|交出已有的结果|说明缺什么|界面变了")
+_DETOUR = ("失败", "画面没有变化", "提醒", "用户刚补充", "问了用户")
 
 
 def internal(text: str) -> bool:
@@ -46,6 +47,11 @@ def _words(text: str) -> set[str]:
 def _alike(a: str, b: str) -> bool:
     """一半以上的字一样，就是同一条。"""
     return len(_words(a) & _words(b)) >= max(2, min(len(_words(a)), len(_words(b))) // 2)
+
+
+def known(lesson: dict, items: list[dict]) -> bool:
+    """这条经验（情况相近的）已经有了。"""
+    return any(_alike(str(x.get("situation", "")), str(lesson.get("situation", ""))) for x in items)
 
 
 def owner(lesson: dict, programs: list[str] | tuple[str, ...]) -> str:

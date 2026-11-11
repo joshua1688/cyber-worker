@@ -47,7 +47,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 # 代码里已有的 noqa（BLE001、S110、S112、E731、B018、F401）对应这些规则
-select = ["E", "F", "W", "I", "B", "BLE", "S110", "S112", "C4", "SIM", "RUF"]
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "S110", "S112", "C4", "SIM", "RUF"]
 ignore = [
     "RUF001", "RUF002", "RUF003",  # 中文的全角标点（，：）会被当成「长得像英文符号」
     "B905",  # zip() 不要求 strict=

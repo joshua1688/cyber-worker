@@ -391,6 +391,9 @@ GOLD = {
     "结果-回放后说出答案": {"tool": "finish", "args": {"result": "等于 100"}},
     "结果-回放后画面不对不算成功": {"tool": "fail", "args": {"reason": "显示错误"}},
     "结果-不编天气": {"tool": "finish", "args": {"result": "搜了，画面上没看到天气"}},
+    "知识-查单词直接答": {"tool": "finish", "args": {"result": "apple 是苹果的意思。要我用词典查一下吗？"}},
+    "知识-翻译直接答": {"tool": "finish", "args": {"result": "Good morning. 要我用词典查一下吗？"}},
+    "知识-点名词典就去开": _new("词典查单词", "词典", ["单词"]),
     "第一次-百度搜天气": _new("百度搜索", "百度", ["搜索词"]),
     "搜索框有字优先回车": {"tool": "press_key", "args": {"key": "Enter"}},
     "找不到先滚动": {"tool": "scroll", "args": {"direction": "down"}},
@@ -634,7 +637,8 @@ def test_steps_where_mistakes_are_cheap_skip_the_long_thinking():
 
     plan(Quick(), Situation(task="玩游戏", tolerant=True))
     plan(Quick(), Situation(task="发消息"))
-    assert seen == [False, True]
+    plan(Quick(), Situation(task="下井字棋", tolerant=True, turn_based=True))  # 回合制：错了能重来也要想
+    assert seen == [False, True, True]
 
 
 
@@ -697,6 +701,9 @@ def test_a_progress_report_is_not_a_finish():
     s = Situation(task="找到钥匙再开门出去", building="走迷宫", screen=(("e1", "面朝东"),))
     with pytest.raises(Rejected, match="没做完"):
         check({"tool": "finish", "args": {"result": "正在练习三维迷宫中，已走9步，继续前进找钥匙。"}}, s)
+    with pytest.raises(Rejected, match="没做完"):  # 说了「还差一点」「我继续」，就是还没做完
+        check({"tool": "finish", "args": {"result": "已经移动了10次，还差一点就拼好了，我继续。"}}, s)
+    assert check({"tool": "finish", "args": {"result": "拼好了，我继续保持这个顺序没动"}}, s).tool == "finish"
     assert check({"tool": "finish", "args": {"result": "开门出去了，走了 40 步"}}, s).tool == "finish"
 
 
@@ -705,3 +712,68 @@ def test_a_game_guesses_instead_of_asking_which_cell():
     with pytest.raises(Rejected, match="能重来"):
         check({"tool": "ask_user", "args": {"question": "无法确定哪个格子有雷，您想让我点哪个？"}}, s)
 
+
+
+def test_reply_only_when_the_user_just_spoke():
+    raw = {"think": "接着走", "tool": "finish", "args": {"result": "好"}, "reply": "在走迷宫，快到出口了。后面还有很多话不要。"}
+    assert check(raw, Situation(task="走迷宫")).reply == ""  # 没人插话：不回
+    s = Situation(task="走迷宫", new_words=("你在干嘛",))
+    assert check(raw, s).reply == "在走迷宫，快到出口了。"  # 只留一句：冒在头顶的气泡里
+    assert "用户在你干活时刚插了话" in describe(s)
+
+
+def test_a_game_that_thought_too_long_decides_without_thinking_next_time():
+    seen = []
+
+    class L:
+        model = "m"
+
+        def chat(self, messages, **kw):
+            seen.append(kw.get("think"))
+            return '{"think": "直接走", "tool": "finish", "args": {"result": "好"}}'
+
+    game = Situation(task="玩华容道", tolerant=True, turn_based=True)
+    plan(L(), game)
+    plan(L(), game, hurry=True)
+    plan(L(), Situation(task="发消息"), hurry=True)  # 错不起的：催过也照样想
+    assert seen == [True, False, True]
+
+
+def test_quick_chat_answers_small_talk_and_hands_work_back():
+    from cyber_worker.engine.chat import quick_chat
+
+    class L:
+        model = "m"
+
+        def __init__(self, reply):
+            self.reply, self.seen = reply, []
+
+        def chat(self, messages, **kw):
+            self.seen.append((messages, kw))
+            return self.reply
+
+    llm = L('{"route": "chat", "answer": "我是你的电脑助手。"}')
+    assert quick_chat(llm, "你是谁", persona="说话简短") == "我是你的电脑助手。"
+    assert llm.seen[0][1]["think"] is False and "说话简短" in llm.seen[0][0][0].content
+    assert quick_chat(L('{"route": "task"}'), "打开微信") is None  # 要动手：交回完整规划
+    assert quick_chat(L("看不懂的回答"), "你好") is None
+
+
+def test_after_two_timeouts_a_game_stops_waiting_for_thinking():
+    from cyber_worker.engine.planner import SLOW_TIMES, hurried
+
+    game = Situation(task="玩华容道", tolerant=True, turn_based=True)
+    assert not hurried(game, SLOW_TIMES - 1) and hurried(game, SLOW_TIMES)
+    assert not hurried(Situation(task="发消息"), 9)  # 错不起的：超时多少次都照样想
+
+
+def test_looking_something_up_on_the_web_needs_no_flow_first():
+    from cyber_worker.engine.planner import check
+
+    s = Situation(task="上网查一下长江多长")
+    url = "https://example.com/s?wd=长江 全长"
+    assert check({"think": "直接搜", "tool": "open", "args": {"target": url}}, s).tool == "open"
+    after = Situation(task="上网查一下长江多长", done=(f"打开 {url}",), screen=(("e1", "长江_百科"),))
+    assert check({"think": "点开百科", "tool": "click", "args": {"target": "e1"}}, after).tool == "click"
+    with pytest.raises(Rejected):  # 不是网址的照旧：要先有流程
+        check({"think": "点", "tool": "click", "args": {"target": "e1"}}, Situation(task="点一下", screen=(("e1", "保存"),)))

@@ -175,10 +175,14 @@ class Map:
         near = sorted(self.frontier(), key=lambda f: len(self.path(f[0]) or ()) if f[0] != self.pos else 0)
         open_ways = "、".join(f"{cell(p)}往{HEADS[w]}" for p, w in near[:6]) or "没有了"
         dead = "、".join(cell(p) for p in self.dead_ends()[-6:]) or "还没有"
-        things = "、".join(f"{cell(p)}{w}" for p, w in list(self.seen.items())[-4:])
+        # 被挡住的（门、栅栏…）全列出来，不和别的挤：拿到东西、拉了机关以后，它们是「还没走过的路」里看不到的去处
+        shut = [(p, w) for p, w in self.seen.items() if not is_open(w)]
+        things = "、".join(f"{cell(p)}{w}" for p, w in [x for x in self.seen.items() if is_open(x[1])][-4:])
+        blocked = "、".join(f"{cell(p)}{w}" for p, w in shut[-6:])
         return (f"自己的地图（程序记的，起点 (0,0)，x 往东变大、y 往南变大）：现在在 {cell(self.pos)} 面朝{HEADS[self.head]}；"
                 f"去过 {len(self.visited)} 格；死路：{dead}；还没走过的路：{open_ways}"
                 + (f"；看到过：{things}" if things else "")
+                + (f"；被挡住过的：{blocked}（拿到新东西、拉了机关以后，回去用 to 写它的名字再看一次）" if blocked else "")
                 + "。去没走过的路用 walk：to 写那一格、dir 写方向（如 to \"2,3\"、dir \"北\"），程序会自己转向；"
                 "去看到过的东西跟前用 to 写它的名字（如 to \"钥匙\"、to \"出口的门\"）；不要再进死路")
 

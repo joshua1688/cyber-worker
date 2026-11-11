@@ -19,6 +19,7 @@ from cyber_worker.engine.ports.platform import Operation
 PROMPT = Path(__file__).parent / "prompts" / "planner.md"
 
 NOTE_MAX = 300  # 一次最多记多少字
+REPLY_MAX = 40  # 干活时回用户的一句话：冒在头顶的气泡里，只放一句
 
 TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag", "read", "find", "type", "press_key", "scroll",
          "wait",
@@ -30,7 +31,9 @@ SKILL_TOOLS = {
     "route": "在格子地图上走过去，程序算最短路一口气按完：args `to`（目标的字，如 \"果\"）、`me`（自己的字，如 \"头\"）、"
              "`avoid`（不能走的字的列表，如 [\"墙\", \"身\"]）",
     "read_all": "从这里一直读到头，自动点开「展开」「更多回复」「下一页」，看过的都记下来再交给你：args 可选 `direction`"
-                "（down，聊天记录从头读用 up）、`target`（滚哪一块）。要看全部、读完的任务先用它",
+                "（down，聊天记录从头读用 up）、`target`（滚哪一块）。要看全部、读完的任务先用它。"
+                "当前画面的控件里读不到字（内容是画出来的，比如微信）时，程序会自己改成一屏屏截图拼起来认字；"
+                "控件里的字不全时可以写 `picture`: true 让它按画面认",
     "wait_for": "等画面上出现某段字再接着做：args `text`、可选 `seconds`（最多 60）",
     "walk": "只看得到眼前的画面（第一人称迷宫）时连着走，程序每按一下看一眼，到岔路、前面被挡、出现新东西就停下交回给你："
             "args `dir`（往哪个方向走：东 / 南 / 西 / 北，程序自己转过去），或 `turn`（先按一下转向，如 \"Left\"）；"
@@ -44,9 +47,10 @@ TOOLS |= set(SKILL_TOOLS)
 STEP_TOOLS = {"open", "click", "hover", "drag", "read", "find", "type", "press_key", "scroll", "wait",
               "grid", "route", "read_all", "wait_for", "walk"}  # 新建流程时才用
 _VAR = re.compile(r"\{([^{}]+)\}")
+_WEB = re.compile(r"https?://", re.I)  # 网址
 _SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
 _NEEDLESS = re.compile(r"请确认|确认一下|确认要|是.{0,30}吗")  # 把用户说过的话再问一遍
-BATCH_TOOLS = {"click", "type", "press_key", "wait", "scroll"}
+BATCH_TOOLS = {"click", "type", "press_key", "wait", "scroll", "drag", "hover"}  # 键盘、鼠标的动作都能连着做
 _RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问一句是应该的
 _PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
 _ENTER = {"enter", "return", "回车"}
@@ -146,9 +150,11 @@ class Situation:
     thoughts: tuple[str, ...] = ()  # 前几步自己想的（推出的结论）：不然每步从头推，推着推着忘了
     history: tuple[tuple[str, str], ...] = ()  # 之前的对话：（用户说的, 助手回的），最近几轮
     steers: tuple[str, ...] = ()  # 用户在这件事做到一半时补充的话、回答的问题
+    new_words: tuple[str, ...] = ()  # 这一步刚收到、还没回的插话：要在 reply 里回一句
     skills: tuple[str, ...] = ()  # 用到的技能，从上到下：大类、具体程序、经验
     allowed_tools: tuple[str, ...] = ()  # 技能里 allowed-tools 给了的工具（SKILL_TOOLS 里的名字）
     tolerant: bool = False  # 这一类错了能重来（技能的「出错代价」）：少想，快速决定
+    turn_based: bool = False  # 不赶时间（回合制、轮流）：错了能重来也照常想
     memory: tuple[str, ...] = ()  # 用户以前说过的、以后用得上的事
     persona: str = ""  # 用户设定的说话风格
 
@@ -159,6 +165,7 @@ class Decision:
     tool: str
     args: dict
     note: str = ""  # 模型记下来以后要用的内容：画面翻走就看不到了
+    reply: str = ""  # 用户干活时插了话：回他的一句（冒在头顶的气泡里）
 
 
 class Rejected(ValueError):
@@ -198,6 +205,8 @@ def describe(s: Situation) -> str:
     lines.append(f"任务：{s.task}")
     if s.steers:
         lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
+    if s.new_words:
+        lines.append("用户在你干活时刚插了话（在 reply 里回他一句）：" + "；".join(s.new_words))
     lines.append("现有流程：")
     for op in s.operations:
         inputs = "、".join(f"{k}（{v}）" if v else k for k, v in op.inputs.items()) or "无"
@@ -317,7 +326,8 @@ def _check_target_before_send(tool: str, args: dict, s: Situation) -> None:
 
 _ALL = re.compile(r"全部|所有|都看|看完|读完|从头到尾|一共|总共|最后一[条个页]|到底")
 _CHANGE = re.compile(r"改成|换成|改为|换为|不要.{0,6}要")
-_UNDERWAY = re.compile(r"^(?:正在|还在)|(?:继续|接着)(?:前进|往|找|走|试|点|按|做)|接下来(?:要|再|去)")
+_UNDERWAY = re.compile(r"^(?:正在|还在)|(?:继续|接着)(?:前进|往|找|走|试|点|按|做)|接下来(?:要|再|去)"
+                       r"|(?:我|再|会)继续\s*[。.!！]?\s*$|还差一点就")  # 「还差一点就拼好了，我继续。」
 _UNSURE_Q = re.compile(r"无法确定|不确定|拿不准|哪个|哪一个|要不要|帮忙判断|您来|你来|怎么走|往哪")
 _PLACEHOLDER = re.compile(r"(?i)placeholder|todo|tbd|xxx|\.{2,}|…+|<[^<>]*>")
 _READING = re.compile(r"看|读|翻|浏览|评论|回复|消息|聊天|记录|内容|帖|动态|文章|列表|结果")
@@ -350,7 +360,7 @@ def check(raw: dict, s: Situation) -> Decision:
     if tool in SKILL_TOOLS and tool not in s.allowed_tools:
         raise Rejected(f"{tool} 这类软件用不上，换别的办法")
     if tool == "calc":
-        return Decision(str(raw.get("think", "")), tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
+        return Decision(str(raw.get("think", "")), tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX], _reply(raw, s))
     if tool == "reuse_flow":
         if s.building:
             raise Rejected("正在新建流程，先做完或放弃")
@@ -372,8 +382,9 @@ def check(raw: dict, s: Situation) -> Decision:
             raise Rejected(f"这句话要的「{op.name}」已经成功做了 {ran} 次，这就是用户要的，再做会发两次。"
                            "用 finish 直接说做好了什么，不要提重复的事")
         said = _squeeze(" ".join([s.task, *s.steers, *(x for pair in s.history for x in pair)]))
+        # 不发东西的流程里，要打开哪个网页由你来定（搜索网址是你拿用户的问题拼的，写不成原话）：只是去看，不算编内容
         made_up = [k for k, v in inputs.items() if _squeeze(str(v)) not in said
-                   and (op.sends or not _sum_from_said(_squeeze(str(v)), said))]
+                   and (op.sends or not (_sum_from_said(_squeeze(str(v)), said) or _WEB.match(str(v).strip())))]
         if made_up:  # 内容要来自用户这句话，不能是模型编的；用户亲口说的就是确认，模型写的要进审核
             hint = "这是要发出去的内容，用 to_review 放进审核" if op.sends else "不确定就用 ask_user 问"
             raise Rejected(f"这些变量的内容不是用户说的：{'、'.join(made_up)}。{hint}")
@@ -392,7 +403,10 @@ def check(raw: dict, s: Situation) -> Decision:
             raise Rejected(f"这些变量没填这次的内容（inputs）：{'、'.join(map(str, missing))}")
     elif tool in STEP_TOOLS:
         replayed = any(x.startswith("回放流程") for x in s.done)  # 回放完或回放到一半：接着当前画面操作，不从头来
-        if not s.building and not replayed:
+        # 上网查点东西：直接打开网址、在网页上看和点，不用先建流程（看完就回答的事，没有下次要回放的固定步骤）
+        browsing = ((tool == "open" and bool(_WEB.match(str(args.get("target", "")).strip())))
+                    or any(x.startswith("打开 http") and "失败" not in x for x in s.done))
+        if not s.building and not replayed and not browsing:
             if any(x.startswith(("保存流程", "记下了步骤")) for x in s.done):
                 raise Rejected("流程已经保存，不能再操作了。用 finish 或 fail 照实告诉用户结果")
             raise Rejected("要先用 reuse_flow 复用，或用 create_flow 新建，才能操作")
@@ -467,7 +481,16 @@ def check(raw: dict, s: Situation) -> Decision:
                        "做不下去就用 fail 照实说做了几遍")
     elif tool == "save_flow" and not s.building:
         raise Rejected("没有正在新建的流程。做完了就用 finish，做不了就用 fail")
-    return Decision(str(raw.get("think", "")), tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
+    return Decision(str(raw.get("think", "")), tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX], _reply(raw, s))
+
+
+def _reply(raw: dict, s: Situation) -> str:
+    """用户插了话才要回；只留一句，太长的截到第一句。"""
+    text = " ".join(str(raw.get("reply") or "").split())
+    if not s.new_words or not text:
+        return ""
+    first = re.split(r"(?<=[。！？!?])", text)[0]
+    return first if len(first) <= REPLY_MAX else first[:REPLY_MAX - 1] + "…"
 
 
 def judge_outcome(llm: LLM, goal: str, answer: str) -> str:
@@ -531,7 +554,8 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
     "grid": ({"find": {"type": "array", "items": _STR}}, ["find"]),
     "route": ({"to": _STR, "me": _STR, "avoid": {"type": "array", "items": _STR}}, ["to"]),
     "walk": ({"dir": _STR, "to": _STR, "turn": _STR, "max": {"type": "integer"}, "key": _STR}, []),
-    "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": _STR}, []),
+    "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": _STR,
+                  "picture": {"type": "boolean", "description": "控件里的字不全、和画面对不上时写 true：按画面截长图认字"}}, []),
     "wait_for": ({"text": _STR, "seconds": {"type": "number"}}, ["text"]),
     "calc": ({"expr": _STR, "numbers": {"type": "array", "items": {"type": "number"}},
               "op": {"type": "string", "enum": ["sum", "min", "max"]}}, []),
@@ -565,6 +589,15 @@ def _ask(llm: LLM, messages: list[Message], s: Situation, **kw) -> dict | None:
     return ask_json(llm, messages, **kw)
 
 
+SLOW_TIMES = 2  # 同一件事里想超时这么多次，后面的步骤就不再等它想
+
+
+def hurried(s: Situation, timeouts: int) -> bool:
+    """这一步要不要一上来就催（不写思考过程）。同一件事里已经想超时过几次，再照常想只是每一步都白等到超时、
+    再催一遍拿到同样的回答。只在错了能重来的地方这样做；错不起的（发消息、付钱）照样想清楚。"""
+    return s.tolerant and timeouts >= SLOW_TIMES
+
+
 def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = None, hurry: bool = False) -> Decision | None:
     """问下一步。不合规矩就把原因告诉模型再问；还不行返回 None：没有结论就是不动手。
     why：传一个列表进来，每次被拦下的原因都记在里面，好告诉用户卡在哪。"""
@@ -574,9 +607,13 @@ def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = No
     for attempt in range(retries + 1):
         # 全程思考：关了会错，开关来回切一次还要多等约 6 秒
         # 错了能重来的（游戏、小工具）不写思考过程，快得多；其余照常想（用户定的：错不起的地方要想清楚）
+        # 回合制的（数独、棋）例外：不想就下会顾不上对方的威胁、来回撤步
         # 催过的换成直接写 JSON：工具调用的格式偶尔会原地打转
-        raw = (ask_json(llm, messages, temperature=0.3, think=not s.tolerant) if hurry
-               else _ask(llm, messages, s, temperature=0, think=not s.tolerant))
+        # 错了能重来的（游戏）已经想超时一次、被掐断的这一步：不再想，凭当前画面先走一步（用户同意的，2026-11-07）；
+        # 下一步照常想。错不起的地方（发消息、付钱这类）照样要想清楚
+        think = (not s.tolerant or s.turn_based) and not (hurry and s.tolerant)
+        raw = (ask_json(llm, messages, temperature=0.3, think=think) if hurry
+               else _ask(llm, messages, s, temperature=0, think=think))
         if raw is None:
             return None
         try:

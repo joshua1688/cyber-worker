@@ -6,7 +6,7 @@ import hashlib
 import json
 import threading
 from contextlib import asynccontextmanager, suppress
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
@@ -15,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 
 from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.bootstrap import App
+from cyber_worker.engine.chat import quick_chat
 from cyber_worker.engine.lessons import LessonBook, shared
 from cyber_worker.engine.lessons import extract as extract_lessons
+from cyber_worker.engine.lessons import known as lesson_known
 from cyber_worker.engine.lessons import owner as lesson_owner
 from cyber_worker.engine.memory import InMemoryStore as MemoryStoreInMemory
 from cyber_worker.engine.memory import MemoryBook, extract
-from cyber_worker.engine.planner import Situation, classify_app, judge_outcome, plan, tidy_steps
+from cyber_worker.engine.planner import Situation, classify_app, hurried, judge_outcome, plan, tidy_steps
 from cyber_worker.engine.planner_eval import record_miss
 from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.review import Review
@@ -80,6 +82,23 @@ def _warm_ocr(app: App) -> None:
     threading.Thread(target=load, name="ocr-warmup", daemon=True).start()
 
 
+def _run_log(app):
+    """助手每做完一件事存一行：每次问模型时读画面、想、动手各用了几秒。只存在本机 user_data/runs/，按天一个文件，
+    和审计记录一样过了保留期就删。"""
+    folder = app.config.paths.user_data / "runs"
+    with suppress(OSError):
+        for old in sorted(folder.glob("*.jsonl"))[:-max(1, app.config.audit.keep_days)]:
+            old.unlink()
+
+    def write(run: dict) -> None:
+        now = datetime.now()
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"{now:%Y-%m-%d}.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": now.isoformat(timespec="seconds"), **run}, ensure_ascii=False) + "\n")
+
+    return write
+
+
 def _planner(app, api_state: dict | None = None):
     """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。api_state：后面才建好的东西（待审队列）放这里。"""
     api_state = api_state if api_state is not None else {}
@@ -87,8 +106,19 @@ def _planner(app, api_state: dict | None = None):
     book = MemoryBook(app.memory_store or MemoryStoreInMemory())
     skills = SkillStore()
 
+    def _too_long(task, e, *, retry):
+        """记下来：打转的样子（tail 是空的说明一个字没写出来，一直在想），好查原因。retry：催过、不想了还超时。"""
+        with suppress(OSError):
+            log = app.config.paths.user_data / "eval" / "too_long.jsonl"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "task": task, "retry": retry,
+                                    "why": str(e), "tail": e.partial}, ensure_ascii=False) + "\n")
+
+    slow: dict[str, int] = {}  # 这件事里想超时了几次（只记当前这件事）
+
     def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
-             groups=None, fresh=frozenset(), thoughts=()):
+             groups=None, fresh=frozenset(), thoughts=(), new_words=()):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         if llm is None or not llm.model:
             raise LiveError("还没选模型", "到 ⚙ 设置 › 模型服务 里选一个，再试一次。")
@@ -120,19 +150,25 @@ def _planner(app, api_state: dict | None = None):
                               done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
                               persona=persona, memory=book.lines() if app.config.assistant.remember else (),
                               skills=(*layers.texts(), *learned, *taught_block),
-                              allowed_tools=layers.tools, tolerant=layers.tolerant,
-                              groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts))
+                              allowed_tools=layers.tools, tolerant=layers.tolerant, turn_based=layers.turn_based,
+                              groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words))
         try:
+            if task not in slow:
+                slow.clear()
+            rushed = hurried(situation, slow.get(task, 0))
+            # 这一步走的哪一档，记进运行记录：催（不等它想）、想、不想（错了能重来又赶时间的）
+            step.gear = "催" if rushed else "想" if not situation.tolerant or situation.turn_based else "不想"
             try:
-                decided = plan(llm, situation, why=why)
+                decided = plan(llm, situation, why=why, hurry=rushed)
             except (LLMUnavailable, LLMTooLong) as e:  # 可能正忙，也可能这一步想太久：催一下再问一次
-                if isinstance(e, LLMTooLong) and e.partial:  # 记下来：打转的样子，好查原因
-                    with suppress(OSError):
-                        log = app.config.paths.user_data / "eval" / "too_long.jsonl"
-                        log.parent.mkdir(parents=True, exist_ok=True)
-                        with log.open("a", encoding="utf-8") as f:
-                            f.write(json.dumps({"task": task, "tail": e.partial}, ensure_ascii=False) + "\n")
-                decided = plan(llm, situation, why=why, hurry=True)
+                if isinstance(e, LLMTooLong):
+                    _too_long(task, e, retry=rushed)
+                    slow[task] = slow.get(task, 0) + 1
+                try:
+                    decided = plan(llm, situation, why=why, hurry=True)
+                except LLMTooLong as again:
+                    _too_long(task, again, retry=True)
+                    raise
             if why:  # 被硬规矩拦过：存成一道题，以后改说明书先跑它
                 category = next((e.key for e in layers.entries if e.group), "")
                 record_miss(app.config.paths.user_data / "eval" / "auto_cases.jsonl", situation, why, category)
@@ -141,7 +177,7 @@ def _planner(app, api_state: dict | None = None):
                 raise LiveError(f"这一步拿不定主意：{reason}", "换个说法再试一次。")
             return decided
         except LLMTooLong as e:
-            raise LiveError(str(e), "把这件事拆小一点，或者换个说法再试。") from e
+            raise LiveError("这一步太难了，模型想了很久也没想出下一步", "把这件事拆小一点，或者换个说法再试。") from e
         except LLMUnavailable as e:
             raise LiveError(f"连不上模型服务：{e}", "看看那台机器开着没有、网络通不通，再试一次。") from e
         except LLMError as e:
@@ -152,6 +188,15 @@ def _planner(app, api_state: dict | None = None):
             return judge_outcome(app.llm, goal, answer)
         except (LLMUnavailable, LLMError, LLMTooLong):
             return "unknown"  # 判不了不算没办成
+
+    def chat(text, history, persona):
+        """闲聊的短路：连不上、读不懂都回到完整的规划，不当成没回答。"""
+        if app.llm is None or not app.llm.model:
+            return None
+        try:
+            return quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else ())
+        except (LLMUnavailable, LLMError, LLMTooLong):
+            return None
 
     def learn(said):
         if not app.config.assistant.remember:
@@ -183,7 +228,8 @@ def _planner(app, api_state: dict | None = None):
         for cat in {e.key for e in layers.entries if e.group}:  # 好几个同类程序都学到的：提议升级到大类
             same_kind = [p for p in lesson_book.store.names()
                          if cat in {e.key for e in skills.layers(p, (p,), {}).entries if e.group}]
-            proposals = shared(lesson_book, same_kind)
+            had = lesson_book.items(f"@{cat}")  # 已经留在大类里的，不再提议一遍
+            proposals = [x for x in shared(lesson_book, same_kind) if not lesson_known(x, had)]
             if proposals:
                 proposal_store.save(proposals, cat)
 
@@ -193,7 +239,7 @@ def _planner(app, api_state: dict | None = None):
         except (LLMUnavailable, LLMError, LLMTooLong):
             return None  # 整理不了就不存，下次再学
 
-    return step, judge, learn, tidy, lessons
+    return step, judge, learn, tidy, lessons, chat
 
 
 def _reader(app):
@@ -238,13 +284,14 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio = Studio(app, run_idle_sec=studio_cfg.run_idle_sec if run_idle_sec is None else run_idle_sec,
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
     planner_state: dict = {}
-    step, judge, learn, tidy, lessons = _planner(app, planner_state)
+    step, judge, learn, tidy, lessons, chat = _planner(app, planner_state)
     holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
     service = None
     if app.review is not None:
         service = Review(app.review, lambda text: holder["live"].start(text), lambda: holder["live"].state())
     api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
                                        agent=app.live_agent, plan=step, judge=judge, learn=learn, tidy=tidy, lessons=lessons,
+                                       chat=chat, record=_run_log(app),
                                        read_text=_reader(app), review=service.add if service else None)
     holder["live"] = api.state.studio.live
     api.state.studio.review = service

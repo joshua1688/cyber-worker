@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 
 import numpy as np
 
@@ -73,7 +73,7 @@ class Gate:
         """每步之前、动作和延迟里频繁调用：急停抛 Cancelled，你动了鼠标或键盘抛 UserInterrupted。"""
 
 
-class RunStatus(str, Enum):
+class RunStatus(StrEnum):
     OK = "ok"
     ABORTED = "aborted"
     FAILED = "failed"

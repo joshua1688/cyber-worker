@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -21,6 +22,7 @@ from cyber_worker.flow.live import (
     just_moves,
     off_screen,
     parse_sum,
+    relocated,
     remember_viewed,
     said_names,
     same_number,
@@ -398,9 +400,9 @@ def agent_runner(answers, driver=None, library=None):
     queue = list(answers)
 
     def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
-             viewed=(), groups=None, fresh=frozenset(), thoughts=()):
+             viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=()):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
-                      "steers": steers, "persona": persona, "note": note, "thoughts": thoughts})
+                      "steers": steers, "persona": persona, "note": note, "thoughts": thoughts, "new_words": new_words})
         return queue.pop(0) if queue else D("finish", result="完")
 
     r = LiveRunner(lambda: (display, FakeTarget()), library or FakeLibrary(), sleep=lambda s: None,
@@ -465,7 +467,20 @@ def test_no_answer_from_the_model_does_nothing():
     r._make = lambda: (display, FakeTarget())
     r.start("做点事")
     st = wait_end(r)
-    assert st["status"] == "failed" and "能做的下一步" in st["error"] and not display.stopped
+    # 没有回答就不动手：不开程序、不出直播窗（「做点事」认不出要动手，虚拟屏也不先建）
+    assert st["status"] == "failed" and "能做的下一步" in st["error"] and not display.stopped and not st["live"]
+
+
+def test_the_display_is_ready_before_the_model_decides_to_open_a_program():
+    started = []
+    display = FakeDisplay()
+    real = display.start
+    display.start = lambda: (started.append(len(asked)), real())[1]
+    r, _, _, asked = agent_runner([D("open", target="计算器"), D("finish", result="开好了")])
+    r._agent_tools = lambda: (display, FakeDriver())
+    r.start("打开计算器")
+    st = wait_end(r)
+    assert st["status"] == "done" and len(started) == 1 and display.stopped  # 先建好、只建一次、收尾关掉
 
 
 def test_question_ends_without_opening_a_display():
@@ -598,6 +613,9 @@ def test_answer_to_a_question_and_interjection_reach_the_model():
         time.sleep(0.01)
     assert r.state()["status"] == "done"
     assert asked[1]["steers"] == ("1 加 1",) and "用户回答：1 加 1" in asked[1]["done"][-1]
+    assert (r.state()["told"], r.state()["heard"]) == (1, 1)
+    talk = r.state()["talk"][0]
+    assert talk["heard"] and talk["answer"]  # 回答它问的问题：照常进聊天框，不走气泡
 
 
 def test_answer_with_a_number_never_read_goes_back_once():
@@ -630,7 +648,8 @@ def test_flow_of_a_run_that_did_not_succeed_is_dropped():
 def test_memory_only_learns_from_what_the_user_said():
     heard = []
     r = LiveRunner(lambda: (FakeDisplay(), FakeTarget()), FakeLibrary(), sleep=lambda s: None,
-                   agent=lambda: (FakeDisplay(), FakeDriver()), plan=_scripted([D("finish", result="好")]), learn=heard.append)
+                   agent=lambda: (FakeDisplay(), FakeDriver()), plan=_scripted([D("finish", result="好")]), learn=heard.append,
+                   quiet=0)
     r.start("以后叫我老张")
     wait_end(r)
     end = time.time() + 1
@@ -1112,6 +1131,19 @@ def test_control_that_only_changed_state_is_still_the_same_one():
     assert target_moved({"target": "保存"}, {"e3": "保存"}, {}) == ""  # 按字写的，到时候按字找
 
 
+def test_a_redrawn_control_is_found_again_by_its_name():
+    """棋盘、手牌每动一下就整个重画，编号全换：只有一个同名的就是它，一次多步不用停。"""
+    planned = {"e1": "5行1列未开", "e2": "5行2列未开"}
+    now = {"e9": "5行1列=1", "e10": "5行2列未开"}
+    args, seen = relocated({"target": "e2"}, planned, now)
+    assert args == {"target": "e10"} and target_moved(args, seen, now) == ""
+    same = {"e9": "空", "e10": "空"}  # 同名的有两个：分不清，照旧不做
+    args, seen = relocated({"target": "e2"}, {"e2": "空"}, same)
+    assert args == {"target": "e2"} and "已经不在" in target_moved(args, seen, same)
+    args, _ = relocated({"target": "e1"}, {"e1": "保存"}, {"e1": "保存", "e5": "保存"})  # 还在原处的不动
+    assert args == {"target": "e1"}
+
+
 def test_typed_text_that_did_not_land_is_a_failure():
     driver = FakeDriver()
     driver.wrong = "别的字"
@@ -1287,3 +1319,227 @@ def test_a_run_of_only_arrow_keys_is_not_kept_as_a_flow():
     assert just_moves([Recorded("按 Up", shot, key="up")] * 10)
     assert not just_moves([Recorded("按 Up", shot, key="up")] * 3)
     assert not just_moves([Recorded("按 Up", shot, key="up")] * 9 + [Recorded("按 Enter", shot, key="enter")])
+
+
+def test_revisits_flag_a_position_seen_a_third_time_but_not_counters():
+    from cyber_worker.flow.live import _Revisits
+    r = _Revisits()
+    a = ["已移动 1 次", "3行2列 6", "3行3列 空"]
+    b = ["已移动 2 次", "3行2列 空", "3行3列 6"]
+    assert r.after(a) == "" and r.after(b) == ""
+    assert r.after(["已移动 3 次", *a[1:]]) == ""  # 第二次：还可能是正常的回头
+    assert "出现过 2 次" in r.after(["已移动 5 次", *a[1:]])
+    maze = ["面朝东。前方：通路  左边：墙  右边：墙"]  # 迷宫里一样的走廊到处都是：按位置分
+    assert all(r.after(maze, ((x, 0), 1)) == "" for x in range(5))
+    assert r.after([]) == ""
+
+
+def test_retro_keeps_each_thought_next_to_what_happened():
+    from cyber_worker.flow.live import Run, retro
+    run = Run("r", "走迷宫")
+    run.trace += ["往西走（撞墙）", "用户刚补充：别找栅栏了，直接去出口"]
+    run.retro += [*run.trace[:1]]
+    run.retro_at = 1
+    run.retro.append("想：拉杆拉过了，回去看栅栏")
+    run.trace.append("往东走")
+    # 复盘：当时怎么想的夹在做了什么中间，纠正在说的那一步，最后一步的结果也在
+    assert retro(run) == ["往西走（撞墙）", "想：拉杆拉过了，回去看栅栏", "用户刚补充：别找栅栏了，直接去出口", "往东走"]
+    assert retro(Run("r", "x")) == []
+
+
+def test_saying_done_while_the_screen_says_not_yet_is_sent_back():
+    from cyber_worker.flow.live import left_on_screen
+    hud = ["6×6 数独：每行、每列、每个宫里 1-6 各出现一次。还空着 10 格。先点一个空格"]
+    assert left_on_screen("数独填完了，全部正确。", hud) == "还空着 10 格"
+    assert left_on_screen("拼好了", ["剩余：3"]) == "剩余：3"
+    assert left_on_screen("数独填完了", ["还空着 0 格"]) == ""  # 真做完了
+    assert left_on_screen("占位", hud) == "还空着 10 格"  # 没说做完也是交差：核对一次
+    assert left_on_screen("全部正确", ["第 3 关"]) == ""
+    assert left_on_screen("我赢了", ["你赢了！一共出了 5 手", "右家还剩 5 张，左家还剩 7 张"]) == ""  # 剩的是对手的牌
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS 才有虚拟屏")
+def test_a_window_the_screenshot_tool_cannot_grab_is_cut_from_the_live_frames():
+    import subprocess
+
+    import cv2
+
+    from cyber_worker.flow.io.base import WindowGeometry
+    from cyber_worker.flow.io.mac_live import MacVirtualDisplay, capture_on
+
+    display = MacVirtualDisplay()
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[100:200, 300:500] = 200
+    display._frames = type("F", (), {"latest": cv2.imencode(".png", frame)[1].tobytes()})()
+    display._id = 1
+    import cyber_worker.flow.io.mac_live as ml
+    real = ml.Quartz.CGDisplayBounds
+    ml.Quartz.CGDisplayBounds = lambda _id: type("B", (), {"origin": type("O", (), {"x": 2000.0, "y": 0.0})(),
+                                                           "size": type("S", (), {"width": 1920.0, "height": 1080.0})()})()
+    try:
+        def fails(_geo):
+            raise subprocess.CalledProcessError(1, "screencapture")
+        img = capture_on(display, fails)(WindowGeometry(2300, 100, 200, 100, scale=1.0))
+    finally:
+        ml.Quartz.CGDisplayBounds = real
+    assert img.shape[:2] == (100, 200) and int(img.min()) >= 190  # 裁到的正是那个窗口
+
+
+def test_a_fresh_page_starts_a_fresh_conversation():
+    r, _, _, asked = agent_runner([D("finish", result="你好呀"), D("finish", result="又见面了")])
+    r.say("你好")
+    wait_end(r)
+    assert r.forget() is True  # 页面刷新：忘掉刚才的对话
+    r.say("你好")
+    wait_end(r)
+    assert asked[-1]["history"] == ()  # 新的这一句看不到之前的对话
+
+
+def test_questions_sent_while_it_is_still_thinking_are_answered_together_next():
+    import threading as th
+    gate = th.Event()
+    answers = iter([D("finish", result="我会算数"), D("finish", result="我叫小张")])
+    asked = []
+
+    def plan(task, *a, **k):
+        asked.append(task)
+        if len(asked) == 1:
+            gate.wait(2)  # 还在想第一句的时候，第二句到了
+        return next(answers)
+
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, FakeDriver()), plan=plan)
+    r.say("你会什么")
+    time.sleep(0.05)
+    assert r.say("你叫什么")[1] == "queued"  # 没动手：排队，不当插话
+    assert r.say("你几岁")[1] == "queued"
+    gate.set()
+    end = time.time() + 3
+    while (len(asked) < 2 or r.state()["status"] in ("running", "waiting")) and time.time() < end:
+        time.sleep(0.01)
+    assert asked == ["你会什么", "你叫什么\n你几岁"] and r.state()["result"] in ("我叫小张", "") and r.state()["status"] == "done"
+    assert r.state()["prev"]["text"] == "你会什么" and r.state()["prev"]["status"] == "done"  # 页面靠它给上一句收尾
+
+
+def test_small_talk_takes_the_short_road_and_work_does_not():
+    from cyber_worker.flow.live import tasky
+    asked = []
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, FakeDriver()), plan=lambda *a, **k: asked.append(a[0]) or D("finish", result="开好了"),
+                   chat=lambda text, history, persona: "我是小张，有事你说。" if "谁" in text else None)
+    r.say("你是谁")
+    st = wait_end(r)
+    assert st["note"] == "我是小张，有事你说。" and asked == [] and not st["task"]  # 闲聊：不走完整规划，也不算干活
+    r.say("你今天怎么样")
+    st = wait_end(r)
+    assert st["note"] == "开好了" and asked == ["你今天怎么样"] and st["task"]  # 短路拿不准：回到完整规划，算干活
+    assert tasky("打开计算器算一下 1+1") and tasky("帮我记一下明天买牛奶") and not tasky("你是谁")
+
+
+def test_batch_goes_on_when_the_program_redraws_every_control():
+    """扫雷、数独这类每点一下整盘重画、编号全换：按名字认得出就接着点，不用点一下问一次。"""
+    driver = FakeDriver(page=(("e1", "1行1列未开"), ("e2", "1行2列未开"), ("e3", "1行3列未开")))
+    clicked = []
+
+    def click(ref):
+        name = dict(driver.page)[ref]
+        clicked.append(name)
+        n = len(clicked) * 10  # 整盘重画：编号全是新的，点过的那格变成数字
+        driver.page = [(f"e{n + i}", "已开" if t == name else t) for i, (_, t) in enumerate(driver.page)]
+
+    driver.click = click
+    batch = D("steps", list=[{"tool": "click", "args": {"target": r}} for r in ("e1", "e2", "e3")])
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="扫雷", inputs={}), batch, D("finish", result="好")], driver)
+    r.start("点开")
+    assert wait_end(r)["status"] == "done"
+    assert clicked == ["1行1列未开", "1行2列未开", "1行3列未开"] and len(asked) == 3
+
+
+def test_every_ask_is_timed_and_handed_over_when_the_task_ends():
+    kept = []
+    r, _, _, _ = agent_runner([D("create_flow", name="x", app="记事本", inputs={}), D("click", target="e1"),
+                               D("finish", result="好")])
+    r._record = kept.append
+    r.start("写")
+    wait_end(r)
+    asks = kept[0]["asks"]
+    assert kept[0]["status"] == "done" and [a["tool"] for a in asks] == ["create_flow", "click", "finish"]
+    assert all({"at", "read", "think", "act"} <= set(a) for a in asks) and any("点击" in x for x in asks[1]["did"])
+
+
+def test_read_all_stitches_screenshots_when_controls_have_no_text():
+    """读不到控件上的字的程序：程序自己一屏屏滚着截图拼成长图，认一次字，中间不问模型。"""
+    content = np.random.default_rng(3).integers(0, 255, (900, 100, 3), dtype=np.uint8)
+    driver = FakeDriver(page=(("e1", ""),))
+    top = {"y": 0}
+    driver.capture = lambda: content[top["y"]:top["y"] + 300]
+    driver.scroll = lambda direction, amount=5, ref=None: top.update(y=min(top["y"] + 200, 600))
+    seen_heights = []
+
+    def read(image):
+        seen_heights.append(image.shape[0])
+        return "张三：周六爬山\n李四：好的"
+
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="聊天", inputs={}), D("read_all"), D("finish", result="好")],
+                                  driver)
+    r._read_text = read
+    r.start("看看群里说了什么")
+    assert wait_end(r)["status"] == "done"
+    assert seen_heights == [900] and len(asked) == 3  # 整页拼成一张，只认一次、只问三次模型
+    assert any("截长图读全部" in x and "到头了" in x for x in asked[-1]["done"])
+
+
+def test_words_sent_while_it_thinks_answer_the_question_it_then_asks():
+    """它还在想的时候你又说了一句，接着它问了个问题：排着队的那句就是回答，不让你对着问题等到超时。"""
+    import threading as th
+    gate = th.Event()
+    asked = []
+
+    def plan(task, building, variables, done, *a, **k):
+        asked.append(tuple(done))
+        if len(asked) == 1:
+            gate.wait(2)
+            return D("ask_user", question="用哪个搜索引擎？")
+        return D("finish", result="用谷歌搜了")
+
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, FakeDriver()), plan=plan)
+    r.say("帮我搜一下")
+    time.sleep(0.05)
+    assert r.say("谷歌")[1] == "queued"
+    gate.set()
+    st = wait_end(r)
+    assert st["status"] == "done" and st["text"] == "帮我搜一下" and len(asked) == 2  # 同一件事里接着做，没有另开一句
+    assert any("用户回答：谷歌" in x for x in asked[1]) and st["talk"][0]["answer"]
+
+
+def test_a_variable_inside_a_web_address_is_filled_before_opening():
+    r, driver, _, _ = agent_runner([D("create_flow", name="搜索", inputs={"搜索词": "长江多长"}),
+                                    D("open", target="https://example.com/s?wd={搜索词}"), D("finish", result="好")])
+    r.start("上网搜一下长江多长")
+    wait_end(r)
+    assert ("open", "https://example.com/s?wd=长江多长") in driver.calls
+
+
+def test_a_long_task_goes_on_while_it_keeps_seeing_new_things():
+    """步数上限只拦「在耗」的：一直有新东西（新的字）就接着做，不会走到 60 步被一刀切。"""
+    driver = FakeDriver()
+    driver.click = lambda ref: driver.page.append((f"n{len(driver.page)}", f"新内容{len(driver.page)}"))
+    targets = ["e1", *[f"n{i}" for i in range(2, 76)]]  # 每次点刚出来的那个：不是原地重复
+    answers = [D("create_flow", name="x", app="长任务", inputs={}), *[D("click", target=t) for t in targets],
+               D("finish", result="做完了")]
+    r, _, _, asked = agent_runner(answers, driver)
+    r.start("做一件很长的事")
+    assert wait_end(r)["status"] == "done" and len(asked) == 77
+
+
+def test_reading_upwards_is_remembered_top_to_bottom_and_says_both_ends():
+    from cyber_worker.flow.live import both_ends, keep_in_order
+
+    viewed = {"最新的一条": None, "中间一条": None}
+    keep_in_order(viewed, ["最早的一条", "中间一条", "最新的一条"])
+    assert list(viewed) == ["最早的一条", "中间一条", "最新的一条"]
+    assert "最上面是：「最早的一条" in both_ends(list(viewed)) and "最新的一条」" in both_ends(list(viewed))

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.config import save_value
+from cyber_worker.engine.lessons import LessonBook, known
 
 router = APIRouter(prefix="/api/memory")
 CATEGORY = "@"  # 经验存储里，大类的经验用「@大类名」做键，和具体程序分开
@@ -80,11 +81,19 @@ def everything(request: Request):
             for i, x in enumerate(lessons.load(p))]
     pending = [{"category": c, "i": i, **x} for c in proposals.names() for i, x in enumerate(proposals.load(c))]
     return {"remember": cfg.remember, "learn": cfg.learn,
-            "about": [{"i": i, "content": x.get("content", ""), "quote": x.get("quote", ""), "at": x.get("at", "")}
-                      for i, x in enumerate(memory.load())],
+            "about": [{"i": i, "kind": x.get("kind", "fact"), "content": x.get("content", ""), "quote": x.get("quote", ""),
+                       "at": x.get("at", "")} for i, x in enumerate(memory.load())],
             "lessons": learned, "kept": kept, "pending": pending,
             "apps": _kinds(_app(request), [x["program"] for x in learned]),
-            "categories": [{"key": k, "title": _skills().title_of(k)} for k in _skills().categories]}
+            "categories": [_category(k) for k in _skills().categories]}
+
+
+def _category(key: str) -> dict:
+    """一个分类：中文名、父级（侧栏画成树）、本事按哪几组分（表格的分组顺序）。"""
+    skills = _skills()
+    c = skills.categories[key]
+    return {"key": key, "title": skills.title_of(key), "parent": c.extends if c.extends in skills.categories else "",
+            "fields": list(c.lesson_fields)}
 
 
 @router.patch("")
@@ -193,9 +202,12 @@ def keep(category: str, i: int, request: Request):
     if not 0 <= i < len(items):
         raise HTTPException(404, "没有这一条，可能已经处理过了")
     item = items[i]
-    lessons.save([*lessons.load(CATEGORY + category),
-                  {k: item[k] for k in ("situation", "action") if k in item} | {"confirmed": len(item.get("programs", []))}],
-                 CATEGORY + category)
+    key, book = CATEGORY + category, LessonBook(lessons)
+    entry = {k: item[k] for k in ("situation", "action") if k in item} | {"confirmed": len(item.get("programs", [])) or 1}
+    if known(entry, book.items(key)):  # 大类里已经有情况相近的一条：合并（加一次验证），不重复记
+        book.add(key, [entry])
+    else:
+        lessons.save([*lessons.load(key), entry], key)
     proposals.save([x for n, x in enumerate(items) if n != i], category)
     return everything(request)
 

@@ -9,6 +9,7 @@ CGVirtualDisplay 没有官方文档，系统升级可能失效，所以出错都
 from __future__ import annotations
 
 import base64
+import gc
 import json
 import os
 import plistlib
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import CoreMedia
@@ -110,28 +112,41 @@ class MacVirtualDisplay:
         self._stream = None
         self._frames = None
 
+    @staticmethod
+    def _make_display():
+        """建一块虚拟屏；系统没建出来就抛错（由 start 重试）。"""
+        d = objc.lookUpClass("CGVirtualDisplayDescriptor").alloc().init()
+        d.setName_("赛博打工人")
+        d.setMaxPixelsWide_(WIDTH)
+        d.setMaxPixelsHigh_(HEIGHT)
+        d.setSizeInMillimeters_((WIDTH * 0.25, HEIGHT * 0.25))
+        d.setVendorID_(0xC0DE)
+        d.setProductID_(1)
+        d.setSerialNum_(SERIAL)
+        display = objc.lookUpClass("CGVirtualDisplay").alloc().initWithDescriptor_(d)
+        settings = objc.lookUpClass("CGVirtualDisplaySettings").alloc().init()
+        settings.setHiDPI_(0)
+        settings.setModes_([objc.lookUpClass("CGVirtualDisplayMode").alloc()
+                            .initWithWidth_height_refreshRate_(WIDTH, HEIGHT, 60)])
+        if display is None or not display.applySettings_(settings) or not display.displayID():
+            raise RuntimeError("系统没有建出虚拟屏")
+        return display
+
     def start(self) -> Rect:
         if not Quartz.CGPreflightScreenCaptureAccess():
             raise LiveError("没有屏幕录制权限，看不到虚拟屏的画面",
                             "到 系统设置 › 隐私与安全性 › 屏幕录制 里打开终端的权限，然后重启工作室。")
-        try:
-            d = objc.lookUpClass("CGVirtualDisplayDescriptor").alloc().init()
-            d.setName_("赛博打工人")
-            d.setMaxPixelsWide_(WIDTH)
-            d.setMaxPixelsHigh_(HEIGHT)
-            d.setSizeInMillimeters_((WIDTH * 0.25, HEIGHT * 0.25))
-            d.setVendorID_(0xC0DE)
-            d.setProductID_(1)
-            d.setSerialNum_(SERIAL)
-            display = objc.lookUpClass("CGVirtualDisplay").alloc().initWithDescriptor_(d)
-            settings = objc.lookUpClass("CGVirtualDisplaySettings").alloc().init()
-            settings.setHiDPI_(0)
-            settings.setModes_([objc.lookUpClass("CGVirtualDisplayMode").alloc()
-                                .initWithWidth_height_refreshRate_(WIDTH, HEIGHT, 60)])
-            if display is None or not display.applySettings_(settings) or not display.displayID():
-                raise RuntimeError("系统没有建出虚拟屏")
-        except Exception as e:
-            raise LiveError("这个系统版本建不了虚拟屏", f"系统返回：{e}") from e
+        display, error = None, None
+        for attempt in range(3):  # 上一个任务的虚拟屏刚关、系统还没收走时建不出来：清一下、等一会儿再建
+            try:
+                display = self._make_display()
+                break
+            except Exception as e:  # noqa: BLE001 —— 系统接口报什么都只是「这次没建出来」
+                error = e
+                gc.collect()
+                time.sleep(1 + attempt)
+        if display is None:
+            raise LiveError("虚拟屏没建出来", f"可能是上一个任务的虚拟屏还没关掉，等几秒再试。系统返回：{error}")
         self._display, self._id = display, int(display.displayID())
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:  # 系统要一会儿才把它排进显示器列表
@@ -187,6 +202,22 @@ class MacVirtualDisplay:
     def frame(self) -> bytes | None:
         return self._frames.latest if self._frames is not None else None
 
+    def crop(self, x: float, y: float, w: float, h: float) -> np.ndarray | None:
+        """从直播用的画面流里把屏幕上这一块裁出来（全局坐标，点）。没有画面、不在这块屏上就返回 None。"""
+        data = self.frame()
+        if data is None or not self._id:
+            return None
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        b = Quartz.CGDisplayBounds(self._id)
+        k = img.shape[1] / b.size.width  # 画面像素 / 点
+        x0, y0 = round((x - b.origin.x) * k), round((y - b.origin.y) * k)
+        x1, y1 = round(x0 + w * k), round(y0 + h * k)
+        if x0 < 0 or y0 < 0 or x1 > img.shape[1] or y1 > img.shape[0] or x1 <= x0 or y1 <= y0:
+            return None
+        return img[y0:y1, x0:x1].copy()
+
     def stop(self) -> None:
         stream, self._stream = self._stream, None
         if stream is not None:
@@ -195,6 +226,19 @@ class MacVirtualDisplay:
             stopped.wait(3)
         self._id = 0
         self._display = None  # 放掉引用，虚拟屏就没了；进程崩溃时也一样
+
+
+def capture_on(display: MacVirtualDisplay, capture):
+    """截虚拟屏上的窗口：先按窗口截；系统截屏工具截不到（虚拟屏上的区域它截不了）就从直播的画面流里裁。"""
+    def grab(geo):
+        try:
+            return capture(geo)
+        except (subprocess.SubprocessError, OSError):
+            img = display.crop(geo.x, geo.y, geo.width, geo.height)
+            if img is None:
+                raise
+            return img
+    return grab
 
 
 def _attr(element, name):
@@ -267,6 +311,18 @@ def _toggle_mark(element, role) -> str:
     return TOGGLE_ON if value == 1 else TOGGLE_OFF if value == 0 else ""
 
 
+def _grab(capture, geo):
+    """截窗口。系统截屏工具偶尔失败一下（返回错误、卡住）：等一会儿再截，三次都不行才报错。"""
+    for attempt in range(3):
+        try:
+            return capture(geo)
+        except (subprocess.SubprocessError, OSError):
+            if attempt == 2:
+                raise
+            time.sleep(0.5)
+    return None
+
+
 def _rect(element) -> Rect | None:
     pos, size = _attr(element, "AXPosition"), _attr(element, "AXSize")
     if pos is None or size is None:
@@ -285,6 +341,9 @@ _ROLES = {"AXButton": "", "AXLink": "", "AXCheckBox": "", "AXRadioButton": "", "
           "AXMenuItem": "",
           "AXStaticText": "", "AXTextField": "输入框", "AXTextArea": "输入框", "AXSearchField": "输入框", "AXComboBox": "输入框"}
 _INPUTS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
+BROWSER, BROWSER_NAME = "com.apple.Safari", "Safari"  # 打开网址用它：它的网页内容读得到控件（Chrome 不改启动设定读不到）
+GOTO_WAIT = 6.0  # 打开网址后最多等这么久看网页开始变
+URL_SAFE = ":/?&=%#+@,;~-._!$'()*"  # 网址里本来就能有的符号，不转码
 _TOGGLES = {"AXCheckBox", "AXRadioButton"}
 _SHEETS = {"AXSheet", "AXPopover", "AXMenu"}
 _DIALOGS = {"AXDialog", "AXSystemDialog", "AXFloatingWindow"}
@@ -488,7 +547,8 @@ class MacApp:
 
     def open(self, target: str) -> None:
         if "://" in target or target.startswith("www."):
-            raise LiveError("这一版还不能打开网页，只能操作电脑上的程序")
+            self._goto(target if "://" in target else f"https://{target}")
+            return
         if not AX.AXIsProcessTrusted():
             raise LiveError("没有辅助功能权限", "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
         raw = target.strip().removesuffix(".app")
@@ -526,6 +586,27 @@ class MacApp:
                     return
             time.sleep(0.1)
         raise LiveError(f"{target}打开了，但窗口一直没出来。再用 open 打开一次试试")
+
+    def _goto(self, url: str) -> None:
+        """打开网址：让系统把网址交给这次任务自己开的浏览器（和在别的程序里点一个链接一样），它在当前窗口开一个新标签页。
+        不往地址栏里写字再按回车：浏览器在后台时，地址栏写进去的字它不认，回车也不跳转（实测一直停在原来的网页）。"""
+        mine = next((m for m in self._opened if m["bundle"] == BROWSER), None)
+        if mine is None:
+            self.open(BROWSER_NAME)
+        elif mine is not self._now:
+            self._use(mine)
+        before = self._looks()
+        url = urllib.parse.quote(url, safe=URL_SAFE)  # 搜索词里的中文、空格要转码，不然系统不当它是网址
+        done = subprocess.run(["open", "-g", "-b", BROWSER, url], capture_output=True, text=True)
+        if done.returncode != 0:
+            raise LiveError(f"这个网址打不开：{(done.stderr or '').strip()[:80] or url}")
+        deadline = time.monotonic() + GOTO_WAIT
+        while time.monotonic() < deadline and not self._changed(before):  # 新标签页出来、网页开始加载
+            pass
+        self._input, self._unsure = None, None
+
+    def _web(self) -> bool:
+        return self._now.get("bundle") == BROWSER
 
     def _use(self, mine: dict) -> None:
         self._screen_at = None
@@ -790,14 +871,22 @@ class MacApp:
     def app_name(self) -> str:
         return str(self._cg_window()["kCGWindowOwnerName"])
 
+    def _bounds(self) -> Rect:
+        """窗口在哪、多大。程序一时不回应（网页刷新时常见）读不到，就用系统窗口列表里记的。"""
+        got = _rect(self._win)
+        if got is not None:
+            return got
+        b = self._cg_window()["kCGWindowBounds"]
+        return (float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"]))
+
     def geometry(self) -> WindowGeometry:
-        x, y, w, h = _rect(self._win)
+        x, y, w, h = self._bounds()
         geo = WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"]))
-        return WindowGeometry(x, y, w, h, scale=self._capture(geo).shape[1] / w, handle=geo.handle)
+        return WindowGeometry(x, y, w, h, scale=_grab(self._capture, geo).shape[1] / w, handle=geo.handle)
 
     def capture(self) -> np.ndarray:
-        x, y, w, h = _rect(self._win)
-        return self._capture(WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
+        x, y, w, h = self._bounds()
+        return _grab(self._capture, WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
 
     def press_at(self, x: float, y: float) -> None:
         """回放：按这个位置上的东西（输入框就是点进去）。"""
@@ -933,7 +1022,8 @@ class MacApp:
             return
         before = self._looks()
         confirm = self._input is not None and key.casefold() in {"enter", "return", "回车"}
-        if confirm and AX.AXUIElementPerformAction(self._input, "AXConfirm") in (0, AX_BUSY):
+        # 网页里的输入框：「确认」它答应了却什么也不做（搜索不会开始），要发真的回车键
+        if confirm and not self._web() and AX.AXUIElementPerformAction(self._input, "AXConfirm") in (0, AX_BUSY):
             if not self._changed(before):  # 程序说确认了不等于真的确认了（有的程序什么也不做就答应）
                 self._unsure = key.casefold()
             return
@@ -1043,9 +1133,19 @@ class MacApp:
                 self._unsure = same
 
     def mouse_event(self, kind: str, x: float, y: float, button: str = "left") -> None:
+        """按下、拖着走、松开（长按和拖动用）。和点击一样写明是哪个窗口的事：程序在后台时，
+        不写窗口的鼠标事件它不收（实测长按、拖动都没反应，按钮连「按下」都没收到）。"""
         code, down, up, moved = _BUTTONS[button]
-        event = {"down": down, "up": up, "drag": moved}[kind]
-        Quartz.CGEventPostToPid(self._pid, Quartz.CGEventCreateMouseEvent(None, event, (x, y), code))
+        event = Quartz.CGEventCreateMouseEvent(None, {"down": down, "up": up, "drag": moved}[kind], (x, y), code)
+        try:
+            number = int(self._cg_window()["kCGWindowNumber"])
+        except LiveError:
+            number = 0
+        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, 1)
+        if number:
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointer, number)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, number)
+        Quartz.CGEventPostToPid(self._pid, event)
 
     def hover(self, ref: str) -> None:
         self.hover_at(*self._center(ref))
@@ -1064,6 +1164,16 @@ class MacApp:
     def clear_field(self) -> None:
         self._fresh = True
 
+    @staticmethod
+    def _close_pages(pid: int) -> None:
+        """收尾：把这次开的网页都关掉再退出浏览器。不关的话，下次打开它会把上次的网页原样摆出来，
+        模型看到的就是上一件事留下的搜索结果（实测它照着旧结果回答过）。"""
+        for window in _attr(AX.AXUIElementCreateApplication(pid), "AXWindows") or []:
+            button = _attr(window, "AXCloseButton")
+            if button is not None:
+                AX.AXUIElementPerformAction(button, "AXPress")
+        time.sleep(0.3)  # 等窗口真的关上，再退出才不会被记成「退出时还开着」
+
     def close(self) -> None:
         for mine in self._opened:
             if mine["home"]:  # 放回原处，下次打开不会跑到一块已经没了的屏幕上
@@ -1073,6 +1183,8 @@ class MacApp:
                 subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to quit saving no'],
                                capture_output=True, timeout=5)
             else:
+                if mine["bundle"] == BROWSER:
+                    self._close_pages(mine["pid"])
                 mine["app"].terminate()  # 只关这次自己打开的
         for bundle in self._launched - {mine["bundle"] for mine in self._opened}:  # 开了却没出窗口的也关掉
             for running in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
@@ -1144,14 +1256,22 @@ class MacCalculator:
     def app_name(self) -> str:
         return str(self._cg_window()["kCGWindowOwnerName"])
 
+    def _bounds(self) -> Rect:
+        """窗口在哪、多大。程序一时不回应（网页刷新时常见）读不到，就用系统窗口列表里记的。"""
+        got = _rect(self._win)
+        if got is not None:
+            return got
+        b = self._cg_window()["kCGWindowBounds"]
+        return (float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"]))
+
     def geometry(self) -> WindowGeometry:
-        x, y, w, h = _rect(self._win)
+        x, y, w, h = self._bounds()
         geo = WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"]))
-        return WindowGeometry(x, y, w, h, scale=self._capture(geo).shape[1] / w, handle=geo.handle)
+        return WindowGeometry(x, y, w, h, scale=_grab(self._capture, geo).shape[1] / w, handle=geo.handle)
 
     def capture(self) -> np.ndarray:
-        x, y, w, h = _rect(self._win)
-        return self._capture(WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
+        x, y, w, h = self._bounds()
+        return _grab(self._capture, WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
 
     def press_at(self, x: float, y: float) -> None:
         err, element = AX.AXUIElementCopyElementAtPosition(AX.AXUIElementCreateApplication(self._pid), x, y, None)

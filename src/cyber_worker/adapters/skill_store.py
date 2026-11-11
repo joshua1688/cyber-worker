@@ -9,6 +9,7 @@ aliases / keywords（怎么认出来）、dimensions（六个维度上的默认�
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,6 +92,16 @@ class Layers:
         deepest = [e for e in groups if e.key not in parents]
         dims = self.dims
         return bool(deepest) and all(str(dims[e.key].get("出错代价", "")).startswith("能重来") for e in deepest)
+
+    @property
+    def turn_based(self) -> bool:
+        """最细的那层不赶时间（回合制、轮流、可以慢慢想）：错了能重来也照常想。
+        数独、华容道、井字棋不想就下：一步顾不上对方的威胁、来回撤步，想得太久的回答还会被掐断。"""
+        groups = [e for e in self.entries if e.group]
+        parents = {e.extends for e in groups}
+        dims = self.dims
+        return any(re.search(r"回合|轮流|慢慢", str(dims[e.key].get("实时性", "")))
+                   for e in groups if e.key not in parents)
 
 
 class SkillStore:

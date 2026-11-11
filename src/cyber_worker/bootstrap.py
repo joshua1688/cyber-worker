@@ -160,9 +160,10 @@ def _platform_sound() -> Sound:
 def _platform_agent(io):
     if sys.platform == "darwin":
         def make():
-            from cyber_worker.flow.io.mac_live import MacApp, MacVirtualDisplay
+            from cyber_worker.flow.io.mac_live import MacApp, MacVirtualDisplay, capture_on
 
-            return MacVirtualDisplay(), MacApp(io.capture)
+            display = MacVirtualDisplay()
+            return display, MacApp(capture_on(display, io.capture))
 
         return make
     return None

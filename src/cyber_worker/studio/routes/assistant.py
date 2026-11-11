@@ -60,11 +60,20 @@ def state(request: Request):
     return {"supported": live.supported, "run": live.state()}
 
 
+@router.post("/forget")
+def forget(request: Request):
+    """页面刚打开：聊天窗是空的，模型也忘掉之前的对话，看到的和它记得的一致。"""
+    return {"forgot": studio(request).live.forget()}
+
+
 @router.post("/run")
 def run(body: RunRequest, request: Request):
     try:
-        run_id, steered = studio(request).live.say(body.text, body.persona)
-        return {"id": run_id, "steered": steered}
+        live = studio(request).live
+        run_id, kind = live.say(body.text, body.persona)
+        steered = kind is True
+        return {"id": run_id, "steered": steered, "queued": kind == "queued",
+                "n": (live.state() or {}).get("told", 0) if steered else 0}
     except LiveBusy as e:
         raise HTTPException(409, "上一个任务还在做，先等它做完或点「停下」") from e
     except LiveError as e:

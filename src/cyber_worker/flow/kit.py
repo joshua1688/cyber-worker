@@ -16,6 +16,7 @@ MOVES = {"Up": (-1, 0), "Down": (1, 0), "Left": (0, -1), "Right": (0, 1)}
 
 def parse_grid(texts) -> list[list[str]]:
     """画面上「第 N 行：口 墙 头 …」这样的格子地图（一段字里有好几行也认）。没有就是空的。"""
+    texts = list(texts)  # 可能是只能走一遍的生成器：下面要看两遍
     rows: dict[int, list[str]] = {}
     for text in texts:
         for part in re.split(r"(?=第\s*\d+\s*行)", text):
@@ -27,8 +28,28 @@ def parse_grid(texts) -> list[list[str]]:
             if cells:
                 rows[int(m[1])] = cells
     if not rows:
-        return []
+        return plain_map(texts)
     return [rows.get(r, []) for r in range(max(rows) + 1)]
+
+
+MAP_ROWS, MAP_COLS = 3, 3  # 至少这么多行、每行这么多格才当成地图：短的可能只是几个词
+
+
+def plain_map(texts) -> list[list[str]]:
+    """没有写「第 N 行」的地图：就是一行行一样长的字符（"#####" / "#我.G#" / "#####"），一个字符一格。
+    画面上读出来时，可能整张地图是一段字（换行变成了空格），也可能一行是一段：所以把所有的字按空白切开，
+    找连着的、一样长的那一串，够多行才算，取最长的一串。"""
+    rows = [row for text in texts for row in text.split()]
+    best: list[str] = []
+    run: list[str] = []
+    for row in [*rows, ""]:
+        if run and len(row) == len(run[0]):
+            run.append(row)
+            continue
+        if len(run) >= MAP_ROWS and len(run) > len(best):
+            best = run
+        run = [row] if len(row) >= MAP_COLS else []
+    return [list(r) for r in best]
 
 
 def find(grid: list[list[str]], symbol: str) -> list[tuple[int, int]]:

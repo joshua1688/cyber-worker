@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import socket
 import time
 import urllib.error
 import urllib.request
@@ -97,7 +96,7 @@ class OpenAICompatLLM:
         except urllib.error.HTTPError as e:  # 连上了，服务说不行
             detail = e.read().decode("utf-8", "replace")[:300]
             raise LLMError(f"大模型服务报错（{e.code}）：{detail}", e.code) from e
-        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             reason = getattr(e, "reason", e)
             raise LLMUnavailable(f"连不上大模型（{self.base_url}）：{reason}") from e
         try:
@@ -186,10 +185,12 @@ class OpenAICompatLLM:
                     parts.append(_delta(payload, calls))
                     if calls is not None and not calls and WRITTEN_END in parts[-1] and _written_call("".join(parts)):
                         break  # 把调用写成了字，写完一遍还会接着重复写：读到一遍就够了
+                    if not calls and "}" in parts[-1] and _answered_then_more("".join(parts)):
+                        break  # 回答写完了还在接着写（复读同一段、一直写「}」）：收下写完的那一个
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
             raise LLMError(f"大模型服务报错（{e.code}）：{detail}", e.code) from e
-        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             reason = getattr(e, "reason", e)
             if isinstance(reason, TimeoutError):  # socket.timeout 也是它
                 raise LLMUnavailable(f"大模型 {self.timeout:.0f} 秒没有动静（{self.base_url}）") from e
@@ -224,3 +225,34 @@ def api_key(env_file: str | os.PathLike = ".env") -> str | None:
 def from_config(cfg, env_file: str | os.PathLike = ".env") -> OpenAICompatLLM:
     """按 config.toml 的 [llm] 建客户端（不连网，用到时才连）。"""
     return OpenAICompatLLM(cfg.base_url, cfg.model, api_key=api_key(env_file), timeout=cfg.timeout)
+
+
+def _answered_then_more(text: str) -> bool:
+    """想完以后已经写出一个完整的 JSON 对象，后面又接着写了别的字：本地模型复读时会这样，一直写到超时。"""
+    if "<think>" in text:
+        if "</think>" not in text:
+            return False
+        text = text.split("</think>", 1)[1]
+    start = text.find("{")
+    if start < 0:
+        return False
+    depth, quoted, escaped = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if quoted:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                quoted = False
+            continue
+        if c == '"':
+            quoted = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return bool(text[i + 1:].strip())
+    return False

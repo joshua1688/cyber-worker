@@ -118,3 +118,13 @@ def test_walking_to_a_thing_seen_on_the_way():
     keys, _ = keys_to_thing(m, "钥匙")
     assert keys == ["Right", "Right", "Up", "Up"]
     assert keys_to_thing(m, "宝箱") is None
+
+
+def test_blocked_things_stay_listed_apart_from_the_rest():
+    m = Map()
+    m.look(["面朝东。前方：栅栏（关着）  左边：墙  右边：通路"])
+    for i in range(5):  # 后来又看到好几样东西：被挡住的那个不能被挤掉
+        m.seen[(9, i)] = f"东西{i}"
+    text = m.summary()
+    assert "被挡住过的：(1,0)栅栏（关着）" in text
+    assert "看到过：(9,1)东西1" in text and "栅栏" not in text.split("被挡住过的")[0]

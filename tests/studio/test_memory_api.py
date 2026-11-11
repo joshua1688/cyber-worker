@@ -21,6 +21,9 @@ def test_everything_is_listed_and_can_be_forgotten(client):  # noqa: F811
     got = client.get("/api/memory").json()
     assert [a["content"] for a in got["about"]] == ["用户住北京", "外卖不要香菜"] and got["remember"] is True
     assert got["lessons"][0]["program"] == "QQ" and got["pending"][0]["category"] == "social-chat"
+    assert [a["kind"] for a in got["about"]] == ["fact", "preference"]  # 「关于你」按类型分组
+    cats = {c["key"]: c for c in got["categories"]}  # 侧栏的分类树和表格的分组
+    assert cats["puzzle"]["parent"] == "games" and cats["games"]["parent"] == "" and "规则" in cats["games"]["fields"]
     got = client.delete("/api/memory/about/0").json()
     assert [a["content"] for a in got["about"]] == ["外卖不要香菜"]
     assert client.delete("/api/memory/lessons/QQ/0").json()["lessons"] == []
@@ -85,3 +88,13 @@ def test_reword_fact(client):  # noqa: F811
     assert got["about"][0]["content"] == "住在上海" and got["about"][0]["quote"] == "住北京"
     assert client.put("/api/memory/about/0", json={"content": " "}).status_code == 400
     assert client.put("/api/memory/about/9", json={"content": "x"}).status_code == 404
+
+
+def test_keeping_the_same_lesson_twice_does_not_repeat_it(client):  # noqa: F811
+    app = stores(client)
+    item = app.lesson_store.load("@social-chat") or []
+    client.post("/api/memory/pending/social-chat/0/keep")
+    first = app.lesson_store.load("@social-chat")
+    app.proposal_store.save([{**first[-1], "programs": ["QQ", "微信"]}], "social-chat")  # 又提议了同一条
+    client.post("/api/memory/pending/social-chat/0/keep")
+    assert len(app.lesson_store.load("@social-chat")) == len(item) + 1  # 还是一条，只是多验证了一次

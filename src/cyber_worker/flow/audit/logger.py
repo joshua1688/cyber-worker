@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Protocol
 
 
-class StepStatus(str, Enum):
+class StepStatus(StrEnum):
     OK = "ok"
     ABORTED = "aborted"  # 页面校验没通过，主动中止——审计里最该看的
     SKIPPED = "skipped"  # 空跑跳过了「发送」
