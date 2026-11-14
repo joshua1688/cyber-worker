@@ -417,6 +417,22 @@ class Studio:
     def load(self, flow_id: str) -> Flow:
         return Flow.load(self.flow_path(flow_id))
 
+    def install_defaults(self, builtin: Path | None = None) -> list[str]:
+        """项目自带的流程（adapters/<应用>/flows/*.yaml）：你这边没有就装一份（删了下次启动补回来，改过的不覆盖）。
+        返回这次装了哪些。studio 启动时调用。"""
+        from cyber_worker.adapters.loader import BUILTIN
+        installed = []
+        for src in sorted((builtin or BUILTIN).glob("*/flows/*.yaml")):
+            if src.name.endswith(".pages.yaml"):
+                continue
+            dest = self.root / src.parent.parent.name / "flows" / src.name
+            if dest.exists():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(src.read_bytes())
+            installed.append(self.flow_id(dest))
+        return installed
+
     def migrate_layout(self) -> int:
         """「宏」改叫「流程」以前，每个应用的流程放在 templates/ 下：挪成 flows/（宏库、草稿、回收站里的都挪）。
         flows/ 已经有了就一个个挪过去，同名的留在 templates/ 里不覆盖。返回挪了几个目录。studio 启动时调用。"""

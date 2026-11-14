@@ -1,0 +1,56 @@
+# 项目自带的流程：工作室启动时没有就装进你的应用页（删了下次启动会补回来，你改过的不覆盖）。
+# 在虚拟屏里回放：先打开 start_url，再一步步判断着做，不经过模型。
+name: 给本项目点个赞
+description: 在 GitHub 上给赛博打工人点个 Star。已经赞过就不点，没登录会停下提醒你先登录
+backstage: true
+start_url: https://github.com/joshua1688/cyber-worker
+window:
+  app: Safari
+  title: GitHub
+  width: 1280
+  height: 800
+steps:
+# 先等网页真的出来（看到 Fork 按钮）：没加载完就判断，会把「Starred」看漏，后面就可能点到它、把赞取消掉
+- id: s01
+  action: hover
+  locate: text
+  text_target: {text: Fork, match: contains, x: 1067.0, y: 270.0, w: 75.0, h: 25.0, timeout: 20}
+  x: 1104.0
+  y: 282.0
+  seconds: 0.3
+- id: s02
+  action: if
+  cond: {text: Starred}
+- id: s03
+  action: end
+  inside: s02
+  reason: 你已经给本项目点过赞了，不用再点（再点一下会把赞取消掉）。谢谢支持！
+  bad: false
+- id: s04
+  action: if
+  cond: {text: Sign in}
+- id: s05
+  action: end
+  inside: s04
+  reason: 要先登录 GitHub：在 Safari 里打开 github.com 登录好，再叫我一次。
+# 这时画面上已经没有「Starred」：包含 Star 的只剩点赞按钮和右边的「N stars」，按钮离记下的位置最近
+- id: s06
+  action: click
+  locate: text
+  text_target: {text: Star, match: contains, x: 1163.0, y: 270.0, w: 75.0, h: 25.0, timeout: 10}
+  x: 1200.0
+  y: 282.0
+- id: d01
+  action: wait
+  seconds: 2
+- id: s07
+  action: if
+  cond: {text: Starred, has: false}
+- id: s08
+  action: end
+  inside: s07
+  reason: 点了 Star，但没看到变成已赞。打开 github.com/joshua1688/cyber-worker 看一眼，没赞上再叫我。
+- id: s09
+  action: end
+  reason: 点好了，已经给本项目点了赞。谢谢支持！
+  bad: false

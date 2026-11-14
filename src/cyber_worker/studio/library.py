@@ -62,7 +62,8 @@ class StudioLibrary:
         for item in self._st.list_flows():
             if item["name"] == name and not item["draft"]:
                 flow = self._st.load(item["id"])
-                return (item["id"], flow.window.app) if flow.backstage or VARIABLE in flow.variables else None
+                start = flow.start_url or flow.window.app  # 网页上的流程：先打开那个网址
+                return (item["id"], start) if flow.backstage or VARIABLE in flow.variables else None
         return None
 
     def save_built(self, name: str, app: str, geo: WindowGeometry, reference, anchor: Rect,
@@ -169,6 +170,8 @@ class StudioLibrary:
         # 会发出去的流程走到「发送」前就停：回放不看是发给谁的，发不发要模型看过画面再定
         result = runner.run(flow, pages=pages, variables=variables, gate=gate, platform=path.parent.parent.name,
                             dry_run=sends)
+        if result.ended:  # 流程自己的「结束」：好的结束算做完，有问题的结束照实说，都不算回放对不上
+            return ("ok" if result.status == RunStatus.OK else "ended"), result.reason
         if result.status == RunStatus.OK:
             return "ok", ""
         if result.status == RunStatus.DRY_RUN_STOPPED:

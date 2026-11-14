@@ -27,6 +27,13 @@ def _region(s: str) -> tuple[float, float, float, float]:
     return x, y, w, h
 
 
+def _install_games() -> None:
+    from cyber_worker.adapters.games import install
+
+    for name in install():
+        print(f"装好了小游戏「{name}」（在「应用程序」里）")
+
+
 def cmd_studio(args) -> int:
     import uvicorn
 
@@ -35,6 +42,8 @@ def cmd_studio(args) -> int:
 
     app = build(args.config)
     api = create_app(app)  # 里面注册全局快捷键（录制开关、急停），被占用时自动换备选
+    api.state.studio.install_defaults()  # 项目自带的流程（给本项目点个赞）：没有就装上，删了补回来
+    threading.Thread(target=_install_games, daemon=True).start()  # 自带的小游戏（贪吃蛇）：第一次要编译几十秒，不挡启动
     hk = app.hotkeys
     print(f"studio：http://127.0.0.1:{args.port}    录制开关：{hk.effective('record')}    "
           f"急停：{hk.effective('panic')}")
@@ -175,7 +184,7 @@ def cmd_reply_eval(args) -> int:
     try:
         results = evaluate(llm, base, cases, on_case=show)
     except LLMUnavailable as e:
-        print(f"连不上大模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
+        print(f"连不上模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
         return 2
     print(f"\n通过 {sum(r.ok for r in results)} / {len(results)}")
     return 0 if all(r.ok for r in results) else 1
@@ -221,7 +230,7 @@ def cmd_plan_eval(args) -> int:
         from cyber_worker.adapters.skill_store import SkillStore
         results = evaluate(llm, cases, on_case=show, skills=SkillStore())
     except LLMUnavailable as e:
-        print(f"连不上大模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
+        print(f"连不上模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
         return 2
     good = sum(r.ok for r in results)
     print(f"\n通过 {good} / {len(results)}")
@@ -338,12 +347,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--contains", action="store_true", help="包含就算（默认要整段一样）")
     p.set_defaults(func=cmd_ocr)
 
-    p = sub.add_parser("llm", help="试连大模型：列出服务上的模型，问一句话")
+    p = sub.add_parser("llm", help="试连模型：列出服务上的模型，问一句话")
     p.add_argument("prompt", nargs="?", default="用一句话介绍你自己")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
     p.set_defaults(func=cmd_llm)
 
-    p = sub.add_parser("reply-eval", help="评测大模型的回复：值不值得回、写得像不像，不发任何东西")
+    p = sub.add_parser("reply-eval", help="评测模型的回复：值不值得回、写得像不像，不发任何东西")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
     p.add_argument("--split", choices=["tune", "holdout", "all"], default="tune",
                    help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑")
@@ -353,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--detail", action="store_true", help="每个技能后面写上能用的工具和认名字的叫法")
     p.set_defaults(func=cmd_skills)
 
-    p = sub.add_parser("plan-eval", help="评测大模型的规划：只看决策，不操作电脑")
+    p = sub.add_parser("plan-eval", help="评测模型的规划：只看决策，不操作电脑")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
     p.add_argument("--split", choices=["tune", "holdout", "all", "auto"], default="tune",
                    help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑；"
