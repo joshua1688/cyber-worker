@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
 from cyber_worker.flow.io.base import ScreenIO
 
 Point = tuple[float, float]
+GLIDE_FPS = 60  # 沿路线走时每秒挪几下鼠标
 
 
 def bezier_path(start: Point, end: Point, rng: random.Random, steps: int | None = None) -> list[Point]:
@@ -56,6 +58,18 @@ def move(
     duration: float | None = None,
     check: Callable[[], None] = lambda: None,
 ) -> None:
+    glide = getattr(type(io), "glide", None)  # 只认特效层（EffectsIO）：回放器的 io 对不认识的名字会报错
+    route = glide(io, target) if duration is None and glide is not None else None
+    if route is not None and route.duration > 0:  # 开着操作效果：沿规划好的路线、按它的快慢走，屏幕上的绿色光标跟着
+        began = time.monotonic()
+        for x, y, at in route.keyframes(max(8, round(route.duration * GLIDE_FPS))):
+            check()
+            wait = at - (time.monotonic() - began)
+            if wait > 0:
+                sleep(wait)
+            io.move_mouse(x, y)
+        io.move_mouse(*target)
+        return
     start = io.mouse_position()
     dist = math.hypot(target[0] - start[0], target[1] - start[1])
     if duration is None:

@@ -160,8 +160,9 @@ def test_runner_through_effects_layer_shows_every_action(tmp_path):
         ],
     })
     assert runner.run(flow).status is RunStatus.OK
-    kinds = [k for k, _ in overlay.shown]
+    kinds = [k for k, _ in overlay.shown if k != "glide"]  # glide：鼠标沿路线游过去时画绿色光标
     assert kinds[0] == "hover" and kinds[1:3] == ["click", "double"] and "scroll" in kinds
+    assert overlay.shown[0][0] == "glide"  # 第一次挪鼠标前先告诉屏幕要游多久
 
 
 def test_overlay_loop_never_handles_an_event_twice():
@@ -180,3 +181,39 @@ def test_overlay_loop_never_handles_an_event_twice():
     q.put(("type", {"text": "好"}, 0.1))
     assert len(drain(q, 0.01)) == 2
     assert drain(q, 0.01) == []
+
+
+def test_mouse_glides_along_the_planned_route_and_the_dart_follows():
+    """开着操作效果：鼠标沿规划的路线走到目标（经过很多点，不是一下跳过去），并先告诉屏幕画绿色光标。"""
+    import random
+
+    from cyber_worker.flow.act import mouse
+
+    overlay = RecordingOverlay()
+    io, moves = FakeIO(), []
+    real = io.move_mouse
+    io.move_mouse = lambda x, y: (moves.append((x, y)), real(x, y))
+    fx = EffectsIO(io, overlay)
+    mouse.move(fx, (600.0, 300.0), random.Random(0), lambda s: None)
+    assert len(moves) > 20 and io.mouse_position() == (600.0, 300.0)
+    assert overlay.shown[0][0] == "glide" and overlay.shown[0][1]["seconds"] > 0.3
+    fx.enabled = False  # 关着：照旧直接移过去，不画光标
+    overlay.shown.clear()
+    mouse.move(fx, (100.0, 100.0), random.Random(0), lambda s: None)
+    assert overlay.shown == [] and io.mouse_position() == (100.0, 100.0)
+
+
+def test_dart_follows_the_cursor_points_where_it_goes_and_fades_after():
+    board = EffectBoard(scale=1.0)
+    board.handle("glide", {"seconds": 0.5}, (100.0, 100.0), 0.0)
+    first = board.frames(0.05, (100.0, 100.0))
+    assert len(first) == 1
+    sprite = None
+    for i in range(1, 6):  # 往右走（淡入已经结束）
+        sprite = board.frames(0.3 + i * 0.016, (100.0 + i * 8, 100.0))
+    (x, _, img), = sprite.values()
+    assert img.shape[2] == 4 and img[..., 3].max() > 200
+    assert x < 140 < x + img.shape[1]  # 画在鼠标附近
+    dart = next(iter(board.effects.values()))
+    assert abs(dart.dir) < 0.01  # 尖朝着走的方向（右）
+    assert board.frames(2.5, (140.0, 100.0)) == {} and not board.active  # 停下一会儿就淡出、收掉
