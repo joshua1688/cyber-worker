@@ -303,6 +303,7 @@ _VAR = re.compile(r"\{(\w+)\}")
 
 class Flow(BaseModel):
     backstage: bool = False  # 助手建的：在虚拟屏里回放，不动你的鼠标键盘
+    start_url: str | None = None  # 在虚拟屏里回放前先打开这个网址（网页上的流程）；没有就打开 window.app
     misses: int = 0  # 回放连着失败几次：太多就不再自动用，等人看
     name: str
     description: str = ""  # 这个流程是做什么的，一句话（应用首页的卡片上显示）
@@ -312,7 +313,7 @@ class Flow(BaseModel):
     pages: str | None = None  # pages.yaml 路径，相对流程文件
     reference: str | None = None  # 参考截图（录制开始时的窗口），相对流程文件；studio 画布用
     variables: list[str] = []
-    # 变量 → 说明（该填什么）：给决策层（以后是大模型）看，比如「消息内容：一两句话，口语」
+    # 变量 → 说明（该填什么）：给决策层（以后是模型）看，比如「消息内容：一两句话，口语」
     variable_notes: dict[str, str] = {}
     steps: list[Step]
     auto: AutoRun | None = None  # 自动运行；没有 = 只在你点「执行」时跑

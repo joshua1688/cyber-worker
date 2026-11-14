@@ -98,7 +98,7 @@ def test_app_runs_operations_through_the_executor(tmp_path):
               audit=audit, runner=Runner(io, storage, audit, rng=random.Random(0), sleep=lambda s: None),
               executor=executor, listen=lambda b, s: None, wait_click=lambda t: None)
     try:
-        assert list(app.platforms()) == ["douyin"]
+        assert "douyin" in app.platforms() and "github" in app.platforms()  # 你的，加上项目自带的
         r = app.platform("douyin").do("刷视频")
         assert r.ok and r.status == "ok"
         assert {e.platform for e in audit.entries} == {"douyin"} and audit.entries[0].flow == "刷视频"

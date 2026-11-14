@@ -21,6 +21,7 @@ from enum import StrEnum
 
 import numpy as np
 
+from cyber_worker.flow import control
 from cyber_worker.flow.act import keyboard, mouse
 from cyber_worker.flow.act import scroll as scroll_act
 from cyber_worker.flow.anchors import learn_look
@@ -31,12 +32,16 @@ from cyber_worker.flow.locator.named import find_name, title_has, title_strip
 from cyber_worker.flow.locator.text import closest_text, in_points, locate_text, volatile
 from cyber_worker.flow.schema import (
     MAIN,
+    Ai,
     Click,
     Drag,
+    End,
     Flow,
     Hover,
+    If,
     Key,
     Read,
+    Repeat,
     Scroll,
     TypeText,
     Wait,
@@ -51,7 +56,7 @@ from cyber_worker.flow.vision.read import IMAGE, Block, read_region
 
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
-CONTROL_NOT_YET = "这个流程用了判断、重复这些控制步骤，还不能运行：这部分正在做"
+CONTROL_NOT_YET = "这个流程用了「重复」或「AI 操作」，还不能运行：这部分正在做（「判断」「结束」已经能用）"
 PAGE_WAIT = 5.0  # 输入 / 发送前页面还没出现时，最多等这么久（秒）
 OPEN_WAIT = 2.5  # 按名字点开以后，最多等这么久（秒）看标题变没变成它；没变就双击再等一次
 POLL = 0.3  # 等页面、等目标时多久重新截一次图
@@ -96,6 +101,7 @@ class RunResult:
     steps_done: int
     reason: str = ""
     reads: list[ReadResult] = field(default_factory=list)  # 每个「读取」步骤读到的，按步骤顺序
+    ended: bool = False  # 停在流程自己的「结束」步骤上（流程判断该停，不是哪一步做不成）
 
 
 class Runner:
@@ -145,7 +151,7 @@ class Runner:
             if observer:
                 observer(entry)
 
-        if flow.has_control:
+        if any(isinstance(s, (Repeat, Ai)) for s in flow.steps):
             log("-", "start", StepStatus.FAILED, detail=CONTROL_NOT_YET)
             return RunResult(run_id, RunStatus.FAILED, 0, CONTROL_NOT_YET)
 
@@ -167,7 +173,10 @@ class Runner:
         done = 0
         reads: list[ReadResult] = []
         targets: dict[str, object] = {}  # 目标图缓存
+        skip: set[str] = set()  # 判断走了一边：另一边的步骤
         for step in flow.steps:
+            if step.id in skip:
+                continue
             try:
                 gate.check()  # 开跑前执行器已经等你停过手；跑起来以后你一动就停下，不再暂停等你
                 key = step.win or MAIN
@@ -178,6 +187,18 @@ class Runner:
                            else self._calibrate(flow.window_for(key), gate, wait=0 if key == MAIN else WINDOW_WAIT,
                                                 avoid=flow.other_titles(key)))
                     current = key
+
+                if isinstance(step, If):  # 判断：看这一屏（或框的那块）上有没有那段字，走一边、跳过另一边
+                    took, shot_path, detail = self._judge(step, geo, gate)
+                    skip |= control.not_taken(flow.steps, step.id, took)
+                    log(step.id, step.action, StepStatus.OK, screenshot=shot_path, detail=detail)
+                    done += 1
+                    continue
+                if isinstance(step, End):  # 结束：到这里就停，写明原因
+                    reason = step.reason or ("流程在这里结束" if not step.bad else "流程在这里停下")
+                    log(step.id, step.action, StepStatus.FAILED if step.bad else StepStatus.OK, detail=reason)
+                    return RunResult(run_id, RunStatus.FAILED if step.bad else RunStatus.OK, done, reason, reads=reads,
+                                     ended=True)
 
                 if isinstance(step, TypeText) and step.typed_with_ime:
                     reason = (f"{step.id} 是开着中文输入法录的，录到的只是按键「{step.text}」，"
@@ -302,6 +323,22 @@ class Runner:
                 return RunResult(run_id, RunStatus.FAILED, done, str(e))
 
         return RunResult(run_id, RunStatus.OK, done, reads=reads)
+
+    def _judge(self, step: If, geo: WindowGeometry, gate: Gate) -> tuple[bool, str, str]:
+        """判断的条件成不成立：等窗口停稳再认字（网页还在加载就看，会看漏）。返回（成立没有, 截图, 审计里的一句话）。"""
+        if not step.cond.text.strip():
+            raise ValueError(f"{step.id} 这个判断还没写要看什么字")
+        if self.ocr is None:
+            raise OcrUnavailable("没有配置文字识别，判断不了画面上有没有字")
+        self.ocr.load()
+        shot = self._settled(geo, gate)
+        took = control.holds(step.cond, self.ocr.read(shot), geo.scale)
+        where = "那一块" if step.cond.region else "画面上"
+        said = f"「{step.cond.text}」"
+        seen = (f"{where}有{said}" if step.cond.has else f"{where}没有{said}") if took else \
+               (f"{where}没有{said}" if step.cond.has else f"{where}有{said}")
+        path = str(self.storage.save(shot, at=self.now(), step_id=step.id, action=step.action))
+        return took, path, f"判断：{seen}，{'做「是」那边' if took else '做「否则」那边'}"
 
     def _learn(self, flow: Flow, step, where: Located, frame, scale: float) -> bool:
         """按图找到了、但得分偏低：自动记住目标现在的样子（见 anchors.learn_look）。

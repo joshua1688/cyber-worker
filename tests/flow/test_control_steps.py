@@ -57,3 +57,69 @@ def test_a_flow_with_control_steps_refuses_to_run_and_says_why(tmp_path):
     assert result.status is RunStatus.FAILED and result.reason == CONTROL_NOT_YET
     assert not [c for c in io.calls if c[0] == "click"]  # 没有碰鼠标
     assert audit.entries[0].detail == CONTROL_NOT_YET
+
+
+class _Ocr:
+    """认出来的字：按顺序一屏一屏给（最后一屏一直给）。"""
+
+    def __init__(self, *screens):
+        self.screens = [list(s) for s in screens]
+
+    def load(self):
+        pass
+
+    def read(self, img):
+        from cyber_worker.flow.vision.ocr import TextBox
+        words = self.screens.pop(0) if len(self.screens) > 1 else self.screens[0]
+        return [TextBox(w, 10.0 * i, 10.0, 40.0, 12.0, 0.99) for i, w in enumerate(words)]
+
+
+def _star_flow():
+    """给本项目点个赞的样子：已经赞过就结束（正常），没登录就结束（有问题），否则点。"""
+    return Flow.model_validate({"name": "点赞", "window": WINDOW, "steps": [
+        {"id": "s1", "action": "if", "cond": {"text": "Starred"}},
+        {"id": "s2", "action": "end", "inside": "s1", "reason": "已经赞过了", "bad": False},
+        {"id": "s3", "action": "if", "cond": {"text": "Sign in"}},
+        {"id": "s4", "action": "end", "inside": "s3", "reason": "要先登录"},
+        {"id": "s5", "action": "click", "x": 5, "y": 5},
+    ]})
+
+
+def _runner(tmp_path, ocr):
+    io, audit = FakeIO(lambda: screen_with(pattern())), MemoryAudit()
+    r = Runner(io, ScreenshotStorage(tmp_path / "s"), audit, ocr=ocr, rng=random.Random(0), sleep=lambda s: None)
+    return r, io, audit
+
+
+def test_judge_takes_one_side_and_end_stops_there(tmp_path):
+    r, io, audit = _runner(tmp_path, _Ocr(["Starred", "12"]))
+    result = r.run(_star_flow())
+    assert result.status is RunStatus.OK and result.reason == "已经赞过了"
+    assert not [c for c in io.calls if c[0] == "click"]  # 赞过了：不点（再点会取消）
+    assert "画面上有「Starred」" in audit.entries[0].detail
+
+
+def test_a_bad_end_is_a_failure_with_its_reason(tmp_path):
+    r, io, _ = _runner(tmp_path, _Ocr(["Sign in", "Star"]))
+    result = r.run(_star_flow())
+    assert result.status is RunStatus.FAILED and result.reason == "要先登录"
+    assert not [c for c in io.calls if c[0] == "click"]
+
+
+def test_when_no_condition_holds_the_steps_after_run(tmp_path):
+    r, io, _ = _runner(tmp_path, _Ocr(["Star", "Fork"]))
+    result = r.run(_star_flow())
+    assert result.status is RunStatus.OK and [c for c in io.calls if c[0] == "click"]
+
+
+def test_else_branch_runs_only_when_the_condition_fails(tmp_path):
+    flow = Flow.model_validate({"name": "x", "window": WINDOW, "steps": [
+        {"id": "s1", "action": "if", "cond": {"text": "展开 N 条回复"}},
+        {"id": "s2", "action": "click", "x": 5, "y": 5, "inside": "s1"},
+        {"id": "s3", "action": "end", "inside": "s1", "other": True, "reason": "没有了", "bad": False},
+    ]})
+    r, io, _ = _runner(tmp_path, _Ocr(["展开 12 条回复"]))
+    assert r.run(flow).status is RunStatus.OK and [c for c in io.calls if c[0] == "click"]  # N = 任意数字
+    r, io, _ = _runner(tmp_path, _Ocr(["收起"]))
+    result = r.run(flow)
+    assert result.reason == "没有了" and not [c for c in io.calls if c[0] == "click"]

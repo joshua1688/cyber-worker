@@ -650,7 +650,7 @@ async function useText() {
   if (S.selected !== i || S.pickText !== i || !d) return;
   const box = textAt(d.boxes, s.x, s.y);
   if (box) return pickText(box);
-  toast("点击处附近没认出字：在左边画面上点一段字（Esc 取消）", "info");
+  toast("点击处附近没认出字：在左边画面上点一段字", "info");
 }
 
 // 画面上点了一段字（「换一段字」时）：按它找
@@ -1132,7 +1132,7 @@ function renderFlowPane() {
       ${field("变量", `<input type="text" class="input" data-s="variables" value="${escapeHtml(sc.variables.join(", "))}" placeholder="comment_draft" style="flex:1">`, "逗号分隔；在文本里写 {变量名} 使用")}
       ${sc.variables.map((v) => field(`<span class="var-name">{${escapeHtml(v)}}</span>`,
         `<input type="text" class="input" data-s="note:${escapeHtml(v)}" value="${escapeHtml(sc.variable_notes?.[v] || "")}" placeholder="该填什么，比如：群的名字，和 QQ 里显示的一样" style="flex:1">`,
-        "以后大模型用这个流程时，照这句话来填这个变量")).join("")}
+        "以后模型用这个流程时，照这句话来填这个变量")).join("")}
     </div>
     <div class="section-title" style="margin-top:22px">${icon("scan")}页面锚点</div>
     ${anchors ? `<div class="anchors">${anchors}</div>`
@@ -1189,7 +1189,8 @@ function renderPickerTrigger() {
   av.className = "mp-avatar";
   av.style.setProperty("--h", hueOf(cur.platform));
   const appName = S.flow?.window.title || S.flow?.window.app || cur.platform;  // 和应用页一样：窗口标题
-  av.textContent = ([...appName][0] || "?").toUpperCase();
+  // 和应用页、审计页一样：有图标就盖在字母上面，没有（404）就露出字母
+  av.innerHTML = `${escapeHtml(([...appName][0] || "?").toUpperCase())}<img class="app-icon" src="/api/app-icon/${encodeURIComponent(cur.platform)}" alt="" draggable="false">`;
   $("#mp-name").innerHTML = `<span class="mp-app">${escapeHtml(appName)}</span><span class="mp-sep">›</span>${escapeHtml(S.flow?.name || cur.name)}`;
   $("#mp-back").href = `/apps?app=${encodeURIComponent(cur.platform)}`;
   $("#mp-back").title = `回到 ${appName} 的首页`;
@@ -1487,9 +1488,9 @@ $("#pane-step").addEventListener("focusout", (e) => {
     renderStepPane();
   });
 });
-// 点别处 = 不改（全站规矩：只有回车才算数）：失焦前先把字放回去，change 就不会提交
+// 点别处 = 保存（全站规矩：回车、点外面都算数，Esc 才是不改）：Esc 已经把字放回去了，change 照常提交；空着就不改
 $("#pane-step").addEventListener("change", (e) => {
-  if (!e.target.matches(".text-chip.editing") || e.target.dataset.ok) return;
+  if (!e.target.matches(".text-chip.editing") || e.target.value.trim()) return;
   e.target.value = e.target.defaultValue;
   e.stopImmediatePropagation();
 }, true);
@@ -1547,7 +1548,7 @@ $("#pane-step").addEventListener("click", (e) => {
   if (e.target.closest("[data-pick-text]")) {
     S.pickText = S.selected;
     render();
-    toast("在左边画面上点一段字（Esc 取消）", "info");
+    toast("在左边画面上点一段字", "info");
     return;
   }
   if (e.target.closest("[data-read-region]")) {
@@ -1860,7 +1861,7 @@ function locateField(s, more) {
     : "录制时这里认不出来（空白、纯色），所以按坐标点；可以改成按文字找，或者自己框一块目标图";
   let html = field("定位", seg, help);
   if (S.pickText === S.selected) {
-    html += field("", `<span class="loc-status info">在左边画面上点一段字（Esc 取消）</span>`);
+    html += field("", `<span class="loc-status info">在左边画面上点一段字</span>`);
   } else if (mode === "text") {
     html += textTarget(s, more);
   } else if (mode === "image") {
@@ -2512,7 +2513,7 @@ function startKeyCapture(el) {
   keyCapture = el;
   el.classList.add("capturing");
   el.textContent = "请按下按键…";
-  el.title = "按下要录的键或组合键；点别处取消";
+  el.title = "按下要录的键或组合键";
   el.focus();
 }
 function stopKeyCapture() {

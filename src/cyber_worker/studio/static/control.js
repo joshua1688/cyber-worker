@@ -97,7 +97,7 @@ function ctlNow(s) {
   return `<div class="ctl-now ${met ? "" : "no"}"><i></i><span>现在${found ? `有 <b>${CTL.count} 处</b>` : "没有"}，${then}</span></div>`;
 }
 const ctlPick = (path) => (CTL.pick === path
-  ? `<div class="ctl-pick"><span class="loc-status info">在左边画面上点一段字（Esc 取消）</span></div>`
+  ? `<div class="ctl-pick"><span class="loc-status info">在左边画面上点一段字</span></div>`
   : `<div class="ctl-pick"><button type="button" class="btn sm" data-tok-pick="${path}">${icon("pointer")}在画面上选</button></div>`);
 
 function ctrlFields(s) {
@@ -173,6 +173,7 @@ function ctlCommit(el) {
   const path = el.dataset.tokText;
   const v = el.type === "number" ? Math.max(1, +el.value || 1) : el.value.trim();
   CTL.edit = null;
+  if (v === "") return renderStepPane();  // 空着 = 不改
   if (getPath(S.flow.steps[S.selected], path) === v) return renderStepPane();
   mutate((sc) => setPath(sc.steps[S.selected], path, v));
 }
@@ -222,10 +223,9 @@ document.addEventListener("DOMContentLoaded", () => {
   pane.addEventListener("mousedown", (e) => {  // 点「在画面上选」时别先提交，免得面板重画按钮没了
     if (e.target.closest("[data-tok-pick]")) e.preventDefault();
   });
-  pane.addEventListener("focusout", (e) => {  // 回车才算数，点别处 = 不改
+  pane.addEventListener("focusout", (e) => {  // 回车、点别处都保存，Esc 才是不改
     if (!e.target.dataset.tokText) return;
-    if (e.target.dataset.ok) ctlCommit(e.target);
-    else if (CTL.edit != null) { CTL.edit = null; renderStepPane(); }
+    if (CTL.edit != null || e.target.dataset.ok) ctlCommit(e.target);
   });
   pane.addEventListener("keydown", (e) => {
     if (!e.target.dataset?.tokText) return;
