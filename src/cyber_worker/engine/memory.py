@@ -35,6 +35,9 @@ class JsonFileStore:
     def names(self) -> list[str]:
         return [""]
 
+    def delete(self, key: str = "") -> None:
+        self.save([], key)
+
     def save(self, items: list[dict], key: str = "") -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -54,6 +57,9 @@ class InMemoryStore:
 
     def names(self) -> list[str]:
         return sorted(self.data)
+
+    def delete(self, key: str = "") -> None:
+        self.data.pop(key, None)
 
 
 class MemoryBook:
@@ -84,6 +90,9 @@ class MemoryBook:
                     continue
                 if not content or not quote or quote not in said or _SECRET.search(content + quote):
                     continue
+                if (op.get("kind") if kind == "add" else (before[index] if index is not None else {}).get("kind")) \
+                        == "procedure" and not _FROM_NOW.search(quote):
+                    continue  # 「以后都这样做」要原话里真有「以后、每次」：这次任务的要求（「这次只用鼠标点」）不当成长期规矩
                 if kind == "add" and op.get("kind") in KINDS:
                     items.append({"kind": op["kind"], "content": content[:200], "quote": quote,
                                   "at": datetime.date.today().isoformat()})
@@ -94,6 +103,9 @@ class MemoryBook:
             if changed:
                 self.store.save(items[-MAX_ITEMS:])
         return changed
+
+
+_FROM_NOW = re.compile(r"以后|往后|今后|此后|下次|下回|每次|每回|每一次|一直|总是|始终|永远|一律|从现在起|从今天起|从今往后")
 
 
 def _index(target: object, items: list) -> int | None:

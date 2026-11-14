@@ -93,3 +93,23 @@ def test_lessons_that_quote_our_nudges_or_tool_names_are_dropped():
     ])
     assert [x["situation"] for x in book.items("练习贪吃蛇")] == ["蛇头前面是自己的身体"]
     assert not internal("按 Up 往上走，按 Enter 重新开始")
+
+
+def test_new_lessons_are_on_trial_then_kept_or_switched_off():
+    """新学的先试用；给了它的事办成了转正；最近三件里两件没办成就停用，不再给模型。"""
+    book = LessonBook(InMemoryStore())
+    book.add("记事本", [{"situation": "保存时弹出另存为窗口", "action": "先选好文件夹再点保存"},
+                        {"situation": "菜单栏找不到导出按钮", "action": "到文件菜单的最下面找"}])
+    given: set[str] = set()
+    picked = book.pick("记事本", "保存 导出", given)
+    assert all("还在试" in x for x in picked) and len(given) == 2
+    book.outcome("记事本", {"保存时弹出另存为窗口"}, True)
+    kept, other = book.items("记事本")
+    assert "trial" not in kept and other.get("trial")
+    for good in (False, False):
+        book.outcome("记事本", {"菜单栏找不到导出按钮"}, good)
+    assert book.items("记事本")[1]["off"]
+    assert not any("导出" in x for x in book.pick("记事本", "导出"))
+    book.add("记事本", [{"situation": "菜单栏找不到导出按钮", "action": "用快捷键导出"}])  # 又学到一遍：重新试用
+    again = next(x for x in book.items("记事本") if "导出" in x["situation"])
+    assert not again.get("off") and again["trial"] and again["runs"] == []

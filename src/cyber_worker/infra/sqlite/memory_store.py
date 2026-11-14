@@ -22,6 +22,14 @@ class SqliteRecordStore:
     def names(self) -> list[str]:
         return [r["key"] for r in self.conn.execute("SELECT key FROM records WHERE kind = ? ORDER BY key", (self.kind,))]
 
+    def delete(self, key: str = "") -> None:
+        """删掉这一份；修改历史里记一条空的，旧内容还在历史里。"""
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        with self._lock, self.conn:
+            if self.conn.execute("DELETE FROM records WHERE kind = ? AND key = ?", (self.kind, key)).rowcount:
+                self.conn.execute("INSERT INTO records_history (kind, key, data, at) VALUES (?, ?, ?, ?)",
+                                  (self.kind, key, "[]", now))
+
     def save(self, items: list[dict], key: str = "") -> None:
         data = json.dumps(items, ensure_ascii=False)
         now = datetime.datetime.now().isoformat(timespec="seconds")

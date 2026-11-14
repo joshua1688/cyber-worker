@@ -30,6 +30,16 @@ def test_update_and_forget_by_number(tmp_path):
     assert book.lines() == ("用户住上海",)
 
 
+def test_a_rule_for_this_task_is_not_kept_as_a_lasting_rule(tmp_path):
+    book = MemoryBook(tmp_path / "m.json")
+    said = "你不准用按键。不准用键盘，只能用鼠标点。\n以后我说要搜什么的时候，就用默认浏览器"
+    ops = [{"op": "add", "kind": "procedure", "content": "用户要求只能用鼠标点", "quote": "不准用键盘，只能用鼠标点"},
+           {"op": "add", "kind": "procedure", "content": "用户搜东西用默认浏览器",
+            "quote": "以后我说要搜什么的时候，就用默认浏览器"}]
+    assert book.apply(ops, said) == 1
+    assert book.lines() == ("用户搜东西用默认浏览器",)
+
+
 def test_skills_are_given_only_for_programs_in_use():
     store = SkillStore()
     assert [e.display for e in store.match("打开 QQ 发消息")] == ["QQ"]

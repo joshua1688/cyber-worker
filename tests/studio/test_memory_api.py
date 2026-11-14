@@ -98,3 +98,68 @@ def test_keeping_the_same_lesson_twice_does_not_repeat_it(client):  # noqa: F811
     app.proposal_store.save([{**first[-1], "programs": ["QQ", "微信"]}], "social-chat")  # 又提议了同一条
     client.post("/api/memory/pending/social-chat/0/keep")
     assert len(app.lesson_store.load("@social-chat")) == len(item) + 1  # 还是一条，只是多验证了一次
+
+
+def test_things_are_listed_and_your_choice_wins(client):  # noqa: F811
+    from cyber_worker.engine.things import ThingBook
+    app = stores(client)
+    app.thing_store = InMemoryStore()
+    book = ThingBook(app.thing_store)
+    book.learn("练习贪吃蛇", "(125,125,125)", by="seen", kind="敌人", name="灰色方块", pic="data:image/png;base64,x", touched=2)
+    got = client.get("/api/memory").json()
+    t = got["things"][0]
+    assert (t["program"], t["kind"], t["how"]) == ("练习贪吃蛇", "敌人", "会动、会来伤我")
+    assert "练习贪吃蛇" in [a["program"] for a in got["apps"]] and len(got["thing_kinds"]) == 5
+    t = client.put(f"/api/memory/things/练习贪吃蛇/{t['id']}", json={"kind": "障碍", "name": "墙"}).json()["things"][0]
+    assert (t["kind"], t["name"], t["by"], t["how"]) == ("障碍", "墙", "user", "绕开，过不去")
+    book.learn("练习贪吃蛇", "(125,125,125)", by="seen", kind="敌人", touched=1)
+    assert client.get("/api/memory").json()["things"][0]["kind"] == "障碍"
+    assert client.put(f"/api/memory/things/练习贪吃蛇/{t['id']}", json={"kind": "宝物"}).status_code == 400
+    assert client.delete(f"/api/memory/things/练习贪吃蛇/{t['id']}").json()["things"] == []
+    assert client.delete("/api/memory/things/练习贪吃蛇/t9").status_code == 404
+
+
+def test_clearing_an_app_forgets_its_lessons_things_and_game_experience(client):  # noqa: F811
+    from cyber_worker.engine.things import ThingBook
+    app = stores(client)
+    app.thing_store = InMemoryStore()
+    ThingBook(app.thing_store).learn("贪吃蛇", "(1,2,3)", by="seen", kind="奖励", name="苹果")
+    app.lesson_store.save([{"situation": "蛇长了", "action": "留退路", "confirmed": 1}], "贪吃蛇")
+    know = app.config.paths.user_data / "game" / "knowledge"
+    know.mkdir(parents=True, exist_ok=True)
+    (know / "贪吃蛇.grid_move.transitions.jsonl").write_text("{}")
+    (know / "贪吃蛇测试.json").write_text("{}")  # 名字只是开头一样的别的游戏：不碰
+    app.class_store = InMemoryStore()
+    app.class_store.save([{"category": "games", "by": "user"}], "贪吃蛇")
+    got = client.delete("/api/memory/apps/贪吃蛇").json()
+    assert "贪吃蛇" not in [a["program"] for a in got["apps"]]  # 连归类一起删：列表里没有它了
+    assert [t for t in got["things"] if t["program"] == "贪吃蛇"] == []
+    assert [x for x in got["lessons"] if x["program"] == "贪吃蛇"] == []
+    assert [x["program"] for x in got["lessons"]] == ["QQ"]  # 别的应用照旧
+    assert sorted(f.name for f in know.iterdir()) == ["贪吃蛇测试.json"]
+    assert list((app.config.paths.user_data / ".trash").glob("game-贪吃蛇-*/贪吃蛇.grid_move.transitions.jsonl"))
+
+
+def test_programs_named_by_a_web_address_can_be_changed_and_cleared(client):  # noqa: F811
+    from urllib.parse import quote
+    app = stores(client)
+    url = "https://www.baidu.com/s?wd=立冬公历几月几号"  # 不带 %：测试客户端会把路径多解码一次，uvicorn 不会
+    app.lesson_store.save([{"situation": "搜索结果第一条是广告", "action": "往下看", "confirmed": 1}] * 2, url)
+    got = client.delete(f"/api/memory/lessons/{quote(url, safe='')}/0").json()
+    assert len([x for x in got["lessons"] if x["program"] == url]) == 1
+    got = client.delete(f"/api/memory/apps/{quote(url, safe='')}").json()
+    assert [x for x in got["lessons"] if x["program"] == url] == []
+
+
+def test_game_records_show_as_rows_and_go_with_the_app(client):  # noqa: F811
+    import json
+    app = stores(client)
+    know = app.config.paths.user_data / "game" / "knowledge"
+    know.mkdir(parents=True, exist_ok=True)
+    day = "2026-11-14"
+    recs = {"best": {"v": 109, "at": day}, "longest": {"v": 200, "at": day}, "rounds": {"v": 27, "at": day}}
+    (know / "贪吃蛇.observe.json").write_text(json.dumps({"info": {"genre": "格子"}, "records": recs}, ensure_ascii=False))
+    got = client.get("/api/memory").json()["records"]["贪吃蛇"]
+    assert [(r["label"], r["value"]) for r in got] == [("最高纪录", "109 分"), ("一局最久", "3 分 20 秒"), ("玩过", "27 局")]
+    client.delete("/api/memory/apps/贪吃蛇")
+    assert "贪吃蛇" not in client.get("/api/memory").json()["records"]   # 删除这个游戏：纪录一起清掉

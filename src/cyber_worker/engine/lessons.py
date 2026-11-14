@@ -2,6 +2,7 @@
 
 存在 state.db（records 表，一个程序一条），每条 situation / action /
 confirmed（验证过几次）/ last_seen（最近哪天），好合并、好淘汰。
+新学的先试用（trial）：给了它的那件事办成了才转正；最近 RUNS 次里有 BAD 次没办成就停用（off），不再给模型。
 只记操作，不记内容；不许写降低安全的做法。
 """
 
@@ -20,6 +21,7 @@ from cyber_worker.engine.ports.memory import RecordStore
 PROMPT = Path(__file__).parent / "prompts" / "lesson_extract.md"
 KEEP = 30  # 一个程序最多留几条
 GIVE = 5  # 每一步最多给模型几条
+RUNS, BAD = 3, 2  # 停用：给了它的最近 RUNS 件事里，BAD 件没办成
 _UNSAFE = re.compile(r"不用核对|不核对|直接发|跳过确认|替用户付|自动付款|不用问")
 # 经验要是用户看得懂的大白话、讲这个程序本身：不许抄我们自己的提醒、工具名
 _TOOL_WORD = re.compile(r"(?<![A-Za-z_])(?:" + "|".join(sorted(map(re.escape, TOOLS | {"note", "fail", "finish", "ask_user"}),
@@ -90,8 +92,10 @@ class LessonBook:
                 field = str(new.get("field", "")).strip()
                 if same:
                     same.update(action=how, confirmed=int(same.get("confirmed", 1)) + 1, last_seen=day)
+                    if same.pop("off", None):  # 停用过的又学到一遍：做法换了，重新试用
+                        same.update(trial=True, runs=[])
                 else:
-                    items.append({"situation": case, "action": how, "confirmed": 1, "last_seen": day,
+                    items.append({"situation": case, "action": how, "confirmed": 1, "last_seen": day, "trial": True,
                                   **({"field": field} if field else {})})
             kept: list[dict] = []
             for x in items:  # 以前存下的几乎一样的几条并成一条
@@ -104,16 +108,37 @@ class LessonBook:
             kept.sort(key=lambda x: (int(x.get("confirmed", 1)), str(x.get("last_seen", ""))), reverse=True)
             self.store.save(kept[:KEEP], program.strip())
 
-    def pick(self, program: str, context: str) -> tuple[str, ...]:
-        """和这一步有关的几条：情况里的字在任务、画面里出现得越多越靠前；一样时验证多的在前。"""
+    def pick(self, program: str, context: str, given: set[str] | None = None) -> tuple[str, ...]:
+        """和这一步有关的几条：情况里的字在任务、画面里出现得越多越靠前；一样时验证多的在前。停用的不给。
+        given：把给出去的记下来（情况那句），这件事办完按结果算它们好不好用。"""
         words = _words(context)
-        items = self.items(program)
+        items = [x for x in self.items(program) if not x.get("off")]
         def score(x: dict) -> tuple[int, int]:
             return len(_words(x["situation"]) & words), int(x.get("confirmed", 1))
 
-        ranked = sorted(items, key=score, reverse=True)
+        ranked = sorted(items, key=score, reverse=True)[:GIVE]
+        if given is not None:
+            given.update(x["situation"] for x in ranked)
         return tuple(f"{'［' + x['field'] + '］' if x.get('field') else ''}{x['situation']} → {x['action']}"
-                     f"（验证 {x.get('confirmed', 1)} 次）" for x in ranked[:GIVE])
+                     + ("（新学的，还在试）" if x.get("trial") else f"（验证 {x.get('confirmed', 1)} 次）")
+                     for x in ranked)
+
+    def outcome(self, program: str, situations: set[str] | list[str], good: bool) -> None:
+        """给了这几条的那件事办成没有：办成了试用的转正；最近 RUNS 件里 BAD 件没办成就停用。"""
+        if not situations:
+            return
+        with self._lock:
+            items = self.items(program)
+            for x in items:
+                if x["situation"] not in situations:
+                    continue
+                runs = [*x.get("runs", []), bool(good)][-RUNS:]
+                x["runs"] = runs
+                if good:
+                    x.pop("trial", None)
+                if runs.count(False) >= BAD:
+                    x["off"] = True
+            self.store.save(items, program.strip())
 
 
 SHARED = 3  # 同一类里几个程序都学到了同一条，就提议升级到这一类的技能
