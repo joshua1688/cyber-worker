@@ -1,0 +1,88 @@
+<!doctype html><meta charset=utf-8><title>贪吃蛇</title><style>html{overflow:hidden}body{font:14px -apple-system;margin:12px;background:#1e1e1e;color:#ddd}canvas{display:block;margin-top:8px}</style>
+<div id=hud></div><canvas id=c width=576 height=432></canvas>
+<div style="color:#888;margin-top:6px">贪吃蛇：蛇自己往前跑，方向键转弯。撞墙、撞边、撞自己算输。紫色礼盒让果子变两个；黄色闪电让蛇加速 8 秒，加速时一个果子算 2 分；黑洞是坑，掉进去就输。R 重来，1/2/3 换速度，M 静音。</div>
+<script>
+const W=18,H=13,S=32,P=4,g=document.getElementById('c').getContext('2d');
+const GIFT_EVERY=5,GIFT_LIFE=10000,DOUBLE_FOR=15000;           // 每吃 5 个冒一个道具；10 秒不吃就消失；吃到后 15 秒双倍果
+const BOLT_EVERY=7,BOLT_LIFE=8000,FAST_FOR=8000,FAST=0.6;       // 闪电：每吃 7 个冒一个，8 秒不吃就消失；吃到后 8 秒每步快到 0.6 倍，果子算 2 分
+let speed=150,timer,s,dir,next,fruits,walls,holes,gift,doubleUntil,eaten,score,over,games=0,best=0,stars,bolt,fastUntil=0,cheered;
+// ---------- 声音：现合成的像素音，不用录音文件；M 静音（记在本机） ----------
+let ac=null,muted=false;try{muted=localStorage.getItem('snake.mute')=='1'}catch(e){}
+function tone(notes,type='square',vol=.06){if(muted)return;try{ac=ac||new AudioContext();if(ac.state=='suspended')ac.resume();
+ let t=ac.currentTime;for(const[f,d]of notes){const o=ac.createOscillator(),v=ac.createGain();o.type=type;o.frequency.setValueAtTime(f,t);
+  v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(v).connect(ac.destination);o.start(t);o.stop(t+d);t+=d*.8}}catch(e){}}
+const SND={start:()=>tone([[523,.09],[659,.09],[784,.16]]),eat:()=>tone([[880,.05],[1320,.06]]),
+ item:()=>tone([[660,.05],[880,.05],[1100,.05],[1320,.09]],'triangle',.08),die:()=>tone([[392,.12],[294,.14],[196,.26]],'sawtooth',.05),
+ best:()=>tone([[784,.08],[988,.08],[1175,.08],[1568,.2]],'triangle',.08)};
+const k=(x,y)=>x+','+y;
+function rnd(n){return Math.floor(Math.random()*n)}
+function onSnake(x,y){return s.some(p=>p[0]==x&&p[1]==y)}
+function holeAt(x,y){return holes.some(t=>t.x==x&&t.y==y)}
+function taken(x,y){return walls.has(k(x,y))||onSnake(x,y)||holeAt(x,y)||fruits.some(f=>f[0]==x&&f[1]==y)||(gift&&gift.x==x&&gift.y==y)||(bolt&&bolt.x==x&&bolt.y==y)}
+function freeCell(){for(;;){const x=rnd(W),y=rnd(H);if(!taken(x,y))return[x,y]}}
+function reset(){walls=new Set();for(let i=0;i<5;i++){const x=2+rnd(W-4),y=2+rnd(H-4),h=Math.random()<.5,L=2+rnd(3);for(let j=0;j<L;j++){const a=h?x+j:x,b=h?y:y+j;if(a<W&&b<H&&b!=6)walls.add(k(a,b))   /* 蛇头那一行（第 6 行）不放墙：开局不会迎面撞上 */}}
+ s=[[4,6],[3,6],[2,6]];dir=[1,0];next=dir;score=0;over=0;eaten=0;gift=null;doubleUntil=0;fruits=[];holes=[];bolt=null;cheered=false;
+ if(fastUntil){fastUntil=0;pace()}
+ const n=3+rnd(2);for(let i=0;i<n;i++){let c;do{c=freeCell()}while(c[1]==6);holes.push({x:c[0],y:c[1]})}
+ fruits.push(freeCell());stars=[];for(let i=0;i<24;i++)stars.push([rnd(W*S),rnd(H*S)]);games++;SND.start();draw()}
+function die(){over=1;best=Math.max(best,score);if(fastUntil){fastUntil=0;pace()}SND.die();draw()}
+function pace(){clearInterval(timer);timer=setInterval(tick,Date.now()<fastUntil?Math.round(speed*FAST):speed)}   // 加速时每步快一点
+function tick(){if(over)return;const now=Date.now();dir=next;const h=[s[0][0]+dir[0],s[0][1]+dir[1]];
+ if(h[0]<0||h[1]<0||h[0]>=W||h[1]>=H||walls.has(k(...h))||s.slice(0,-1).some(p=>p[0]==h[0]&&p[1]==h[1]))return die();
+ if(holeAt(...h))return die();                                   // 掉进坑：输
+ s.unshift(h);let grew=false;
+ const fi=fruits.findIndex(f=>f[0]==h[0]&&f[1]==h[1]);
+ if(fi>=0){score+=now<fastUntil?2:1;eaten++;grew=true;fruits.splice(fi,1);SND.eat();
+  if(best&&score>best&&!cheered){cheered=true;SND.best()}                    // 这局超过最高分：欢呼一次
+  if(eaten%GIFT_EVERY==0&&!gift){const c=freeCell();gift={x:c[0],y:c[1],until:now+GIFT_LIFE}}
+  if(eaten%BOLT_EVERY==0&&!bolt){const c=freeCell();bolt={x:c[0],y:c[1],until:now+BOLT_LIFE}}}
+ if(gift&&gift.x==h[0]&&gift.y==h[1]){gift=null;doubleUntil=now+DOUBLE_FOR;SND.item()}
+ if(bolt&&bolt.x==h[0]&&bolt.y==h[1]){bolt=null;fastUntil=now+FAST_FOR;SND.item();pace()}
+ if(!grew)s.pop();
+ refill(now);draw()}
+function refill(now){const want=now<doubleUntil?2:1;if(gift&&now>gift.until)gift=null;if(bolt&&now>bolt.until)bolt=null;
+ if(fastUntil&&now>=fastUntil){fastUntil=0;pace()}
+ if(fruits.length>want)fruits.length=want;while(fruits.length<want)fruits.push(freeCell())}
+// ---------- 画：像素萌系 ----------
+function px(x,y,c){g.fillStyle=c;g.fillRect(x,y,P,P)}
+function blob(x0,y0,c,hi){for(let j=0;j<7;j++)for(let i=0;i<7;i++){if((i==0||i==6)&&(j==0||j==6))continue;px(x0+2+i*P,y0+2+j*P,(i<3&&j<2&&hi)?hi:c)}}
+function drawHole(t){const X=t.x*S,Y=t.y*S,f=(i,j,c)=>{g.fillStyle=c;g.fillRect(X+2+i*P,Y+2+j*P,P,P)};   // 像素坑洞：亮边、越往里越黑
+ const ring=[[2,0],[3,0],[4,0],[1,1],[5,1],[0,2],[6,2],[0,3],[6,3],[0,4],[6,4],[1,5],[5,5],[2,6],[3,6],[4,6]];
+ for(const[i,j]of ring)f(i,j,'#5a4a3a');for(const[i,j]of[[2,0],[3,0],[4,0],[1,1],[5,1]])f(i,j,'#7a6550');
+ for(let j=1;j<6;j++)for(let i=1;i<6;i++)if(!((i==1||i==5)&&(j==1||j==5)))f(i,j,j<3?'#0a0810':'#000000');
+ f(2,2,'#151020');f(3,2,'#151020');f(4,2,'#151020')}
+function drawGift(x,y,now){const X=x*S,Y=y*S,f=(i,j,c)=>{g.fillStyle=c;g.fillRect(X+2+i*P,Y+2+j*P,P,P)};
+ if(gift.until-now<3000&&Math.floor(now/200)%2)return;                      // 快消失了：一闪一闪
+ for(let j=2;j<7;j++)for(let i=0;i<7;i++)f(i,j,'#b07cff');for(let i=0;i<7;i++)f(i,2,'#d3b3ff');for(let j=2;j<7;j++)f(3,j,'#ffd84a');
+ f(2,1,'#ffd84a');f(4,1,'#ffd84a');f(1,0,'#ffd84a');f(5,0,'#ffd84a');
+ g.fillStyle='#fff';g.font='bold 11px -apple-system';g.textAlign='center';g.fillText('×2',X+S/2,Y+25);g.textAlign='start'}
+function drawBolt(x,y,now){const X=x*S,Y=y*S,f=(i,j,c)=>{g.fillStyle=c;g.fillRect(X+2+i*P,Y+2+j*P,P,P)};   // 像素闪电：黄色折线、亮边
+ if(bolt.until-now<3000&&Math.floor(now/200)%2)return;                      // 快消失了：一闪一闪
+ const cells=[[4,0],[5,0],[3,1],[4,1],[2,2],[3,2],[1,3],[2,3],[3,3],[4,3],[5,3],[3,4],[4,4],[2,5],[3,5],[1,6],[2,6]];
+ for(const[i,j]of cells)f(i,j,'#ffd23f');for(const[i,j]of[[4,0],[3,1],[2,2],[1,3]])f(i,j,'#fff4b0')}
+function drawTail(prev,tail){const dx=tail[0]-prev[0],dy=tail[1]-prev[1],ox=prev[0]*S+S/2,oy=prev[1]*S+S/2;
+ const st=[[0,20],[12,20],[20,16],[26,12],[32,8],[38,4]];g.fillStyle='#5fd36f';                       // 一阶一阶收细
+ for(let i=0;i<st.length-1;i++){const[d0,w]=st[i],len=st[i+1][0]-d0;
+  if(dx)g.fillRect(dx>0?ox+d0:ox-d0-len,oy-w/2,len,w);else g.fillRect(ox-w/2,dy>0?oy+d0:oy-d0-len,w,len)}
+ const tx=ox+dx*38,ty=oy+dy*38;g.fillRect(tx-2,ty-2,P,P)}
+function draw(){const now=Date.now();g.fillStyle='#1d1a2f';g.fillRect(0,0,W*S,H*S);
+ for(const[x,y]of stars)px(x,y,'#2b2645');
+ for(const w of walls){const[x,y]=w.split(',').map(Number);blob(x*S,y*S,'#7e7aa8','#a29fcc')}
+ for(const t of holes)drawHole(t);
+ for(const f of fruits){blob(f[0]*S,f[1]*S,'#ff5a78','#ffb3c2');px(f[0]*S+14,f[1]*S-2,'#6be38d')}
+ if(gift)drawGift(gift.x,gift.y,now);
+ if(bolt)drawBolt(bolt.x,bolt.y,now);
+ const n=s.length;g.fillStyle='#5fd36f';
+ for(let i=1;i<n-1;i++){const a=s[i-1],b=s[i];g.fillRect(Math.min(a[0],b[0])*S+6,Math.min(a[1],b[1])*S+6,Math.abs(a[0]-b[0])*S+S-12,Math.abs(a[1]-b[1])*S+S-12)}
+ if(n>1)drawTail(s[n-2],s[n-1]);
+ for(let i=1;i<n-1;i+=2)px(s[i][0]*S+14,s[i][1]*S+14,'#a5f0a9');
+ const h=s[0];blob(h[0]*S,h[1]*S,'#ffd84a','#fff1a8');
+ const[dx,dy]=dir,cx=h[0]*S+14+dx*4,cy=h[1]*S+14+dy*4;for(const q of[-1,1])px(cx+(dy?q*6:0),cy+(dx?q*6:0),'#1b1b1b');
+ const left=Math.ceil((doubleUntil-now)/1000),fast=Math.ceil((fastUntil-now)/1000);
+ document.getElementById('hud').textContent=(over?'输了！按 R 重来。':'')+`得分 ${score}　最高 ${best}　第 ${games} 局　每步 ${speed} 毫秒`+(left>0&&!over?`　双倍果 ${left} 秒`:'')+(fast>0&&!over?`　加速 ${fast} 秒`:'')+(muted?'　静音':'')}
+addEventListener('keydown',e=>{const d={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+ if(d){e.preventDefault();if(d[0]!=-dir[0]||d[1]!=-dir[1])next=d;return}
+ if(e.key=='r'||e.key=='R')reset();if('123'.includes(e.key)&&e.key){speed={1:200,2:150,3:100}[e.key];pace();draw()}
+ if(e.key=='m'||e.key=='M'){muted=!muted;try{localStorage.setItem('snake.mute',muted?'1':'0')}catch(err){}draw()}});
+reset();timer=setInterval(tick,speed);setInterval(()=>{if(!over){refill(Date.now());draw()}},100);   // 道具按时间变（快消失时闪）：每 0.1 秒重画一次
+</script>

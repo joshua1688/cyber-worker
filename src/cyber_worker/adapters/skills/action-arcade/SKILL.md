@@ -1,7 +1,7 @@
 ---
 name: action-arcade
 description: 动作街机：贪吃蛇、跑酷、射击、跳跃这类要手快的
-allowed-tools: route
+allowed-tools: route play_game
 metadata:
   title: 动作街机
   extends: games

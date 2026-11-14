@@ -53,3 +53,8 @@ ignore = [
     "B905",  # zip() 不要求 strict=
     "SIM105",  # try/except/pass 不强求改成 contextlib.suppress
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# 游戏智能体：从实验目录搬进来的代码，先保证行为不变；这些写法问题以后边改边清
+"src/cyber_worker/game/**" = ["B007", "BLE001", "C402", "E402", "E501", "E702", "E731", "E741", "F841", "RUF005",
+                              "RUF007", "RUF012", "RUF046", "RUF059", "S110", "SIM102", "SIM108", "SIM110", "SIM115"]
