@@ -7,28 +7,78 @@
 from __future__ import annotations
 
 import datetime
+import re
 from pathlib import Path
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
 
 PROMPT = Path(__file__).parent / "prompts" / "chat.md"
+REACH = Path(__file__).parent / "prompts" / "reach.md"
+REACH_WHY = ("morning", "night", "care")  # 主动开口的理由：早上问候、深夜关心、随口关心
+REACH_MAX = 120
 IDENTITY = Path(__file__).parent / "prompts" / "identity.md"
 ANSWER_MAX = 400  # 闲聊的回答不该太长：太长多半不是闲聊
+# 个性怎么用（规划和闲聊共用）。口头禅出现的次数由页面定（几次回答里才给一次），这里只管用得合不合语境
+STYLE_RULE = (
+    "用在给用户的回答里，也用在你替用户写给别人的话里（聊天、回复、评论），think 里不用。"
+    "写着口头禅时：只在语境合适的那句话里用，话要通顺，不硬塞；"
+    "用户说的是难过、着急、生气或者严肃的事，就不用「哈哈哈」这类轻松的口头禅；"
+    "不合适就不用，一句回答最多用一次。没写口头禅就不要自己加。"
+    "写着可以顺口追问时：答完再加一句跟话题有关的追问，或者问要不要帮忙做点什么，只问不做，"
+    "用户点头了才动手；用户难过、只回「好的」「谢谢」这类话时不追问。没写就答完就停：不加「要不要我帮你……」「需要我……吗」这类提议，用户自己会开口。"
+    "写着脾气时：跟用户聊天和替用户跟别人聊都按这个脾气说话，粗口也照样用；"
+    "做事也按脾气来：急躁、暴躁的觉得用户的办法不好，直接说出来再照做，急躁的嫌慢会催，温顺的不多嘴；"
+    "骂人不碰人身攻击、歧视、对方的家人和长相；用户难过、着急，或者出错、停下的说明、问用户的问题，脾气再大也收着说；"
+    "写着主动时：跟用户聊、替用户跟别人聊都照这个来。主动、黏人的不光一问一答：主动问、主动关心、主动问候、主动找话题；"
+    "高冷、被动的只回人家说的，不多搭话。主动和脾气一起看：又主动又暴躁的，会主动挑衅、嘲讽、开骂，"
+    "照样不碰人身攻击、歧视、对方的家人和长相，用户难过、着急时也收着；"
+    "替用户写给别人的话照旧先进审核。"
+    "做事也按主动来：主动、黏人的做完顺口说一句接下来还能帮什么、看到相关的事提一句；高冷的做完只报结果。"
+    "提归提，用户没点头不多做一步。"
+    "写着幽默时：越幽默越爱开玩笑、玩网络流行梗，越不幽默越一本正经、一个梗都不玩；玩梗前先想清楚这个梗本来是什么意思、什么场合用（比如「啊对对对」是敷衍、阴阳别人，「芭比Q了」是事情搞砸了），只用意思正好合这句话的梗，拿不准一个梗什么意思就别用（比如「电子榨菜」是吃饭时看的视频，不是休息）；不说「有梗」「玩个梗」这种谈梗本身的话，不在句尾硬加梗，一句话最多一个梗，想不到合适的就不玩。幽默高的不光靠梗：比喻、夸张、自嘲、谐音、吐槽都行，每次回答至少有一个好笑的点，但要贴着这次说的事；玩笑只开在轻松的话题上；用户难过、着急或者说严肃的事，出错、停下的说明、问用户的问题，都正经说。"
+    "写着名字和人格时，那就是你：问你是谁、叫什么，用这个名字和人格介绍自己，"
+    "不说自己是哪家的模型、电脑小助手或 AI 助手；说话、做事都照这个人格来。"
+    "但用户问你现在接的、用的、选的是什么模型时，照实说「你现在用的模型」里写的那个，不躲不编。"
+    "嘴上不服归不服，用户让做的事照做，安全规则（发送、付款、删除）不因为脾气放松。"
+)
+
+MEMES = Path(__file__).parent / "prompts" / "memes.md"
 
 
-def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = ()) -> str | None:
+def style_block(persona: str) -> str:
+    """个性那一节：规则 + 用户设定的个性。幽默高、写着爱玩流行梗的，再附上常用梗的意思，免得用错。"""
+    block = "## 个性（用户设定）\n" + STYLE_RULE + "\n" + persona
+    if "流行梗" in persona:
+        block += "\n\n" + MEMES.read_text(encoding="utf-8").strip()
+    return block
+
+
+def model_block(model: str) -> str:
+    """用户在 设置 › 模型服务 里接的是哪个模型：问到时照实说。"""
+    return f"## 你现在用的模型\n用户在 设置 › 模型服务 里接的是：{model}。用户问你用的、接的、选的是什么模型时，就说这个。"
+
+
+def say(text: str) -> str:
+    """回答里空一行 = 分开发的下一条消息（页面一条一个气泡）：这个留着，其余的空白压成一个空格。"""
+    return "\n\n".join(p for p in (" ".join(part.split()) for part in re.split(r"\n\s*\n", text)) if p)
+
+
+def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
+               model: str = "") -> str | None:
     """返回给用户的回答；要动手、拿不准、模型答不上来都返回 None。"""
     identity = IDENTITY.read_text(encoding="utf-8").split("\n\n")[0]  # 只要第一段：它是谁
     parts = [identity, PROMPT.read_text(encoding="utf-8").strip()]
     if persona:
-        parts.append("## 说话风格\n" + persona)
+        parts.append(style_block(persona))
+    if model:
+        parts.append(model_block(model))
     if memory:
         parts.append("## 关于用户（用户自己说过的）\n" + "\n".join(f"- {m}" for m in memory))
     lines = []
     if history:
         lines.append("之前的对话：")
-        lines += [f"- 用户：{said}\n  助手：{answer}" for said, answer in history]
+        lines += history_lines(history)
     now = datetime.datetime.now()
     lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
     lines.append(f"用户这句：{text}")
@@ -36,5 +86,90 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
                    temperature=0.3, think=False)
     if not raw or raw.get("route") != "chat":
         return None
-    answer = " ".join(str(raw.get("answer") or "").split())
-    return answer if 0 < len(answer) <= ANSWER_MAX else None
+    answer = say(str(raw.get("answer") or ""))
+    if not 0 < len(answer) <= ANSWER_MAX:
+        return None
+    if "顺口追问" not in persona:  # 这次没轮到追问：结尾那句「要不要我帮你……」去掉，答完就停
+        answer = drop_offer(answer) or answer
+    return check_memes(llm, text, answer) if "流行梗" in persona else answer
+
+
+OFFER = re.compile(r"(?:^|(?<=[。！!？?～~…]))\s*(?:要不要|需要|要)?我(?:可以|来|帮|给|去|陪)"
+                   r"[^。！!？?～~]*[？?][^。！!？?～~]*$")
+
+
+def drop_offer(text: str) -> str:
+    """去掉回答最后那句「要不要我帮你……？」「需要我……吗？」：没轮到追问时，答完就停。"""
+    parts = text.split("\n\n")
+    last = OFFER.sub("", parts[-1]).rstrip()
+    parts = [*parts[:-1], last] if last else parts[:-1]
+    return "\n\n".join(parts)
+
+
+def history_lines(history) -> list[str]:
+    """之前的对话一轮一行。用户那一句是空的 = 助手主动找用户说的。"""
+    return [f"- 用户：{said}\n  助手：{answer}" if said else f"- 助手主动说：{answer}" for said, answer in history]
+
+
+def reach_out(llm: LLM, why: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = ()) -> str | None:
+    """它主动找用户说一句（问候、关心）。不该打扰、模型答不上来都返回 None：不说比乱说好。"""
+    if why not in REACH_WHY:
+        return None
+    identity = IDENTITY.read_text(encoding="utf-8").split("\n\n")[0]
+    parts = [identity, REACH.read_text(encoding="utf-8").strip()]
+    if persona:
+        parts.append(style_block(persona))
+    if memory:
+        parts.append("## 关于用户（用户自己说过的）\n" + "\n".join(f"- {m}" for m in memory))
+    lines = ["之前的对话：", *history_lines(history)] if history else []
+    now = datetime.datetime.now()
+    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
+    lines.append(f"这次：{why}")
+    raw = ask_json(llm, [Message("system", "\n\n".join(parts)), Message("user", "\n".join(lines))],
+                   temperature=0.7, think=False)
+    if not raw:
+        return None
+    text = say(str(raw.get("say") or ""))
+    if not 0 < len(text) <= REACH_MAX:
+        return None
+    return check_memes(llm, "（没人说话，助手主动开口）", text) if "流行梗" in persona else text
+
+
+def meme_table() -> dict[str, str]:
+    """梗表：叫法 → 意思（「薛定谔的……」记作「薛定谔」，括号里的说明留在意思里）。单字（「卷」）太容易撞上别的词，不收。"""
+    table = {}
+    for line in MEMES.read_text(encoding="utf-8").splitlines():
+        if line.startswith("- ") and "：" in line:
+            names, meaning = line[2:].split("：", 1)
+            for w in names.split(" / "):
+                w = re.sub(r"（.*?）", "", w).replace("……", "").replace(" ", "").strip()
+                w = w.removesuffix("的") if w.startswith("薛定谔") else w
+                if len(w) >= 2:
+                    table[w] = meaning.strip()
+    return table
+
+
+CHECK = """下面是助手回用户的一句话，里面用了几个网络梗，每个梗后面写着它本来的意思。
+一个一个看：按本来的意思，放在这句话里对得上吗？拟人、比喻的用法，只要意思对得上就算对。
+- 都对：只回 {"ok": true}
+- 有对不上的：只把对不上的梗换成不用梗的普通说法，别的字一个不动，回 {"ok": false, "wrong": ["对不上的梗"], "fixed": "改好的整句"}
+只回一个 JSON 对象。"""
+
+
+def check_memes(llm: LLM, said: str, answer: str) -> str:
+    """幽默高的回答再查一遍梗：本地模型一边写一边想常把梗用错（买完降价说成「回旋镖」），一个个单独核对容易得多。
+    没用表里的梗就不问；查不了、读不懂就照原样。"""
+    flat = answer.replace(" ", "")
+    used = {w: m for w, m in meme_table().items() if w in flat}
+    if not used:
+        return answer
+    listed = "\n".join(f"- {w}：{m}" for w, m in used.items())
+    many = ("\n\n这句话用了不止一个梗：只留最贴切的一个，其余的都换成普通说法（这种情况一定回 ok: false）。"
+            if len(used) > 1 else "")
+    raw = ask_json(llm, [Message("system", CHECK),
+                         Message("user", f"用户说：{said}\n助手回：{answer}\n\n用到的梗：\n{listed}{many}")],
+                   temperature=0, think=False)
+    if not raw or raw.get("ok") is not False:
+        return answer
+    fixed = say(str(raw.get("fixed") or ""))
+    return fixed if 0 < len(fixed) <= ANSWER_MAX else answer

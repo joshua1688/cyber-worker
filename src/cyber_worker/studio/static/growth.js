@@ -70,6 +70,75 @@ const Growth = (() => {
     return (long - head - tail) / long;
   }
 
+  // 从审核里学个性：你改了它写的话，看改的方向；同一条往同一边攒够 STYLE_STEP 次，个性才动一格，
+  // 反方向的一次就把攒的清掉。动了就在修炼记录里写一句，个性那一格你也能自己拖回去
+  const STYLE_STEP = 3;
+  const SWEAR = /我靠|卧槽|我操|他妈|妈的|tmd|尼玛|傻[逼比]|艹|特么|滚蛋|操蛋/gi;
+  const EMOJI = /\p{Extended_Pictographic}|\[[^\]\s]{1,4}\]/gu;  // 表情符号，或者「[捂脸]」这种
+  const LIVELY = /[！!~～]|哈哈|嘿嘿/g;
+  const STYLE_WORDS = {
+    talk: ["话量", "话少一点", "话多一点"], lively: ["活泼", "语气平一点", "语气活泼一点"],
+    emoji: ["表情", "少用表情", "多用表情"], temper: ["脾气", "脾气收一收", "脾气冲一点"],
+    humor: ["幽默", "少开玩笑", "多开玩笑"],
+  };
+  const tally = (t, re) => (t.match(re) || []).length;
+  // 改前改后比一比：每条个性往哪边动（-1 / 1）
+  function styleSignals(draft, final) {
+    const out = [];
+    const cmp = (key, a, b) => { if (b !== a) out.push([key, b < a ? -1 : 1]); };
+    cmp("temper", tally(draft, SWEAR), tally(final, SWEAR));
+    cmp("emoji", tally(draft, EMOJI), tally(final, EMOJI));
+    cmp("lively", tally(draft, LIVELY), tally(final, LIVELY));
+    const r = final.length / Math.max(1, draft.length);
+    if (r < 0.7) out.push(["talk", -1]); else if (r > 1.4) out.push(["talk", 1]);
+    return out;
+  }
+  // 记一票；攒够了就动一格。返回学到的话（没动就是空的）
+  function vote(p, key, dir) {
+    if (key === "quirk") return [];
+    const votes = p.styleVotes || (p.styleVotes = {});
+    votes[key] = Math.sign(votes[key] || 0) === dir ? votes[key] + dir : dir;
+    if (Math.abs(votes[key]) < STYLE_STEP) return [];
+    votes[key] = 0;
+    const before = p[key] ?? 5, after = Math.max(1, Math.min(10, before + dir));
+    if (after === before) return [];
+    p[key] = after;
+    const [name, less, more] = STYLE_WORDS[key];
+    return [`${dir < 0 ? less : more}，${name} ${dir < 0 ? "-1" : "+1"}`];
+  }
+  // 口头禅：它说了、你删了，攒够次数就不再用这个口头禅；你留着就减一次
+  function quirkVotes(p, draft, final) {
+    const miss = p.quirkMiss || (p.quirkMiss = {});
+    const out = [];
+    for (const q of [...(p.quirks || [])]) {
+      if (!draft.includes(q)) continue;
+      miss[q] = final !== null && final.includes(q) ? Math.max(0, (miss[q] || 0) - 1) : (miss[q] || 0) + 1;
+      if (miss[q] >= STYLE_STEP) {
+        p.quirks = p.quirks.filter((x) => x !== q);
+        delete miss[q];
+        out.push(`不说「${q}」了`);
+      }
+    }
+    return out;
+  }
+  const learnedNote = (notes) => `学到：${notes.join("；")}`;
+  // 点了「不像我」没改字：问模型是哪一条不对，回来再记一票（问不到就算了）
+  async function guessStyle(draft, at) {
+    const p0 = load();
+    if (!p0) return;
+    let got = null;
+    try {
+      got = await api("POST", "/api/review/style-guess", { draft, style: { talk: p0.talk, lively: p0.lively, emoji: p0.emoji, humor: p0.humor ?? 5, temper: p0.temper ?? 5, quirks: p0.quirks || [] } });
+    } catch (e) { return; }
+    if (!got?.row) return;
+    const p = load();
+    if (!p) return;
+    const notes = got.row === "quirk" ? [] : vote(p, got.row, got.dir);
+    const line = (p.log || []).find((l) => l.at === at);
+    if (notes.length && line) line.note = learnedNote(notes);
+    save(p);
+  }
+
   // 一条审核的结果：没改最多，小改一点，大改或不像我不加分但会学
   function reviewed(draft, final, who = "") {
     const p = load();
@@ -86,8 +155,12 @@ const Growth = (() => {
       : size === 0
         ? { kind: "ok", what: `给${who}的回复直接发了`, note: "这种说法没问题" }
         : { kind: "edit", what: `你改了给${who}的回复`, note: "记下了你的改法" };
-    p.log = [{ ...line, plus: got }, ...(p.log || [])].slice(0, 20);
+    const notes = [...(final === null ? [] : styleSignals(draft, final).flatMap(([k, d]) => vote(p, k, d))), ...quirkVotes(p, draft, final)];
+    if (notes.length) line.note = learnedNote(notes);
+    const at = Date.now();
+    p.log = [{ ...line, plus: got, at }, ...(p.log || [])].slice(0, 20);
     earn(p, got);
+    if (final === null) guessStyle(draft, at);
   }
 
   function portrait(p, cls = "") {
@@ -203,5 +276,18 @@ const Growth = (() => {
   }
 
   renderPill();
-  return { REALMS, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
+  // 打招呼的口气（QD / QN / LD / LN：话少话多 × 早睡晚睡）。老角色没存，从旧的人格代号前两位来
+  const voiceOf = (p) => p?.voice || p?.type?.slice(0, 2);
+  // 头像气泡用哪套个性台词：最突出的一两项（不是「正常」那档）里挑一项，两头各一套（"temper+" / "grit-"）；都在中间就是 null
+  const MOOD_KEYS = ["temper", "humor", "grit", "reach", "lively", "talk"];  // 一样突出时，越靠前越先
+  const moodOf = (p) => {
+    if (!p) return null;
+    const far = (v) => Math.abs(v - 5.5);
+    const odd = MOOD_KEYS.map((k) => [k, p[k] ?? 5]).filter(([, v]) => Math.ceil(v / 2) !== 3).sort((a, b) => far(b[1]) - far(a[1]));
+    if (!odd.length) return null;
+    const top = odd.filter(([, v]) => far(v) >= far(odd[0][1]) - 1).slice(0, 2);
+    const [k, v] = top[Math.floor(Math.random() * top.length)];
+    return `${k}${v > 5 ? "+" : "-"}`;
+  };
+  return { REALMS, voiceOf, moodOf, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
 })();

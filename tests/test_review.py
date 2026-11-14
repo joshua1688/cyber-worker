@@ -96,3 +96,30 @@ def test_feedback_tells_the_model_how_the_user_handled_its_drafts():
     text = r.feedback()
     assert "你写「好的呢~」，用户改成「好，八点见」" in text and "「哈哈哈哈好滴」，用户说不像自己说的话" in text
 
+
+
+def test_sends_in_the_same_app_are_spaced_out():
+    """同一个应用连着发要隔一会儿，发得越多隔得越久；别的应用不用跟着等。"""
+    import random
+    t = [0.0]
+    a = Assistant()
+    r = Review(SqliteReviewQueue(connect(":memory:")), a.start, a.state, clock=lambda: t[0], rng=random.Random(1))
+    ids = [r.add(app="练习朋友圈", to=n, draft="好") for n in ("王五", "赵六")]
+    other = r.add(app="练习聊天记录", to="张三", draft="好")
+    for i in (*ids, other):
+        r.approve(i, "好")
+    r.tick()
+    a.run["status"] = "done"
+    r.tick()  # 第一条发完；同一应用的下一条还得等，别的应用的先发
+    assert r.queue.get(ids[1]).status == "approved" and r.queue.get(other).status == "sending"
+    a.run["status"] = "done"
+    r.tick()
+    t[0] = 7.9
+    r.tick()
+    assert r.queue.get(ids[1]).status == "approved"
+    t[0] = 25.0
+    r.tick()
+    assert r.queue.get(ids[1]).status == "sending"
+    t[0] = 100.0
+    gaps = [r.gap("练习地图") for _ in range(4)]  # 半小时里发得越多，隔得越久
+    assert gaps[0] >= 8 and gaps[3] >= 8 + 3 * 4

@@ -2,40 +2,28 @@
 "use strict";
 
 const MAIN = document.getElementById("persona-main");
-const EMOJI = { 摄影: "📷", 徒步: "🥾", 科技: "💻", 游戏: "🎮", 美食: "🍜", 音乐: "🎵", 电影: "🎬", 读书: "📚", 运动: "🏃", 旅行: "✈️", 宠物: "🐱", 穿搭: "👕", 美女: "👩", 帅哥: "👨", 营销号: "📢", 抽奖: "🎰", 加班: "💼", 催婚: "💍", 广告: "📢", 八卦: "🍉", 政治: "🏛️", 医疗: "💊", 金钱: "💰", 隐私: "🔒" };
+const EMOJI = { 摄影: "📷", 徒步: "🥾", 科技: "💻", 游戏: "🎮", 美食: "🍜", 音乐: "🎵", 电影: "🎬", 读书: "📚", 运动: "🏃", 旅行: "✈️", 宠物: "🐱", 穿搭: "👕", 美女: "👩", 帅哥: "👨", 营销号: "📢", 抽奖: "🎰", 鸡汤: "🥣", 微商: "🛒", 晒娃: "👶", 炫富: "💎", 催生: "🍼", 借钱: "💸", 问工资: "💰", 前任: "💔", 身材外貌: "⚖️", 宗教: "🙏", 砍一刀: "🔪", 推销: "📞", 深夜消息: "🌙", 劝酒: "🍺", 加班: "💼", 催婚: "💍", 广告: "📢", 八卦: "🍉", 政治: "🏛️", 医疗: "💊", 金钱: "💰", 隐私: "🔒" };
 const ROLE = { 摄影: "摄影师", 徒步: "徒步者", 科技: "科技迷", 游戏: "玩家", 美食: "吃货", 音乐: "乐迷", 电影: "影迷", 读书: "读书人", 运动: "运动派", 旅行: "旅行家", 宠物: "铲屎官", 穿搭: "穿搭党", 美女: "颜值党", 帅哥: "颜值党" };
 const LIKE_CHOICES = Object.keys(ROLE);
 const GENDERS = ["男", "女", "不想说"];
 const AGES = ["18 岁以下", "18–24", "25–34", "35–44", "45 岁以上", "不想说"];
 // 只决定爱好的先后顺序，不替用户预选
 const LIKES_FIRST = { 男: ["科技", "游戏", "运动"], 女: ["穿搭", "美食", "旅行"], "18 岁以下": ["游戏", "音乐", "电影"], "18–24": ["游戏", "音乐", "穿搭"], "25–34": ["旅行", "美食", "科技"], "35–44": ["旅行", "运动", "读书"], "45 岁以上": ["读书", "运动", "美食"] };
-const NO_CHOICES = ["加班", "催婚", "广告", "八卦", "政治", "医疗", "金钱", "隐私"];
+// 现代人常见的边界：不想被聊、不想被打扰的事
+const NO_CHOICES = ["加班", "催婚", "催生", "借钱", "问工资", "前任", "身材外貌", "八卦", "政治", "宗教", "砍一刀", "推销", "深夜消息", "劝酒", "医疗", "隐私"];
+const SKIP_CHOICES = ["营销号", "抽奖", "广告", "鸡汤", "微商", "晒娃", "炫富", "八卦"];  // 兴趣 › 不看
 const hoursOf = (...r) => r.flatMap(([a, b]) => Array.from({ length: b - a }, (_, i) => a + i));
 const RHYTHM = [
   ["上班族", "早上、中午和晚上有空", hoursOf([8, 9], [12, 14], [21, 24]), hoursOf([9, 11], [13, 15], [21, 24])],
   ["夜猫子", "晚上才上线，睡得晚", hoursOf([20, 24], [0, 2]), hoursOf([14, 18], [20, 24], [0, 2])],
   ["早起派", "早上精神好，晚上睡得早", hoursOf([6, 9], [12, 13], [19, 21]), hoursOf([6, 11], [15, 18])],
 ];
-// 作息按人格定：[工作日, 周末]。标准是工作日 9-18 点、周末 7-24 点，每个人格在这个基础上调早晚。用户还能在作息设定里手动改
-const STANDARD_HOURS = [hoursOf([9, 18]), hoursOf([7, 24])];
-const PERSONA_HOURS = {
-  QNFH: [hoursOf([9, 18], [22, 24], [0, 2]), hoursOf([11, 24], [0, 2])],  // 孤魂野鬼
-  QNFK: [hoursOf([9, 18], [21, 24], [0, 2]), hoursOf([10, 24], [0, 2])],  // 午夜句号杀手
-  QNSH: [hoursOf([9, 18], [23, 24], [0, 3]), hoursOf([13, 24], [0, 3])],  // 深夜 emo 树洞
-  QNSK: [hoursOf([9, 24], [0, 3]), hoursOf([10, 24], [0, 3])],  // 夜班免费客服
-  QDFH: [hoursOf([7, 18]), hoursOf([9, 22])],  // 早八丧尸
-  QDFK: [hoursOf([9, 18]), hoursOf([7, 24])],  // 人形打卡机
-  QDSH: [hoursOf([6, 18]), hoursOf([6, 21])],  // 退休老干部
-  QDSK: [hoursOf([9, 21]), hoursOf([10, 23])],  // 满级牛马
-  LNFH: [hoursOf([9, 18], [21, 24], [0, 3]), hoursOf([11, 24], [0, 3])],  // 夜间弹幕机
-  LNFK: [hoursOf([9, 18], [20, 24], [0, 2]), hoursOf([10, 24], [0, 2])],  // 电子复读鸡
-  LNSH: [hoursOf([9, 18], [22, 24], [0, 4]), hoursOf([13, 24], [0, 4])],  // 凌晨小作文战神
-  LNSK: [hoursOf([9, 24], [0, 4]), hoursOf([9, 24], [0, 4])],  // 不眠陪聊永动机
-  LDFH: [hoursOf([7, 18]), hoursOf([7, 24])],  // 早八大喇叭
-  LDFK: [hoursOf([9, 20]), hoursOf([9, 24], [0, 1])],  // 气氛组头牌
-  LDSH: [hoursOf([9, 18], [20, 22]), hoursOf([8, 23])],  // 爹味职场哲学家
-  LDSK: [hoursOf([7, 24]), hoursOf([6, 24])],  // 卷王晚期
-};
+// 在线时间跟「几点睡」那题走：[工作日, 周末]。上班族是标准的工作日 9-18 点、周末 7-24 点。用户还能在作息设定里手动改
+const SLEEP_HOURS = [
+  [hoursOf([9, 18]), hoursOf([7, 24])],  // 上班族
+  [hoursOf([9, 18], [21, 24], [0, 2]), hoursOf([11, 24], [0, 2])],  // 夜猫子
+  [hoursOf([6, 18]), hoursOf([6, 21])],  // 早起派
+];
 // 形象库。现在是表情占位，正式形象定为抽象搞笑风，之后整套替换。
 // 头像是用户挑的；分类参考 Unicode 的表情分组，每类按全球使用频率排（Unicode 2019 榜单，榜上没有的在最后）
 const PORTRAIT_LIB = {
@@ -46,22 +34,22 @@ const PORTRAIT_LIB = {
 };
 // 「推荐给你」：每个人格 12 个，按全球热度排。头 2 个看性别（一个动作、一个人物），其余符合这个人格，机器人永远在
 const PERSONA_PICKS = {
-  QNFH: "🙄 😒 😴 💀 😶 🌚 👻 🤐 🌙 ☠️ 🧟 🥱",
-  QNFK: "🙄 😏 😒 😴 😈 💀 😶 🌚 🤐 🌙 🥱 🥷",
-  QNSH: "😭 🌹 🙈 😴 😶 🌚 👻 🤐 🌙 🥺 🥱 🫠",
-  QNSK: "😭 🤗 😇 😴 😵 🌙 ☠️ 🐼 🐴 🤖 🥱 🫠",
-  QDFH: "😒 😴 💀 😤 🌞 😵 ☠️ 🐴 🧟 🥱 🥴 🫠",
-  QDFK: "🙄 🤷 😒 😴 ⭐ 🌞 😶 🤐 🐝 👾 🤖 🥱",
-  QDSH: "🤔 😇 🌹 😏 ☀️ 😴 🍀 🌻 😶 🍺 🤓 🤐",
-  QDSK: "😭 🤷 😴 😤 😵 🤧 🐷 🐝 🐴 🤖 🥱 🫠",
-  LNFH: "🤣 🔥 😜 🤪 💃 😈 ⚡ 🌚 🤯 🌙 🤡 👾",
-  LNFK: "😂 🤣 🙈 😜 🤪 😝 🐸 🤡 🐥 🐣 🤖 🥴",
-  LNSH: "😭 🔥 🤔 🌹 🤦 😱 🤓 🌚 🤯 🌙 🥺 🫠",
-  LNSK: "😂 😘 🔥 🤗 🤪 🌟 ⚡ 🌚 🌙 👾 🤖 🥰",
-  LDFH: "🔥 😎 🙋 🤪 💃 😈 😤 ⚡ 🌞 🤠 🤯 🤡",
-  LDFK: "😂 😍 🤣 🔥 🤩 😜 💃 🌈 🎈 🕺 🦄 🥳",
-  LDSH: "🤔 🙄 😎 🤦 🤷 😏 🌟 🤓 💎 🐍 🤴 🧞",
-  LDSK: "😭 🔥 😎 🤩 🌟 😤 ⚡ 💎 🐝 🦁 🤖 🐉",
+  HJBK: "🐶 🤪 🔥 😤 🤣 😜 ⚡ 🤯 😈 🤡 💥 🤖",  // 电子哈士奇
+  HJBT: "😤 🤬 🔥 🙄 😏 🤡 💀 🐸 😈 🤪 🥱 🤖",  // 嘴强王者
+  HJWK: "😘 😏 😎 🌹 😍 🤩 🦊 ✨ 🌟 🥰 💎 🤖",  // 撩人祖师爷
+  HJWT: "🤪 🥳 🎈 🐷 😜 🤣 🐥 🌈 🍺 🤡 🥱 🤖",  // 豆包本包
+  HSBK: "😤 📢 ⏰ 🔥 ⚡ 😡 🤯 🐝 💥 🙄 😠 🤖",  // 消息轰炸机
+  HSBT: "🙄 😏 🤓 🧐 😤 🐍 🤷 😒 🥱 💀 🌚 🤖",  // 杠精本精
+  HSWK: "😇 🤗 🌻 🍀 🙏 🐼 🌟 ☀️ 🥰 🐝 💎 🤖",  // 赛博活菩萨
+  HSWT: "🍵 🤔 😴 🐢 🌞 🍀 😇 🤓 🧓 🥱 🌻 🤖",  // 枸杞战神
+  CJBK: "😠 🙄 😤 💀 🔥 😈 ⚡ 🐍 🤬 😒 🥷 🤖",  // 暴躁老哥
+  CJBT: "😏 🙄 🌚 🥱 💀 🐸 😒 🤐 👻 😶 🛌 🤖",  // 弹幕成精
+  CJWK: "🐴 😐 🤓 🐝 😶 👾 🐂 🌚 😴 🤐 🙃 🤖",  // 电子牛马
+  CJWT: "🙃 🤪 🌚 😶 🐸 👻 🥱 🫠 🤡 😵 🙈 🤖",  // 已读乱回
+  CSBK: "😐 📊 😠 💀 🙄 😤 ☠️ 🥶 🐍 🧊 ⚡ 🤖",  // 人形 KPI
+  CSBT: "😡 🥵 😴 🛌 💀 😤 🌚 🥱 🤬 😶 🫠 🤖",  // 红温躺尸人
+  CSWK: "😐 🐝 💎 🦾 🐴 😶 🤐 ⭐ 🐂 🌙 🧠 🤖",  // 无敌卷王
+  CSWT: "🧘 😌 🍵 🐢 🌙 😴 🍃 🥱 🫠 ☁️ 🐼 🤖",  // 佛系躺平
 };
 const GENDER_PICKS = { 女: ["🤦‍♀️", "💃"], 男: ["🤦‍♂️", "🕺"] };
 const OTHER_GENDER = { 女: ["🕺"], 男: ["💃"] };
@@ -74,9 +62,9 @@ function recommended(gender, type) {
   return list.includes("🤖") ? list : [...list.slice(0, 11), "🤖"];
 }
 const SAMPLE = {
-  name: "小张", portrait: "🤖", xp: 1240, talk: 2, lively: 4, emoji: 1, quirks: ["哈哈哈", "确实"],
+  name: "小张", portrait: "🤖", xp: 1240, talk: 2, lively: 4, emoji: 1, humor: 7, reach: 8, grit: 7, temper: 7, quirks: ["哈哈哈", "确实"],
   likes: ["摄影", "徒步", "科技"], skips: ["营销号", "抽奖"], noTopics: ["政治", "医疗"], noPeople: ["李四"],
-  title: "孤魂野鬼 · 摄影师", typeName: "孤魂野鬼", type: "QNFH", summary: "人在线，魂已走，收到的消息全当烧纸。", verdict: "手机通讯录是摆设，联系人都以为你走了。", reportMarks: [["熬夜修仙", 5], ["钱包健康度", 1], ["走心程度", 1]], rhythm: 1, work: RHYTHM[0][2], rest: RHYTHM[0][3],
+  title: "人形 KPI · 摄影师", typeName: "人形 KPI", type: "CSBK", voice: "QN", summary: "话少脸冷，出错就炸，只认结果。", verdict: "同事看到你，就像看到了绩效考核。", reportMarks: [["熬夜修仙", 5], ["卷度", 4], ["表情包浓度", 1]], rhythm: 1, work: SLEEP_HOURS[1][0], rest: SLEEP_HOURS[1][1],
   learned: ["不用感叹号", "对家人不说「您」", "评论很少超过 15 个字"], tasks: { tour: true },
   today: 35, day: new Date().toLocaleDateString("sv"),
   log: [
@@ -87,16 +75,26 @@ const SAMPLE = {
 };
 
 const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false, mem: null,
-  memFold: new Set(), memTreeFold: new Set(), memSort: { by: "n", dir: -1 } };  // 记忆弹窗里收起的组、收起的分类
+  memFold: new Set(), memTreeFold: new Set(), memSort: { by: "n", dir: -1 }, thingOpen: new Set(), thingPick: null, thingView: null };  // 记忆弹窗里收起的组、收起的分类
 const esc = escapeHtml;
 const iconOf = (t) => EMOJI[t] || "✦";
 
 function titleOf(p) {
   return p.title || "赛博打工人";
 }
+// 个性卡上的一行：每条各自的档名，再带一个口头禅
+// 表情的档名单独看不懂（「不用」什么？），卡片上带上「表情」
+const EMOJI_SHORT = ["不用表情", "少用表情", "有时用表情", "常用表情", "狂用表情"];
+// 边界卡片下面那一行：事情直接列（「不聊」放在「深夜消息」「砍一刀」前面不通），人另起「不理张三」
+function lineText(p) {
+  const parts = [p.noTopics.join("、"), p.noPeople.length ? `不理${p.noPeople.join("、")}` : ""].filter(Boolean);
+  return parts.join(" · ") || "还没设";
+}
+// 个性卡片下面那一行：人格名 + 最突出的两项（离中间最远、不是「正常」的）；七项都正常就只写人格名
 function voiceText(p) {
-  const q = p.quirks?.[0];
-  return `${p.talk <= 3 ? "短句为主" : p.talk <= 6 ? "长短都有" : "话比较多"}${q ? `，常说「${q}」` : ""}`;
+  const odd = STAT_ROWS.map(([k]) => [k, statOf(p, k)]).filter(([, v]) => Math.ceil(v / 2) !== 3)
+    .sort((a, b) => Math.abs(b[1] - 5.5) - Math.abs(a[1] - 5.5)).slice(0, 2).map(([k, v]) => (k === "emoji" ? EMOJI_SHORT[Math.ceil(v / 2) - 1] : tierOf(k, v)));
+  return [p.typeName, ...odd].filter(Boolean).join(" · ") || "七项都正常";
 }
 
 /* ---------- 第一次：创建角色 ---------- */
@@ -106,14 +104,13 @@ const CARD_UPLOAD = `<label class="pn-card-upload" title="本地上传"><span>�
 const STEPS = [
   { kind: "who", group: "你是谁" },
   { kind: "look", group: "长啥样" },
-  ...["reply", "boss", "joke", "heart"].map((id) => ({ kind: "quiz", id, group: "怎么说话" })),
+  ...["reply", "msg", "joke", "awkward", "news"].map((id) => ({ kind: "quiz", id, group: "怎么说话" })),
+  ...["contact", "heart", "temper", "takeout", "grit", "boss"].map((id) => ({ kind: "quiz", id, group: "怎么做事" })),
   { kind: "likes", group: "爱看啥" },
-  ...["phone", "pay"].map((id) => ({ kind: "quiz", id, group: "爱看啥" })),
-  ...["sleep", "weekend", "fish"].map((id) => ({ kind: "quiz", id, group: "几点睡" })),
+  { kind: "quiz", id: "sleep", group: "几点睡" },
   { kind: "limits", group: "雷区" },
-  { kind: "quiz", id: "hate", group: "雷区" },
 ];
-const GROUPS = ["你是谁", "长啥样", "怎么说话", "爱看啥", "几点睡", "雷区"];
+const GROUPS = ["你是谁", "长啥样", "怎么说话", "怎么做事", "爱看啥", "几点睡", "雷区"];
 function newWiz() { return { step: 0, name: "", gender: "", age: "", portrait: null, portraitSet: false, answers: {}, likes: [], noTopics: [], people: "", paste: null }; }
 
 const BAND = { "18 岁以下": "minor", "18–24": "student", "35–44": "mid", "45 岁以上": "senior" };
@@ -127,18 +124,35 @@ function questionOf(w, id) {
     return { ...o, tag, text, quip, does };
   }) };
 }
+const STAT_KEYS = ["talk", "lively", "emoji", "humor", "reach", "grit", "temper"];
 function scoresOf(w) {
-  const s = { talk: 0, lively: 0, emoji: 0, sincere: 0, speed: 0, night: 0, money: 0, fish: 0 };
-  Object.entries(w.answers).forEach(([id, i]) => {
-    Object.entries(QUIPS.quiz[id].options[i].score).forEach(([k, v]) => { s[k] += v; });
+  const s = Object.fromEntries(STAT_KEYS.map((k) => [k, 0]));
+  Object.entries(w.answers).forEach(([id, i]) => {  // 以前的题（已经去掉的）不算
+    Object.entries(QUIPS.quiz[id]?.options[i]?.score || {}).forEach(([k, v]) => { if (k in s) s[k] += v; });
   });
   return s;
 }
-const rhythmOf = (w) => (w.answers.sleep === undefined ? null : QUIPS.quiz.sleep.options[w.answers.sleep].rhythm);
-function typeOf(w) {
+const clamp10 = (n) => Math.max(1, Math.min(10, n));
+function statsOf(w) {
   const s = scoresOf(w);
-  const code = `${s.talk > 0 ? "L" : "Q"}${s.night > 0 ? "N" : "D"}${s.sincere > 0 ? "S" : "F"}${s.speed > 0 ? "K" : "H"}`;
-  return { code, name: QUIPS.types[code][0], line: QUIPS.types[code][1] };
+  return Object.fromEntries(STAT_KEYS.map((k) => [k, clamp10(5 + s[k])]));
+}
+const rhythmOf = (w) => (w.answers.sleep === undefined ? null : QUIPS.quiz.sleep.options[w.answers.sleep]?.rhythm ?? null);
+// 四个维度，过了中间才算前一个：热乎 H / 高冷 C（话量、主动、活泼），逗 J / 正经 S（幽默、表情），爆 B / 温 W（脾气），卷 K / 躺 T（勤奋）
+function codeOf(v) {
+  const avg = (...keys) => keys.reduce((a, k) => a + (v[k] ?? 5), 0) / keys.length;
+  return `${avg("talk", "reach", "lively") > 5 ? "H" : "C"}${avg("humor", "emoji") > 5 ? "J" : "S"}${(v.temper ?? 5) > 5 ? "B" : "W"}${(v.grit ?? 5) > 5 ? "K" : "T"}`;
+}
+// 有的名字跟性别走（撩妹祖师爷 / 撩汉祖师奶）
+const typeName = (code, gender) => { const t = QUIPS.types[code]; return t ? t[2]?.[gender] || t[0] : ""; };
+// 贴过自己说的话：话量、活泼、表情按贴的话来
+function statsWith(w) {
+  const a = w.paste !== null && w.paste !== undefined ? analyze(w.paste) : null;
+  return { ...statsOf(w), ...(a?.lines ? { talk: a.talk, lively: a.talk, emoji: a.emoji } : {}) };
+}
+function typeOf(w) {
+  const code = codeOf(statsWith(w));
+  return { code, name: typeName(code, w.gender), line: QUIPS.types[code][1] };
 }
 const wizPortrait = (w) => w.portrait || "🤖";
 // 重测时卡片还是当前境界，第一次创建是炼气
@@ -167,15 +181,15 @@ function likeOrder(w) {
   const first = [...(LIKES_FIRST[w.gender] || []), ...(LIKES_FIRST[w.age] || [])];
   return [...new Set([...first, ...LIKE_CHOICES, ...w.likes])];
 }
-// 列表里没有的，自己加一个
+// 列表里没有的，自定义一个
 function addSlot(w, key) {
   return w.adding === key
     ? `<div class="pn-slot blank"><input id="wiz-add" data-key="${key}" maxlength="8" placeholder="写一个" autocomplete="off"></div>`
-    : `<button class="pn-slot blank" type="button" data-wiz-add="${key}"><span>＋</span><small>自己加</small></button>`;
+    : `<button class="pn-slot blank" type="button" data-wiz-add="${key}"><span>＋</span><small>自定义</small></button>`;
 }
 function wizQuestion(w) {
   const step = STEPS[w.step];
-  if (step.kind === "who") return `<h1>先认识一下你</h1><input class="pn-name" id="wiz-name" maxlength="12" placeholder="给角色起个名字，比如：小张" value="${esc(w.name)}" autocomplete="off">
+  if (step.kind === "who") return `<h1>先认识一下你</h1><p class="pn-wiz-note">${esc(QUIPS.wizNote)}</p><input class="pn-name" id="wiz-name" maxlength="12" placeholder="给角色起个名字，比如：小张" value="${esc(w.name)}" autocomplete="off">
     <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wiz-gender")}
     <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}`;
   if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ type: Object.keys(w.answers || {}).length ? typeOf(w).code : undefined, portrait: wizPortrait(w), gender: w.gender, age: w.age })}
@@ -186,19 +200,36 @@ function wizQuestion(w) {
   const q = questionOf(w, step.id);
   return `<h1>${esc(q.q)}</h1><div class="pn-choices">${q.options.map((o, i) => `<button class="pn-choice ${w.answers[step.id] === i ? "on" : ""}" type="button" data-wiz-answer="${i}"><b>${esc(o.tag)}</b><p>${esc(o.text)}</p></button>`).join("")}</div>`;
 }
+// 下一步 / 上一步。贴过自己说的话：「怎么说话」那几题已经看出来了，跳过
+function stepFrom(w, dir) {
+  let i = w.step + dir;
+  while (w.pasted && STEPS[i]?.group === "怎么说话") i += dir;
+  return Math.max(0, Math.min(STEPS.length - 1, i));
+}
 function wizOk(w) {
   const step = STEPS[w.step];
   return step.kind === "who" ? !!w.name.trim() : step.kind === "quiz" ? w.answers[step.id] !== undefined : step.kind === "likes" ? w.likes.length > 0 : true;
 }
 // 做题进度存本机，刷新或软件更新后接着做；确认、取消或重新开始时清掉
 const DRAFT_KEY = "cw.persona.draft";
+// 记住停在哪道题（不是第几步），以后加题、挪题，恢复时也落在同一道题上
+const stepKey = (st) => st?.id || st?.kind;
 function saveDraft() {
-  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(S.wiz)); } catch (e) { /* 存不下就算了，不影响做题 */ }
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...S.wiz, at: stepKey(STEPS[S.wiz.step]) })); } catch (e) { /* 存不下就算了，不影响做题 */ }
 }
 function loadDraft(retest) {
   try {
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY));
-    return d && !!d.retest === !!retest && d.view !== "card" ? { ...d, adding: null } : null;
+    if (!d || !!d.retest !== !!retest || d.view === "card") return null;
+    const at = STEPS.findIndex((st) => stepKey(st) === d.at);
+    if (at >= 0) d.step = at;
+    else {
+      // 以前存的草稿只记了步数：后来加的题没答、又已经走过它的位置，就回到第一道这样的题
+      const miss = STEPS.findIndex((st, i) => i <= (d.step || 0) && st.kind === "quiz" && d.answers?.[st.id] === undefined);
+      if (miss >= 0) { d.step = miss; d.view = null; }
+    }
+    d.step = Math.max(0, Math.min(STEPS.length - 1, d.step || 0));
+    return { ...d, adding: null };
   } catch (e) { return null; }
 }
 const clearDraft = () => localStorage.removeItem(DRAFT_KEY);
@@ -208,7 +239,7 @@ function renderWizard() {
   if (w.view !== "card") saveDraft();
   if (w.view === "profile") return renderProfile(w);
   if (w.view === "card") return renderReveal();
-  if (w.paste !== null) {
+  if (w.paste !== null && !w.pasted) {
     const a = analyze(w.paste);
     MAIN.innerHTML = `<div class="pn-wiz">${wizCard({ ...w, name: w.name || "小张" })}<section class="pn-q"><h1>贴几句你平时说过的话</h1>
       <textarea class="pn-paste" id="wiz-paste" rows="5" placeholder="一行一句，比如：&#10;风景不错，哈哈哈&#10;回，周六到">${esc(w.paste)}</textarea>
@@ -237,15 +268,15 @@ function analyze(text) {
   const found = lines.length ? [talk <= 2 ? "短句为主" : talk <= 5 ? "长短都有" : "话比较多", ...quirks.slice(0, 2).map((q) => `常说「${q}」`), emoji === 1 ? "不用表情" : "爱用表情", ...(/[!！]/.test(text) ? [] : ["不用感叹号"])] : [];
   return { lines: lines.length, talk, quirks, emoji, found };
 }
-const clamp10 = (n) => Math.max(1, Math.min(10, n));
 function characterOf(w) {
   const a = w.paste !== null ? analyze(w.paste) : null;
-  const s = scoresOf(w);
-  const voice = a ? { talk: a.talk, lively: a.talk, emoji: a.emoji } : { talk: clamp10(4 + s.talk), lively: clamp10(4 + s.lively), emoji: clamp10(2 + s.emoji) };
+  const stats = statsWith(w);
   const rhythm = rhythmOf(w);
-  const [work, rest] = PERSONA_HOURS[w.report?.code] || STANDARD_HOURS;
+  const [work, rest] = SLEEP_HOURS[rhythm ?? 0];
+  // 打招呼的口气：话多话少 × 早睡晚睡（QD / QN / LD / LN）
+  const voice = `${codeOf(stats)[0] === "H" ? "L" : "Q"}${rhythm === 1 ? "N" : "D"}`;
   return {
-    name: w.name.trim() || "小张", gender: w.gender, age: w.age, portrait: wizPortrait(w), xp: 0, ...voice, quirks: a?.quirks || [], likes: [...w.likes].sort((x, y) => x.localeCompare(y, "zh")), skips: [], noTopics: w.noTopics,
+    name: w.name.trim() || "小张", gender: w.gender, age: w.age, portrait: wizPortrait(w), xp: 0, ...stats, voice, quirks: a?.quirks || [], likes: [...w.likes].sort((x, y) => x.localeCompare(y, "zh")), skips: [], noTopics: w.noTopics,
     noPeople: w.people.split(/[,，、\s]+/).filter(Boolean), rhythm, answers: w.answers, people: w.people, title: w.report?.title, type: w.report?.code, typeName: w.report?.type, summary: w.report?.summary, verdict: w.report?.verdict, reportMarks: w.report?.marks, work, rest, learned: [], tasks: {},
   };
 }
@@ -286,12 +317,14 @@ function pairLine(likes, minor) {
   }
   return "";
 }
-function reportMarks(w, c, s) {
+function reportMarks(w, c) {
   const has = (...names) => c.likes.some((t) => names.includes(t));
   const star5 = (n) => Math.max(1, Math.min(5, Math.round(n)));
   const pct = (base) => star5((base + Math.floor(rand() * 13) - 6) / 20);
   const grade = (n) => star5(n + 1);
-  const all = [["i 人浓度", pct(50 - s.talk * 9)], ["社交电量", pct(45 + s.talk * 9)], ["已读不回概率", pct(50 - s.speed * 12)], ["摸鱼天赋", grade(2 + s.fish)], ["钱包健康度", pct(45 + s.money * 12)], ["熬夜修仙", grade(2 + s.night)], ["走心程度", pct(50 + s.sincere * 9)]];
+  const stars = (v) => star5(Math.ceil(v / 2));
+  const all = [["社交电量", stars((c.talk + c.reach + c.lively) / 3)], ["整活指数", stars(c.humor)], ["暴躁指数", stars(c.temper)], ["卷度", stars(c.grit)],
+    ["已读不回概率", stars(11 - c.reach)], ["表情包浓度", stars(c.emoji)], ["熬夜修仙", c.rhythm === 1 ? 5 : c.rhythm === 2 ? 1 : 3]];
   if (has("徒步", "运动")) all.push(["膝盖寿命", pct(35)]);
   if (has("美食")) all.push(["体重秤恐惧", pct(82)]);
   if (has("游戏")) all.push(["血压水平", grade(3)]);
@@ -302,14 +335,13 @@ function reportMarks(w, c, s) {
 function buildReport(w) {
   rand = seeded(answerKey(w));
   const c = characterOf(w);
-  const s = scoresOf(w);
   const minor = w.age === "18 岁以下";
   const likes = c.likes.slice(0, 3);
   const pair = pairLine(c.likes, minor) || (likes.length === 1 ? pick(QUIPS.likeSolo) : likes.length ? "" : pick(QUIPS.likeNone));
   const r = c.rhythm;
   const clash = r !== null ? QUIPS.ageRhythm[`${w.age}|${r}`] : null;
-  const type = w.paste !== null && !Object.keys(w.answers).length ? { code: c.talk <= 3 ? "QDFH" : c.talk <= 6 ? "QDSK" : "LDFK", name: "", line: "" } : typeOf(w);
-  if (!type.name) { [type.name, type.line] = QUIPS.types[type.code]; }
+  const type = w.paste !== null && !Object.keys(w.answers).length ? { code: codeOf(c), name: "", line: "" } : typeOf(w);
+  if (!type.name) { type.name = typeName(type.code, w.gender); type.line = QUIPS.types[type.code][1]; }
   // 金色吐槽：人格、爱好、选项撞在一起才有的话，从里面定下一句
   const looks = (t) => t === "美女" || t === "帅哥";
   const roastPool = [
@@ -321,7 +353,7 @@ function buildReport(w) {
   const verdict = pick(roastPool);
   const roles = c.likes.filter((t) => !minor || (t !== "美女" && t !== "帅哥"));  // 未成年不用颜值党这类称号
   const role = ROLE[roles[Math.floor(rand() * Math.max(1, roles.length))]];
-  const marks = reportMarks(w, c, s);
+  const marks = reportMarks(w, c);
   return { code: type.code, type: type.name, summary: type.line, title: role ? `${type.name} · ${role}` : type.name, head: QUIPS.reportTitle, verdict: `${verdict.replace(/。$/, "")}。`, marks };
 }
 function renderProfile(w) {
@@ -330,7 +362,7 @@ function renderProfile(w) {
   const rep = w.report;
   MAIN.innerHTML = `<div class="pn-wiz pn-result"><div class="pn-wiz-side"><article class="pn-card ${wizRealm(w).cls} pn-wiz-card">${Growth.portrait(c)}<div class="pn-plate"><span class="pn-realm">${wizRealm(w).label}</span><h1>${esc(c.name)}</h1><span class="pn-title">${esc(titleOf(c))}</span></div></article></div>
     <section class="pn-q"><span class="pn-eyebrow">${esc(rep.head)}</span><h2 class="pn-type">${esc(rep.type)}</h2><p class="pn-summary">${esc(rep.summary)}</p><p class="pn-verdict">${esc(rep.verdict)}</p>
-    <div class="pn-marks">${rep.marks.map(([a, n]) => `<div><span>${esc(a)}</span><b aria-label="${n} 颗星">${"★".repeat(n)}<i>${"★".repeat(5 - n)}</i></b></div>`).join("")}</div>
+    <div class="pn-report-radar">${radar(c)}</div>
     <div class="pn-foot"><button class="btn ghost" type="button" data-wiz-edit>${QUIPS.reportNo}</button><span class="grow"></span><button class="btn" type="button" data-share>${icon("spark")}晒一下</button><button class="btn primary" type="button" data-wiz-yes>${QUIPS.reportYes}</button></div></section></div>${S.dialog === "share" ? shareDialog() : ""}`;
 }
 function renderReveal() {
@@ -356,14 +388,68 @@ function finishRetest(w) {
 function strip(on, cls = "", hours = "") {
   return `<div class="pn-strip ${cls}" ${hours ? `data-hours="${hours}"` : ""}>${Array.from({ length: 24 }, (_, h) => `<i class="${on.includes(h) ? "on" : ""}" data-h="${h}" data-t="${h}:00–${h + 1}:00"></i>`).join("")}</div>`;
 }
-function stat(key, name, low, high, v) {
-  return `<div class="pn-stat"><div><b>${name}</b><span>${v <= 5 ? low : high}</span></div><div class="pn-pips">${Array.from({ length: 10 }, (_, i) => `<button type="button" class="${i < v ? "on" : ""}" data-stat="${key}" data-v="${i + 1}" aria-label="${name} ${i + 1}"></button>`).join("")}</div></div>`;
+// 个性的每一条都是 10 格，每两格一档，右边的字跟着换。没设过的那条（老角色）算中间那档
+const STAT_TIERS = {
+  talk: ["寡言", "话少", "正常", "话多", "话痨"],
+  lively: ["冷淡", "平淡", "正常", "活泼", "闹腾"],
+  emoji: ["不用", "偶尔", "有时", "常用", "狂用"],
+  humor: ["正经", "少逗", "正常", "风趣", "逗比"],
+  reach: ["高冷", "被动", "正常", "主动", "黏人"],
+  grit: ["躺平", "偷懒", "正常", "勤快", "死磕"],
+  temper: ["温顺", "温和", "正常", "急躁", "暴躁"],
+};
+const STAT_ROWS = [["talk", "话量"], ["lively", "活泼"], ["emoji", "表情"], ["humor", "幽默"], ["reach", "主动"], ["grit", "勤奋"], ["temper", "脾气"]];
+const statOf = (p, key) => clamp10(p[key] ?? 5);
+const tierOf = (key, v) => STAT_TIERS[key][Math.ceil(clamp10(v) / 2) - 1];
+function stat(key, name, v) {
+  return `<div class="pn-stat"><b>${name}</b><div class="pn-pips">${Array.from({ length: 10 }, (_, i) => `<button type="button" class="${i < v ? "on" : ""}" data-stat="${key}" data-v="${i + 1}" aria-label="${name} ${i + 1}"></button>`).join("")}</div><span>${tierOf(key, v)}</span></div>`;
 }
-function slots(list, key, cls = "", total = 5) {
-  const items = list.map((t, i) => `<div class="pn-slot ${cls}"><span>${iconOf(t)}</span><small>${esc(t)}</small><button type="button" data-remove="${key}" data-i="${i}" aria-label="去掉${esc(t)}">×</button></div>`).join("");
+// 七条个性的属性图：一眼看出它是什么样的人。个性弹窗和鉴定报告共用
+function radar(p) {
+  const R = 110, C = 150, n = STAT_ROWS.length;
+  const pt = (i, r) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [(C + r * Math.cos(a)).toFixed(1), (C + r * Math.sin(a)).toFixed(1)]; };
+  const ring = (f) => STAT_ROWS.map((_, i) => pt(i, R * f).join(",")).join(" ");
+  const at = (i, key) => pt(i, R * statOf(p, key) / 10);
+  return `<svg class="pn-radar" viewBox="-44 0 388 300" role="img" aria-label="个性图">
+    ${[0.2, 0.4, 0.6, 0.8, 1].map((f) => `<polygon class="ring" points="${ring(f)}"/>`).join("")}
+    ${STAT_ROWS.map((_, i) => { const [x, y] = pt(i, R); return `<line x1="${C}" y1="${C}" x2="${x}" y2="${y}"/>`; }).join("")}
+    <polygon class="shape" points="${STAT_ROWS.map(([k], i) => at(i, k).join(",")).join(" ")}"/>
+    ${STAT_ROWS.map(([k], i) => { const [x, y] = at(i, k); return `<circle cx="${x}" cy="${y}" r="3.5"/>`; }).join("")}
+    ${STAT_ROWS.map(([k, name], i) => { const [x, y] = pt(i, R + 26); return `<text x="${x}" y="${y}">${name}<tspan dx="4">${tierOf(k, statOf(p, k))}</tspan></text>`; }).join("")}
+  </svg>`;
+}
+// 口头禅这类短词：小标签，点字就地改，× 删掉
+function chips(list, key, total = 5) {
+  const items = list.map((t, i) => (S.slotEdit === `${key}#${i}`
+    ? `<span class="pn-chip editing"><input id="slot-edit" data-key="${key}" data-i="${i}" maxlength="8" value="${esc(t)}" autocomplete="off"></span>`
+    : `<span class="pn-chip" data-slot-edit="${key}#${i}" title="点一下改"><b>${esc(t)}</b><button type="button" data-remove="${key}" data-i="${i}" aria-label="去掉${esc(t)}">×</button></span>`)).join("");
+  const add = S.adding === key
+    ? `<span class="pn-chip editing"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个" autocomplete="off"></span>`
+    : list.length < total ? `<button class="pn-chip add" type="button" data-adding="${key}">＋ 加一个</button>` : "";
+  return `<div class="pn-chips">${items}${add}</div>`;
+}
+function slots(list, key, cls = "", total = 5, custom = false) {
+  // 点字就地改（回车或点别处保存，Esc 不改），× 删掉
+  const items = list.map((t, i) => (S.slotEdit === `${key}#${i}`
+    ? `<div class="pn-slot ${cls} editing"><span>${iconOf(t)}</span><input id="slot-edit" data-key="${key}" data-i="${i}" maxlength="8" value="${esc(t)}" autocomplete="off"></div>`
+    : `<div class="pn-slot ${cls}" data-slot-edit="${key}#${i}" title="点一下改"><span>${iconOf(t)}</span><small>${esc(t)}</small><button type="button" data-remove="${key}" data-i="${i}" aria-label="去掉${esc(t)}">×</button></div>`)).join("");
   const blank = Math.max(1, total - list.length);
   const adding = S.adding === key ? `<div class="pn-slot blank"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个"></div>` : "";
+  if (custom) return `<div class="pn-slots">${items}${adding || customSlot(key)}</div>`;
   return `<div class="pn-slots">${items}${adding}${Array.from({ length: S.adding === key ? blank - 1 : blank }, () => `<button class="pn-slot blank" type="button" data-adding="${key}" aria-label="添加">＋</button>`).join("")}</div>`;
+}
+const customSlot = (key) => `<button class="pn-slot blank" type="button" data-adding="${key}"><span>＋</span><small>自定义</small></button>`;
+// 兴趣：常见的全摆出来，点一下选上、再点取消（和人格测试里一样）；最后一格自定义
+function pickGrid(choices, list, key, cls = "") {
+  const all = [...new Set([...choices, ...list])];
+  const cells = all.map((t) => `<button class="pn-slot ${cls} ${list.includes(t) ? "picked" : ""}" type="button" data-toggle="${key}" data-v="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("");
+  const add = S.adding === key ? `<div class="pn-slot blank"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个"></div>` : customSlot(key);
+  return `<div class="pn-slots wide">${cells}${add}</div>`;
+}
+// 边界：平时只看已经设了的；常见的排成一排小标签，点一下加上
+function pickRow(choices, list, key) {
+  const left = choices.filter((t) => !list.includes(t));
+  return left.length ? `<div class="pn-chips pn-pickrow"><span>点一下加上：</span>${left.map((t) => `<button class="pn-chip add" type="button" data-pick="${key}" data-v="${esc(t)}">${iconOf(t)} ${esc(t)}</button>`).join("")}</div>` : "";
 }
 // 熟悉软件的一次性加分：看过引导、建过流程，各发一次修为
 function settleTasks(p) {
@@ -389,12 +475,15 @@ function testLevel(step) {
 const LOG_KIND = { edit: "修改", no: "不像我", ok: "通过" };
 function editBody(p, key) {
   if (key === "who") return `<h4>名字</h4><input class="pn-name small" id="edit-name" maxlength="12" value="${esc(p.name)}" autocomplete="off"><h4>性别</h4>${picker(GENDERS, p.gender, "set-gender")}<h4>年龄段</h4>${picker(AGES, p.age, "set-age")}`;
-  if (key === "voice") return `<div class="pn-stats">${stat("talk", "话多话少", "话少", "话多", p.talk)}${stat("lively", "活泼", "平淡", "活泼", p.lively)}${stat("emoji", "表情", "几乎不用", "常用", p.emoji)}</div><h4>口头禅</h4>${slots(p.quirks, "quirks", "text")}`;
-  if (key === "like") return `<h4>爱看</h4>${slots(p.likes, "likes")}<h4>不看</h4>${slots(p.skips, "skips", "mute")}`;
+  if (key === "voice") {
+    const rows = (list) => list.map(([k, name]) => stat(k, name, statOf(p, k))).join("");
+    return `<div class="pn-voice">${radar(p)}<div class="pn-stats"><h4>怎么说话</h4>${rows(STAT_ROWS.slice(0, 4))}<h4>怎么做事</h4>${rows(STAT_ROWS.slice(4))}</div></div><h4>口头禅</h4>${chips(p.quirks, "quirks")}`;
+  }
+  if (key === "like") return `<h4>爱看</h4>${pickGrid(LIKE_CHOICES, p.likes, "likes")}<h4>不看</h4>${pickGrid(SKIP_CHOICES, p.skips, "skips", "no")}`;
   if (key === "time") return `<h4>工作日（拖动选在线时段）</h4>${strip(p.work, "", "work")}<h4>周末</h4>${strip(p.rest, "", "rest")}<div class="pn-ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
-  return `<h4>不喜欢的事</h4>${slots(p.noTopics, "noTopics", "no")}<h4>不喜欢的人</h4>${slots(p.noPeople, "noPeople", "no")}`;
+  return `<h4>不喜欢的事</h4>${slots(p.noTopics, "noTopics", "no", 5, true)}${pickRow(NO_CHOICES, p.noTopics, "noTopics")}<h4>不喜欢的人</h4>${slots(p.noPeople, "noPeople", "no")}`;
 }
-const EDIT_TITLE = { who: "你是谁", voice: "风格", like: "兴趣", time: "作息", line: "边界" };
+const EDIT_TITLE = { who: "你是谁", voice: "个性", like: "兴趣", time: "作息", line: "边界" };
 function renderDaily(p) {
   const r = Growth.realm(p.xp);
   const left = Growth.pendingReviews();
@@ -414,8 +503,8 @@ function renderDaily(p) {
     </section>
 </div>
     <div class="pn-tiles">
-      ${tile("voice", "风", "t1", "风格", sub(voiceText(p)))}
-      ${tile("line", "界", "t2", "边界", sub([...p.noTopics, ...p.noPeople].length ? `不聊${[...p.noTopics, ...p.noPeople].join("、")}` : "还没设"))}
+      ${tile("voice", "性", "t1", "个性", sub(voiceText(p)))}
+      ${tile("line", "界", "t2", "边界", sub(lineText(p)))}
       <button class="pn-tile" type="button" data-dialog="memory"><span class="sched-mark t1">忆</span><b>记忆</b>${sub(memSummary())}</button>
       ${tile("like", "趣", "t3", "兴趣", sub(p.likes.join("、") || "还没选"))}
       ${tile("time", "时", "t4", "作息", strip(p.work, "pn-mini"))}
@@ -442,7 +531,7 @@ function movesDialog(p, r) {
 function memSummary() {
   const m = S.mem;
   if (!m) return "…";
-  const learned = m.lessons.length + m.kept.length;
+  const learned = m.lessons.length + m.kept.length + (m.things || []).length;
   const parts = [m.about.length ? `记得 ${m.about.length} 件事` : "还没记住什么", learned ? `学会 ${learned} 条` : ""];
   return parts.filter(Boolean).join(" · ") + (m.pending.length ? ` · 新 ${m.pending.length}` : "");
 }
@@ -464,9 +553,11 @@ function memGroups(m) {
   const apps = {};
   (m.apps || []).forEach((a) => { if (!a.fixed) apps[a.program] = []; });
   m.lessons.forEach((l) => (apps[l.program] = apps[l.program] || []).push(l));
+  const things = {};
+  (m.things || []).forEach((x) => { apps[x.program] = apps[x.program] || []; (things[x.program] = things[x.program] || []).push(x); });
   const cats = {};
   m.kept.forEach((k) => (cats[k.category] = cats[k.category] || []).push(k));
-  return { apps, cats };
+  return { apps, cats, things };
 }
 function memCats(m) {
   const by = {};
@@ -507,7 +598,12 @@ function memMark(name, big = false) {
   const n = String(name || "").replace(/^练习/, "").trim();
   return `<span class="pn-mm${big ? " lg" : ""}" style="--h:${hueOf(n)}">${esc([...n][0] || "?")}</span>`;
 }
-const memShort = (n) => String(n).replace(/^练习/, "");
+function memShort(n) {  // 名字前面的「练习」不显示；去掉以后和另一个应用撞名（练习贪吃蛇 / 贪吃蛇）就保留原名
+  const s = String(n).replace(/^练习/, "");
+  if (s === String(n)) return s;
+  const m = S.mem || {};
+  return [...(m.lessons || []), ...(m.things || [])].some((x) => x.program === s) ? String(n) : s;
+}
 const memName = (c) => String(c?.title || c?.key || "").split(" › ").pop();  // 小类的名字不带大类前缀
 function memDay(s) {  // 2026-11-07 → 11月7日
   const d = String(s || "").match(/^\d{4}-(\d{2})-(\d{2})/);
@@ -543,8 +639,9 @@ function lessonRows(sel) {  // 表格内容（搜索时只换这一块，不重�
     const n = sel.slice(4);
     store = n; items = g.apps[n] || []; fields = memFields(by, memAppKind(m, n)?.category);
   }
+  const seen = sel.startsWith("app:") ? recordRows(sel, sel.slice(4), q) + thingRows(sel, sel.slice(4)) : "";
   items = items.filter((l) => !q || `${l.situation}${l.action}`.includes(q));
-  if (!items.length) return memNone(q);
+  if (!items.length) return seen || memNone(q);
   const groups = {};
   items.forEach((l) => {
     const f = fields.includes(l.field) ? l.field : OTHER_FIELD;
@@ -552,7 +649,7 @@ function lessonRows(sel) {  // 表格内容（搜索时只换这一块，不重�
   });
   const order = [...fields, OTHER_FIELD].filter((f) => groups[f]);
   const titled = order.length > 1 || order[0] !== OTHER_FIELD;  // 全都没分组的，就不画组名
-  return order.map((f) => {
+  return seen + order.map((f) => {
     const fold = S.memFold.has(`${sel}|${f}`) && !q;
     const head = titled ? `<tr class="pn-mt-g"><td colspan="5"><button type="button" data-mem-fold="${esc(`${sel}|${f}`)}">${icon("chevron", fold ? "" : "open")}${esc(f)}<i>${groups[f].length}</i></button></td></tr>` : "";
     if (fold) return head;
@@ -573,6 +670,88 @@ function memOrder(a, b) {  // 点栏头换排序：踩过（默认多的在前�
 function memSortHead(by, label) {
   const on = S.memSort.by === by;
   return `<th class="sortable${on ? " on" : ""}${by === "n" ? " num" : ""}"><button type="button" data-mem-sort="${by}">${label}${on ? icon("chevron", S.memSort.dir < 0 ? "" : "up") : ""}</button></th>`;
+}
+const memCount = (g, n) => (g.apps[n] || []).length + (g.things[n] || []).length;
+// ---------- 画面上的东西（打游戏时认出来的）：按类别分小组，同一家一行，点类别标签改它是什么 ----------
+const THING_ORDER = ["危险", "敌人", "奖励", "障碍", "没用的"];
+const THING_ROOT = "画面上的东西";
+function thingFolded(key, kind) {  // 「没用的」默认收着，点一下展开；别的默认展开
+  const flip = S.memFold.has(key);
+  return kind === "没用的" ? !flip : flip;
+}
+function thingPic(lk, big, view) {  // view：「程序|id|第几种」，给了就能点开看大图
+  const sz = big === "lg" ? 240 : big ? 36 : 24, cls = `pn-th-pic${big === "lg" ? " lg" : big ? " big" : ""}`;
+  const rgb = String(lk?.sig || "").match(/^\((\d+),\s*(\d+),\s*(\d+)\)$/);  // 只有颜色的（纯色方块）：画一个色块
+  const pic = lk?.pic ? `<img class="${cls}" src="${esc(lk.pic)}" alt="" width="${sz}" height="${sz}">`
+    : `<span class="${cls}" style="${rgb ? `background:rgb(${rgb[1]},${rgb[2]},${rgb[3]})` : ""}"></span>`;
+  return view ? `<button type="button" class="pn-th-view" data-thing-view="${esc(view)}" aria-label="看大图">${pic}</button>` : pic;
+}
+// 看大图（lightbox）：页面中间一张大图，背景变暗；一家有好几种样子时左右翻，下面一排能直接点；拆成单独一类的按钮也在这里
+function thingLightbox() {
+  const v = S.thingView;
+  if (!v || !S.mem) return "";
+  const x = (S.mem.things || []).find((t) => t.program === v.program && t.id === v.id);
+  if (!x) { S.thingView = null; return ""; }
+  const looks = x.looks || [], i = Math.min(v.i, looks.length - 1), lk = looks[i], many = looks.length > 1;
+  const strip = many ? `<div class="pn-lb-strip">${looks.map((l, n) => `<button type="button" class="${n === i ? "on" : ""}" data-thing-go="${n}" aria-label="第 ${n + 1} 种">${thingPic(l)}</button>`).join("")}</div>` : "";
+  const nav = (d, ic, label) => many ? `<button type="button" class="pn-lb-nav ${d < 0 ? "prev" : "next"}" data-thing-step="${d}" aria-label="${label}">${icon("chevron", ic)}</button>` : "";
+  return `<div class="pn-lb" role="dialog" aria-label="看大图"><div class="pn-lb-box">
+    <button type="button" class="pn-lb-x" data-thing-close aria-label="关掉">${icon("x")}</button>
+    <div class="pn-lb-stage">${nav(-1, "", "上一种")}${thingPic(lk, "lg")}${nav(1, "", "下一种")}</div>
+    <div class="pn-lb-cap"><b>${esc(x.name || "没起名的东西")}</b><span>${esc(x.kind)}</span><span>${many ? `第 ${i + 1} / ${looks.length} 种 · ` : ""}碰过 ${lk.n || 0} 回</span></div>
+    ${strip}${many ? `<button type="button" class="btn" data-thing-split="${esc(`${x.program}|${x.id}|${lk.sig}`)}">把这一种单独拿出来</button>` : ""}
+  </div></div>`;
+}
+function thingHow(text) {  // 「（和你说的不一样：…）」标成提醒色
+  const i = text.indexOf("（和你说的不一样");
+  return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<span class="pn-th-warn">${esc(text.slice(i))}</span>`;
+}
+function thingRows(sel, program) {
+  const all = (memGroups(S.mem).things[program] || []);
+  const q = (S.memQ || "").trim();
+  const list = all.filter((x) => !q || `${x.name}${x.kind}${x.how}`.includes(q));
+  if (!list.length) return "";
+  const rootKey = `${sel}|${THING_ROOT}`, rootFold = S.memFold.has(rootKey) && !q;
+  let html = `<tr class="pn-mt-g"><td colspan="5"><button type="button" data-mem-fold="${esc(rootKey)}">${icon("chevron", rootFold ? "" : "open")}${THING_ROOT}<i>${list.length}</i></button></td></tr>`;
+  if (rootFold) return html;
+  const kinds = (S.mem.thing_kinds || []);
+  const howOf = (k) => kinds.find((x) => x.kind === k)?.how || "";
+  for (const kind of THING_ORDER) {
+    const rows = list.filter((x) => x.kind === kind).sort((a, b) => (b.touched || 0) - (a.touched || 0));
+    if (!rows.length) continue;
+    const key = `${sel}|thing:${kind}`, fold = thingFolded(key, kind) && !q;
+    html += `<tr class="pn-mt-g sub"><td colspan="5"><button type="button" data-mem-fold="${esc(key)}">${icon("chevron", fold ? "" : "open")}${esc(kind)}<i>${rows.length}</i></button></td></tr>`;
+    if (fold) continue;
+    html += rows.map((x) => {
+      const key2 = `~${program}|${x.id}`, looks = x.looks || [], fam = looks.length > 1, open = fam && S.thingOpen.has(key2);
+      const editing = S.memEdit === `${key2}#name`;
+      const name = x.name || "没起名的东西";
+      const nameHtml = editing ? `<textarea class="pn-mt-ed" data-mem-field="name" rows="1">${esc(x.name || "")}</textarea>`
+        : `<span class="pn-th-name" data-mem-cell="name" title="${esc(name)}">${memHit(name)}</span>`;
+      const caret = fam ? `<button type="button" class="pn-th-car" data-thing-open="${esc(key2)}" aria-label="${open ? "收起" : "展开"}">${icon("chevron", open ? "open" : "")}</button>` : `<span class="pn-th-car"></span>`;
+      const pics = `<span class="pn-th-pics">${looks.slice(0, 3).map((lk, n) => thingPic(lk, false, `${program}|${x.id}|${n}`)).join("")}${looks.length > 3 ? `<i>+${looks.length - 3}</i>` : ""}</span>`;  // 等距叠三张，最前面是碰得最多的那种；多的写 +N，点开看全部
+      const picking = S.thingPick === key2;
+      const menu = picking ? `<div class="menu pn-th-menu" role="listbox">${kinds.map((k) => `<button type="button" class="ctx-item dd-item ${k.kind === x.kind ? "on" : ""}" role="option" data-thing-set="${esc(k.kind)}"><span><b>${esc(k.kind)}</b><small>${esc(k.how)}</small></span>${k.kind === x.kind ? icon("check") : ""}</button>`).join("")}</div>` : "";
+      const chip = `<span class="pn-th-k"><button type="button" class="pn-th-chip${picking ? " on" : ""}" data-thing-kind="${esc(key2)}">${esc(x.kind)}${icon("chevron", "open")}</button>${menu}</span>`;
+      const n = x.touched || 0;
+      let tr = `<tr class="pn-th-r${editing ? " editing" : ""}" data-mem-row="${esc(key2)}"><td class="s th${editing ? " editing" : ""}">${caret}${pics}${nameHtml}</td><td class="ar">→</td>
+        <td class="a th"><div class="pn-th-a">${chip}<span class="pn-th-how" title="${esc(x.how || howOf(x.kind))}">${thingHow(x.how || howOf(x.kind))}</span></div></td>
+        <td class="n${n >= 3 ? " many" : ""}">${n ? `${n} 回` : "—"}</td><td class="d"><div class="pn-mt-end"><span class="when">${memDay(x.created || x.last_seen)}</span>${memDel(key2)}</div></td></tr>`;
+      if (open) {
+        tr += `<tr class="pn-th-x"><td colspan="5"><div class="pn-th-tiles">${looks.map((lk, n) => `<button type="button" class="pn-th-tile" data-thing-view="${esc(`${program}|${x.id}|${n}`)}">${thingPic(lk, true)}<span>${lk.n || 0} 回</span></button>`).join("")}</div><p>点图看大图，某一种特殊可以在大图下面把它单独拿出来</p></td></tr>`;
+      }
+      return tr;
+    }).join("");
+  }
+  return html;
+}
+function recordRows(sel, program, q) {  // 游戏的纪录（最高纪录、一局最久……）：表格最上面一组，一样一行（游戏控制器每局打完存的）
+  const rows = (S.mem.records?.[program] || []).filter((r) => !q || r.label.includes(q) || r.value.includes(q));
+  if (!rows.length) return "";
+  const key = `${sel}|纪录`, fold = S.memFold.has(key) && !q;
+  const head = `<tr class="pn-mt-g"><td colspan="5"><button type="button" data-mem-fold="${esc(key)}">${icon("chevron", fold ? "" : "open")}纪录<i>${rows.length}</i></button></td></tr>`;
+  return fold ? head : head + rows.map((r) => `<tr class="pn-rec"><td class="s">${memHit(r.label)}</td><td class="ar">→</td><td class="a">${memHit(r.value)}</td><td class="n">—</td>
+    <td class="d"><div class="pn-mt-end"><span class="when">${memDay(r.at)}</span></div></td></tr>`).join("");
 }
 function memNone(q) {
   return `<tr class="pn-mt-none"><td colspan="5">${q ? `没有带「${esc(q)}」的本事` : "这里还没学到什么"}</td></tr>`;
@@ -603,7 +782,7 @@ function treeHtml(m, g, by, sel) {
   const item = (key, mark, label, count, depth, caret = "") => `<div class="pn-ms-it ${sel === key ? "on" : ""}" style="--d:${depth}">${caret}<button type="button" data-mem-sel="${esc(key)}">${mark}<span>${esc(label)}</span>${count ? `<i>${count}</i>` : ""}</button></div>`;
   if (aq) {  // 搜应用：只列名字里带这几个字的应用
     const hits = Object.keys(g.apps).filter((n) => memShort(n).includes(aq));
-    return hits.map((n) => item(`app:${n}`, memMark(n), memShort(n), g.apps[n].length, 0)).join("") || `<p class="pn-ms-none">没有叫「${esc(aq)}」的应用</p>`;
+    return hits.map((n) => item(`app:${n}`, memMark(n), memShort(n), memCount(g, n), 0)).join("") || `<p class="pn-ms-none">没有叫「${esc(aq)}」的应用</p>`;
   }
   const node = (k, depth) => {
     if (!t.has(k)) return "";
@@ -615,10 +794,10 @@ function treeHtml(m, g, by, sel) {
       : `<div class="pn-ms-it plain" style="--d:${depth}">${caret}<button type="button" data-mem-tree="${esc(k)}"><span>${esc(memName(c))}</span></button></div>`;
     if (!open) return head;
     return head + (t.kids[k] || []).map((x) => node(x, depth + 1)).join("")
-      + (t.apps[k] || []).map((n) => item(`app:${n}`, memMark(n), memShort(n), g.apps[n].length, depth + 1, `<span class="pn-ms-car"></span>`)).join("");
+      + (t.apps[k] || []).map((n) => item(`app:${n}`, memMark(n), memShort(n), memCount(g, n), depth + 1, `<span class="pn-ms-car"></span>`)).join("");
   };
   const roots = (t.kids[""] || []).map((k) => node(k, 0)).join("");
-  const loose = (t.apps[""] || []).map((n) => item(`app:${n}`, memMark(n), memShort(n), g.apps[n].length, 0, `<span class="pn-ms-car"></span>`)).join("");
+  const loose = (t.apps[""] || []).map((n) => item(`app:${n}`, memMark(n), memShort(n), memCount(g, n), 0, `<span class="pn-ms-car"></span>`)).join("");
   const fresh = m.pending.length ? item("new", `<span class="pn-mm new">新</span>`, "新学到的", m.pending.length, 0, `<span class="pn-ms-car"></span>`) : "";
   return fresh + roots + (loose ? `<div class="pn-ms-sec">未分类</div>${loose}` : "")
     || `<p class="pn-ms-none">用软件时走过弯路，会自己记在这里</p>`;
@@ -651,7 +830,7 @@ function memoryDialog() {
     const g = memGroups(m), by = memCats(m), sel = memSelected(m, g);
     const side = `<nav class="pn-ms"><label class="pn-ms-q">${icon("search")}<input id="mem-appq" type="text" placeholder="搜应用" value="${esc(S.memAppQ || "")}" autocomplete="off"></label><div class="pn-ms-tree" id="mem-tree">${treeHtml(m, g, by, sel)}</div></nav>`;
     const main = sel
-      ? `<div class="pn-mem-main"><div class="pn-mem-head">${memHeadHtml(m, g, by, sel)}</div>${memSearch("搜「遇到什么」或「怎么做」里的字")}
+      ? `<div class="pn-mem-main"><div class="pn-mem-head">${memHeadHtml(m, g, by, sel)}${memMore(g, sel)}</div>${memSearch("搜「遇到什么」或「怎么做」里的字")}
         <div class="pn-mt"><div class="pn-mt-hw"><table>${MEM_COLS}<thead><tr><th>${icon("eye")}遇到什么</th><th></th><th>${HAND_ICON}怎么做</th>${memSortHead("n", "踩过")}${memSortHead("day", "学会")}</tr></thead></table></div>
         <div class="pn-mt-b"><table>${MEM_COLS}<tbody id="mem-rows">${lessonRows(sel)}</tbody></table></div></div></div>`
       : `<div class="pn-mem-main"><p class="pn-mt-empty">用软件时走过弯路，会自己记在这里</p></div>`;
@@ -659,7 +838,15 @@ function memoryDialog() {
   }
   return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit pn-mem-panel"><div class="pn-mem-top"><h2>记忆</h2>${tabs}</div>
     ${body}
-    <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
+    <div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div>${thingLightbox()}</div>`;
+}
+function memMore(g, sel) {  // 标题右边的「⋯」：点开是菜单，里面删除这个应用的全部记忆（只有选中的是应用才有）
+  if (!sel?.startsWith("app:")) return "";
+  const n = sel.slice(4);
+  const menu = S.memMenu === n
+    ? `<div class="menu pn-mem-menu" role="menu"><button type="button" class="ctx-item danger" role="menuitem" data-mem-forget="${esc(n)}" data-count="${memCount(g, n)}">${icon("trash")}<span>删除</span><i></i></button></div>`
+    : "";
+  return `<span class="pn-mem-more"><button type="button" class="icon-btn" data-mem-more="${esc(n)}" title="更多" aria-label="更多" aria-expanded="${S.memMenu === n}">${icon("more")}</button>${menu}</span>`;
 }
 function memRefreshRows() {  // 搜索时只换表格内容，不碰输入框（输入法打字时重画输入框会吞字）
   const box = document.getElementById("mem-rows");
@@ -679,6 +866,7 @@ function memItem(store, i) {
   const m = S.mem;
   if (store === "about") return m.about.find((a) => a.i === +i);
   if (store.startsWith("@")) return m.kept.find((k) => k.category === store.slice(1) && k.i === +i);
+  if (store.startsWith("~")) return (m.things || []).find((x) => x.program === store.slice(1) && x.id === i);
   return m.lessons.find((l) => l.program === store && l.i === +i);
 }
 function memSaveRow(row) {  // 回车：只改点开的那一格，另一格照旧
@@ -690,6 +878,7 @@ function memSaveRow(row) {  // 回车：只改点开的那一格，另一格照�
   S.memEdit = null;
   if (!value) { render(); return toast("写点什么再保存", true); }
   if (store === "about") return memDo("PUT", `/api/memory/about/${i}`, { content: value });
+  if (store.startsWith("~")) return memDo("PUT", `/api/memory/things/${encodeURIComponent(store.slice(1))}/${encodeURIComponent(i)}`, { name: value });
   const next = { situation: old?.situation || "", action: old?.action || "", [field]: value };
   memDo("PUT", `/api/memory/lessons/${encodeURIComponent(store)}/${i}`, next);
 }
@@ -709,7 +898,7 @@ function memGrow(el) {  // 输入框随字长高，整句都看得见
 function dialogHtml(p, r) {
   if (S.dialog === "memory") return memoryDialog();
   if (S.dialog === "share") return shareDialog();
-  if (S.dialog === "edit") return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit"><h2>${EDIT_TITLE[S.edit]}</h2><div class="pn-edit-body">${editBody(p, S.edit)}</div><div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
+  if (S.dialog === "edit") return `<div class="pn-dialog" data-close><div class="pn-panel pn-edit ${S.edit === "voice" ? "voice" : ""}"><h2>${EDIT_TITLE[S.edit]}</h2><div class="pn-edit-body">${editBody(p, S.edit)}</div><div class="pn-foot"><span class="grow"></span><button class="btn primary" type="button" data-close>好了</button></div></div></div>`;
   if (S.dialog === "moves") return movesDialog(p, r);
   if (S.dialog !== "portrait") return "";
   return `<div class="pn-dialog" data-close><div class="pn-panel wide"><article class="pn-card pn-l${r.i} small">${Growth.portrait(p)}${CARD_UPLOAD}<div class="pn-plate"><span class="pn-realm">${r.label}</span><h1>${esc(p.name)}</h1></div></article>
@@ -1018,11 +1207,11 @@ function wizClick(t) {
     w.noTopics = on ? [...w.noTopics, d.wizNo] : w.noTopics.filter((x) => x !== d.wizNo);
     w.quip = on ? react(w, QUIPS.limit[d.wizNo] || QUIPS.customLimit, d.wizNo) : "";
   } else if (d.wizAdd) { w.adding = d.wizAdd; }
-  else if ("wizBack" in d) { w.step--; w.quip = ""; }
+  else if ("wizBack" in d) { w.step = stepFrom(w, -1); w.quip = ""; }
   else if ("wizPaste" in d) { w.paste = ""; w.quip = ""; }
-  else if ("wizSteps" in d) w.paste = null;
-  else if ("wizDone" in d) w.view = "profile";
-  else if ("wizNext" in d) { if (w.step === STEPS.length - 1) w.view = "profile"; else w.step++; w.quip = ""; S.portraitTab = "推荐给你"; }
+  else if ("wizSteps" in d) { w.paste = null; w.pasted = false; }
+  else if ("wizDone" in d) { w.pasted = true; w.step = STEPS.findIndex((st) => st.group === "怎么做事"); w.quip = ""; }  // 贴的话看得出怎么说话，怎么做事还得答
+  else if ("wizNext" in d) { if (w.step === STEPS.length - 1) w.view = "profile"; else w.step = stepFrom(w, 1); w.quip = ""; S.portraitTab = "推荐给你"; }
   else if ("wizEdit" in d) { w.view = null; w.step = 0; w.quip = ""; w.report = null; }
   else if ("wizYes" in d) {
     if (!(w.retest ? finishRetest(w) : Growth.save(characterOf(w)))) return;
@@ -1042,9 +1231,37 @@ MAIN.addEventListener("click", (e) => {
     const row = cell.closest("[data-mem-row]");
     if (row) { S.memEdit = `${row.dataset.memRow}#${cell.dataset.memCell}`; render(); memFocusEdit(); return; }
   }
-  const t = e.target.closest("button, [data-close], [data-play], [data-pick-move], .pn-ladder");
+  const t = e.target.closest("button, [data-slot-edit], [data-close], [data-play], [data-pick-move], .pn-ladder");
+  if (S.thingPick && !e.target.closest(".pn-th-k")) { S.thingPick = null; memRefreshRows(); }  // 点别处：收起类别菜单
+  if (S.thingView && e.target.classList?.contains("pn-lb")) { S.thingView = null; render(); return; }  // 点大图外面的暗处：关掉
+  if (S.memMenu && !e.target.closest(".pn-mem-more")) {  // 点别处：收起「⋯」菜单；点的是按钮就接着做那个按钮的事
+    S.memMenu = null;
+    render();
+    if (!t?.matches("button")) return;
+  }
   if (!t) return;
   const d = t.dataset;
+  if (d.thingKind !== undefined) { S.thingPick = S.thingPick === d.thingKind ? null : d.thingKind; memRefreshRows(); return; }
+  if (d.thingSet !== undefined && S.thingPick) {
+    const key = S.thingPick, cut = key.lastIndexOf("|");
+    S.thingPick = null;
+    memDo("PUT", `/api/memory/things/${encodeURIComponent(key.slice(1, cut))}/${encodeURIComponent(key.slice(cut + 1))}`, { kind: d.thingSet });
+    return;
+  }
+  if (d.thingView !== undefined) {
+    const [program, id, i] = d.thingView.split("|");
+    S.thingView = { program, id, i: Number(i) || 0 }; render(); return;
+  }
+  if (S.thingView && d.thingStep !== undefined) { thingStep(Number(d.thingStep)); return; }
+  if (S.thingView && d.thingGo !== undefined) { S.thingView.i = Number(d.thingGo); render(); return; }
+  if ("thingClose" in d) { S.thingView = null; render(); return; }
+  if (d.thingOpen !== undefined) { S.thingOpen.has(d.thingOpen) ? S.thingOpen.delete(d.thingOpen) : S.thingOpen.add(d.thingOpen); memRefreshRows(); return; }
+  if (d.thingSplit !== undefined) {
+    const [program, id, ...sig] = d.thingSplit.split("|");
+    S.thingView = null;
+    memDo("POST", `/api/memory/things/${encodeURIComponent(program)}/${encodeURIComponent(id)}/split?sig=${encodeURIComponent(sig.join("|"))}`);
+    return;
+  }
   if ("close" in d) {
     if (t.classList.contains("pn-dialog") && e.target !== t) return;
     dropPortraitChange();
@@ -1053,7 +1270,7 @@ MAIN.addEventListener("click", (e) => {
   }
   if ("share" in d) { openShare(); return; }
   if (d.memTab !== undefined) { S.memTab = d.memTab; S.memQ = ""; S.memEdit = null; S.memAdding = false; render(); return; }
-  if (d.memSel !== undefined) { S.memSel = d.memSel; S.memQ = ""; S.memEdit = null; render(); document.querySelector(".pn-mt-b")?.scrollTo(0, 0); return; }
+  if (d.memSel !== undefined) { S.memSel = d.memSel; S.memQ = ""; S.memEdit = null; S.memMenu = null; render(); document.querySelector(".pn-mt-b")?.scrollTo(0, 0); return; }
   if (d.memTree !== undefined) { S.memTreeFold.has(d.memTree) ? S.memTreeFold.delete(d.memTree) : S.memTreeFold.add(d.memTree); memRefreshTree(); return; }
   if (d.memSort !== undefined) {
     S.memSort = S.memSort.by === d.memSort ? { by: d.memSort, dir: -S.memSort.dir } : { by: d.memSort, dir: -1 };
@@ -1063,7 +1280,15 @@ MAIN.addEventListener("click", (e) => {
   if ("memClear" in d) { S.memQ = ""; const q = document.getElementById("mem-q"); if (q) { q.value = ""; q.focus(); } memRefreshRows(); return; }
   if (d.memDel !== undefined) {
     const [store, i] = [d.memDel.slice(0, d.memDel.lastIndexOf("|")), d.memDel.slice(d.memDel.lastIndexOf("|") + 1)];
-    confirmClick(t, "再点一下删除", () => memDo("DELETE", store === "about" ? `/api/memory/about/${i}` : `/api/memory/lessons/${encodeURIComponent(store)}/${i}`));
+    const url = store === "about" ? `/api/memory/about/${i}`
+      : store.startsWith("~") ? `/api/memory/things/${encodeURIComponent(store.slice(1))}/${encodeURIComponent(i)}`
+      : `/api/memory/lessons/${encodeURIComponent(store)}/${i}`;
+    confirmClick(t, "再点一下删除", () => memDo("DELETE", url));
+    return;
+  }
+  if (d.memMore !== undefined) { S.memMenu = S.memMenu === d.memMore ? null : d.memMore; render(); return; }
+  if (d.memForget !== undefined) {
+    confirmClick(t, `确认删除这个应用的 ${d.count} 条记忆？`, () => (S.memMenu = null, memDo("DELETE", `/api/memory/apps/${encodeURIComponent(d.memForget)}`)));
     return;
   }
   if ("memAdding" in d) { S.memAdding = true; render(); document.getElementById("mem-input")?.focus(); return; }
@@ -1106,10 +1331,13 @@ MAIN.addEventListener("click", (e) => {
   if ("retest" in d) { confirmClick(t, QUIPS.retest.confirm, () => { clearDraft(); location.href = "/init?reset=1"; }); return; }
   if (d.setGender) { update((p) => { p.gender = d.setGender; }); return; }
   if (d.setAge) { update((p) => { p.age = d.setAge; }); return; }
-  if (d.edit) { S.dialog = "edit"; S.edit = d.edit; S.adding = null; render(); document.getElementById("edit-name")?.focus(); return; }
+  if (d.slotEdit) { S.slotEdit = d.slotEdit; S.adding = null; render(); const box = document.getElementById("slot-edit"); fitInput(box); box?.focus(); box?.select(); return; }
+  if (d.edit) { S.dialog = "edit"; S.edit = d.edit; S.adding = null; S.slotEdit = null; render(); document.getElementById("edit-name")?.focus(); return; }
   if (d.stat) update((p) => { p[d.stat] = +d.v; });
   else if (d.remove) update((p) => { p[d.remove].splice(+d.i, 1); });
-  else if (d.adding) { S.adding = d.adding; render(); }
+  else if (d.toggle) update((p) => { const l = p[d.toggle] || (p[d.toggle] = []); const i = l.indexOf(d.v); if (i >= 0) l.splice(i, 1); else l.push(d.v); });
+  else if (d.pick) update((p) => { const l = p[d.pick] || (p[d.pick] = []); if (!l.includes(d.v)) l.push(d.v); });
+  else if (d.adding) { S.adding = d.adding; S.slotEdit = null; render(); }
 });
 // 输入时不能重画输入框，否则拼音会被打断、打不了中文。只更新下面的结果
 function refreshPaste() {
@@ -1161,9 +1389,26 @@ function setPortrait(value) {
     if (value.startsWith("data:") && !S.wiz.portrait?.startsWith("data:")) S.wiz.portraitBefore = S.wiz.portrait;
     S.wiz.portrait = value;
     S.wiz.portraitSet = true;
-    S.wiz.quip = react(S.wiz, QUIPS.look, value.slice(0, 40));
+    S.wiz.quip = QUIPS.lookOf[value] || react(S.wiz, QUIPS.look, value.slice(0, 40));  // 说的是点中的这个头像；自己传的图用通用那几句
     renderWizard();
   } else update((p) => { p.portrait = value; });
+}
+// 方块里改字时，下面那条线跟着字的长短走：输入框宽度量出来的字宽
+const measure = document.createElement("canvas").getContext("2d");
+function fitInput(box) {
+  if (!box) return;
+  const s = getComputedStyle(box);
+  measure.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+  box.style.width = `${Math.ceil(measure.measureText(box.value || box.placeholder || " ").width) + 4}px`;
+}
+MAIN.addEventListener("input", (e) => { if (e.target.id === "slot-edit" && e.target.closest(".pn-slot")) fitInput(e.target); });
+// 改一个已有的：空着、没改、和别的重了就收起，不动原来的
+function commitSlotEdit(input) {
+  const key = input.dataset.key, i = +input.dataset.i, v = input.value.trim();
+  S.slotEdit = null;
+  const list = Growth.load()[key] || [];
+  if (v && v !== list[i] && !list.includes(v)) update((p) => { p[key][i] = v; });
+  else render();
 }
 function commitSlot(input) {
   const key = input.dataset.add, v = input.value.trim();
@@ -1179,25 +1424,49 @@ MAIN.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { S.wiz.adding = null; renderWizard(); }
     return;
   }
+  if (t.id === "slot-edit") {
+    if (e.key === "Enter") commitSlotEdit(t);
+    if (e.key === "Escape") { S.slotEdit = null; render(); }
+    return;
+  }
   if (t.id === "slot-input") {
     if (e.key === "Enter") commitSlot(t);
     if (e.key === "Escape") { S.adding = null; render(); }
   } else if (S.wiz && e.key === "Enter" && t.tagName === "INPUT" && wizOk(S.wiz)) {
     if (S.wiz.step === STEPS.length - 1) S.wiz.view = "profile";
-    else S.wiz.step++;
+    else S.wiz.step = stepFrom(S.wiz, 1);
     S.wiz.quip = "";
     renderWizard();
   }
 });
-// 点输入框以外的地方 = 取消（全站规矩：回车才算数）
+// 点输入框以外的地方 = 保存（全站规矩：回车和点外面都算数，Esc 才是不改）；空着或者没改就收起
 MAIN.addEventListener("focusout", (e) => {
-  const t = e.target, to = e.relatedTarget;
-  if (t.id === "wiz-add" && S.wiz?.adding) { S.wiz.adding = null; renderWizard(); }
-  if (t.id === "slot-input" && S.adding) { S.adding = null; render(); }
-  if (t.id === "mem-input" && S.memAdding) { S.memAdding = false; render(); }
-  if (t.classList?.contains("pn-mt-ed") && t.id !== "mem-input" && S.memEdit) { S.memEdit = null; render(); }
+  const t = e.target;
+  if (t.id === "wiz-add" && S.wiz?.adding) { commitWizAdd(t); return; }
+  if (t.id === "slot-input" && S.adding) commitSlot(t);
+  if (t.id === "slot-edit" && S.slotEdit) commitSlotEdit(t);
+  if (t.id === "mem-input" && S.memAdding) {
+    const text = t.value.trim();
+    S.memAdding = false;
+    if (text) memDo("POST", "/api/memory/about", { content: text }); else render();
+  }
+  if (t.classList?.contains("pn-mt-ed") && t.id !== "mem-input" && S.memEdit) {
+    const row = t.closest("[data-mem-row]");
+    if (row && t.value.trim() && t.value !== t.defaultValue) memSaveRow(row);
+    else { S.memEdit = null; render(); }
+  }
 });
+function thingStep(d) {  // 大图里左右翻，到头了从另一头接上
+  const x = (S.mem?.things || []).find((t) => t.program === S.thingView.program && t.id === S.thingView.id);
+  const n = x?.looks?.length || 1;
+  S.thingView.i = (S.thingView.i + d + n) % n; render();
+}
 document.addEventListener("keydown", (e) => {
+  if (S.thingView && S.dialog === "memory") {  // 看大图时：Esc 先关大图，← → 翻
+    if (e.key === "Escape") { S.thingView = null; render(); return; }
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); thingStep(e.key === "ArrowLeft" ? -1 : 1); return; }
+  }
+  if (e.key === "Escape" && S.dialog === "memory" && S.memMenu) { S.memMenu = null; render(); return; }  // 先收起「⋯」菜单
   if (e.key === "Escape" && S.dialog === "memory" && (S.memEdit || e.target.id === "mem-input")) {  // 先收起菜单 / 取消新增、改字，再按一次才关窗
     S.memEdit = null; S.memAdding = false; render(); return;
   }

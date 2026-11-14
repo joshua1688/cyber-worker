@@ -53,13 +53,39 @@ const Greet = (() => {
     return list[at];
   }
 
+  // 这个角色的个性台词（按最突出的一项挑一套）里，这一类的那几句；没有就是 null，用老的
+  function moodLine(kind) {
+    const key = Growth.moodOf(Growth.load());
+    const list = key && QUIPS.assistant.moods?.[key]?.[kind];
+    if (!list) return null;
+    return Array.isArray(list) ? pick(`mood-${key}-${kind}`, list) : list;
+  }
+  // 表情爱用的角色气泡里带个表情，不爱用的把台词里的表情去掉；出错提醒这种正经话不动
+  // 加的表情也跟着个性：暴躁的不会笑嘻嘻地加 🙌
+  const DECOR = {
+    "temper+": ["😤", "🙄", "💢"], "temper-": ["😊", "🙂"], "grit+": ["💪", "🔥"], "grit-": ["🥱", "😪", "🫠"],
+    "reach+": ["🥰", "🤗"], "reach-": ["😶", "🙄"], "humor+": ["😏", "🤪", "😎"], "humor-": ["🙂"],
+    "lively+": ["🥳", "✨", "🙌"], "lively-": ["🙂"], "talk+": ["😆", "✨"], "talk-": ["🙂"], plain: ["😎", "✨", "🙂"],
+  };
+  function decorate(line) {
+    const e = Growth.load()?.emoji ?? 5;
+    if (line.plain) return line;
+    const strip = (s) => s?.replace(/\p{Extended_Pictographic}\uFE0F?/gu, "").trim();
+    if (e <= 4) return { ...line, title: strip(line.title), sub: line.sub && strip(line.sub) };
+    if (e >= 9 || (e >= 7 && Math.random() < 0.5)) {
+      const at = line.sub ? "sub" : "title";
+      const set = DECOR[Growth.moodOf(Growth.load())] || DECOR.plain;
+      return /\p{Extended_Pictographic}/u.test(`${line.title}${line.sub || ""}`) ? line : { ...line, [at]: `${line[at]} ${pickOne(set)}` };
+    }
+    return line;
+  }
   // 角色的名字、境界、这会儿的真实情况填进台词
   const moveName = (level) => QUIPS.moves[level]?.name || "";
   function voiced(line, extra = {}) {
     const p = Growth.load();
     const fill = (text) => text?.replaceAll("{name}", p?.name || "我").replaceAll("{realm}", p ? Growth.realm(p.xp).name : "")
       .replaceAll("{n}", extra.n ?? "").replaceAll("{move}", extra.move ?? "").replaceAll("{next}", extra.next ?? "");
-    return { ...line, title: fill(line.title), sub: fill(line.sub) };
+    return decorate({ ...line, title: fill(line.title), sub: fill(line.sub) });
   }
 
   // 把玩时的台词是一句话：合成一行，不分标题和小字
@@ -69,9 +95,11 @@ const Greet = (() => {
   function line(now, last, failed, level, ranOk) {
     if (failed) return { title: `${failed.title}今天失败了 ${failed.bad} 次`, sub: "点这里看看是哪一步。", href: `/apps?app=${encodeURIComponent(failed.platform)}`, plain: true };
     const g = QUIPS.assistant.greet;
-    if (!last) return voiced(g.first);
+    if (!last) return voiced(moodLine("first") || g.first);
     if (now - last > AWAY_MS) {
-      const code = Growth.load()?.type?.slice(0, 2);
+      const own = moodLine("back");
+      if (own) return voiced(own);
+      const code = Growth.voiceOf(Growth.load());
       const voice = QUIPS.assistant.voices[code];
       return voice ? voiced(pick(`${code}-back`, voice.back)) : voiced(pick("back", g.back));
     }
@@ -87,13 +115,15 @@ const Greet = (() => {
     ].filter(Boolean);
     if (news.length && Math.random() < .3) {
       const [key, extra] = pickOne(news);
-      return voiced(pick(key, g[key]), extra);
+      return voiced(moodLine(key) || pick(key, g[key]), extra);
     }
     const type = p?.type;
-    const voice = QUIPS.assistant.voices[type?.slice(0, 2)];
+    const voice = QUIPS.assistant.voices[Growth.voiceOf(p)];
     if (voice && Math.random() < SIGNATURE_RATE) return voiced({ title: QUIPS.assistant.signature[type] });
     const h = new Date(now).getHours();
     const when = h < 6 || h >= 23 ? "night" : h < 10 ? "morning" : "day";
+    const own = moodLine(when);
+    if (own) return voiced(own);
     return voice ? voiced(pick(`${type.slice(0, 2)}-${when}`, voice[when])) : voiced(pick(when, g[when]));
   }
 
@@ -359,7 +389,8 @@ const Greet = (() => {
       markTried(lv);
       const own = tier < 2 && Math.random() < .5;  // 刚开始玩：一半是这个境界的语气（换了旧招式，语气还是现在的境界）
       const tone = Growth.realm(Growth.load()?.xp ?? 0).i;
-      const said = own ? pick(`realm${tone}`, QUIPS.assistant.playRealm[tone]) : pick(`play${tier}`, QUIPS.assistant.play[tier]);
+      const mine = QUIPS.assistant.moods?.[Growth.moodOf(Growth.load())]?.play?.[tier];  // 个性台词里这一档的那句
+      const said = own ? pick(`realm${tone}`, QUIPS.assistant.playRealm[tone]) : mine || pick(`play${tier}`, QUIPS.assistant.play[tier]);
       talk(oneLine(voiced(said, { move: moveName(lv) })), per(LEAP_S, lv), open, SHOW_MS);
     });
   }
@@ -710,7 +741,9 @@ const Greet = (() => {
       const r = Growth.realm(p?.xp ?? 0).i;
       return voiced(pick(`busy3-${r}`, b.realm[r]));
     }
-    const code = p?.type?.slice(0, 2);
+    const key = Growth.moodOf(p), own = key && QUIPS.assistant.moods?.[key]?.busy?.[tier - 1];
+    if (own) return voiced(pick(`mood-${key}-busy${tier}`, own));
+    const code = Growth.voiceOf(p);
     const list = b.voices[code]?.[tier - 1] || b.plain[tier - 1];
     return voiced(pick(`busy${tier}-${b.voices[code] ? code : "plain"}`, list));
   }
@@ -738,8 +771,10 @@ const Greet = (() => {
 
   // 按人格挑一句（ack / wait）
   function voicedPick(kind) {
+    const own = moodLine(kind);
+    if (own) return voiced(own);
     const b = QUIPS.assistant.busy[kind];
-    const code = Growth.load()?.type?.slice(0, 2);
+    const code = Growth.voiceOf(Growth.load());
     return voiced(pick(`${kind}-${b.voices[code] ? code : "plain"}`, b.voices[code] || b.plain));
   }
   // 干活时插的话它读到了：点一下头，说它回的那句；模型没回就说一句「收到」
@@ -747,12 +782,6 @@ const Greet = (() => {
     const say = text ? { title: text } : voicedPick("ack");
     act(say, "nod", face, body, open);
     return say.title;  // 实际说出口的那句：链里照这个记
-  }
-  // 干活时你一发话：马上回一个通用的「等一下」（它可能在想，也可能在做）。不做动作，立刻冒
-  function waitWord(face, open) {
-    busy.run++;
-    busy.timers.splice(0).forEach(clearTimeout);
-    act(voicedPick("wait"), null, face, null, open);
   }
 
   // 先做小动作，做完再冒气泡
@@ -789,5 +818,5 @@ const Greet = (() => {
     });
   }
 
-  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, waitWord, hush };
+  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, hush };
 })();

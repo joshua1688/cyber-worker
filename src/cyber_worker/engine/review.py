@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import datetime
 import logging
+import random
 import threading
+import time
 from collections.abc import Callable
 
 from cyber_worker.engine.ports.review import ReviewItem, ReviewQueue
@@ -17,6 +19,10 @@ log = logging.getLogger(__name__)
 REASONS = ("不该回", "不像我", "跳过")
 FEEDBACK = 8  # 每次给模型几条用户的处理结果
 POLL = 2.0  # 多久看一次有没有要发的、发的那件做完没有
+GAP_MIN, GAP_MAX = 8.0, 20.0  # 同一个应用里两次发送之间随机隔几秒：一条接一条连着发不像人
+GAP_PER_RECENT = 4.0  # 最近 RECENT 秒里每多发一条，再多隔几秒
+RECENT = 30 * 60
+GAP_CAP = 90.0
 
 
 def now() -> str:
@@ -39,10 +45,23 @@ class Review:
     """start：交给助手一句话，返回任务 id（助手正忙就抛异常，下次再试）；state：任务现在怎样（status、note）。"""
 
     def __init__(self, queue: ReviewQueue, start: Callable[[str], str], state: Callable[[], dict | None],
-                 sleep: Callable[[float], None] | None = None) -> None:
+                 sleep: Callable[[float], None] | None = None, clock: Callable[[], float] | None = None,
+                 rng: random.Random | None = None) -> None:
         self.queue, self._start, self._state = queue, start, state
         self._sleep = sleep or (lambda s: threading.Event().wait(s))
         self._stop = threading.Event()
+        self._clock, self._rng = clock or time.monotonic, rng or random.Random()
+        self._sent: dict[str, list[float]] = {}  # 应用 → 最近几次发完的时刻
+        self._ready: dict[str, float] = {}  # 应用 → 最早什么时候能发下一条
+
+    def gap(self, app: str) -> float:
+        """这个应用刚发完一条：下一条要等多久。最近发得越多，隔得越久。"""
+        t = self._clock()
+        recent = [x for x in self._sent.get(app, []) if t - x < RECENT] + [t]
+        self._sent[app] = recent
+        wait = min(GAP_CAP, self._rng.uniform(GAP_MIN, GAP_MAX) + GAP_PER_RECENT * (len(recent) - 1))
+        self._ready[app] = t + wait
+        return wait
 
     def add(self, *, app: str, to: str, draft: str, said: str = "", why: str = "", flow: str = "",
             source: str = "assistant") -> int:
@@ -100,10 +119,13 @@ class Review:
             ok = st["status"] == "done"
             self.queue.update(item.id, status="sent" if ok else "failed",
                               result=str(st.get("result") or st.get("note") or st.get("error") or "")[:300])
-        waiting = self.queue.items(("approved",))
-        if not waiting:
+            self.gap(item.app)
+        now_t = self._clock()
+        # 最早通过的、它那个应用已经隔够了的；别的应用不用跟着等
+        item = next((x for x in reversed(self.queue.items(("approved",)))
+                     if self._ready.get(x.app, 0) <= now_t), None)
+        if item is None:
             return
-        item = waiting[-1]  # 最早通过的
         try:
             run_id = self._start(instruction(item))
         except Exception:  # noqa: BLE001 —— 助手正忙：过一会儿再交

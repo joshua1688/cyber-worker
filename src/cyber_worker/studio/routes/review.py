@@ -7,6 +7,9 @@ from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
+from cyber_worker.engine.style import guess_off
+
 router = APIRouter(prefix="/api/review")
 TABS = {"todo": ("pending",), "sent": ("approved", "sending", "sent", "failed"), "no": ("rejected",)}
 
@@ -17,6 +20,11 @@ class Approve(BaseModel):
 
 class Reject(BaseModel):
     reason: str
+
+
+class StyleGuess(BaseModel):
+    draft: str
+    style: dict = {}
 
 
 def _service(request: Request):
@@ -55,3 +63,16 @@ def reject(item_id: int, body: Reject, request: Request):
         raise HTTPException(404, "没有这一条") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@router.post("/style-guess")
+def style_guess(body: StyleGuess, request: Request):
+    """「不像我」又没改字：问模型是个性里哪一条不对。没接模型、连不上都当看不出来。"""
+    llm = request.app.state.studio.app.llm
+    if llm is None or not llm.model:
+        return {"row": None}
+    try:
+        got = guess_off(llm, body.draft, body.style)
+    except (LLMError, LLMUnavailable, LLMTooLong):
+        got = None
+    return {"row": got[0], "dir": got[1]} if got else {"row": None}
