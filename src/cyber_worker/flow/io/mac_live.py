@@ -29,19 +29,24 @@ import objc
 import Quartz
 import ScreenCaptureKit as SC
 from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
-from Foundation import NSObject, NSPoint
+from Foundation import NSObject, NSPoint, NSSize
 
+from cyber_worker.flow.frame_share import FrameWriter
 from cyber_worker.flow.io.base import WindowGeometry
-from cyber_worker.flow.live import TOGGLE_OFF, TOGGLE_ON, LiveError, Rect
+from cyber_worker.flow.live import NOT_FOUND, TOGGLE_OFF, TOGGLE_ON, LiveError, Rect
 from cyber_worker.flow.locator.text import normalize
 
-WIDTH, HEIGHT = 1920, 1080
-STREAM_WIDTH, STREAM_HEIGHT = 1280, 720  # 网页上的直播窗没这么大，缩一下省流量
+BASE = 1920, 1080  # 虚拟屏「看起来」多大：比例跟你的屏幕走，大小不跟分辨率涨（4K 屏也一样大，只是更清楚）
+MAX_LONG = 2560  # 带鱼屏最宽到这里
+STREAM_SCALE = 1  # 原样传：缩小后全屏放大，字会糊（只在本机传，不缩也不费事）
 STREAM_FPS = 25
+SHARE_FPS = 60  # 画面分给游戏智能体时：它按 60 帧调的，蛇 0.15 秒一格，帧少了来不及转弯（直播照样只压 25 帧）
 FIRST_FRAME_WAIT = 15.0  # 抓屏服务第一次启动可能要好几秒
 BGRA = 1111970369  # kCVPixelFormatType_32BGRA
-JPEG_QUALITY = 75
+JPEG_QUALITY = 90  # 75 时文字边缘起毛，全屏看得出来
 OPEN_WAIT = 15.0
+RELAUNCH_AFTER = 4.0  # 后台打开这么久还没窗口：关掉重开一次（正常 0.3 秒就有窗口）
+QUIT_WAIT = 5.0  # 关掉等它退干净的时间，过了就强制退
 SERIAL = 0x43574C56
 
 objc.registerMetaDataForSelector(b"CGVirtualDisplayMode", b"initWithWidth:height:refreshRate:",
@@ -55,6 +60,25 @@ NAMES = {**{d: (d,) for d in "0123456789"},
          "点": ("点", "小数点", "Decimal", "decimal", "Point"), "加": ("加", "Add", "add"), "减": ("减", "Subtract", "subtract"),
          "乘": ("乘", "Multiply", "multiply"), "除": ("除", "Divide", "divide"), "等于": ("等于", "Equals", "equals"),
          "全部清除": ("全部清除", "All Clear", "清除", "Clear")}
+
+
+def display_size(width: float, height: float) -> tuple[int, int]:
+    """按你的屏幕比例定虚拟屏大小（点）。比 16:9 宽的保持高 1080 加宽，比 16:9 高的保持宽 1920 加高；
+    比例限制在 4:3 到 32:9 之间，边长取偶数。"""
+    w0, h0 = BASE
+    ratio = width / height if width > 0 and height > 0 else w0 / h0
+    ratio = min(max(ratio, 4 / 3), 32 / 9)
+    if ratio >= w0 / h0:
+        w, h = min(h0 * ratio, MAX_LONG), h0
+    else:
+        w, h = w0, w0 / ratio
+    return int(round(w / 2) * 2), int(round(h / 2) * 2)
+
+
+def main_screen_size() -> tuple[int, int]:
+    """主屏幕的大小（点），定虚拟屏比例用。"""
+    b = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+    return display_size(b.size.width, b.size.height)
 
 
 def system_cursor() -> tuple[bytes, float, float] | None:
@@ -79,6 +103,8 @@ class _Frames(NSObject):
     def init(self):
         self = objc.super(_Frames, self).init()
         self.latest = None
+        self.at = 0.0  # 最新这一帧什么时候到的
+        self.tap = None  # 另有人要原样的画面（游戏智能体）：每帧交给它一份，见 MacVirtualDisplay.share
         self.first = threading.Event()
         return self
 
@@ -95,31 +121,56 @@ class _Frames(NSObject):
                 row = Quartz.CVPixelBufferGetBytesPerRow(pixels)
                 raw = np.frombuffer(Quartz.CVPixelBufferGetBaseAddress(pixels).as_buffer(h * row), np.uint8)
                 bgr = raw.reshape(h, row)[:, :w * 4].reshape(h, w, 4)[:, :, :3]
+                if self.tap is not None:
+                    self.tap(bgr)
+                    if time.monotonic() - self.at < 1 / STREAM_FPS:  # 直播用不了这么多帧：不压 JPEG
+                        return
                 ok, jpeg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
             finally:
                 Quartz.CVPixelBufferUnlockBaseAddress(pixels, 1)
             if ok:
                 self.latest = jpeg.tobytes()
+                self.at = time.monotonic()
                 self.first.set()
         except Exception:  # noqa: BLE001, S110 —— 丢一帧没关系
             pass
+
+
+class _WindowShare:
+    """每来一帧，把窗口那一块（全局坐标，点）原样写进共享内存，给游戏智能体。窗口挪了改 rect 就行。"""
+
+    def __init__(self, writer: FrameWriter, display: tuple[float, float, float], rect: tuple[float, float, float, float]):
+        self.writer, self.display, self.rect = writer, display, rect
+
+    def __call__(self, bgr: np.ndarray) -> None:
+        bx, by, bw = self.display
+        x, y, w, h = self.rect
+        k = bgr.shape[1] / bw  # 画面像素 / 点
+        x0, y0 = max(0, round((x - bx) * k)), max(0, round((y - by) * k))
+        part = bgr[y0:y0 + round(h * k), x0:x0 + round(w * k)]
+        if part.size == 0:
+            return
+        if k != 1:  # 智能体按点算尺寸
+            part = cv2.resize(part, (round(w), round(h)), interpolation=cv2.INTER_AREA)
+        self.writer.write(part[:, :, ::-1])
 
 
 class MacVirtualDisplay:
     def __init__(self) -> None:
         self._display = None
         self._id = 0
+        self._size = BASE
         self._stream = None
         self._frames = None
 
     @staticmethod
-    def _make_display():
+    def _make_display(width: int, height: int):
         """建一块虚拟屏；系统没建出来就抛错（由 start 重试）。"""
         d = objc.lookUpClass("CGVirtualDisplayDescriptor").alloc().init()
         d.setName_("赛博打工人")
-        d.setMaxPixelsWide_(WIDTH)
-        d.setMaxPixelsHigh_(HEIGHT)
-        d.setSizeInMillimeters_((WIDTH * 0.25, HEIGHT * 0.25))
+        d.setMaxPixelsWide_(width)
+        d.setMaxPixelsHigh_(height)
+        d.setSizeInMillimeters_((width * 0.25, height * 0.25))
         d.setVendorID_(0xC0DE)
         d.setProductID_(1)
         d.setSerialNum_(SERIAL)
@@ -127,7 +178,7 @@ class MacVirtualDisplay:
         settings = objc.lookUpClass("CGVirtualDisplaySettings").alloc().init()
         settings.setHiDPI_(0)
         settings.setModes_([objc.lookUpClass("CGVirtualDisplayMode").alloc()
-                            .initWithWidth_height_refreshRate_(WIDTH, HEIGHT, 60)])
+                            .initWithWidth_height_refreshRate_(width, height, 60)])
         if display is None or not display.applySettings_(settings) or not display.displayID():
             raise RuntimeError("系统没有建出虚拟屏")
         return display
@@ -136,10 +187,11 @@ class MacVirtualDisplay:
         if not Quartz.CGPreflightScreenCaptureAccess():
             raise LiveError("没有屏幕录制权限，看不到虚拟屏的画面",
                             "到 系统设置 › 隐私与安全性 › 屏幕录制 里打开终端的权限，然后重启工作室。")
+        self._size = main_screen_size()  # 每个任务开始时按当时的屏幕定：换了显示器，下个任务就跟上
         display, error = None, None
         for attempt in range(3):  # 上一个任务的虚拟屏刚关、系统还没收走时建不出来：清一下、等一会儿再建
             try:
-                display = self._make_display()
+                display = self._make_display(*self._size)
                 break
             except Exception as e:  # noqa: BLE001 —— 系统接口报什么都只是「这次没建出来」
                 error = e
@@ -182,12 +234,13 @@ class MacVirtualDisplay:
         if not screens:
             raise LiveError("抓屏服务找不到这块虚拟屏", "再试一次。")
         config = SC.SCStreamConfiguration.alloc().init()
-        config.setWidth_(STREAM_WIDTH)
-        config.setHeight_(STREAM_HEIGHT)
+        config.setWidth_(int(round(self._size[0] * STREAM_SCALE / 2) * 2))
+        config.setHeight_(int(round(self._size[1] * STREAM_SCALE / 2) * 2))
         config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, STREAM_FPS))
         config.setPixelFormat_(BGRA)
         config.setShowsCursor_(False)  # 真实鼠标不属于这块屏；Agent 的光标由页面画
         config.setQueueDepth_(3)
+        self._config = config
         self._frames = _Frames.alloc().init()
         self._stream = SC.SCStream.alloc().initWithFilter_configuration_delegate_(
             SC.SCContentFilter.alloc().initWithDisplay_excludingWindows_(screens[0], []), config, None)
@@ -201,6 +254,9 @@ class MacVirtualDisplay:
 
     def frame(self) -> bytes | None:
         return self._frames.latest if self._frames is not None else None
+
+    def frame_at(self) -> float:
+        return self._frames.at if self._frames is not None else 0.0
 
     def crop(self, x: float, y: float, w: float, h: float) -> np.ndarray | None:
         """从直播用的画面流里把屏幕上这一块裁出来（全局坐标，点）。没有画面、不在这块屏上就返回 None。"""
@@ -218,7 +274,42 @@ class MacVirtualDisplay:
             return None
         return img[y0:y1, x0:x1].copy()
 
+    def share(self, rect: tuple[float, float, float, float]) -> str:
+        """把这个窗口的画面原样分给别的进程：返回共享内存的名字（flow/frame_share.FrameReader 读）。"""
+        self.unshare()
+        b = Quartz.CGDisplayBounds(self._id)
+        writer = FrameWriter(int(rect[2]) + 64, int(rect[3]) + 64)  # 留点余量：窗口稍微变大也放得下
+        self._share = _WindowShare(writer, (b.origin.x, b.origin.y, b.size.width), rect)
+        if self._frames is not None:
+            self._frames.tap = self._share
+        self._fps(SHARE_FPS)
+        return writer.name
+
+    def _fps(self, fps: int) -> None:
+        """改录屏的帧率（不用停）。改不了就照旧：只是游戏玩得差一点。"""
+        stream, config = self._stream, getattr(self, "_config", None)
+        if stream is None or config is None:
+            return
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, fps))
+        done = threading.Event()
+        stream.updateConfiguration_completionHandler_(config, lambda _error: done.set())
+        done.wait(2)
+
+    def move_share(self, rect: tuple[float, float, float, float]) -> None:
+        if getattr(self, "_share", None) is not None:
+            self._share.rect = rect
+
+    def unshare(self) -> None:
+        share, self._share = getattr(self, "_share", None), None
+        if self._frames is not None:
+            self._frames.tap = None
+        if share is not None:
+            self._fps(STREAM_FPS)
+        if share is not None:
+            share.writer.close()
+
     def stop(self) -> None:
+        self.unshare()
         stream, self._stream = self._stream, None
         if stream is not None:
             stopped = threading.Event()
@@ -228,16 +319,18 @@ class MacVirtualDisplay:
         self._display = None  # 放掉引用，虚拟屏就没了；进程崩溃时也一样
 
 
+FRESH_WAIT = 0.15  # 截图时等一帧新的画面最多这么久：画面没变时系统不发新帧，最新那帧就是现在的样子
+
+
 def capture_on(display: MacVirtualDisplay, capture):
-    """截虚拟屏上的窗口：先按窗口截；系统截屏工具截不到（虚拟屏上的区域它截不了）就从直播的画面流里裁。"""
+    """截虚拟屏上的窗口：直接从直播的画面流里裁（系统截屏工具截不到虚拟屏上的窗口，每次都失败、往终端打一行
+    「could not create image from window」，还白等）。裁不到才退回系统截屏。"""
     def grab(geo):
-        try:
-            return capture(geo)
-        except (subprocess.SubprocessError, OSError):
-            img = display.crop(geo.x, geo.y, geo.width, geo.height)
-            if img is None:
-                raise
-            return img
+        asked = time.monotonic()
+        while display.frame_at() < asked and time.monotonic() - asked < FRESH_WAIT:  # 刚操作完：等一帧新的
+            time.sleep(0.01)
+        img = display.crop(geo.x, geo.y, geo.width, geo.height)
+        return img if img is not None else capture(geo)
     return grab
 
 
@@ -257,6 +350,21 @@ class _Budget:
         if self.nodes < 0 or time.monotonic() > self.deadline:
             self.cut = True
         return not self.cut
+
+
+class _Look(list):
+    """读到的一屏字。whole = False：读到一半被时间 / 数量上限截断了，后面的没读到。"""
+
+    whole: bool = True
+
+
+def differs(before: list, after: list) -> bool:
+    """画面是不是真的变了。读全的两次直接比；有一次被截断，只比两次都读到的前面那段：
+    后面没读到的不知道，长短不同也不算变（不然没按上的也会被当成按上了）。"""
+    if getattr(before, "whole", True) and getattr(after, "whole", True):
+        return before != after
+    n = min(len(before), len(after))
+    return before[:n] != after[:n]
 
 
 def _walk(element, want, depth=0, out=None, budget=None):
@@ -523,6 +631,60 @@ def _group_by_layout(seen: dict) -> dict[str, int]:
     return out if gid > 1 else {}
 
 
+# 助手自己开过、还没关的程序记在一个小文件里（ledger）：工作室没正常退出（关了终端、崩了）时，
+# 虚拟显示器已经没了，程序却还开着，下次助手会当成你在用的不敢碰。工作室启动时按这本账补关。
+# 只记自己开的（pid + bundle 都对上才关），你自己开的程序从不在账上。
+LEDGER: Path | None = None
+
+
+def keep_ledger(path: Path) -> None:
+    global LEDGER
+    LEDGER = path
+
+
+def _ledger() -> list[dict]:
+    try:
+        got = json.loads(LEDGER.read_text()) if LEDGER else []
+    except (OSError, ValueError):
+        return []
+    return got if isinstance(got, list) else []
+
+
+def _ledger_save(items: list[dict]) -> None:
+    if LEDGER is None:
+        return
+    try:
+        LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        LEDGER.write_text(json.dumps(items))
+    except OSError:
+        pass
+
+
+def _quit(apps) -> None:
+    """请它退出；QUIT_WAIT 秒还没退就强制退（程序不理「退出」时窗口会一直留在你屏幕上）。"""
+    apps = [a for a in apps if not a.isTerminated()]
+    for a in apps:
+        a.terminate()
+    gone = time.monotonic() + QUIT_WAIT
+    while any(not a.isTerminated() for a in apps) and time.monotonic() < gone:
+        time.sleep(0.1)
+    for a in apps:
+        if not a.isTerminated():
+            a.forceTerminate()
+
+
+def sweep_leftovers() -> list[str]:
+    """工作室启动时：上次助手开了没关掉的程序，现在关掉。返回关了哪些（程序名）。"""
+    closed = []
+    for item in _ledger():
+        for a in NSRunningApplication.runningApplicationsWithBundleIdentifier_(item.get("bundle", "")):
+            if int(a.processIdentifier()) == item.get("pid"):
+                _quit([a])
+                closed.append(str(a.localizedName() or item["bundle"]))
+    _ledger_save([])
+    return closed
+
+
 class MacApp:
     """模型操作的程序（辅助功能）：读控件、按控件、给输入框写字，不动鼠标键盘，也不改程序的设定。"""
 
@@ -554,25 +716,44 @@ class MacApp:
         raw = target.strip().removesuffix(".app")
         bundle = _bundle_of(APP_NAMES.get(raw.casefold(), raw))
         if not bundle:
-            raise LiveError(f"这台电脑上没找到「{target}」这个程序。换它的英文名或别的叫法再试一次，还没有再告诉用户")
+            raise LiveError(f"{NOT_FOUND}「{target}」这个程序。换它的英文名或别的叫法再试一次，还没有再告诉用户")
         if bundle in NEVER_OPEN:
             raise LiveError(f"「{target}」不能交给助手操作，碰错了后果太大")
-        for mine in self._opened:  # 这次任务自己开过的，切回去就行
-            if mine["bundle"] == bundle:
-                self._use(mine)
-                return
+        for mine in list(self._opened):  # 这次任务自己开过的，切回去就行
+            if mine["bundle"] != bundle:
+                continue
+            if mine["app"].isTerminated():  # 中途被关掉了（你关了窗口，或者它自己退了）：当没开过，重新打开
+                self._opened.remove(mine)
+                self._launched.discard(bundle)
+                continue
+            self._use(mine)
+            return
         mine_already = bundle in self._launched  # 这次自己开的，只是窗口还没出来：接着等，不当成用户的
         if not mine_already and NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
             raise LiveError(f"{target}已经开着了，可能是用户自己在用的，我不碰它")
         self._launched.add(bundle)
         subprocess.run(["open", "-g", "-b", bundle], capture_output=True)
-        deadline = time.monotonic() + OPEN_WAIT
-        nudged = False
+        started = time.monotonic()
+        deadline = started + OPEN_WAIT
+        relaunched = False
         while time.monotonic() < deadline:
-            if not nudged and time.monotonic() > deadline - OPEN_WAIT / 2:  # 有的程序启动后不开窗口，再说一次「打开」它才开
-                nudged = True
-                subprocess.run(["open", "-g", "-b", bundle], capture_output=True)
             apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
+            if not relaunched and time.monotonic() - started > RELAUNCH_AFTER:
+                # 后台启动偶尔起来一个没窗口的（系统日志：没有可恢复的窗口），之后再说「打开」、reopen 都不理；
+                # 是这次自己开的，关掉在后台再开一次就有了（实测 0.05 秒出窗口，不抢焦点）
+                relaunched = True
+                if apps and not self._has_window(int(apps[0].processIdentifier()), bundle):
+                    for a in apps:
+                        a.terminate()
+                    gone = time.monotonic() + QUIT_WAIT
+                    while NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle) and time.monotonic() < gone:
+                        time.sleep(0.1)
+                    for a in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):  # 退得慢：强制退，
+                        a.forceTerminate()  # 不然「打开」会交给正在退的那个，被吞掉（实测）
+                    time.sleep(0.3)
+                subprocess.run(["open", "-g", "-b", bundle], capture_output=True)
+                deadline = max(deadline, time.monotonic() + RELAUNCH_AFTER * 2)  # 重开的这一次也给够时间
+                continue
             if apps:
                 self._pid, self._text_doc = int(apps[0].processIdentifier()), bundle == "com.apple.TextEdit"
                 if self._text_doc and not self._document():  # 第一次打开可能只弹「打开文件」，要一个空白文档
@@ -581,8 +762,9 @@ class MacApp:
                 self._win = self._document()
                 if self._win is not None:
                     self._use({"bundle": bundle, "app": apps[0], "pid": self._pid, "win": self._win,
-                               "text_doc": self._text_doc, "home": None})
+                               "text_doc": self._text_doc, "home": None, "size": None})
                     self._opened.append(self._now)
+                    _ledger_save([*_ledger(), {"bundle": bundle, "pid": int(self._pid)}])
                     return
             time.sleep(0.1)
         raise LiveError(f"{target}打开了，但窗口一直没出来。再用 open 打开一次试试")
@@ -613,6 +795,12 @@ class MacApp:
         self._now, self._pid, self._win, self._text_doc = mine, mine["pid"], mine["win"], mine["text_doc"]
         self._input, self._seen = None, {}
         self._unsure, self._wanted = None, ""
+
+    def pid(self) -> int | None:
+        return self._pid or None
+
+    def _has_window(self, pid: int, bundle: str) -> bool:
+        return bool(_attr(AX.AXUIElementCreateApplication(pid), "AXWindows")) if bundle != "com.apple.TextEdit" else True
 
     def _document(self):
         windows = _attr(AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
@@ -652,6 +840,21 @@ class MacApp:
         if _screen_locked():  # 不是程序的问题，模型换什么办法都没用
             raise LiveError("屏幕锁着，窗口搬不动。解锁以后再试一次")
         raise LiveError("这个程序的窗口搬不到虚拟屏上，为了不动你的屏幕，这次不操作它")
+
+    def frame(self) -> Rect | None:
+        return self._real_rect()
+
+    def resize(self, w: float, h: float) -> Rect:
+        """在虚拟屏上把太大的窗口缩到放得下。原来的大小记下，收尾时放回去（下次你打开它还是原来的样子）。"""
+        now = self._real_rect()
+        if now and self._now.get("size") is None:
+            self._now["size"] = (now[2], now[3])
+        AX.AXUIElementSetAttributeValue(self._win, "AXSize", AX.AXValueCreate(AX.kAXValueCGSizeType, NSSize(w, h)))
+        time.sleep(0.3)
+        got = self._real_rect()
+        if got is None or (now and abs(got[2] - now[2]) < 1 and abs(got[3] - now[3]) < 1):
+            raise LiveError("这个窗口不让改大小")
+        return got
 
     def _move_while_active(self, x: float, y: float, value) -> bool:
         """有的程序（用 iOS 技术做的，比如时钟、地图）在后台不听搬窗口：让它到前台一下，搬完立刻把焦点还给用户。"""
@@ -811,14 +1014,16 @@ class MacApp:
     def _visible(self) -> list:
         return [item[0] for item in self._read()]
 
-    def _looks(self) -> list[str]:
+    def _looks(self) -> _Look:
         """窗口现在显示什么：按完比一比，就知道程序是不是真的有反应。"""
-        return [f"{_text_of(e)}{_toggle_mark(e, role)}" for e, role, _ in self._read()]
+        look = _Look(f"{_text_of(e)}{_toggle_mark(e, role)}" for e, role, _ in self._read())
+        look.whole = self._complete
+        return look
 
-    def _changed(self, before: list[str]) -> bool:
+    def _changed(self, before: _Look) -> bool:
         for _ in range(AX_POLLS):
             time.sleep(AX_POLL)
-            if self._looks() != before:
+            if differs(before, self._looks()):
                 return True
         return False
 
@@ -1176,6 +1381,9 @@ class MacApp:
 
     def close(self) -> None:
         for mine in self._opened:
+            if mine.get("size"):  # 在虚拟屏上缩过：先放回原来的大小
+                AX.AXUIElementSetAttributeValue(mine["win"], "AXSize",
+                                                AX.AXValueCreate(AX.kAXValueCGSizeType, NSSize(*mine["size"])))
             if mine["home"]:  # 放回原处，下次打开不会跑到一块已经没了的屏幕上
                 AX.AXUIElementSetAttributeValue(mine["win"], "AXPosition",
                                                 AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(*mine["home"])))
@@ -1185,10 +1393,11 @@ class MacApp:
             else:
                 if mine["bundle"] == BROWSER:
                     self._close_pages(mine["pid"])
-                mine["app"].terminate()  # 只关这次自己打开的
+                _quit([mine["app"]])  # 只关这次自己打开的；不理「退出」就强制退
         for bundle in self._launched - {mine["bundle"] for mine in self._opened}:  # 开了却没出窗口的也关掉
-            for running in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
-                running.terminate()
+            _quit(NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle))
+        mine_pids = {int(mine["pid"]) for mine in self._opened}
+        _ledger_save([x for x in _ledger() if x.get("pid") not in mine_pids])
         self._opened, self._now, self._pid, self._win = [], {}, 0, None
         self._launched = set()
 

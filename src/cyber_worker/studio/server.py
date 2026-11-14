@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import sys
 import threading
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime
@@ -15,7 +17,8 @@ from fastapi.staticfiles import StaticFiles
 
 from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.bootstrap import App
-from cyber_worker.engine.chat import quick_chat
+from cyber_worker.engine import grit as effort
+from cyber_worker.engine.chat import quick_chat, reach_out
 from cyber_worker.engine.lessons import LessonBook, shared
 from cyber_worker.engine.lessons import extract as extract_lessons
 from cyber_worker.engine.lessons import known as lesson_known
@@ -28,6 +31,7 @@ from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.review import Review
 from cyber_worker.flow.live import LiveError, LiveRunner
 from cyber_worker.flow.runner import Cancelled
+from cyber_worker.infra.llm import providers
 from cyber_worker.studio.guard import LocalOnly
 from cyber_worker.studio.library import StudioLibrary
 from cyber_worker.studio.routes import (
@@ -54,6 +58,8 @@ FAVICON_SVG = (
     'dominant-baseline="central" font-size="86" '
     "font-family=\"'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif\">🤖</text></svg>"
 )
+
+log = logging.getLogger(__name__)
 
 
 def build_id(static: Path = STATIC) -> str:
@@ -99,6 +105,21 @@ def _run_log(app):
     return write
 
 
+def _game_env(app):
+    """交给游戏智能体（子进程）时它要的东西：学到的放哪、「画面上的东西」表、现在设置里的模型。没配模型就不交。"""
+    def make() -> dict | None:
+        llm = app.llm
+        if llm is None or not llm.model:
+            return None
+        data = app.config.paths.user_data
+        env = {"CW_GAME_DIR": str((data / "game").resolve()), "CW_STATE_DB": str((data / "state.db").resolve()),
+               "CW_LLM_URL": llm.base_url, "CW_LLM_MODEL": llm.model, "CW_LLM_KEY": llm.api_key or ""}
+        if app.config.studio.debug_mode:  # 设置 › 通用 › 开发者 › 调试模式：游戏控制器开调试窗口（每次开局按当时的设置）
+            env["RP_SHOW"] = "1"
+        return env
+    return make
+
+
 def _planner(app, api_state: dict | None = None):
     """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。api_state：后面才建好的东西（待审队列）放这里。"""
     api_state = api_state if api_state is not None else {}
@@ -115,10 +136,15 @@ def _planner(app, api_state: dict | None = None):
                 f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "task": task, "retry": retry,
                                     "why": str(e), "tail": e.partial}, ensure_ascii=False) + "\n")
 
+    def model_name(llm) -> str:
+        """设置 › 模型服务 里接的：服务商 + 模型名（问它用什么模型时照实说）。"""
+        conf = getattr(app.config, "llm", None)
+        return f"{providers.get(conf.provider).name} 的 {llm.model}" if conf else llm.model
+
     slow: dict[str, int] = {}  # 这件事里想超时了几次（只记当前这件事）
 
     def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
-             groups=None, fresh=frozenset(), thoughts=(), new_words=()):
+             groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=()):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         if llm is None or not llm.model:
             raise LiveError("还没选模型", "到 ⚙ 设置 › 模型服务 里选一个，再试一次。")
@@ -144,14 +170,19 @@ def _planner(app, api_state: dict | None = None):
         kinds = [e for e in layers.entries if e.group]
         # 大类的经验在前（你在人格页点过「留下」的），再是具体程序的
         sources = [(f"@{c.key}", f"{c.name}类软件") for c in kinds] + [(p, p) for p in programs]
+        given = api_state.setdefault("given", {}).setdefault(task, {})  # 这件事给过模型哪些经验：办完按结果算
         learned = tuple(f"【{title} 的经验（以前走过的弯路）】\n" + "\n".join(f"- {x}" for x in got)
-                        for key, title in sources if learn_on and (got := lesson_book.pick(key, context)))
+                        for key, title in sources
+                        if learn_on and (got := lesson_book.pick(key, context, given.setdefault(key, set()))))
         situation = Situation(task=task, operations=operations, building=building, variables=variables,
                               done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
-                              persona=persona, memory=book.lines() if app.config.assistant.remember else (),
+                              persona=persona, model=model_name(llm),
+                              grit=getattr(api_state.get("live"), "grit", None) or effort.DEFAULT,
+                              memory=book.lines() if app.config.assistant.remember else (),
                               skills=(*layers.texts(), *learned, *taught_block),
                               allowed_tools=layers.tools, tolerant=layers.tolerant, turn_based=layers.turn_based,
-                              groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words))
+                              groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
+                              jobs=tuple(jobs), notices=tuple(notices))
         try:
             if task not in slow:
                 slow.clear()
@@ -173,8 +204,9 @@ def _planner(app, api_state: dict | None = None):
                 category = next((e.key for e in layers.entries if e.group), "")
                 record_miss(app.config.paths.user_data / "eval" / "auto_cases.jsonl", situation, why, category)
             if decided is None:
-                reason = why[-1] if why else "模型的回答读不懂"
-                raise LiveError(f"这一步拿不定主意：{reason}", "换个说法再试一次。")
+                # 拦下的原因是写给模型看的规矩，不给用户看：照实记进日志（也存进了 auto_cases），对用户说人话
+                log.warning("planner gave up on %r: %s", task, " | ".join(why) if why else "unreadable answer")
+                raise LiveError("下一步该怎么做没想出来", "换个说法再试一次。")
             return decided
         except LLMTooLong as e:
             raise LiveError("这一步太难了，模型想了很久也没想出下一步", "把这件事拆小一点，或者换个说法再试。") from e
@@ -194,7 +226,17 @@ def _planner(app, api_state: dict | None = None):
         if app.llm is None or not app.llm.model:
             return None
         try:
-            return quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else ())
+            return quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else (),
+                              model=model_name(app.llm))
+        except (LLMUnavailable, LLMError, LLMTooLong):
+            return None
+
+    def reach(why, history, persona):
+        """主动开口：连不上、读不懂、模型觉得不该打扰都不说。"""
+        if app.llm is None or not app.llm.model:
+            return None
+        try:
+            return reach_out(app.llm, why, history, persona, book.lines() if app.config.assistant.remember else ())
         except (LLMUnavailable, LLMError, LLMTooLong):
             return None
 
@@ -233,13 +275,34 @@ def _planner(app, api_state: dict | None = None):
             if proposals:
                 proposal_store.save(proposals, cat)
 
+    def used(run: dict) -> None:
+        """一件事做完：给过的经验按办没办成记一笔。停下的不算。"""
+        given = api_state.get("given", {}).pop(run.get("text"), {})
+        if run.get("status") in ("done", "failed"):
+            for key, situations in given.items():
+                lesson_book.outcome(key, situations, run["status"] == "done")
+
+    api_state["used"] = used
+
     def tidy(goal, labels, log):
         try:
             return tidy_steps(app.llm, goal, labels, log)
         except (LLMUnavailable, LLMError, LLMTooLong):
             return None  # 整理不了就不存，下次再学
 
-    return step, judge, learn, tidy, lessons, chat
+    return step, judge, learn, tidy, lessons, chat, reach
+
+
+def _after_run(app, planner_state):
+    """一件事做完：存运行记录，再给用过的经验记一笔。"""
+    log = _run_log(app)
+
+    def write(run: dict) -> None:
+        log(run)
+        with suppress(Exception):  # 记不上不影响这件事本身
+            planner_state["used"](run)
+
+    return write
 
 
 def _reader(app):
@@ -274,7 +337,10 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
             app.monitor.on_state = lambda key, state: api.state.studio.hub.publish(
                 {"type": "monitor_state", "key": key, "state": state})
             app.monitor.start()
+        if app.sweep_leftovers is not None:  # 上次工作室没正常退出：助手开过的程序还开着，现在关掉
+            threading.Thread(target=app.sweep_leftovers, daemon=True).start()
         yield
+        api.state.studio.live.release()  # 留着的虚拟显示器和程序：程序放回原处再关
         if app.monitor is not None:
             app.monitor.stop()
         app.hotkeys.stop()
@@ -284,16 +350,19 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio = Studio(app, run_idle_sec=studio_cfg.run_idle_sec if run_idle_sec is None else run_idle_sec,
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
     planner_state: dict = {}
-    step, judge, learn, tidy, lessons, chat = _planner(app, planner_state)
+    step, judge, learn, tidy, lessons, chat, reach = _planner(app, planner_state)
     holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
     service = None
     if app.review is not None:
         service = Review(app.review, lambda text: holder["live"].start(text), lambda: holder["live"].state())
     api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
                                        agent=app.live_agent, plan=step, judge=judge, learn=learn, tidy=tidy, lessons=lessons,
-                                       chat=chat, record=_run_log(app),
-                                       read_text=_reader(app), review=service.add if service else None)
-    holder["live"] = api.state.studio.live
+                                       chat=chat, reach=reach, record=_after_run(app, planner_state),
+                                       read_text=_reader(app), review=service.add if service else None,
+                                       motion=lambda: bool(app.effects and app.effects.enabled),
+                                       game=_game_env(app) if sys.platform == "darwin" else None)
+    api.state.studio.live.keep_display = app.config.assistant.keep_virtual_display
+    holder["live"] = planner_state["live"] = api.state.studio.live
     api.state.studio.review = service
     planner_state["review"] = service
     if service is not None and app.live is not None:  # 用户点了「确认发送」的，后台排着交给助手去发

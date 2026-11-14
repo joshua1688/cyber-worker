@@ -308,3 +308,15 @@ def test_items_of_one_entry_are_grouped_by_layout(monkeypatch):
     monkeypatch.setattr(m, "_attr", lambda e, name: None)
     groups = m._group({k: k for k in rows})
     assert groups == {"a": 1, "b": 1, "c": 1, "d": 1, "e": 2}
+
+
+def test_cut_read_is_not_a_change():
+    """读到一半被截断：多读到 / 少读到几条不算画面变了，读到的那段里真变了才算。"""
+    whole = m._Look(["a", "b", "c"])
+    cut = m._Look(["a", "b"])
+    cut.whole = False
+    assert not m.differs(whole, cut) and not m.differs(cut, whole)
+    moved = m._Look(["a", "x"])
+    moved.whole = False
+    assert m.differs(whole, moved)
+    assert m.differs(whole, m._Look(["a", "b"]))  # 两次都读全了，少了一条就是变了

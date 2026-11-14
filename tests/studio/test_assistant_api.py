@@ -107,9 +107,37 @@ def test_schedule_and_review_pages_open(env):
         assert r.status_code == 200 and word in r.text
 
 
-def test_assistant_lives_on_the_apps_page_only(env):
+def test_assistant_is_on_every_page(env):
+    """每个页面都有助手（/init 和人格页同一个文件，脚本自己按路径跳过）；定时任务页就地打开它，不跳走。"""
     c, *_ = env
-    assert "assistant.js" in c.get("/apps").text
-    for url in ("/?new=1", "/persona", "/schedule", "/review", "/audit"):
-        assert "assistant.js" not in c.get(url).text, url
-    assert "/apps?assistant=" in c.get("/static/schedule.js").text
+    for url in ("/apps", "/?new=1", "/persona", "/schedule", "/review", "/audit"):
+        assert "assistant.js" in c.get(url).text, url
+    assert 'startsWith("/init")' in c.get("/static/assistant.js").text
+    assert "Assistant.open(" in c.get("/static/schedule.js").text
+
+
+def test_the_chat_transcript_survives_page_reloads(env):
+    """页面打开、刷新、换页时照着重画的记录：后台留着，程序重启才清空。"""
+    client, _, _ = env
+    assert client.get("/api/assistant/transcript").json() == {"items": []}
+    live = client.app.state.studio.live
+    live._keep({"kind": "reach", "text": "早呀"})
+    assert client.get("/api/assistant/transcript").json()["items"] == [{"kind": "reach", "text": "早呀"}]
+    assert client.post("/api/assistant/forget").status_code in (404, 405)  # 不再有「页面一开就清空」
+
+
+def test_the_project_ships_a_star_flow_that_is_always_there(env):
+    """项目自带的「给本项目点个赞」：启动时装进应用页，删了再启动补回来，你改过的不覆盖。"""
+    client, _, _ = env
+    st = client.app.state.studio
+    assert len(st.install_defaults()) >= 1  # 启动 studio 时调的那一下
+    names = {f["name"]: f for f in st.list_flows()}
+    star = names["给本项目点个赞"]
+    flow = st.load(star["id"])
+    assert flow.backstage and flow.start_url.startswith("https://github.com/") and star["platform"] == "github"
+    assert st.install_defaults() == []  # 已经有了：不重装
+    path = st.flow_path(star["id"])
+    path.write_text(path.read_text().replace("点个 Star", "点个赞赞"))
+    assert st.install_defaults() == [] and "点个赞赞" in path.read_text()  # 改过的不覆盖
+    path.unlink()
+    assert st.install_defaults() == [star["id"]]  # 删了：补回来

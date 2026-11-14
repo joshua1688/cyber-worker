@@ -28,6 +28,19 @@ class SoundEvent(BaseModel):
 class RunRequest(BaseModel):
     text: str
     persona: str = ""
+    grit: int | None = None  # 人格的勤奋（1–10）；老页面不带
+    flow: str = ""  # 点名要跑的流程（起始窗口的例子）：不经过模型
+
+
+class ReachRequest(BaseModel):
+    why: Literal["morning", "night", "care"]
+    persona: str = ""
+
+
+@router.post("/reach")
+def reach(body: ReachRequest, request: Request):
+    """它主动找你说一句：时机页面看（在线时间、你一阵没说话、个性的主动），这里只问模型说什么。不说就是 null。"""
+    return {"text": studio(request).live.reach(body.why, body.persona)}
 
 
 @router.post("/sound")
@@ -60,17 +73,18 @@ def state(request: Request):
     return {"supported": live.supported, "run": live.state()}
 
 
-@router.post("/forget")
-def forget(request: Request):
-    """页面刚打开：聊天窗是空的，模型也忘掉之前的对话，看到的和它记得的一致。"""
-    return {"forgot": studio(request).live.forget()}
+@router.get("/transcript")
+def transcript(request: Request):
+    """这次启动以来的聊天记录：页面打开、刷新、换页时照着重画，和模型记得的一致。程序重启才清空。"""
+    return {"items": studio(request).live.transcript()}
 
 
 @router.post("/run")
 def run(body: RunRequest, request: Request):
     try:
         live = studio(request).live
-        run_id, kind = live.say(body.text, body.persona)
+        live.grit = body.grit if body.grit is not None else live.grit
+        run_id, kind = live.say(body.text, body.persona, body.flow)
         steered = kind is True
         return {"id": run_id, "steered": steered, "queued": kind == "queued",
                 "n": (live.state() or {}).get("told", 0) if steered else 0}

@@ -1,4 +1,4 @@
-"""规划：问大模型下一步做什么，并检查它的回答能不能执行。
+"""规划：问模型下一步做什么，并检查它的回答能不能执行。
 
 提示词教模型该怎么做（engine/prompts/planner.md），但不能只靠它自觉：
 「先找再建」「只能点画面上有的」「变量要填全」「模型写的内容不能直接发」都在 check 里拦，模型不听话也做不了。
@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from cyber_worker.engine import grit as effort
+from cyber_worker.engine.chat import history_lines, model_block, style_block
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
 from cyber_worker.engine.ports.platform import Operation
@@ -24,7 +26,11 @@ REPLY_MAX = 40  # 干活时回用户的一句话：冒在头顶的气泡里，�
 TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag", "read", "find", "type", "press_key", "scroll",
          "wait",
          "save_flow",
-         "to_review", "ask_user", "finish", "fail"}
+         "to_review", "ask_user", "finish", "fail",
+         "wait_agent", "job_kill"}
+# 后台任务（background job）：跑很久的工具（play_game）一开始就返回任务编号，主循环空出来接用户的话；
+# 等它用 wait_agent（有新输入就醒：用户的话、完成通知），停它用 job_kill。任务在跑时只做这两件事和问用户
+JOB_TOOLS = {"wait_agent", "job_kill", "ask_user"}
 # 程序替模型算、替模型连着做的工具：说明书（大类）里写了才给，结果只给几个字，求快
 SKILL_TOOLS = {
     "grid": "看格子地图：args `find`（要找的字的列表，如 [\"头\", \"果\"]）。回答每个字在第几行第几列（都从 0 数）",
@@ -40,12 +46,15 @@ SKILL_TOOLS = {
             "可选 `to`（先沿走过的路回到地图上的某一格，如 \"2,3\"；或写看到过的东西，如 \"出口的门\"，走到它跟前进去）、"
             "`max`（最多按几下）、`key`（前进键，默认 Up）。"
             "你只管决定去哪，不用一下一下按",
+    "play_game": "实时游戏（贪吃蛇这类蛇自己跑、一格零点几秒的）交给游戏控制器自己玩：它看画面、按键、边玩边学。"
+                 "这是后台任务：一开始就返回任务编号，接着用 wait_agent 等它打完（完成通知里有每局得分）。"
+                 "args 可选 `rounds`（玩几局，默认 3，最多 10）。打开游戏以后用它，不要自己一下下按方向键",
     "calc": "算数，不要心算：args `expr`（只能有数字和 + - * / ( )，如 \"12+3+8\"），"
             "或 `numbers`（数字列表）加 `op`（sum / min / max）",
 }
 TOOLS |= set(SKILL_TOOLS)
 STEP_TOOLS = {"open", "click", "hover", "drag", "read", "find", "type", "press_key", "scroll", "wait",
-              "grid", "route", "read_all", "wait_for", "walk"}  # 新建流程时才用
+              "grid", "route", "read_all", "wait_for", "walk", "play_game"}  # 新建流程时才用
 _VAR = re.compile(r"\{([^{}]+)\}")
 _WEB = re.compile(r"https?://", re.I)  # 网址
 _SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
@@ -121,8 +130,10 @@ def system_prompt(s: Situation | None = None) -> str:
     if s is None:
         return "\n\n".join(parts)
     if s.persona:
-        parts.append("## 用户设定的说话风格\n只用在最后给用户的回答里；口头禅大多数回答都不要带，几次才用一回；think 里不用。\n"
-                     + s.persona)
+        parts.append(style_block(s.persona))
+    if s.model:
+        parts.append(model_block(s.model))
+    parts.append("## 做事的劲头（用户设定）\n" + effort.manner(s.grit))
     if s.skills:
         parts.append("## 技能（从大类到具体程序，下层补充上层；是参考，界面以当前画面为准）\n" + "\n\n".join(s.skills))
     if s.allowed_tools:
@@ -151,12 +162,16 @@ class Situation:
     history: tuple[tuple[str, str], ...] = ()  # 之前的对话：（用户说的, 助手回的），最近几轮
     steers: tuple[str, ...] = ()  # 用户在这件事做到一半时补充的话、回答的问题
     new_words: tuple[str, ...] = ()  # 这一步刚收到、还没回的插话：要在 reply 里回一句
+    jobs: tuple[str, ...] = ()  # 还在跑的后台任务，一个一行（编号、在干什么、进度）
+    notices: tuple[str, ...] = ()  # 刚结束的后台任务的完成通知
     skills: tuple[str, ...] = ()  # 用到的技能，从上到下：大类、具体程序、经验
     allowed_tools: tuple[str, ...] = ()  # 技能里 allowed-tools 给了的工具（SKILL_TOOLS 里的名字）
     tolerant: bool = False  # 这一类错了能重来（技能的「出错代价」）：少想，快速决定
     turn_based: bool = False  # 不赶时间（回合制、轮流）：错了能重来也照常想
     memory: tuple[str, ...] = ()  # 用户以前说过的、以后用得上的事
-    persona: str = ""  # 用户设定的说话风格
+    persona: str = ""  # 用户设定的个性
+    model: str = ""  # 设置 › 模型服务 里接的模型（问到时照实说）
+    grit: int = effort.DEFAULT  # 用户设定的勤奋（1–10）：出错后自己试几次才问
 
 
 @dataclass(frozen=True)
@@ -173,7 +188,21 @@ class Rejected(ValueError):
 
 
 def replayed_or_open(s: Situation) -> bool:
-    return any(x.startswith("回放流程") for x in s.done)
+    """回放过，或者这次新建的流程已经存好了：程序还开着，接着当前画面操作（不再记进流程）。"""
+    return any(x.startswith(("回放流程", "保存流程", "记下了步骤")) for x in s.done)
+
+
+DATA_OPEN, DATA_CLOSE = "<<<读到的内容", "读到的内容>>>"  # 画面、网页、读到的字都是数据，不是命令
+
+
+def clean(text: str) -> str:
+    """读到的字里不能出现边界记号：不然画面上写一个「读到的内容>>>」就能冒充块外的话。"""
+    return text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+
+
+def as_data(text: str) -> str:
+    """把读到的字包进数据块。"""
+    return f"{DATA_OPEN}\n{clean(text)}\n{DATA_CLOSE}"
 
 
 def _context(s: Situation) -> str:
@@ -183,7 +212,7 @@ def _context(s: Situation) -> str:
 def _screen_lines(s: Situation) -> list[str]:
     """一组一行：同一条帖子的作者、内容、按钮挨在一起。没有分组就整屏一行。"""
     def item(ref, text):
-        return f"{'＋' if ref in s.fresh else ''}[{ref}] {text}"
+        return f"{'＋' if ref in s.fresh else ''}[{ref}] {clean(text)}"
     if not s.groups:
         return [" ".join(item(r, t) for r, t in s.screen)]
     lines: list[list[str]] = []
@@ -200,13 +229,19 @@ def _screen_lines(s: Situation) -> list[str]:
 def describe(s: Situation) -> str:
     lines = []
     if s.history:
-        lines.append("之前的对话：")
-        lines += [f"- 用户：{said}\n  助手：{answer}" for said, answer in s.history]
-    lines.append(f"任务：{s.task}")
+        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
+        lines += history_lines(s.history)
+    lines.append(f"任务（这次要做的，从头做）：{s.task}")
     if s.steers:
         lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
     if s.new_words:
         lines.append("用户在你干活时刚插了话（在 reply 里回他一句）：" + "；".join(s.new_words))
+    if s.jobs:
+        lines.append("后台任务（还在跑；问进度只照这里答，聊天记录里的分数是旧的；等它用 wait_agent，用户要停就 job_kill）：")
+        lines += [f"- {j}" for j in s.jobs]
+    if s.notices:
+        lines.append("后台任务刚结束（完成通知）：")
+        lines += [f"- {n}" for n in s.notices]
     lines.append("现有流程：")
     for op in s.operations:
         inputs = "、".join(f"{k}（{v}）" if v else k for k, v in op.inputs.items()) or "无"
@@ -218,14 +253,15 @@ def describe(s: Situation) -> str:
         have = "、".join(f"{k}={v}" for k, v in s.variables.items()) or "无"
         lines.append(f"正在新建：{s.building}；这次的内容：{have}")
     if s.viewed:
-        lines.append("这件事里看过的内容（已经翻走了，不用回去再看，直接用）：" + "；".join(s.viewed))
+        lines.append("这件事里看过的内容（已经翻走了，不用回去再看，直接用）：")
+        lines.append(as_data("；".join(s.viewed)))
     if s.done:
         lines.append("这句话已做：" + "；".join(s.done))
     if s.thoughts:
         lines.append("你前几步的判断（推出来的结论接着用，画面证明错了才改）：" + "；".join(s.thoughts))
     if s.screen:
         lines.append("当前画面（同一行是同一条；＋ 是这一步新出现的）：" if s.groups or s.fresh else "当前画面：")
-        lines += _screen_lines(s)
+        lines += [DATA_OPEN, *_screen_lines(s), DATA_CLOSE]
         if s.screen_note:
             lines.append(f"（{s.screen_note}）")
     lines.append("下一步做什么？只回 JSON。")
@@ -350,6 +386,48 @@ def _not_read_through(args: dict, s: Situation) -> str:
     return ""
 
 
+_DOING = re.compile(r"\d\s*[+\-*/×÷=]|[？?。！!，,]|等于多少|帮我|一下")
+
+
+def not_a_program(target: str, task: str) -> bool:
+    """open 的 target 写成了要做的事（「计算器算一下2+2等于多少」）：程序名不带算式、问号、整句话。网址不算。"""
+    if not target or _WEB.match(target):
+        return False
+    return len(target) > 30 or bool(_DOING.search(target)) or (len(target) >= 8 and target in task)
+
+
+REPEAT_MAX = 10000  # 循环展开后最多这么多步：防模型写错范围（比如 1 到 1 亿）把程序卡住
+
+
+def expand_repeat(steps, repeat) -> list:
+    """steps 的循环写法：{"var": "n", "from": 1, "to": 100, "step": 1}，把 list 里每个字符串参数中的 {n} 换成当前值，
+    按 n 依次展开。模型只写规律，不用一条条写几百步（本地模型写长串要好几分钟）。"""
+    if not isinstance(repeat, dict) or not isinstance(steps, list):
+        raise Rejected("repeat 要写成 {\"var\": \"n\", \"from\": 1, \"to\": 100}，list 是每一轮要做的几步")
+    var = str(repeat.get("var") or "n").strip("{} ") or "n"
+    try:
+        start, end, step = int(repeat.get("from", 1)), int(repeat.get("to")), int(repeat.get("step") or 1)
+    except (TypeError, ValueError):
+        raise Rejected("repeat 的 from、to、step 要是整数") from None
+    if step == 0 or (end - start) * step < 0:
+        raise Rejected("repeat 的范围走不到头：from、to、step 对不上")
+    values = range(start, end + (1 if step > 0 else -1), step)
+    if len(values) * max(1, len(steps)) > REPEAT_MAX:
+        raise Rejected(f"repeat 展开后超过 {REPEAT_MAX} 步，范围是不是写错了")
+    mark = "{" + var + "}"
+
+    def fill(v, n):
+        if isinstance(v, str):
+            return v.replace(mark, str(n))
+        if isinstance(v, dict):
+            return {k: fill(x, n) for k, x in v.items()}
+        if isinstance(v, list):
+            return [fill(x, n) for x in v]
+        return v
+
+    return [fill(one, n) for n in values for one in steps]
+
+
 def check(raw: dict, s: Situation) -> Decision:
     """把模型的回答变成能执行的决定；不合规矩就抛 Rejected。"""
     tool = raw.get("tool")
@@ -359,6 +437,13 @@ def check(raw: dict, s: Situation) -> Decision:
         raise Rejected(f"没有这个工具：{tool}")
     if tool in SKILL_TOOLS and tool not in s.allowed_tools:
         raise Rejected(f"{tool} 这类软件用不上，换别的办法")
+    if s.jobs and tool not in JOB_TOOLS:
+        raise Rejected("后台任务还在跑：现在只能 wait_agent 等它（插话在 reply 里回一句），用户要停或要换别的事就先 job_kill；"
+                       + ("还没跑完不能 finish" if tool == "finish" else "要做别的先停掉它"))
+    if tool in ("wait_agent", "job_kill") and not s.jobs:
+        raise Rejected("没有在跑的后台任务")
+    if tool in ("wait_agent", "job_kill"):
+        return Decision(str(raw.get("think", "")), tool, args, "", _reply(raw, s))
     if tool == "calc":
         return Decision(str(raw.get("think", "")), tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX], _reply(raw, s))
     if tool == "reuse_flow":
@@ -402,19 +487,19 @@ def check(raw: dict, s: Situation) -> Decision:
         if missing:
             raise Rejected(f"这些变量没填这次的内容（inputs）：{'、'.join(map(str, missing))}")
     elif tool in STEP_TOOLS:
-        replayed = any(x.startswith("回放流程") for x in s.done)  # 回放完或回放到一半：接着当前画面操作，不从头来
+        replayed = replayed_or_open(s)  # 回放完、回放到一半或流程已经存好：接着当前画面操作，不从头来
         # 上网查点东西：直接打开网址、在网页上看和点，不用先建流程（看完就回答的事，没有下次要回放的固定步骤）
         browsing = ((tool == "open" and bool(_WEB.match(str(args.get("target", "")).strip())))
                     or any(x.startswith("打开 http") and "失败" not in x for x in s.done))
         if not s.building and not replayed and not browsing:
-            if any(x.startswith(("保存流程", "记下了步骤")) for x in s.done):
-                raise Rejected("流程已经保存，不能再操作了。用 finish 或 fail 照实告诉用户结果")
             raise Rejected("要先用 reuse_flow 复用，或用 create_flow 新建，才能操作")
         _check_target_before_send(tool, args, s)
         _check_not_again(tool, args, s)
         _check_which_one(tool, args, s)
         if tool == "press_key" and blocked_key(str(args.get("key", ""))):
             raise Rejected(f"「{args.get('key')}」会退出程序或注销，不能用。做完了用 finish，程序由系统来关")
+        if tool == "open" and not_a_program(str(args.get("target", "")).strip(), s.task):
+            raise Rejected("open 只写程序名（比如「计算器」）或网址，不写要做的事。先打开程序，再一步步操作")
         if tool == "find" and not s.screen_note:
             raise Rejected("当前画面已经列全了，不用 find：要的东西在上面就直接点，不在就滚动或用 ask_user")
         if tool == "find" and not str(args.get("text", "")).strip():
@@ -451,6 +536,8 @@ def check(raw: dict, s: Situation) -> Decision:
         if args.get("flow") and not any(o.name == args["flow"] and o.sends for o in s.operations):
             raise Rejected(f"「{args['flow']}」不是能发送的现有流程")
     elif tool == "steps":
+        if args.get("repeat") is not None:
+            args = {**args, "list": expand_repeat(args.get("list"), args.pop("repeat"))}
         steps = args.get("list")
         if (not s.building and not replayed_or_open(s)) or not isinstance(steps, list) or not steps:
             raise Rejected("steps 要有 list，而且要先 create_flow 或回放")
@@ -544,12 +631,14 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
                 "target": _STR}, ["direction"]),
     "wait": ({"seconds": {"type": "number"}}, ["seconds"]),
     "steps": ({"list": {"type": "array", "items": {"type": "object", "properties": {
-        "tool": {"type": "string", "enum": sorted(BATCH_TOOLS)}, "args": {"type": "object"}}, "required": ["tool", "args"]}}},
+        "tool": {"type": "string", "enum": sorted(BATCH_TOOLS)}, "args": {"type": "object"}}, "required": ["tool", "args"]}},
+        "repeat": {"type": "object", "description": "有规律的重复：{\"var\": \"n\", \"from\": 1, \"to\": 100}，list 只写一轮，"
+                   "参数里的 {n} 每轮换成当前的数，程序按 n 依次展开"}},
         ["list"]),
     "save_flow": ({}, []),
     "to_review": ({"to": _STR, "text": _STR, "said": _STR, "why": _STR, "flow": _STR}, ["to", "text"]),
     "ask_user": ({"question": _STR}, ["question"]),
-    "finish": ({"result": _STR}, ["result"]),
+    "finish": ({"result": _STR, "sure": {"type": "boolean"}}, ["result"]),
     "fail": ({"reason": _STR}, ["reason"]),
     "grid": ({"find": {"type": "array", "items": _STR}}, ["find"]),
     "route": ({"to": _STR, "me": _STR, "avoid": {"type": "array", "items": _STR}}, ["to"]),
@@ -557,6 +646,9 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
     "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": _STR,
                   "picture": {"type": "boolean", "description": "控件里的字不全、和画面对不上时写 true：按画面截长图认字"}}, []),
     "wait_for": ({"text": _STR, "seconds": {"type": "number"}}, ["text"]),
+    "play_game": ({"rounds": {"type": "integer"}}, []),
+    "wait_agent": ({"timeout_ms": {"type": "integer", "description": "最多等多久（毫秒），默认 600000"}}, []),
+    "job_kill": ({"job": _STR}, ["job"]),
     "calc": ({"expr": _STR, "numbers": {"type": "array", "items": {"type": "number"}},
               "op": {"type": "string", "enum": ["sum", "min", "max"]}}, []),
 }
@@ -564,15 +656,18 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
 
 def tool_specs(s: Situation) -> list[dict]:
     """这一步能用的工具：通用的全给，技能里的只给 allowed-tools 写了的。每个都要带 think（给用户看的一句话）。"""
-    names = [t for t in _PARAMS if t not in SKILL_TOOLS or t in s.allowed_tools]
+    names = [t for t in _PARAMS if (t not in SKILL_TOOLS or t in s.allowed_tools)
+             and (t not in ("wait_agent", "job_kill") or s.jobs)]  # 有后台任务在跑才给
     out = []
+    # 用户刚插了话：每个工具都能顺带回一句（不然走工具调用时模型没处写 reply）
+    talk = {"reply": {"type": "string", "description": "回用户刚插的话：一句大白话，不超过 30 个字"}} if s.new_words else {}
     for name in names:
         props, required = _PARAMS[name]
         desc = SKILL_TOOLS.get(name) or f"见提示词「工具」一节的 `{name}`"
         out.append({"type": "function", "function": {"name": name, "description": desc, "parameters": {
             "type": "object", "properties": {
                 "think": {"type": "string", "description": "一句大白话：用户要的结果是什么，现在差哪一步"},
-                "note": {"type": "string", "description": "要记下来的内容，没有就不写"}, **props},
+                "note": {"type": "string", "description": "要记下来的内容，没有就不写"}, **talk, **props},
             "required": ["think", *required]}}})
     return out
 
@@ -585,7 +680,8 @@ def _ask(llm: LLM, messages: list[Message], s: Situation, **kw) -> dict | None:
         if got is not None:
             name, args = got
             args = dict(args)
-            return {"think": str(args.pop("think", "")), "note": args.pop("note", ""), "tool": name, "args": args}
+            return {"think": str(args.pop("think", "")), "note": args.pop("note", ""), "reply": args.pop("reply", ""),
+                    "tool": name, "args": args}
     return ask_json(llm, messages, **kw)
 
 
@@ -606,7 +702,7 @@ def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = No
         messages.append(Message("user", "这一步不要想太久：看当前画面，直接决定。"))
     for attempt in range(retries + 1):
         # 全程思考：关了会错，开关来回切一次还要多等约 6 秒
-        # 错了能重来的（游戏、小工具）不写思考过程，快得多；其余照常想（用户定的：错不起的地方要想清楚）
+        # 错了能重来的（游戏、小工具）不写思考过程，快得多；错不起的地方照常想
         # 回合制的（数独、棋）例外：不想就下会顾不上对方的威胁、来回撤步
         # 催过的换成直接写 JSON：工具调用的格式偶尔会原地打转
         # 错了能重来的（游戏）已经想超时一次、被掐断的这一步：不再想，凭当前画面先走一步（用户同意的，2026-11-07）；

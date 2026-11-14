@@ -28,6 +28,8 @@ FIELDS = {
     "audit_keep_days": ("audit", "keep_days"),
     "show_effects": ("executor", "show_effects"),
     "play_sounds": ("executor", "play_sounds"),
+    "keep_virtual_display": ("assistant", "keep_virtual_display"),
+    "debug_mode": ("studio", "debug_mode"),
 }
 
 
@@ -45,6 +47,8 @@ class SettingsPatch(BaseModel):
     audit_keep_days: int | None = Field(None, ge=1, le=3650)
     show_effects: bool | None = None
     play_sounds: bool | None = None
+    keep_virtual_display: bool | None = None
+    debug_mode: bool | None = None
 
 
 def _version() -> str:
@@ -90,6 +94,11 @@ def update(body: SettingsPatch, request: Request):
     if st.app.effects is not None:
         st.app.effects.enabled = cfg.executor.show_effects
         st.app.effects.sound_enabled = cfg.executor.play_sounds
+    live = getattr(st, "live", None)
+    if live is not None:
+        live.keep_display = cfg.assistant.keep_virtual_display
+        if not live.keep_display:
+            live.release()  # 关掉保留：留着的虚拟显示器现在就关
     data = payload(st)
     st.hub.publish({"type": "settings", **data})  # 另一个标签页也跟着换
     return data

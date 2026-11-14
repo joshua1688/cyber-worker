@@ -34,11 +34,14 @@ class StudioConfig(BaseModel):
     record_chime: bool = True  # 开始 / 停止录制时响一声提示音
     assistant_sounds: bool = True  # 助手放招、飞进聊天窗时的声音
     run_chime: bool = True  # 点空跑 / 执行时响一声提示音
+    # 调试模式（开发者）：调试用的界面都开，比如玩游戏时的调试窗口（画面 + 控制器认出了什么 + 日志）；平时关着
+    debug_mode: bool = False
 
 
 class AssistantConfig(BaseModel):
     remember: bool = True  # 记住你说过的事（人格页 › 记忆 › 关于你）
     learn: bool = True  # 从用过的软件里学经验（人格页 › 记忆 › 学会的）
+    keep_virtual_display: bool = True  # 任务结束后保留虚拟显示器和上面的程序，下一件事接着用
 
 
 class AuditConfig(BaseModel):
@@ -52,8 +55,8 @@ class MonitorSettings(BaseModel):
 class LLMConfig(BaseModel):
     provider: str = "ollama"  # 设置里选的服务商（infra/llm/providers.py 的 id）；都走兼容 OpenAI 的接口
     base_url: str = "http://localhost:11434/v1"  # 本地服务器的地址和端口，到 /v1 为止（默认是 Ollama 的）
-    model: str = ""  # 服务上的模型名；空 = 还没配，用到大模型的地方会提示
-    timeout: float = 60  # 一次请求最多等几秒（本地大模型写长回答可能要几十秒）
+    model: str = ""  # 服务上的模型名；空 = 还没配，用到模型的地方会提示
+    timeout: float = 60  # 一次请求最多等几秒（本地模型写长回答可能要几十秒）
 
 
 class PathsConfig(BaseModel):

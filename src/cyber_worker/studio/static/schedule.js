@@ -38,7 +38,7 @@ function render() {
     ${pending > 0 ? `<a class="sched-notice" href="/review"><i></i>今天 09:00 看评论，有 ${pending} 条等你审核<span>去审核 ›</span></a>` : ""}
     <div class="sched-list">${rest.map(row).join("")}${off.map(row).join("")}</div>`;
   $("#sched-new").addEventListener("click", () => {
-    location.href = `/apps?assistant=${encodeURIComponent("比如：每天 9 点看一下评论")}`;
+    Assistant.open("比如：每天 9 点看一下评论");  // 助手在每个页面都有：就地打开，不跳走
   });
 }
 

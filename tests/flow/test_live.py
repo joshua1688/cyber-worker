@@ -322,8 +322,18 @@ class FakeDriver:
         if target == "坏的":
             raise LiveError("打不开")
 
+    size = (100.0, 100.0)
+
     def move_to(self, x, y):
-        return (x, y, 100.0, 100.0)
+        self.__dict__.setdefault("moves", []).append((x, y))
+        return (x, y, *self.size)
+
+    def frame(self):
+        return None
+
+    def resize(self, w, h):
+        self.size = (w, h)
+        return (0.0, 0.0, w, h)
 
     def elements(self):
         return list(self.page)
@@ -389,8 +399,8 @@ class FakeDriver:
 
 
 class D:
-    def __init__(self, tool, **args):
-        self.tool, self.args, self.think = tool, args, "想了一下"
+    def __init__(self, tool, reply="", **args):
+        self.tool, self.args, self.think, self.reply = tool, args, "想了一下", reply
 
 
 def agent_runner(answers, driver=None, library=None):
@@ -400,9 +410,10 @@ def agent_runner(answers, driver=None, library=None):
     queue = list(answers)
 
     def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
-             viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=()):
+             viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=()):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
-                      "steers": steers, "persona": persona, "note": note, "thoughts": thoughts, "new_words": new_words})
+                      "steers": steers, "persona": persona, "note": note, "thoughts": thoughts, "new_words": new_words,
+                      "jobs": jobs, "notices": notices})
         return queue.pop(0) if queue else D("finish", result="完")
 
     r = LiveRunner(lambda: (display, FakeTarget()), library or FakeLibrary(), sleep=lambda s: None,
@@ -419,9 +430,35 @@ def test_agent_walks_step_by_step_and_tells_the_model_what_happened():
     assert st["status"] == "done" and st["note"] == "等于 2"
     assert [c[0] for c in driver.calls] == ["open", "click", "type", "type"]
     assert asked[0]["screen"] == () and asked[2]["screen"][0] == ("e1", "1")
-    assert asked[3]["done"][-1] == "点击 e1（1）"
+    assert asked[3]["done"][-1] == "点击 e1（1）（新出现：变了）"  # 点完画面上新出现的字跟在后面
     assert [s["typed"] for s in st["steps"] if s["typed"]] == ["1加"]
     assert driver.closed and display.stopped
+
+
+def test_with_effects_on_the_cursor_glides_and_the_press_waits_for_it():
+    """开着「显示操作效果」：页面拿到光标游过去的路线，按下去之前等的正好是游过去的时间。"""
+    slept = []
+    display, driver = FakeDisplay(), FakeDriver()
+    driver.rect = {"e1": (2000.0, 100.0, 20.0, 20.0), "e2": (2600.0, 700.0, 20.0, 20.0)}.get
+    queue = [D("open", target="计算器"), D("click", target="e1"), D("click", target="e2")]
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=slept.append, agent=lambda: (display, driver),
+                   plan=lambda *a, **k: queue.pop(0) if queue else D("finish", result="完"), motion=lambda: True)
+    r.start("做点事")
+    st = wait_end(r)
+    clicks = [s for s in st["steps"] if s["glide"]]
+    assert len(clicks) == 2
+    for s in clicks:
+        x, y, t = s["glide"][-1]
+        assert (x, y) == pytest.approx(s["at"], abs=1e-6) and t > 0.3
+        assert any(abs(w - t) < 0.01 for w in slept)  # 等到光标游到了才按
+    assert clicks[1]["glide"][0][:2] == pytest.approx(clicks[0]["at"], abs=1e-6)  # 接着上一次的位置游
+
+
+def test_with_effects_off_there_is_no_glide():
+    r, _, _, _ = agent_runner([D("open", target="计算器"), D("click", target="e1")])
+    r.start("做点事")
+    st = wait_end(r)
+    assert all(s["glide"] is None for s in st["steps"])
 
 
 def test_failed_step_stays_visible_and_the_model_tries_another_way():
@@ -1222,6 +1259,90 @@ def test_open_retries_with_the_name_the_user_said():
     assert "打开 练习扫雷" in asked[-1]["done"]
 
 
+def test_a_program_that_is_already_open_is_reported_as_it_is_not_as_missing():
+    driver = FakeDriver()
+    def open_(target):
+        driver.calls.append(("open", target))
+        raise LiveError(f"{target}已经开着了，可能是用户自己在用的，我不碰它")
+    driver.open = open_
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="贪吃蛇", inputs={}), D("fail", reason="开着")], driver)
+    r.start("跟我玩一下贪吃蛇")
+    wait_end(r)
+    assert driver.calls == [("open", "贪吃蛇")]
+    assert any("贪吃蛇已经开着了" in x for x in asked[-1]["done"])
+
+
+def test_a_real_time_game_is_handed_to_the_game_agent_and_its_scores_come_back(tmp_path, monkeypatch):
+    fake = tmp_path / "fake_game.py"  # 假的游戏智能体：说两句话、报两局得分
+    fake.write_text("import json, sys\n"
+                    "print('保命中', flush=True)\n"
+                    "for i, s in ((1, 7), (2, 12)):\n"
+                    "    print('@cw ' + json.dumps({'round': i, 'score': s}), flush=True)\n"
+                    "print('@cw ' + json.dumps({'end': {}}), flush=True)\n")
+    monkeypatch.setattr(live_module, "GAME_CMD", [str(fake)])
+    driver = FakeDriver()
+    driver.pid = lambda: 4242
+    r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
+                                   D("wait_agent"), D("finish", result="玩了两局")], driver)
+    r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
+    r.start("跟我玩一下贪吃蛇")
+    wait_end(r)
+    assert any(x.startswith("已在后台开始：任务 game1") for x in asked[-1]["done"])   # 后台任务：开了就返回
+    assert any("game1" in x and "打完了" in x and "每局得分：7、12" in x for x in asked[-1]["notices"])   # 完成通知
+
+
+def slow_game(tmp_path, monkeypatch, pause):
+    fake = tmp_path / "slow_game.py"  # 假的游戏智能体：每局之间停一会儿，好在玩的时候插话 / 叫停
+    fake.write_text("import json, sys, time\n"
+                    f"for i, s in ((1, 7), (2, 12)):\n    time.sleep({pause})\n"
+                    "    print('@cw ' + json.dumps({'round': i, 'score': s}), flush=True)\n")
+    monkeypatch.setattr(live_module, "GAME_CMD", [str(fake)])
+    driver = FakeDriver()
+    driver.pid = lambda: 4242
+    return driver
+
+
+def test_you_can_talk_while_the_game_plays_and_get_an_answer(tmp_path, monkeypatch):
+    driver = slow_game(tmp_path, monkeypatch, 0.6)
+    r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
+                                   D("wait_agent"), D("wait_agent", reply="在玩贪吃蛇，第 1 局"), D("wait_agent"),
+                                   D("finish", result="玩完了")], driver)
+    r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
+    r.start("跟我玩一下贪吃蛇")
+    end = time.time() + 3
+    while len(asked) < 3 and time.time() < end:   # 已经在 wait_agent 里等了
+        time.sleep(0.01)
+    r.say("现在玩什么？")
+    end = time.time() + 5
+    while r.state()["status"] == "running" and time.time() < end:
+        time.sleep(0.01)
+    heard = next(a for a in asked if a["new_words"])
+    assert heard["new_words"] == ("现在玩什么？",) and heard["jobs"][0].startswith("game1：玩「")   # 玩着就听到了，还知道进度
+    assert r.state()["talk"][0]["reply"] == "在玩贪吃蛇，第 1 局"
+    assert any("每局得分：7、12" in x for a in asked for x in a["notices"])   # 照样玩完
+
+
+def test_job_kill_stops_the_game(tmp_path, monkeypatch):
+    driver = slow_game(tmp_path, monkeypatch, 30)
+    r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game"),
+                                   D("job_kill", job="game1"), D("finish", result="停了")], driver)
+    r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
+    began = time.time()
+    r.start("跟我玩一下贪吃蛇")
+    wait_end(r)
+    assert time.time() - began < 3
+    assert "已停掉 game1（玩「测试程序」，共 3 局）" in asked[-1]["done"]
+    assert any("game1" in x and "停掉了" in x for x in asked[-1]["notices"])
+
+
+def test_play_game_says_plainly_when_it_cannot_hand_over():
+    r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game"),
+                                   D("finish", result="好")])
+    r.start("跟我玩一下贪吃蛇")
+    wait_end(r)
+    assert any(x.startswith("play_game 失败：这里还不能") for x in asked[-1]["done"])
+
+
 def test_typed_stale_spots_the_old_content_after_a_change():
     steers = ["等一下，改成：今天下雨了"]
     one = {"tool": "type", "args": {"text": "{内容}"}}
@@ -1360,7 +1481,6 @@ def test_saying_done_while_the_screen_says_not_yet_is_sent_back():
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS 才有虚拟屏")
 def test_a_window_the_screenshot_tool_cannot_grab_is_cut_from_the_live_frames():
-    import subprocess
 
     import cv2
 
@@ -1370,56 +1490,80 @@ def test_a_window_the_screenshot_tool_cannot_grab_is_cut_from_the_live_frames():
     display = MacVirtualDisplay()
     frame = np.zeros((1080, 1920, 3), np.uint8)
     frame[100:200, 300:500] = 200
-    display._frames = type("F", (), {"latest": cv2.imencode(".png", frame)[1].tobytes()})()
+    display._frames = type("F", (), {"latest": cv2.imencode(".png", frame)[1].tobytes(), "at": 1e12})()
     display._id = 1
     import cyber_worker.flow.io.mac_live as ml
     real = ml.Quartz.CGDisplayBounds
     ml.Quartz.CGDisplayBounds = lambda _id: type("B", (), {"origin": type("O", (), {"x": 2000.0, "y": 0.0})(),
                                                            "size": type("S", (), {"width": 1920.0, "height": 1080.0})()})()
     try:
-        def fails(_geo):
-            raise subprocess.CalledProcessError(1, "screencapture")
+        def fails(_geo):  # 系统截屏截不到虚拟屏上的窗口：不该先去试它
+            raise AssertionError("先用了系统截屏")
         img = capture_on(display, fails)(WindowGeometry(2300, 100, 200, 100, scale=1.0))
     finally:
         ml.Quartz.CGDisplayBounds = real
     assert img.shape[:2] == (100, 200) and int(img.min()) >= 190  # 裁到的正是那个窗口
 
 
-def test_a_fresh_page_starts_a_fresh_conversation():
+def test_the_conversation_is_kept_until_the_program_restarts():
     r, _, _, asked = agent_runner([D("finish", result="你好呀"), D("finish", result="又见面了")])
     r.say("你好")
     wait_end(r)
-    assert r.forget() is True  # 页面刷新：忘掉刚才的对话
-    r.say("你好")
+    r.say("还记得我吗")
     wait_end(r)
-    assert asked[-1]["history"] == ()  # 新的这一句看不到之前的对话
+    assert asked[-1]["history"] == (("你好", "你好呀"),)  # 刷新、换页都不忘：模型接得上话
+    kept = r.transcript()
+    assert [e["run"]["text"] for e in kept] == ["你好", "还记得我吗"]  # 页面照着重画的记录
+    assert kept[1]["run"]["note"] == "又见面了" and kept[1]["run"]["status"] == "done"
+    assert all(set(s) <= {"name", "think", "action", "hit", "failed"} for e in kept for s in e["run"]["steps"])
 
 
 def test_questions_sent_while_it_is_still_thinking_are_answered_together_next():
     import threading as th
     gate = th.Event()
-    answers = iter([D("finish", result="我会算数"), D("finish", result="我叫小张")])
+    answers = iter(["我会算数", "我叫小张"])
     asked = []
 
-    def plan(task, *a, **k):
-        asked.append(task)
+    def chat(text, history, persona):
+        asked.append(text)
         if len(asked) == 1:
-            gate.wait(2)  # 还在想第一句的时候，第二句到了
+            gate.wait(2)  # 还在想第一句怎么回的时候，第二句到了
         return next(answers)
 
     display = FakeDisplay()
     r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
-                   agent=lambda: (display, FakeDriver()), plan=plan)
+                   agent=lambda: (display, FakeDriver()), plan=lambda *a, **k: D("finish", result="不该走到这里"), chat=chat)
     r.say("你会什么")
     time.sleep(0.05)
-    assert r.say("你叫什么")[1] == "queued"  # 没动手：排队，不当插话
+    assert r.say("你叫什么")[1] == "queued"  # 还不知道要动手：排队，不当插话
     assert r.say("你几岁")[1] == "queued"
     gate.set()
     end = time.time() + 3
     while (len(asked) < 2 or r.state()["status"] in ("running", "waiting")) and time.time() < end:
         time.sleep(0.01)
-    assert asked == ["你会什么", "你叫什么\n你几岁"] and r.state()["result"] in ("我叫小张", "") and r.state()["status"] == "done"
+    assert asked == ["你会什么", "你叫什么\n你几岁"] and r.state()["status"] == "done"
     assert r.state()["prev"]["text"] == "你会什么" and r.state()["prev"]["status"] == "done"  # 页面靠它给上一句收尾
+
+
+def test_words_sent_once_it_is_planning_work_are_an_interjection():
+    """已经确定要干活（页面写着「规划中」）、还一步没做时插的话：交给它，不排队。"""
+    import threading as th
+    gate = th.Event()
+
+    def plan(*a, **k):
+        gate.wait(2)  # 还在规划第一步
+        return D("finish", result="好")
+
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, FakeDriver()), plan=plan)
+    r.say("打开计算器")
+    time.sleep(0.05)
+    assert r.state()["task"] and not r.state()["steps"]
+    assert r.say("顺便算一下 1+1")[1] is True
+    assert r.state()["talk"][0]["you"] == "顺便算一下 1+1"
+    gate.set()
+    wait_end(r)
 
 
 def test_small_talk_takes_the_short_road_and_work_does_not():
@@ -1436,6 +1580,24 @@ def test_small_talk_takes_the_short_road_and_work_does_not():
     st = wait_end(r)
     assert st["note"] == "开好了" and asked == ["你今天怎么样"] and st["task"]  # 短路拿不准：回到完整规划，算干活
     assert tasky("打开计算器算一下 1+1") and tasky("帮我记一下明天买牛奶") and not tasky("你是谁")
+
+
+def test_reach_out_is_remembered_and_never_interrupts_work():
+    """它主动开口：说了记进最近的对话（你接着回它听得懂）；手上有活时不开口。"""
+    heard = []
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, FakeDriver()), plan=lambda *a, **k: D("finish", result="好"),
+                   reach=lambda why, history, persona: heard.append((why, history)) or "早呀，今天忙不忙？",
+                   chat=lambda text, history, persona: heard.append(("chat", history)) or "还行")
+    assert r.reach("morning") == "早呀，今天忙不忙？"
+    r.say("还行吧")
+    wait_end(r)
+    assert heard[-1] == ("chat", (("", "早呀，今天忙不忙？"),))
+    assert [e["kind"] for e in r.transcript()] == ["reach", "run"]  # 聊天窗重画时它主动说的那句也在，按先后
+    r._run.status = "running"
+    assert r.reach("care") is None and len(heard) == 2
+    assert LiveRunner(None).reach("morning") is None  # 没接模型：不说
 
 
 def test_batch_goes_on_when_the_program_redraws_every_control():
@@ -1497,22 +1659,24 @@ def test_words_sent_while_it_thinks_answer_the_question_it_then_asks():
     gate = th.Event()
     asked = []
 
+    def chat(text, history, persona):  # 闲聊短路想了一会儿，交回给完整的规划
+        gate.wait(2)
+
     def plan(task, building, variables, done, *a, **k):
         asked.append(tuple(done))
         if len(asked) == 1:
-            gate.wait(2)
             return D("ask_user", question="用哪个搜索引擎？")
         return D("finish", result="用谷歌搜了")
 
     display = FakeDisplay()
     r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
-                   agent=lambda: (display, FakeDriver()), plan=plan)
-    r.say("帮我搜一下")
+                   agent=lambda: (display, FakeDriver()), plan=plan, chat=chat)
+    r.say("帮我找个资料")
     time.sleep(0.05)
     assert r.say("谷歌")[1] == "queued"
     gate.set()
     st = wait_end(r)
-    assert st["status"] == "done" and st["text"] == "帮我搜一下" and len(asked) == 2  # 同一件事里接着做，没有另开一句
+    assert st["status"] == "done" and st["text"] == "帮我找个资料" and len(asked) == 2  # 同一件事里接着做，没有另开一句
     assert any("用户回答：谷歌" in x for x in asked[1]) and st["talk"][0]["answer"]
 
 
@@ -1543,3 +1707,143 @@ def test_reading_upwards_is_remembered_top_to_bottom_and_says_both_ends():
     keep_in_order(viewed, ["最早的一条", "中间一条", "最新的一条"])
     assert list(viewed) == ["最早的一条", "中间一条", "最新的一条"]
     assert "最上面是：「最早的一条" in both_ends(list(viewed)) and "最新的一条」" in both_ends(list(viewed))
+
+
+def test_walk_on_a_whole_map_points_to_route():
+    """整张地图都在画面上（没有「面朝东」这类字）：走路工具用不了，提示要指向寻路，不能让它自己数格子按方向键。"""
+    driver = FakeDriver()
+    rows = ["#####", "#我.G#", "#####"]
+    driver.elements = lambda: [(f"e{i}", t) for i, t in enumerate(rows)]
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="迷宫", inputs={}), D("walk", dir="东"),
+                                   D("finish", result="好")], driver)
+    r.start("走到出口")
+    wait_end(r)
+    told = next(x for x in asked[2]["done"] if x.startswith("walk 失败"))
+    assert "route" in told and "用 key、turn 走" not in told
+
+
+def test_an_opened_program_sits_in_the_middle_of_the_live_screen():
+    """程序窗口摆到虚拟屏正中；比屏幕大就在虚拟屏上缩到放得下（不在你的屏幕上改），不让缩就贴左上角。"""
+    from cyber_worker.flow.live import EDGE, LiveError, place
+    screen = (2000.0, 0.0, 1600.0, 1000.0)
+
+    class Sized(FakeDriver):
+        def __init__(self, w, h, known=True, resizable=True):
+            super().__init__()
+            self.size, self.known, self.resizable = (w, h), known, resizable
+
+        def frame(self):
+            return (10.0, 10.0, *self.size) if self.known else None
+
+        def resize(self, w, h):
+            if not self.resizable:
+                raise LiveError("这个窗口不让改大小")
+            return super().resize(w, h)
+
+    small = Sized(400.0, 300.0)
+    assert place(small, screen) == (2600.0, 350.0, 400.0, 300.0)
+    assert small.moves == [(2600.0, 350.0)]  # 放得下：一步到正中
+    big = Sized(1900.0, 1200.0)
+    x, y, w, h = place(big, screen)
+    assert (w, h) == (1600.0 - 2 * EDGE, 1000.0 - 2 * EDGE) and (x, y) == (2000.0 + EDGE, EDGE)
+    assert big.moves[0] == (2000.0 + EDGE, EDGE)  # 先搬上虚拟屏，才改大小
+    stuck = Sized(1900.0, 1200.0, resizable=False)
+    assert place(stuck, screen)[:2] == (2000.0 + EDGE, EDGE)  # 不让缩：贴左上角，尽量多露出来
+    unknown = Sized(400.0, 300.0, known=False)
+    assert place(unknown, screen)[:2] == (2600.0, 350.0)  # 先读不到大小：搬上去量了再居中
+
+
+def test_a_named_flow_runs_without_asking_the_model():
+    """起始窗口的例子点名要跑的流程：先打开流程的起点（网址），在虚拟屏里回放，不问模型；流程自己的「结束」照实交回。"""
+    class Named(FakeLibrary):
+        def replay(self, flow_id, variables, io, gate):
+            self.replayed = (flow_id, variables)
+            return self.result
+
+    lib = Named()
+    lib.back = {"给本项目点个赞": ("github/flows/star.yaml", "https://github.com/x/y")}
+    lib.result = ("ok", "已经赞过了")
+    r, driver, _, asked = agent_runner([D("finish", result="不该问到我")], library=lib)
+    r.say("打开 GitHub，给本项目点个赞", flow="给本项目点个赞")
+    st = wait_end(r)
+    assert st["status"] == "done" and st["note"] == "已经赞过了" and asked == []
+    assert ("open", "https://github.com/x/y") in driver.calls and lib.replayed == ("github/flows/star.yaml", {})
+    lib.result = ("ended", "要先登录 GitHub")
+    r.say("打开 GitHub，给本项目点个赞", flow="给本项目点个赞")
+    st = wait_end(r)
+    assert st["status"] == "failed" and st["error"] == "要先登录 GitHub"
+    assert lib.replays == [True, True]  # 流程自己判断该停：不算回放对不上，不会被停用
+
+
+def test_a_clear_button_that_changes_nothing_does_not_stop_the_batch():
+    """计算器已经是 0 再按「全部清除」：画面不变是本来就空，接着连点；别的按钮没变化照旧停下。"""
+    class Still(FakeDriver):
+        def click(self, ref):
+            self.calls.append(("click", ref))  # 按了，画面不变
+
+    driver = Still(page=(("e1", "全部清除"), ("e2", "1"), ("e3", "加")))
+    r, _, _, asked = agent_runner([
+        D("create_flow", name="x", app="计算器", inputs={}),
+        D("steps", list=[{"tool": "click", "args": {"target": "e1"}}, {"tool": "click", "args": {"target": "e2"}},
+                         {"tool": "click", "args": {"target": "e3"}}]),
+        D("finish", result="好")], driver)
+    r.start("清空再按 1")
+    wait_end(r)
+    clicks = [c for c in driver.calls if c[0] == "click"]
+    assert clicks == [("click", "e1"), ("click", "e2")]  # 清除没变化不停；「1」没变化才停
+    did = asked[-1]["done"]
+    assert any("本来就是空的" in x for x in did) and any(x.endswith("（画面没有变化）") for x in did)
+
+
+def test_each_step_in_a_batch_reports_what_newly_appeared():
+    from cyber_worker.flow.live import new_texts
+    before = {"e1": "全部清除", "e2": "显示：4+4"}
+    after = {"e1": "全部清除", "e2": "8", "e3": "很长很长的一整段说明文字，超过了二十四个字所以不算结果的那种内容"}
+    assert new_texts(before, after) == "（新出现：8）"
+    assert new_texts(before, before) == ""
+
+
+def test_the_virtual_display_and_its_programs_stay_for_the_next_task_when_kept():
+    r, driver, display, asked = agent_runner([D("create_flow", name="算", inputs={}), D("open", target="计算器"),
+                                              D("finish", result="好"), D("finish", result="还在")])
+    r.keep_display = True
+    r.start("打开计算器")
+    first = wait_end(r)
+    assert first["kept"] and not display.stopped and not driver.closed  # 虚拟显示器和程序都留着
+    r.start("再看看计算器")
+    second = wait_end(r)
+    assert second["live"] and second["kept"]  # 一开始就有画面，用的是同一块
+    assert any(a["screen"] for a in asked[3:])  # 接着用留着的程序：一上来就看得到画面
+    r.release()
+    assert display.stopped and driver.closed
+
+
+def test_the_virtual_display_closes_after_the_task_when_not_kept():
+    r, driver, display, _ = agent_runner([D("create_flow", name="算", inputs={}), D("open", target="计算器"),
+                                          D("finish", result="好")])
+    r.start("打开计算器")
+    assert not wait_end(r)["kept"] and display.stopped and driver.closed
+
+
+def test_words_that_go_on_with_the_last_task_skip_the_small_talk_road():
+    from cyber_worker.flow.live import goes_on
+    assert goes_on("再算21~50。", True) and goes_on("接着做", True) and goes_on("那换成 B 口", True)
+    assert not goes_on("再算21~50。", False)  # 上一件只是聊天：照常走短路
+    assert not goes_on("你叫什么", True)
+    chatted = []
+    r, _, _, _ = agent_runner([D("finish", result="算好了"), D("finish", result="又算好了")])
+    r._chat = lambda text, history, persona: chatted.append(text) or "心算的答案"
+    r.start("打开计算器算一下1+1")
+    wait_end(r)
+    r.start("再算21~50。")
+    st = wait_end(r)
+    assert st["result"] == "又算好了" and "再算21~50。" not in chatted  # 接着干活，不是心算一个答案
+
+
+def test_job_progress_says_which_round_is_being_played():
+    from cyber_worker.flow.live import Job, Step
+    job = Job("game1", "玩「贪吃蛇」3 局", Step(name="玩", think=""))
+    job.playing, job.step.facts = 1, {"score": "99"}
+    assert "已打完 0 局，正在打第 1 局，这局现在 99 分" in job.progress()
+    job.scores, job.step.moment = [120], "round"
+    assert "正在打" not in job.progress()     # 这局打完了、下一局还没开

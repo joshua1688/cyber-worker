@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from cyber_worker.engine.planner import Decision, Situation, plan
-from cyber_worker.engine.ports.llm import LLM
+from cyber_worker.engine.ports.llm import LLM, LLMTooLong
 from cyber_worker.engine.ports.platform import Operation
 
 CASES = Path(__file__).parent / "planner_cases.jsonl"  # 一行一道题（JSONL，评测题集的通用格式）
@@ -139,7 +139,13 @@ def evaluate(llm: LLM, cases: list[dict] | None = None, on_case=None, skills=Non
             if on_case:
                 on_case(outcome)
             continue
-        d = plan(llm, with_skills(case, skills))
+        try:
+            d = plan(llm, with_skills(case, skills))
+        except LLMTooLong as e:  # 一道题想超时不该让整轮评测停掉：记成没过
+            out.append(outcome := Outcome(case["id"], False, f"想超时：{e}", "（无）"))
+            if on_case:
+                on_case(outcome)
+            continue
         why = judge(case["want"], d)
         got = f"{d.tool} {d.args}" if d else "（无）"
         outcome = Outcome(case["id"], not why, why, got)

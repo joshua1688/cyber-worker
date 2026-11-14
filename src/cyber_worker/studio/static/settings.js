@@ -70,6 +70,13 @@ const Settings = (() => {
       </div>`;
     document.body.appendChild(dlg);
     dlg.querySelector("#set-close").addEventListener("click", () => dlg.close());
+    // 录键时点录键框以外的地方 = Esc：只取消录键；点在遮罩上也不关窗口
+    // （捕获阶段先停；点的若是另一个快捷键框 / 左边分区，后面的处理照常进行）
+    dlg.addEventListener("click", (e) => {
+      if (!hk.capturing || e.target.closest(".hk-field.capturing")) return;
+      stopCapture();
+      if (e.target === dlg) e.stopImmediatePropagation();
+    }, true);
     dlg.addEventListener("click", (e) => {
       if (e.target === dlg) dlg.close(); // 点遮罩关闭
       const sec = e.target.closest("[data-sec]");
@@ -157,6 +164,10 @@ const Settings = (() => {
       <div class="set-group">
         <div class="set-group-head"><b>审计</b></div>
         ${row("审计记录保留", "更早的审计记录和截图，下次启动程序时自动删掉。想马上删某一天，在审计页右上角点垃圾桶「清空这一天」", days("audit_keep_days", 1, 3650))}
+      </div>
+      <div class="set-group">
+        <div class="set-group-head"><b>开发者</b></div>
+        ${row("调试模式", "打开后显示调试用的界面，比如助手玩游戏时另开一个窗口，看游戏控制器认出了什么、为什么这么走，旁边滚着日志。这些窗口会弹到最前面、把你的全屏顶掉，平时关着。下一局开始生效", sw("debug_mode"))}
       </div>`;
   }
 
@@ -191,7 +202,7 @@ const Settings = (() => {
           <div class="set-ctl hk-ctl">
             <button type="button" class="hk-field${cap ? " capturing" : ""}${m?.bad ? " bad" : ""}" id="hk-${it.name}"
                 data-name="${it.name}" title="点一下，然后按下新的组合键">
-              <span class="hk-keys">${cap ? `<span class="muted" data-preview>请按下组合键…（Esc 取消）</span>` : kbds(it.combo)}</span>
+              <span class="hk-keys">${cap ? `<span class="muted" data-preview>请按下组合键…</span>` : kbds(it.combo)}</span>
               ${it.combo !== it.default && !cap ? `<span class="hk-default" title="默认：${escapeHtml(prettyKey(it.default))}">已改</span>` : ""}
             </button>
             ${m ? `<div class="hk-msg ${m.status}">${icon(STATUS_ICON[m.status] || "info")}<span>${escapeHtml(m.text)}</span></div>` : ""}
@@ -230,7 +241,7 @@ const Settings = (() => {
 
   function preview(m) {
     const el = dlg.querySelector("[data-preview]");
-    if (el) el.textContent = m.length ? `${prettyKey(m.join("+"))}${IS_MAC ? "" : "+"}…` : "请按下组合键…（Esc 取消）";
+    if (el) el.textContent = m.length ? `${prettyKey(m.join("+"))}${IS_MAC ? "" : "+"}…` : "请按下组合键…";
   }
 
   async function startCapture(name) {
@@ -311,8 +322,9 @@ const Settings = (() => {
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>执行</b></div>
-        ${row("显示操作效果", "执行和空跑时，在屏幕上画出每一下点击（双击两圈、右键橙色）、长按、拖动轨迹、滚动和按键 / 输入的内容，看得清它在做什么。只是画出来，点不到也截不进截图，不影响执行", sw("show_effects"))}
+        ${row("显示操作效果", "执行、空跑和直播小窗里，鼠标变成一个绿色光标，顺着圆滑的路线游过去，到了才点；每一下点击（双击两圈、右键橙色）、长按、拖动轨迹、滚动和按键 / 输入的内容也都画出来，看得清它在做什么。只是画出来，点不到也截不进截图。关掉后鼠标直接快速移过去，执行更快", sw("show_effects"))}
         ${row("开始前等你停手", "点空跑 / 执行后，等你停手才开始，免得跟你抢着操作", secs("run_idle_sec", 0, 60, 0.5))}
+        ${row("任务结束后保留虚拟显示器", "助手做完一件事后，虚拟显示器和上面打开的程序都留着，下一件事直接接着用，直播窗也一直能看。关掉后每件事做完就关掉虚拟显示器，打开的程序放回原处再关", sw("keep_virtual_display"))}
         ${row("你在用电脑时让开", "先等你停手再开始；跑起来以后你一动鼠标或键盘就停下。关掉就完全不管你在不在用", sw("pause_on_user_input"))}
         ${row("无人值守时等你停手多久", "无人值守执行开始前，要等你停手才开始（在页面上点的空跑 / 执行，看上面的「开始前等你停手」）", secs("resume_after_idle_sec", 0, 3600, 5),
           data.pause_on_user_input ? "" : "disabled")}

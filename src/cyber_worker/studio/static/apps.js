@@ -330,7 +330,7 @@ function startInlineEdit(pencil) {
     if (e.key === "Enter") finish(true);
     else if (e.key === "Escape") finish(false);
   });
-  input.addEventListener("blur", () => finish(false));  // 点别处 = 不改（全站规矩：只有回车才算数）
+  input.addEventListener("blur", () => finish(true));  // 点别处 = 保存（全站规矩：回车、点外面都算数，Esc 才是不改）
 }
 
 // 点菜单外面就关掉。用点击那一刻的路径判断：第一次点「删除」时按钮的内容会被换成「确认删除…」，

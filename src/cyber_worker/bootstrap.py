@@ -61,17 +61,19 @@ class App:
     effects: EffectsIO | None = None
     # 监控：后台盯着各应用的新内容（studio 启动时开始转）。None = 没有监控（测试）
     monitor: MonitorLoop | None = None
-    # 大模型（按 config.toml 的 [llm]，用到时才连）。None = 没有（测试）
+    # 模型（按 config.toml 的 [llm]，用到时才连）。None = 没有（测试）
     llm: LLM | None = None
     # 直播：建虚拟屏 + 被操作的程序。None = 这个平台还不支持（Windows、测试）
     live: Callable[[], tuple] | None = None
     live_agent: Callable[[], tuple] | None = None  # 模型操作程序用的虚拟屏 + 程序
+    sweep_leftovers: Callable[[], list[str]] | None = None  # 工作室启动时：上次助手开了没关掉的程序补关
     # 待审队列、记忆、经验（state.db）。None = 测试里没给，用的地方自己退回内存或文件
     review: ReviewQueue | None = None
     memory_store: RecordStore | None = None
     lesson_store: RecordStore | None = None
     class_store: RecordStore | None = None  # 没见过的程序问模型属于哪一类，存下来
     proposal_store: RecordStore | None = None  # 好几个同类程序都学到的经验：提议升级到大类，等用户点头
+    thing_store: RecordStore | None = None  # 打游戏时认出来的「画面上的东西」（engine/things.py）
 
     @property
     def user_data(self) -> Path:
@@ -157,6 +159,16 @@ def _platform_sound() -> Sound:
     return NullSound()
 
 
+def _sweeper(user_data: Path):
+    """助手开过的程序记账（user_data/live_opened.json），工作室启动时补关上次没关掉的。"""
+    if sys.platform == "darwin":
+        from cyber_worker.flow.io import mac_live
+
+        mac_live.keep_ledger(user_data / "live_opened.json")
+        return mac_live.sweep_leftovers
+    return None
+
+
 def _platform_agent(io):
     if sys.platform == "darwin":
         def make():
@@ -229,6 +241,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         llm=llm_from_config(config.llm, Path(config_path).parent / ".env"),
         live=_platform_live(io),
         live_agent=_platform_agent(io),
+        sweep_leftovers=_sweeper(config.paths.user_data),
     )
     # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
     watch = ScreenWatch(app.platforms_dir, io,
@@ -241,6 +254,7 @@ def build(config_path: str | Path = "config.toml") -> App:
     app.lesson_store = SqliteRecordStore(conn, "lesson")
     app.class_store = SqliteRecordStore(conn, "app_class")
     app.proposal_store = SqliteRecordStore(conn, "lesson_proposal")
+    app.thing_store = SqliteRecordStore(conn, "thing")
     _move_old_memory(data / "memory.json", app.memory_store)
     app.monitor.paused = config.monitor.paused
     return app

@@ -1,4 +1,4 @@
-"""大模型客户端：兼容 OpenAI 的 /v1/chat/completions（Ollama、LM Studio、vLLM、llama.cpp server、云端厂商）。
+"""模型客户端：兼容 OpenAI 的 /v1/chat/completions（Ollama、LM Studio、vLLM、llama.cpp server、云端厂商）。
 
 只用标准库发请求，不加依赖。不发 response_format 之类各家支持不一的字段：要 JSON 由提示词要求、engine/llm.ask_json 解析。
 """
@@ -32,7 +32,7 @@ def _whole_answer(raw: bytes, calls: dict[int, dict] | None = None) -> str:
     try:
         message = json.loads(raw)["choices"][0]["message"]
     except (ValueError, KeyError, IndexError, TypeError) as e:
-        raise LLMError(f"大模型回的内容读不懂：{raw[:200]!r}") from e
+        raise LLMError(f"模型回的内容读不懂：{raw[:200]!r}") from e
     if calls is not None:
         for i, call in enumerate(message.get("tool_calls") or []):
             fn = call.get("function") or {}
@@ -95,14 +95,14 @@ class OpenAICompatLLM:
                 raw = resp.read()
         except urllib.error.HTTPError as e:  # 连上了，服务说不行
             detail = e.read().decode("utf-8", "replace")[:300]
-            raise LLMError(f"大模型服务报错（{e.code}）：{detail}", e.code) from e
+            raise LLMError(f"模型服务报错（{e.code}）：{detail}", e.code) from e
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             reason = getattr(e, "reason", e)
-            raise LLMUnavailable(f"连不上大模型（{self.base_url}）：{reason}") from e
+            raise LLMUnavailable(f"连不上模型（{self.base_url}）：{reason}") from e
         try:
             return json.loads(raw)
         except ValueError as e:
-            raise LLMError(f"大模型回的不是 JSON：{raw[:200]!r}") from e
+            raise LLMError(f"模型回的不是 JSON：{raw[:200]!r}") from e
 
     def chat(self, messages: list[Message], *, max_tokens: int | None = None,
              temperature: float | None = None, think: bool = False) -> str:
@@ -189,12 +189,12 @@ class OpenAICompatLLM:
                         break  # 回答写完了还在接着写（复读同一段、一直写「}」）：收下写完的那一个
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
-            raise LLMError(f"大模型服务报错（{e.code}）：{detail}", e.code) from e
+            raise LLMError(f"模型服务报错（{e.code}）：{detail}", e.code) from e
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             reason = getattr(e, "reason", e)
             if isinstance(reason, TimeoutError):  # socket.timeout 也是它
-                raise LLMUnavailable(f"大模型 {self.timeout:.0f} 秒没有动静（{self.base_url}）") from e
-            raise LLMUnavailable(f"连不上大模型（{self.base_url}）：{reason}") from e
+                raise LLMUnavailable(f"模型 {self.timeout:.0f} 秒没有动静（{self.base_url}）") from e
+            raise LLMUnavailable(f"连不上模型（{self.base_url}）：{reason}") from e
         return "".join(parts)
 
     def models(self) -> list[str]:

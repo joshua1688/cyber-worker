@@ -465,5 +465,6 @@ class MacScreenIO(PynputInput):
     def _screencapture(self, *args: str, check: bool = False) -> np.ndarray | None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "shot.png"
-            done = subprocess.run(["screencapture", "-x", "-t", "png", *args, str(path)], check=check, timeout=10)
+            done = subprocess.run(["screencapture", "-x", "-t", "png", *args, str(path)], check=check, timeout=10,
+                                  stderr=subprocess.DEVNULL)  # 截不到时它往终端打一行报错：有退路，不用打出来
             return read_image(path) if done.returncode == 0 and path.exists() else None
