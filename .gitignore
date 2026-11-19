@@ -23,3 +23,7 @@ Thumbs.db
 # IDE
 .idea/
 .vscode/
+
+# 打包时生成的精简依赖
+packaging/slim/dist/
+

@@ -6,17 +6,22 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
+    "av==18.1.0",
+    "dingtalk-stream>=0.24.3",
     "fastapi>=0.110",
+    "lark-oapi>=1.7.5",
     "numpy>=1.26",
     "onnxruntime>=1.20",
     "opencv-python-headless>=4.9",
     "pillow>=10",
+    "pycryptodome>=3.20",  # HLS 分片的 AES-128 解密
     "pydantic>=2.6",
     "pynput>=1.8",
     "pyobjc-framework-coremedia>=13.0 ; sys_platform == 'darwin'",
     "pyobjc-framework-screencapturekit>=13.0 ; sys_platform == 'darwin'",
     "pyyaml>=6.0",
     "rapidocr>=3.10",
+    "sherpa-onnx>=1.10",
     "sounddevice>=0.5 ; sys_platform == 'darwin'",
     "uvicorn[standard]>=0.29",
 ]
