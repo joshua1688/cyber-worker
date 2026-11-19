@@ -1,0 +1,59 @@
+"""总管：新说的一句交给哪个帮手、停哪个、还是另派一个。"""
+
+from __future__ import annotations
+
+from cyber_worker.adapters.worker_store import WorkerStore
+from cyber_worker.engine.coordinator import Route, route
+
+ROSTER = [{"id": "w1", "title": "贪吃蛇连续玩3局", "progress": "正在打第 2 局"}]
+
+
+class FakeLLM:
+    def __init__(self, reply):
+        self.reply, self.seen = reply, []
+
+    def chat(self, messages, **kw):
+        self.seen.append(messages)
+        return self.reply
+
+
+def test_dispatch_gets_a_short_name():
+    llm = FakeLLM('{"do": "dispatch", "kind": "desktop", "short": "查明天天气啊", "title": "查明天的天气"}')
+    got = route(llm, "帮我查下明天的天气", ROSTER, WorkerStore().roster())
+    assert got == Route("dispatch", kind="desktop", short="查明天天", title="查明天的天气")
+    assert "正在打第 2 局" in llm.seen[0][1].content and "desktop" in llm.seen[0][1].content
+
+
+def test_steer_and_stop_name_a_running_worker():
+    assert route(FakeLLM('{"do": "steer", "worker": "w1"}'), "几分了", ROSTER, "") == Route("steer", "w1")
+    assert route(FakeLLM('{"do": "stop", "worker": "w1"}'), "别玩了", ROSTER, "") == Route("stop", "w1")
+
+
+def test_a_worker_that_does_not_exist_or_nonsense_is_no_decision():
+    assert route(FakeLLM('{"do": "steer", "worker": "w7"}'), "几分了", ROSTER, "") is None
+    assert route(FakeLLM("交给 w1"), "几分了", ROSTER, "") is None
+
+
+def test_the_registry_has_desktop_and_game():
+    store = WorkerStore()
+    assert {"desktop", "game"} <= set(store.kinds)
+    assert store.get("没有这种").key == "desktop" and store.get("game").icon
+
+
+def test_answer_and_ask():
+    assert route(FakeLLM('{"do": "answer"}'), "你叫什么", ROSTER, "") == Route("answer")
+    got = route(FakeLLM('{"do": "ask", "text": "另开一个，还是让它顺便？"}'), "算一下", ROSTER, "")
+    assert got == Route("ask", text="另开一个，还是让它顺便？")
+    assert route(FakeLLM('{"do": "ask"}'), "算一下", ROSTER, "") is None  # 没写问什么：不算
+
+
+def test_a_waiting_helper_shows_its_question():
+    llm = FakeLLM('{"do": "answer"}')
+    roster = [{"id": "w1", "title": "处理链接", "progress": "", "asking": "这个链接要怎么处理？"}]
+    assert route(llm, "现在几点了", roster, "") == Route("answer")
+    assert "在等用户回答：这个链接要怎么处理？" in llm.seen[0][1].content
+
+
+def test_stop_all_is_marked():
+    assert route(FakeLLM('{"do": "stop", "worker": "all"}'), "全都别做了", ROSTER, "") == \
+        Route("stop", "w1", all=True)
