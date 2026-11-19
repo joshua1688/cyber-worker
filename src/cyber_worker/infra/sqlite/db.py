@@ -70,6 +70,26 @@ CREATE TABLE IF NOT EXISTS records_history (
     data  TEXT NOT NULL,
     at    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS schedules (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    say         TEXT NOT NULL,           -- 到点对助手说的那句话
+    every       INTEGER NOT NULL DEFAULT 0,  -- 每隔几分钟（0 = 按 at 定点）
+    at          TEXT NOT NULL DEFAULT '',    -- 定点：HH:MM
+    weekday     INTEGER NOT NULL DEFAULT 0,  -- 旧的「每周几」（一天）；新的写在 days
+    days        TEXT NOT NULL DEFAULT '',    -- 一周里哪几天：「1,3,5」（1 = 周一 … 7 = 周日；空 = 每天）
+    monthday    INTEGER NOT NULL DEFAULT 0,  -- 每月几号（0 = 不是按月）
+    once        TEXT NOT NULL DEFAULT '',    -- 只跑一次：哪天几点（ISO）
+    "between"   TEXT NOT NULL DEFAULT '',    -- 每隔几分钟时只在这段时间里：「09:00-18:00」
+    "on"        INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,
+    next_at     TEXT NOT NULL DEFAULT '',
+    last_at     TEXT NOT NULL DEFAULT '',
+    last_status TEXT NOT NULL DEFAULT '',    -- ok / failed / skipped / running
+    last_note   TEXT NOT NULL DEFAULT '',
+    run_id      TEXT NOT NULL DEFAULT '',
+    due_since   TEXT NOT NULL DEFAULT ''     -- 到点了但助手在忙：从什么时候开始等
+);
 CREATE TABLE IF NOT EXISTS monitor_state (
     key   TEXT PRIMARY KEY,
     tail  TEXT                       -- 读到哪了（最后几段，JSON）；NULL = 下次只记下现在的
@@ -101,3 +121,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     elif "platform" not in cols:  # 以前只记流程名，不知道是哪个平台的：旧记录留空，显示时按流程名去找
         with conn:
             conn.execute("ALTER TABLE audit_log ADD COLUMN platform TEXT")
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(schedules)")}
+    for col, ddl in (("days", "TEXT NOT NULL DEFAULT ''"), ("monthday", "INTEGER NOT NULL DEFAULT 0"),
+                     ("once", "TEXT NOT NULL DEFAULT ''"), ("between", "TEXT NOT NULL DEFAULT ''")):
+        if col not in cols:  # 定时规则后来加了几种（一周几天、每月几号、只跑一次、时间段里每隔几分钟）
+            with conn:
+                conn.execute(f'ALTER TABLE schedules ADD COLUMN "{col}" {ddl}')
