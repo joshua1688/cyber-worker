@@ -1375,7 +1375,7 @@ $("#btn-add").addEventListener("click", (e) => {
   setAddMenu($("#add-menu").hidden);
 });
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#add-group")) setAddMenu(false);
+  if (clickedOutside(e, "#add-group")) setAddMenu(false);
 });
 $("#btn-undo").addEventListener("click", undo);
 $("#btn-redo").addEventListener("click", redo);
@@ -1742,7 +1742,7 @@ $("#cap-replace").addEventListener("click", () => {
   capture(true);
 });
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#capture-group")) $("#capture-menu").hidden = true;
+  if (clickedOutside(e, "#capture-group")) $("#capture-menu").hidden = true;
 });
 
 // 截一张窗口现在的样子。replace：用它换掉画布上那张录制画面（录错了的时候），否则只更新「当前画面」并切过去
@@ -2352,7 +2352,7 @@ $("#opt-mode").addEventListener("click", (e) => {
   Settings.update({ record_append: recordAppend });
 });
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#record-group")) $("#record-menu").hidden = true;
+  if (clickedOutside(e, "#record-group")) $("#record-menu").hidden = true;
 });
 
 async function startRecording() {

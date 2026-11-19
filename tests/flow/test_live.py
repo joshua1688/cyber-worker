@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -255,7 +256,7 @@ def test_only_one_run_at_a_time():
 
 
 def test_unsupported_platform_says_so():
-    with pytest.raises(LiveError, match="还不能直播"):
+    with pytest.raises(LiveError, match="还不能动手"):
         LiveRunner(None).start("1+1")
 
 
@@ -396,6 +397,9 @@ class FakeDriver:
 
     def close(self):
         self.closed = True
+
+    def drop_strays(self):
+        self.strays_dropped = getattr(self, "strays_dropped", 0) + 1
 
 
 class D:
@@ -653,6 +657,7 @@ def test_answer_to_a_question_and_interjection_reach_the_model():
     assert (r.state()["told"], r.state()["heard"]) == (1, 1)
     talk = r.state()["talk"][0]
     assert talk["heard"] and talk["answer"]  # 回答它问的问题：照常进聊天框，不走气泡
+    assert talk["q"] == "算什么？"  # 答的哪个问题也记着：刷新、在别处回答，页面照记录画「问题 → 回答」
 
 
 def test_answer_with_a_number_never_read_goes_back_once():
@@ -1283,10 +1288,11 @@ def test_a_real_time_game_is_handed_to_the_game_agent_and_its_scores_come_back(t
     driver = FakeDriver()
     driver.pid = lambda: 4242
     r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
-                                   D("wait_agent"), D("finish", result="玩了两局")], driver)
+                                   D("finish", result="玩了两局")], driver)
     r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
     r.start("跟我玩一下贪吃蛇")
     wait_end(r)
+    assert len(asked) == 3   # 玩的时候程序自己等，不问模型「要不要等」：打完才带着完成通知问下一步
     assert any(x.startswith("已在后台开始：任务 game1") for x in asked[-1]["done"])   # 后台任务：开了就返回
     assert any("game1" in x and "打完了" in x and "每局得分：7、12" in x for x in asked[-1]["notices"])   # 完成通知
 
@@ -1305,12 +1311,11 @@ def slow_game(tmp_path, monkeypatch, pause):
 def test_you_can_talk_while_the_game_plays_and_get_an_answer(tmp_path, monkeypatch):
     driver = slow_game(tmp_path, monkeypatch, 0.6)
     r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
-                                   D("wait_agent"), D("wait_agent", reply="在玩贪吃蛇，第 1 局"), D("wait_agent"),
-                                   D("finish", result="玩完了")], driver)
+                                   D("wait_agent", reply="在玩贪吃蛇，第 1 局"), D("finish", result="玩完了")], driver)
     r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
     r.start("跟我玩一下贪吃蛇")
     end = time.time() + 3
-    while len(asked) < 3 and time.time() < end:   # 已经在 wait_agent 里等了
+    while len(asked) < 2 and time.time() < end:   # 开始玩了，程序在等
         time.sleep(0.01)
     r.say("现在玩什么？")
     end = time.time() + 5
@@ -1318,7 +1323,9 @@ def test_you_can_talk_while_the_game_plays_and_get_an_answer(tmp_path, monkeypat
         time.sleep(0.01)
     heard = next(a for a in asked if a["new_words"])
     assert heard["new_words"] == ("现在玩什么？",) and heard["jobs"][0].startswith("game1：玩「")   # 玩着就听到了，还知道进度
+    assert heard["screen"] == ()   # 游戏在跑：画面归它，模型不看画面上的字（窗口里的局数常是旧的）
     assert r.state()["talk"][0]["reply"] == "在玩贪吃蛇，第 1 局"
+    assert r.state()["talk"][0]["settled"]   # 想完了才标：页面等这个，不靠「操作中」去猜
     assert any("每局得分：7、12" in x for a in asked for x in a["notices"])   # 照样玩完
 
 
@@ -1329,6 +1336,10 @@ def test_job_kill_stops_the_game(tmp_path, monkeypatch):
     r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
     began = time.time()
     r.start("跟我玩一下贪吃蛇")
+    end = time.time() + 3
+    while len(asked) < 2 and time.time() < end:
+        time.sleep(0.01)
+    r.say("别玩了")   # 你说了话才问模型：它决定停
     wait_end(r)
     assert time.time() - began < 3
     assert "已停掉 game1（玩「测试程序」，共 3 局）" in asked[-1]["done"]
@@ -1805,15 +1816,23 @@ def test_each_step_in_a_batch_reports_what_newly_appeared():
 
 def test_the_virtual_display_and_its_programs_stay_for_the_next_task_when_kept():
     r, driver, display, asked = agent_runner([D("create_flow", name="算", inputs={}), D("open", target="计算器"),
-                                              D("finish", result="好"), D("finish", result="还在")])
+                                              D("finish", result="好"), D("finish", result="好"),  # 建了流程没动手：会再问一次
+                                              D("finish", result="还在"),
+                                              D("open", target="计算器"), D("finish", result="开着")])
     r.keep_display = True
     r.start("打开计算器")
     first = wait_end(r)
     assert first["kept"] and not display.stopped and not driver.closed  # 虚拟显示器和程序都留着
+    assert getattr(driver, "strays_dropped", 0) == 1  # 启动了却没接上窗口的程序：每件事完都关
     r.start("再看看计算器")
     second = wait_end(r)
-    assert second["live"] and second["kept"]  # 一开始就有画面，用的是同一块
+    assert second["note"] == "还在" and second["kept"] and not second["live"]  # 没在屏上动手：直播窗不打开（不闪一下）
     assert any(a["screen"] for a in asked[3:])  # 接着用留着的程序：一上来就看得到画面
+    second_worker = r._workers[r._focus]
+    _until(lambda: second_worker.frame == b"jpeg")  # 留着的屏换了主人：画面送给新帮手，不是做完的那个
+    r.start("打开计算器看看")
+    third = wait_end(r)
+    assert third["note"] == "开着" and third["live"]  # 真要在屏上动手了：直播窗才打开，用的是同一块
     r.release()
     assert display.stopped and driver.closed
 
@@ -1847,3 +1866,955 @@ def test_job_progress_says_which_round_is_being_played():
     assert "已打完 0 局，正在打第 1 局，这局现在 99 分" in job.progress()
     job.scores, job.step.moment = [120], "round"
     assert "正在打" not in job.progress()     # 这局打完了、下一局还没开
+
+
+def test_each_worker_thread_sees_only_its_own_state():
+    import threading
+
+    from cyber_worker.flow.workers import Worker
+    r = LiveRunner(None)
+    a, b = Worker("w1"), Worker("w2")
+    r._workers, r._focus = {"w1": a, "w2": b}, "w1"
+    seen = {}
+
+    def look(name):
+        r._inbox.put(name)
+        seen[name] = r._w.id
+    t = threading.Thread(target=r._bound(b, look, "b"))
+    t.start()
+    t.join()
+    look("api")   # 页面接口的线程：落在正看着的那个上
+    assert seen == {"b": "w2", "api": "w1"}
+    assert b.inbox.get_nowait() == "b" and a.inbox.get_nowait() == "api"
+
+
+def test_a_new_task_gets_a_new_worker():
+    driver = FakeDriver()
+    r, _, _, _ = agent_runner([D("finish", result="好了"), D("finish", result="又好了")], driver)
+    r.start("帮我打开计算器")
+    wait_end(r)
+    first = r._focus
+    r.start("再打开一次")
+    wait_end(r)
+    assert r._focus != first and r._workers[first].run.status == "done"  # 做完的帮手留一会儿，页面拿到结果
+    from cyber_worker.flow import live as live_mod
+    live_mod.FINISHED_KEEP, keep = 0.0, live_mod.FINISHED_KEEP
+    try:
+        assert [w["id"] for w in r.state()["workers"]] == [r._focus]  # 过了就从帮手栏里去掉
+    finally:
+        live_mod.FINISHED_KEEP = keep
+
+
+def _parallel_runner(route):
+    """w1 一直在玩（卡在 gate 上、手上有后台任务），别的帮手照常做完。"""
+    import threading
+
+    from cyber_worker.engine.coordinator import Route
+    gate = threading.Event()
+    driver = FakeDriver()
+    display = FakeDisplay()
+    asked = {}
+
+    def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
+             viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=()):
+        asked.setdefault(task, []).append({"done": done, "new_words": new_words})
+        if task.startswith("一直玩"):
+            gate.wait(3)
+            return D("finish", result="玩完了")
+        if "计算器" in task and len(asked[task]) == 1:
+            return D("open", target="计算器")
+        return D("finish", result=f"{task}：好了")
+
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, driver), plan=plan, route=lambda w, roster, h: route(w, roster, Route),
+                   icons={"desktop": "🖥️", "game": "🎮"})
+    r._jobs_of = lambda w: ["game1"] if w.run.text.startswith("一直玩") else []
+    return r, gate, asked
+
+
+def _until(cond):
+    end = time.time() + 3
+    while time.time() < end:
+        if cond():
+            return
+        time.sleep(0.005)
+    raise AssertionError("等不到")
+
+
+def test_a_new_errand_while_playing_gets_its_own_worker():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查天气xx"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    _, kind = r.say("帮我查下明天的天气")
+    assert kind == "dispatched"
+    w2 = r._workers["w2"]
+    _until(lambda: w2.run.status == "done")
+    assert r._workers["w1"].run.status == "running"  # 玩的那个没被打断
+    assert w2.short == "查天气x" and w2.icon == "🖥️"  # 简称最多 4 个字
+    st = r.state()
+    assert st["worker"] == "w1" and {w["id"] for w in st["workers"]} == {"w1", "w2"}  # 做完了：换回还在干的那个
+    done_card = next(w for w in st["workers"] if w["id"] == "w2")
+    assert done_card["run"]["note"] == "帮我查下明天的天气：好了"  # 页面从这里拿到它的结果
+    gate.set()
+    _until(lambda: r._workers["w1"].run.status == "done")
+
+
+def test_words_about_the_game_go_to_the_game_worker_and_stop_stops_only_it():
+    calls = []
+
+    def route(words, roster, Route):
+        calls.append([w["id"] for w in roster])
+        return Route("stop", "w1") if "别玩" in words else Route("steer", "w1")
+    r, gate, asked = _parallel_runner(route)
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("现在几分？")[1] is True
+    assert r._workers["w1"].inbox.get_nowait() == "现在几分？"
+    assert r.say("别玩了")[1] == "stopped"
+    w1 = r._workers["w1"]
+    assert not w1.cancel.is_set() and w1.stopping and not r._busy()   # 先把「好，这就停」说完再停；这时已经不接话
+    _until(lambda: w1.cancel.is_set())
+    gate.set()
+    _until(lambda: w1.run.status == "stopped")
+    assert calls == [["w1"], ["w1"]]
+
+
+def test_two_workers_never_drive_the_same_program():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="算"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r._workers["w1"].programs.add("计算器")
+    r.say("打开计算器算一下")
+    _until(lambda: r._workers["w2"].run.status == "done")
+    assert any("正在用" in x for x in asked["打开计算器算一下"][-1]["done"])
+    gate.set()
+
+
+def test_a_missing_or_confused_coordinator_steers_to_the_worker_in_front():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("steer", "w9"))  # 没有这个帮手
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("快点")[1] is True and r._workers["w1"].inbox.get_nowait() == "快点"
+    gate.set()
+
+
+def test_short_names_drop_polite_words():
+    from cyber_worker.flow.workers import short_of
+    assert short_of("帮我查下明天的天气") == "查下明天"
+    assert short_of("贪吃蛇连续玩3局") == "贪吃蛇连"
+    assert short_of("https://www.bilibili.com/video/BV1x/") == "链接"  # 只有链接：不叫「http」
+    assert short_of("下载这个视频 https://example.com/v") == "下载这个"
+
+
+def test_writing_a_long_story_about_a_programmer_is_not_a_task():
+    from cyber_worker.flow.live import tasky
+    assert not tasky("给我写一篇1500字的小故事，讲一只猫当程序员")   # 写作：先走闲聊短路
+    assert not tasky("程序员是做什么的")
+    assert tasky("打开记事本写一篇1500字的文章")   # 明显要动手的照旧
+    assert tasky("这个程序怎么关掉窗口")
+
+
+def test_a_step_the_model_cant_decide_while_the_game_plays_just_keeps_waiting(tmp_path, monkeypatch):
+    driver = slow_game(tmp_path, monkeypatch, 0.3)
+    r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
+                                   D("finish", result="玩完了")], driver)
+    r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
+    plan, failed = r._plan, []
+
+    def stuck_once(*a, **k):
+        if k.get("jobs") and not failed:
+            failed.append(1)
+            raise LiveError("下一步该怎么做没想出来", "")
+        return plan(*a, **k)
+    r._plan = stuck_once
+    r.start("跟我玩一下贪吃蛇")
+    end = time.time() + 3
+    while len(asked) < 2 and time.time() < end:
+        time.sleep(0.01)
+    r.say("玩到第几局了")   # 玩的时候插话才问模型：这一问没想出来
+    wait_end(r)
+    assert failed and r.state()["status"] == "done"   # 没想出来：接着等，游戏照样玩完
+    assert any("每局得分：7、12" in x for a in asked for x in a["notices"])
+
+
+def test_small_talk_while_workers_run_is_answered_without_a_worker():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("answer"))
+    r._chat = lambda text, history, persona: "我叫小助手"
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("你叫什么") == ("", "answered") and r.spoken == "我叫小助手"
+    assert r._workers["w1"].inbox.empty() and len(r._workers) == 1  # 不打扰帮手，也不另派
+    assert {k: v for k, v in r.transcript()[-1].items() if k != "at"} == {"kind": "chat", "you": "你叫什么", "text": "我叫小助手"}
+    gate.set()
+
+
+def test_unsure_words_get_a_question_back():
+    q = "要另开一个帮手算，还是让玩游戏的顺便算？"
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("ask", text=q))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("算一下 88*77") == ("", "asked") and r.spoken == q
+    assert r._history[-1] == ("算一下 88*77", q)  # 你回答时，总管看得到它刚问了什么
+    gate.set()
+
+
+def test_words_never_go_to_a_worker_that_is_stopping():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("steer", "w1"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r._workers["w1"].cancel.set()  # 点了停下，还没停完
+    _, kind = r.say("贪吃蛇连续玩5局")
+    assert kind is False and r._workers["w2"].run.text == "贪吃蛇连续玩5局"  # 开了新的，不塞给正在停的
+    gate.set()
+
+
+def test_a_worker_sent_while_another_works_never_takes_the_picture_by_itself():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="算"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("打开计算器算一下")
+    _until(lambda: r._workers["w2"].run.live)
+    assert r._focus == "w1"  # 新帮手的屏开出来了也不换：用户点了才换
+    assert r.focus("w2") and r._focus == "w2"
+    gate.set()
+
+
+def test_an_idle_program_left_by_another_worker_is_handed_over():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="算"))
+
+    given = []
+
+    class Old:
+        def holds(self, t):
+            return t == "计算器"
+
+        def give_up(self, t):
+            given.append(t)
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r._workers["w1"].driver = Old()  # 玩游戏的帮手那块屏上还开着计算器（上一件留下的），没在用
+    r.say("打开计算器算一下")
+    _until(lambda: r._workers["w2"].run.status == "done")
+    assert given == ["计算器"]
+    gate.set()
+
+
+def test_the_transcript_follows_when_you_spoke_not_when_things_finished():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("answer"))
+    r._chat = lambda text, history, persona: "我叫小助手"
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("你叫什么")
+    assert [e["kind"] for e in r.transcript()] == ["active", "chat"]  # 还在玩的那件占着前面的位置
+    gate.set()
+    _until(lambda: r._workers["w1"].run.status == "done")
+    _until(lambda: [e["kind"] for e in r.transcript()] == ["run", "chat"])  # 做完了也排在你后来那句前面
+
+
+def test_a_workers_own_scene_sees_only_that_worker():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查天气"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("帮我查下明天的天气")
+    w2 = r._workers["w2"]
+    _until(lambda: w2.run.status == "done")
+    mine = r.worker_state("w2")
+    assert mine["worker"] == "w2" and mine["text"] == "帮我查下明天的天气" and mine["workers"] == []  # 不带帮手栏
+    assert r.worker_state("w1")["text"] == "一直玩贪吃蛇" and r.state()["worker"] == "w1"   # 你看着的那个不受影响
+    assert r.worker_state("w9") is None and r.worker_frame("w9") == (("w9", -1), None)
+    w2.frame, w2.frame_version = b"jpg", 3
+    assert r.worker_frame("w2") == (("w2", 3), b"jpg")
+    gate.set()
+    _until(lambda: r._workers["w1"].run.status == "done")
+
+
+def test_replaying_a_flow_takes_over_a_program_left_open_by_another_worker():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查字"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+
+    class Left:  # 上一件事留下的屏：计算器还开着，没人在用
+        def __init__(self):
+            self.given = []
+
+        def holds(self, target):
+            return target == "计算器"
+
+        def give_up(self, target):
+            self.given.append(target)
+
+    left = Left()
+    r._kept = {"target": left}
+    mine = object()
+    r._claim("计算器", mine)
+    assert left.given == ["计算器"]                       # 叫它放手，这边自己开（不再当成「你自己开着的」）
+    gate.set()
+    _until(lambda: r._workers["w1"].run.status == "done")
+
+
+def test_a_finished_media_child_is_not_failed_by_macos_eperm(tmp_path, monkeypatch):
+    """子进程报完结果正在退出时，对它的进程组发信号在 macOS 上会回 EPERM：结果照样交出去，不算失败。"""
+    import os
+    import signal
+
+    from cyber_worker.flow import live as live_mod
+    child = tmp_path / "child.py"
+    child.write_text("import json, time\nprint('@cw ' + json.dumps({'done': {'ok': 1}}), flush=True)\ntime.sleep(0.5)\n")
+    real = os.killpg
+
+    def refuse(pid, sig):
+        if sig == signal.SIGTERM:
+            raise PermissionError(1, "Operation not permitted")
+        return real(pid, sig)
+
+    monkeypatch.setattr(live_mod.os, "killpg", refuse)
+    r = LiveRunner(None)
+    job = live_mod.Job("video1", "分析视频", live_mod.Step("分析视频", ""))
+    assert r._media_child(job, "video_brief", [str(child)], lambda done: f"做好了 {done['ok']}") == "做好了 1"
+
+
+def test_a_pick_is_learned_only_when_the_task_ends():
+    """选好的偏好先记着，事情做完才学（「记忆更新」跟在回答后面，不插在干活中间）。"""
+    from cyber_worker.flow import live as live_mod
+    learned = []
+    r = LiveRunner(None)
+    r.chose = lambda about, title, said: learned.append((about, title, said))
+    run = live_mod.Run("r1", "https://www.example.com/video/abc")
+    opts = [{"title": "视频分析", "detail": ""}, {"title": "打开网页看看", "detail": ""}]
+    assert r._picked(run, "要哪种？", opts, "1", "只发来一个链接") == "1（选的是：视频分析）"
+    assert learned == [] and run.choices[0]["picked"] == 0
+    r._end(run, "done", note="分析好了")
+    assert learned == [("只发来一个链接", "视频分析", "1")] and run.picks == []
+
+
+def test_a_background_media_job_keeps_no_recording():
+    """接手留着的屏时已经开始录了：转成下载 / 视频分析这类后台任务，那段录像丢掉，之后也不再录。"""
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.live import LiveRunner, Run
+
+    class Capture:
+        discarded = closed = False
+
+        def discard(self):
+            self.discarded = True
+
+        def close(self, **kw):
+            self.closed = True
+
+    r = LiveRunner(None)
+    run, cap = Run("r1", "https://example.com/v"), Capture()
+    run.capture = cap
+    r._media_job(run, SimpleNamespace(think="", args={}), "video_download", "下载视频", "v",
+                 ["-c", "pass"], lambda done: "", "")
+    assert cap.discarded and cap.closed and run.capture is None
+    r._record_task(run, object())
+    assert run.capture is None
+    r._stop_jobs()
+
+
+def test_a_link_downloaded_before_is_not_downloaded_again(tmp_path):
+    import json as _json
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.live import LiveRunner, Run
+
+    url = "https://www.bilibili.com/video/BV1x/?vd_source=1"
+    (tmp_path / "周末徒步").mkdir()
+    (tmp_path / "周末徒步" / "周末徒步.mp4").write_bytes(b"x" * 2048)
+    (tmp_path / "周末徒步" / "info.json").write_text(_json.dumps({"url": url, "seconds": 75, "height": 1080}), encoding="utf-8")
+    r = LiveRunner(None)
+    r.video_dir = tmp_path
+    got = r._start_fetch(Run("r1", url), SimpleNamespace(think="", args={"url": "https://bilibili.com/video/BV1x"}))
+    assert got.startswith("这个链接之前下过了") and "周末徒步.mp4" in got and "1080p" in got and not r._running_jobs()
+
+
+def test_a_background_media_step_shows_as_running_before_the_first_progress_number():
+    """后台任务一开始就转圈（不先画成打勾的一步再变圆环）；有百分比之前小字写它在做什么。"""
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.live import LiveRunner, Run
+
+    r = LiveRunner(None)
+    run = Run("r1", "https://example.com/v")
+    child = ("import time; print('@cw {\"step\": \"正在找视频\"}', flush=True); time.sleep(0.3);"
+             "print('@cw {\"progress\": {\"got\": 1048576, \"total\": 4194304, \"eta\": 3}}', flush=True);"
+             "print('@cw {\"step\": \"下载视频 25%\"}', flush=True); time.sleep(5)")
+    r._media_job(run, SimpleNamespace(think="", args={}), "video_download", "下载视频", "v", ["-c", child],
+                 lambda done: "", "")
+    step = run.steps[-1]
+    assert step.progress["pct"] is None  # 刚开始：已经算在跑
+    _until(lambda: step.progress.get("text") == "正在找视频")
+    _until(lambda: step.progress.get("pct") == 25)
+    time.sleep(0.1)
+    assert step.progress["pct"] == 25 and "MB" in step.progress["text"]  # 有了真进度，步骤文字不再盖掉它
+    r._stop_jobs()
+
+
+def test_app_do_changes_the_app_and_leaves_a_card_that_can_be_undone():
+    r, _, _, asked = agent_runner([
+        D("app_query", what="persona"),
+        D("app_do", action="persona.stat", args={"field": "temper", "delta": -4}),
+        D("app_do", action="persona.stat", args={"field": "talk", "value": 99}),
+        D("app_do", action="nope.nope"),
+        D("finish", result="好了")])
+
+    class Reg:
+        def __init__(self):
+            self.value = {"temper": 9, "talk": 5}
+
+        def query(self, what):
+            return f"脾气 {self.value['temper']}"
+
+        def run(self, name, args, said=""):
+            if name != "persona.stat":
+                raise ValueError(f"没有「{name}」这一项")
+            key = args["field"]
+            old = self.value[key]
+            self.value[key] = max(1, min(10, args.get("value") or old + args["delta"]))
+            return {"say": f"{key} {old} → {self.value[key]}",
+                    "card": {"kind": "settings", "id": f"c{len(asked)}", "rows": [{"label": key}], "undo": True}}
+
+        def merge(self, first, then):
+            self.merged = (first, then)
+    r.actions = Reg()
+    r.start("你说话太冲了，换个温和点的语气")
+    wait_end(r)
+    done = asked[-1]["done"]
+    assert done[0] == "查 persona：\n脾气 9"
+    assert done[1] == "改了：temper 9 → 5" and done[2] == "改了：talk 5 → 10"
+    assert done[3].startswith("app_do 失败：没有「nope.nope」")
+    cards = r.state()["cards"]
+    assert [c["kind"] for c in cards] == ["settings"]             # 一次回答里改的几项并进一张卡片
+    assert [x["label"] for x in cards[0]["rows"]] == ["temper", "talk"]
+    r.mark_card(cards[0]["id"], undone=True)
+    assert r.state()["cards"][0]["undone"] is True
+    assert not r.state().get("live")          # 改设置不用开虚拟屏
+
+
+def _video_runner(route=None):
+    """视频的活一件一件卡在各自的 gate 上，放行了才做完；记下按什么顺序开始做的。"""
+    import threading
+
+    gates, began = {}, []
+    display = FakeDisplay()
+
+    def plan(task, building, variables, done, *a, **k):
+        if not done:
+            began.append(task)
+        gates.setdefault(task, threading.Event()).wait(3)
+        return D("finish", result=f"{task}：好了")
+
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
+                   agent=lambda: (display, FakeDriver()), plan=plan,
+                   route=route or _video_route, icons={"desktop": "🖥️", "video": "🎬"})
+    return r, gates, began
+
+
+def _video_route(words, roster, history):
+    """带话的视频活由总管看意图（这里总说是另一个视频的活）；只发链接的不该问它。"""
+    from cyber_worker.engine.coordinator import Route
+    assert not words.startswith("http"), "只发链接的视频活不该交给总管"
+    return Route("dispatch", kind="video", short="视频")
+
+
+def _release(gates, task):
+    import threading
+    gates.setdefault(task, threading.Event()).set()
+
+
+def test_video_jobs_wait_in_line_and_run_one_after_another():
+    r, gates, began = _video_runner()
+    first, second = "下载这个视频 https://example.com/a", "分析一下 https://example.com/b"
+    r.say(first)
+    _until(lambda: began == [first])
+    assert r.say(second) == ("", "queued") and r.queued_as == second and r.queued_place == 2
+    assert r.say("下下来 https://example.com/c")[1] == "queued" and r.queued_place == 3
+    assert r.busy()
+    _release(gates, first)
+    _until(lambda: began == [first, second])                     # 做完一个才开始下一个
+    assert [w.kind for w in r._busy()] == ["video"]
+    _release(gates, second)
+    _until(lambda: len(began) == 3)
+    _release(gates, began[2])
+    _until(lambda: not r.busy())
+
+
+def test_a_bare_link_while_busy_just_waits_in_line():
+    r, gates, began = _video_runner()
+    first = "下载这个视频 https://example.com/a"
+    r.say(first)
+    _until(lambda: began == [first])
+    assert r.say("https://example.com/b")[1] == "queued" and r.queued_as == "https://example.com/b"
+    _release(gates, first)
+    _until(lambda: began == [first, "https://example.com/b"])  # 轮到它时由模型定怎么做
+    _release(gates, began[1])
+    _until(lambda: not r.busy())
+
+
+def test_stopping_everything_drops_the_video_line():
+    r, gates, began = _video_runner()
+    first = "下载这个视频 https://example.com/a"
+    r.say(first)
+    _until(lambda: began == [first])
+    r.say("下载 https://example.com/b")
+    r.cancel()
+    _release(gates, first)
+    _until(lambda: not r.busy())
+    assert began == [first]
+
+
+def test_show_cards_carry_the_chosen_view_with_the_shots_pictures(tmp_path):
+    from cyber_worker.flow.live import Run
+    folder = tmp_path / "徒步记录"
+    (folder / "shots").mkdir(parents=True)
+    shots = []
+    for n in range(1, 6):
+        (folder / "shots" / f"shot{n:02d}.jpg").write_bytes(b"jpg")
+        shots.append({"index": n, "start": n * 10.0, "end": n * 10.0 + 9, "image": str(folder / "shots" / f"shot{n:02d}.jpg")})
+    (folder / "brief.json").write_text(json.dumps({"video": str(folder / "徒步记录.mp4"), "seconds": 60, "shots": shots}),
+                                       encoding="utf-8")
+    r = LiveRunner(lambda: (FakeDisplay(), FakeTarget()), FakeLibrary(), sleep=lambda s: None)
+    r.video_dir = tmp_path
+    run = Run("r1", "都找出来")
+    run.auto_show = {"kind": "show", "view": "grid"}
+    said = r._show_card(run, {"kind": "grid", "groups": [{"title": "0:10–0:30", "shots": [1, 2, 99]}]})
+    card = run.cards[-1]
+    assert "已经给用户看了" in said and run.auto_show is None                       # 模型自己给了：不再自动补
+    assert card["view"] == "grid" and [h["n"] for h in card["groups"][0]["items"]] == [1, 2]   # 不存在的镜头号不画
+    assert card["groups"][0]["items"][0]["image"] == "徒步记录/shots/shot01.jpg"
+    r._show_card(run, {"kind": "table", "columns": ["时间", "在做什么"], "cells": [["0:10", "上山"]]})
+    assert run.cards[-1]["cells"] == [["0:10", "上山"]]
+    assert "失败" in r._show_card(run, {"kind": "image", "shots": [42]})
+
+
+def test_full_search_results_are_saved_and_read_back_after_a_restart(tmp_path):
+    from cyber_worker.engine.video_find import Hit
+    from cyber_worker.flow.live import LiveRunner
+    brief = {"shots": [{"index": 1, "image": str(tmp_path / "shots/shot01.jpg")}, {"index": 2, "image": "b.jpg"},
+                       {"index": 1, "repeat": True}]}
+    first = LiveRunner(None)
+    found = first._found_in(tmp_path, brief)
+    found["green hair"] = [Hit(2, 5.0, 8.0, "走过来", "你好", "b.jpg", 0.9)]
+    first._keep_found(tmp_path, found)
+    again = LiveRunner(None)._found_in(tmp_path, brief)  # 重启后：从视频文件夹读回来，图片按镜头号补上
+    assert again == {"green hair": [Hit(2, 5.0, 8.0, "走过来", "你好", "b.jpg", 0.9)]}
+    brief["shots"] = [{"index": 1, "image": "a.jpg"}]  # 重新分析过、镜头对不上：不用旧结果
+    assert LiveRunner(None)._found_in(tmp_path, brief) == {}
+
+
+def test_show_with_an_answer_ends_the_task_without_another_ask(tmp_path):
+    folder = tmp_path / "徒步记录"
+    (folder / "shots").mkdir(parents=True)
+    (folder / "shots" / "shot01.jpg").write_bytes(b"jpg")
+    shots = [{"index": 1, "start": 10.0, "end": 19.0, "image": str(folder / "shots" / "shot01.jpg")}]
+    (folder / "brief.json").write_text(json.dumps({"video": str(folder / "徒步记录.mp4"), "seconds": 60, "shots": shots}),
+                                       encoding="utf-8")
+    r, _, _, asked = agent_runner([D("show", kind="image", shots=[1], answer="他第一次出现时在山脚下"),
+                                   D("finish", result="不该再问到这一步")])
+    r.video_dir = tmp_path
+    r.start("看一下他第一次出现的镜头")
+    wait_end(r)
+    assert len(asked) == 1 and "他第一次出现时在山脚下" in r.state()["note"]
+    assert r.state()["cards"][-1]["view"] == "image"
+
+
+def test_an_old_analysis_without_a_summary_only_gets_the_summary_written(tmp_path):
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.live import Run
+    from cyber_worker.flow.media import library
+    folder = tmp_path / "徒步记录"
+    (folder / "shots").mkdir(parents=True)
+    video = folder / "徒步记录.mp4"
+    video.write_bytes(b"mp4")
+    shots = [{"index": 1, "start": 0.0, "end": 9.0, "image": str(folder / "shots" / "shot01.jpg"), "said": "出发了"}]
+    library.save_json(folder, library.BRIEF, {"video": str(video), "seconds": 9, "shots": shots, "grids": [], "speech": True})
+    r = LiveRunner(None)
+    r.video_dir = tmp_path
+    asked = []
+    r.summarize = lambda stem, rows, seconds: asked.append(stem) or {"overall": "早上出发去爬山", "parts": []}
+    run = Run("r1", "徒步记录讲了啥")
+    said = r._start_video(run, SimpleNamespace(think="", args={"path": str(video)}))
+    assert asked == ["徒步记录"] and "早上出发去爬山" in said and not r._running_jobs()  # 没开后台分析，直接写总结
+    assert library.load_json(folder, library.SUMMARY)["overall"] == "早上出发去爬山"
+    assert r._brief_without_summary(folder, video) is None  # 有总结了：下次要分析就是真的重新分析
+
+
+def test_a_question_without_a_video_name_means_the_video_we_were_just_on(tmp_path):
+    import os
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.live import Run
+    from cyber_worker.flow.media import library
+    talk, newest = tmp_path / "土豆姐的演讲", tmp_path / "海边日落"
+    for i, folder in enumerate((talk, newest)):
+        folder.mkdir()
+        library.save_json(folder, library.BRIEF, {"video": str(folder / "v.mp4"), "seconds": 9,
+                                                  "shots": [{"index": 1, "start": 0.0, "end": 9.0, "image": ""}]})
+        os.utime(folder / library.BRIEF, (1000 + i, 1000 + i))
+    r = LiveRunner(None)
+    r.video_dir = tmp_path
+    assert r._brief_folder("") == newest  # 对话里还没聊过视频：最近分析的那个
+    r.find_moment = lambda *a, **k: SimpleNamespace(hits=[], total=0, answer="", notes=[], spans=lambda: [])
+    r._start_find(Run("r1", "她讲了几次 Grok"), SimpleNamespace(think="", args={"video": "土豆姐", "what": "Grok"}))
+    r._stop_jobs()
+    assert r._brief_folder("") == talk    # 刚在这个视频里找过：下一句没说哪个，就是它
+
+
+def test_web_lookup_runs_in_the_background_and_hands_back_data():
+    from cyber_worker.engine.ports.web import SearchResult, WebPage, WebUnavailable
+    from cyber_worker.flow.live import Run
+
+    class Web:
+        def search(self, query, count=8, allowed=(), blocked=()):
+            return [SearchResult("Lauren Tan: Bio", "https://ai.engineer/speakers/lauren-tan", "known as poteto")]
+
+        def fetch(self, url, max_chars=6000):
+            if "blocked" in url:
+                raise WebUnavailable("这个网站要先过人机验证，读不了，换一个来源")
+            return WebPage(url, "Lauren Tan: Bio", "Lauren Tan, known as poteto, ...")
+
+    r = LiveRunner(None)
+    run = Run("r1", "土豆姐为什么叫土豆姐")
+    assert "这里还不能上网查" in r._web_tool(run, "web_search", {"query": "土豆姐"}, "")  # 没接上：照实说
+    r.web = Web()
+    said = r._web_tool(run, "web_search", {"query": "土豆姐 Lauren Tan"}, "上网查一下")
+    assert said.startswith("搜索「土豆姐 Lauren Tan」") and "poteto" in said and "读到的内容" in said  # 包成资料
+    page = r._web_tool(run, "web_fetch", {"url": "https://ai.engineer/speakers/lauren-tan"}, "")
+    assert page.startswith("看网页 https://ai.engineer") and "poteto" in page
+    assert "人机验证" in r._web_tool(run, "web_fetch", {"url": "https://blocked.example.com"}, "")
+    assert [s.name for s in run.steps] == ["搜索：土豆姐", "搜索：土豆姐 Lauren Tan", "看网页：Lauren Tan: Bio",
+                                           "看网页：blocked.example.com"]
+
+
+def test_a_finished_task_may_suggest_the_next_line_once():
+    r, _, _, _ = agent_runner([D("finish", result="分析好了，是海贼王", suggest="把这个视频改名叫「海贼王 第 1 集」")])
+    r.start("分析一下")
+    assert wait_end(r)["suggest"] == "把这个视频改名叫「海贼王 第 1 集」"
+    run = r._run
+    r._suggest(run, "把这个视频改名叫「海贼王 第 1 集」")  # 提过一次了：你没接就是不要，不再提
+    run.suggest = ""
+    r._suggest(run, "把这个视频改名叫「海贼王 第 1 集」")
+    assert run.suggest == ""
+
+
+def test_an_answer_given_as_a_number_shows_the_picked_option():
+    opts = [{"title": "我屁股太扁了", "detail": ""}, {"title": "如何用强化学习训练AI", "detail": ""}]
+    r, _, _, _ = agent_runner([D("ask_user", question="你指的是哪个？", options=opts), D("finish", result="好")])
+    r.start("海贼王那个视频里巴基第几分钟出场")
+    assert wait_end(r)["status"] == "waiting"
+    assert r.say("2")[1] is True and r.answered_as == "如何用强化学习训练AI"  # 聊天里写选的那一项，不是「2」
+    talk = r.state()["talk"][0]
+    assert (talk["you"], talk["shown"]) == ("2", "如何用强化学习训练AI")
+    assert r.say("随便说一句")[1] is not None and r.answered_as == "随便说一句"  # 不是回答选项：照原话
+
+
+def test_a_delete_confirmation_is_never_learned_as_a_habit():
+    from cyber_worker.flow.live import Run
+    r = LiveRunner(None)
+    run = Run("r1", "把视频删了")
+    confirm = [{"title": "删除", "detail": "", "danger": True}, {"title": "算了", "detail": "留着"}]
+    assert r._picked(run, "确认删掉吗？", confirm, "2", "删除前确认") == "2（选的是：算了）"
+    assert run.picks == []  # 每次都要你亲口定：不学「删除前确认时你要算了」
+    r._picked(run, "要哪种？", [{"title": "视频分析"}, {"title": "只下载"}], "1", "只发来一个链接")
+    assert run.picks == [("只发来一个链接", "视频分析", "1")]
+
+
+def test_old_analyses_get_their_summaries_filled_in_while_idle(tmp_path):
+    import threading
+
+    from cyber_worker.flow.media import library
+    for name in ("海贼王第一集", "海边日落"):
+        folder = tmp_path / name
+        folder.mkdir()
+        library.save_json(folder, library.BRIEF, {"video": str(folder / "v.mp4"), "seconds": 9,
+                                                  "shots": [{"index": 1, "text": "出发"}]})
+    library.save_json(tmp_path / "海边日落", library.SUMMARY, {"overall": "已经有了", "parts": []})
+    r = LiveRunner(None)
+    r.video_dir = tmp_path
+    asked = []
+    r.summarize = lambda stem, rows, seconds: asked.append(stem) or {"overall": "草帽海贼团启航", "parts": []}
+    assert r.backfill_summaries(threading.Event(), quiet=0, tick=0) == 1 and asked == ["v"]
+    assert library.load_json(tmp_path / "海贼王第一集", library.SUMMARY)["overall"] == "草帽海贼团启航"
+    assert r._brief_folder("草帽") == tmp_path / "海贼王第一集"  # 名字对不上：按内容找到唯一一个
+
+
+def test_a_found_shot_comes_with_the_lines_around_it():
+    from cyber_worker.flow.live import around
+    brief = {"shots": [{"index": 1, "text": "家人们被黄牛骗了，"}, {"index": 2, "text": "被我妈从家里面赶出来了，"},
+                       {"index": 2, "repeat": True, "text": ""}, {"index": 3, "text": "她说再找不到男朋友，以后就别回去了，"},
+                       {"index": 4, "text": "不回就不回。"}, {"index": 5, "text": "进山露营"}]}
+    got = around(brief, 2)  # 原因在下一句：带上前后说的话
+    assert "前一句：家人们被黄牛骗了" in got and "后面接着说：她说再找不到男朋友，以后就别回去了，不回就不回。" in got
+    assert "进山露营" not in got and around(brief, 99) == ""
+
+
+def test_a_stretch_of_shots_carries_all_its_words():
+    from cyber_worker.engine.video_find import Hit
+    from cyber_worker.flow.live import span_said
+    brief = {"shots": [{"index": i, "text": t} for i, t in enumerate(
+        ["朋友提了三个要求，", "第一编译要快，第二要能断网跑大模型，", "第三还得能打游戏。", "所以我挑了这台。"], 1)]}
+    hits = [Hit(i, 0.0, 1.0, "", brief["shots"][i - 1]["text"], "", 1.0) for i in (1, 2, 3)]
+    got = span_said(hits, brief, 1)  # 要点在第二、三个镜头里：整段都给，再带上后面接着说的
+    assert "第二要能断网跑大模型" in got and "第三还得能打游戏" in got and "后面接着说：所以我挑了这台" in got
+
+
+def test_searching_the_current_video_for_something_it_never_mentions_says_so(tmp_path):
+    from cyber_worker.flow.media import library
+    music, talk = tmp_path / "音乐制作行业", tmp_path / "Lauren Tan 演讲"
+    for folder, said in ((music, "AI 做的歌越来越多"), (talk, "大家叫我土豆姐")):
+        folder.mkdir()
+        library.save_json(folder, library.BRIEF, {"shots": [{"index": 1, "text": said}]})
+    r = LiveRunner(None)
+    r.video_dir = tmp_path
+    note = r._guessed_video(music, "", "土豆姐")
+    assert "没提到「土豆姐」" in note and "Lauren Tan 演讲" in note   # 点出提到它的那个视频
+    assert r._guessed_video(music, "音乐", "土豆姐") == ""           # 写了视频：照它找，不多嘴
+    assert r._guessed_video(music, "", "AI") == ""                   # 里面提到了：就是它
+
+
+def test_taking_one_of_several_matching_videos_is_said_out_loud(tmp_path):
+    from cyber_worker.flow.media import library
+    names = ("雷神笔记本", "Mac mini 实测", "AI Agent 用什么电脑")
+    for name in names:
+        (tmp_path / name).mkdir()
+        library.save_json(tmp_path / name, library.BRIEF, {"shots": [{"index": 1, "text": "讲电脑怎么选"}]})
+    r = LiveRunner(None)
+    r.video_dir = tmp_path
+    run = live_module.Run(id="t1", text="讲电脑的那个视频里说了啥")
+    run.candidates = ("讲电脑的", list(names))  # 这件事里按「讲电脑的」列出了三个
+    note = r._other_videos(run, tmp_path / "Mac mini 实测", "Mac mini 实测")
+    assert "这次找的是「Mac mini 实测」" in note and "雷神笔记本" in note and "AI Agent 用什么电脑" in note
+    assert r._other_videos(run, tmp_path / "Mac mini 实测", "Mac mini 实测") == ""  # 只提醒一次
+    later = live_module.Run(id="t2", text="Mac mini 实测里说了啥")  # 另一件事（或另一个帮手）：看不到上一件事的候选
+    assert r._other_videos(later, tmp_path / "Mac mini 实测", "Mac mini 实测") == ""
+
+
+def test_an_unrelated_question_while_a_helper_waits_is_not_taken_as_its_answer():
+    from cyber_worker.engine.coordinator import Route
+    opts = [{"title": "视频分析", "detail": ""}, {"title": "只下载", "detail": ""}]
+    r, _, _, _ = agent_runner([D("ask_user", question="这个链接要怎么处理？", options=opts), D("finish", result="好")])
+    seen = []
+
+    def route(words, roster, history):
+        seen.append((words, roster))
+        return Route("answer") if "几点" in words else Route("steer", "w1")
+    r._route = route
+    r._chat = lambda text, history, persona: "现在下午三点"
+    r.start("https://example.com/v")
+    assert wait_end(r)["status"] == "waiting"
+    assert r.say("现在几点了")[1] == "answered" and r.spoken == "现在下午三点"   # 别的问题：总管回，不当成回答
+    assert seen[0][1][0]["asking"] == "这个链接要怎么处理？"                   # 总管知道它在等什么
+    assert r.state()["status"] == "waiting" and r.state()["talk"] == []        # 问你的那个接着等
+    assert r.say("2")[1] is True and len(seen) == 1                            # 回序号：一看就是回答，不问模型
+    assert r.answered_as == "只下载"
+
+
+def test_a_free_answer_to_a_waiting_helper_still_reaches_it_when_unsure():
+    from cyber_worker.engine.coordinator import Route
+    r, _, _, asked = agent_runner([D("ask_user", question="算什么？"), D("finish", result="好")])
+    r._route = lambda words, roster, history: None  # 总管读不懂：当成回答
+    r.say("帮我算一下")
+    assert wait_end(r)["status"] == "waiting"
+    assert r.say("1 加 1")[1] is True
+    _until(lambda: r.state()["status"] == "done")
+    assert asked[1]["steers"] == ("1 加 1",)
+    r2, _, _, _ = agent_runner([D("ask_user", question="算什么？"), D("finish", result="好")])
+    r2._route = lambda words, roster, history: Route("steer", "w1")
+    r2.say("帮我算一下")
+    assert wait_end(r2)["status"] == "waiting"
+    assert r2.say("1 加 1")[1] is True
+
+
+def test_stopping_all_is_the_coordinators_call_not_the_word_dou():
+    from cyber_worker.engine.coordinator import Route
+    said = {}
+
+    def route(words, roster, history):
+        if "别做了" in words:
+            return Route("stop", roster[0]["id"], all=said.get("all", False))
+        return Route("dispatch", kind="video", short="视频")
+    r, gates, began = _video_runner(route)
+    first = "下载这个视频 https://example.com/a"
+    r.say(first)
+    _until(lambda: began == [first])
+    r.say("https://example.com/b")
+    assert r.say("我都说了这个别做了")[1] == "stopped" and r._video_queue   # 有「都」但只停这一个：排队的照做
+    _release(gates, first)
+    _until(lambda: began == [first, "https://example.com/b"])
+    r.say("https://example.com/c")
+    said["all"] = True
+    assert r.say("全都别做了")[1] == "stopped" and not r._video_queue        # 总管说全停：排队的也不做了
+    _release(gates, began[1])
+    _until(lambda: not r.busy())
+    assert len(began) == 2
+
+
+def test_picking_one_of_the_coordinators_ways_keeps_the_original_words():
+    from cyber_worker.engine.coordinator import Route
+    seen = []
+
+    def route(words, roster, Route_):
+        seen.append(words)
+        if len(seen) == 1:
+            return Route("ask", text="海贼王是哪个视频里的？",
+                         options=({"title": "问 w1", "detail": ""}, {"title": "另开一个帮手查", "detail": ""}))
+        return Route("dispatch", kind="desktop", short="查集数")
+    r, gate, asked = _parallel_runner(route)
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("那个海贼王是第几集？")[1] == "asked"
+    assert r.say("2")[1] == "dispatched"
+    assert seen[1] == "那个海贼王是第几集？（另开一个帮手查）"          # 选项不是一件事：连同原话交出去
+    assert r._workers["w2"].run.text == "那个海贼王是第几集？（另开一个帮手查）"
+    assert r.say("现在几分")[1] is not None and seen[2] == "现在几分"     # 只管紧接着的那一句
+    gate.set()
+
+
+class _Settings:
+    """软件操作的假清单：改音效成功，改不存在的项失败。"""
+
+    def run(self, name, args, said=""):
+        if args.get("key") != "play_sounds":
+            raise ValueError("没有这一项")
+        return {"say": "操作音效 开 → 关", "card": {"kind": "settings", "id": "c1", "rows": [], "undo": True}}
+
+    def query(self, what):
+        return ""
+
+
+def test_an_app_change_with_its_answer_ends_in_one_ask():
+    r, _, _, asked = agent_runner([D("app_do", action="setting.set", args={"key": "play_sounds", "value": False},
+                                     answer="音效关了。")])
+    r.actions = _Settings()
+    r.start("把音效关了")
+    st = wait_end(r)
+    assert st["status"] == "done" and st["note"] == "音效关了。" and len(asked) == 1   # 改成了就交差，不再问一次
+
+
+def test_an_app_change_that_fails_keeps_asking():
+    r, _, _, asked = agent_runner([D("app_do", action="setting.set", args={"key": "nope"}, answer="改好了。"),
+                                   D("finish", result="没有这一项设置。")])
+    r.actions = _Settings()
+    r.start("把那个设置关了")
+    st = wait_end(r)
+    assert st["note"] == "没有这一项设置。" and len(asked) == 2 and "失败" in asked[1]["done"][-1]
+
+
+def test_a_side_helper_that_finished_stays_until_seen_and_left():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查天气"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("帮我查下明天的天气")
+    w2 = r._workers["w2"]
+    _until(lambda: w2.run.status == "done")
+    cards = {w["id"]: w for w in r.state()["workers"]}
+    assert set(cards) == {"w1", "w2"} and not cards["w2"]["seen"]   # 做完了先留着，没看过（页面上打勾带小圆点）
+    assert r._focus == "w1"
+    r.focus("w2")
+    assert w2.seen and r._focus == "w2"                              # 点进去看了
+    r.focus("w1")
+    assert w2.merged and [w["id"] for w in r.state()["workers"]] == ["w1"]   # 看过又离开：并回主助手
+    gate.set()
+
+
+def test_watching_a_helper_finish_never_switches_you_away():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查天气"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("帮我查下明天的天气")
+    r.focus("w2")
+    _until(lambda: r._workers["w2"].run.status == "done")
+    assert r._focus == "w2" and r._workers["w2"].seen               # 正看着它做完：不切走，算看过
+    gate.set()
+
+
+def test_a_new_task_after_everything_finished_merges_the_old_side_helpers():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查天气"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("帮我查下明天的天气")
+    _until(lambda: r._workers["w2"].run.status == "done")
+    gate.set()
+    _until(lambda: r._workers["w1"].run.status == "done")
+    assert not r._workers["w2"].seen                      # 一直没点开看
+    r.start("打开计算器")                                   # 都干完了，开始新的一件
+    _until(lambda: r._workers.get("w3") is not None and r._workers["w3"].run.status == "done")
+    assert "w2" not in [w["id"] for w in r.state()["workers"]]   # 上一批另派的并回去了，不再留在帮手栏
+
+
+def test_the_transcript_carries_when_each_task_ended():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("dispatch", kind="desktop", short="查天气"))
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    r.say("帮我查下明天的天气")
+    _until(lambda: r._workers["w2"].run.status == "done")
+    gate.set()
+    _until(lambda: r._workers["w1"].run.status == "done")
+    runs = {e["run"]["text"]: e for e in r.transcript() if e["kind"] == "run"}
+    game, weather = runs["一直玩贪吃蛇"], runs["帮我查下明天的天气"]
+    assert game["at"] < weather["at"] and weather["end"] < game["end"]   # 先开始的后做完：页面重画时天气的结果排在前面
+
+
+def test_a_video_search_that_answered_the_question_ends_the_task_without_another_ask(tmp_path):
+    from types import SimpleNamespace
+
+    from cyber_worker.engine.video_find import Hit
+    from cyber_worker.flow.media import library
+    folder = tmp_path / "AI抢工作"
+    folder.mkdir()
+    shot = {"index": 1, "start": 0.0, "end": 30.0, "image": "", "text": "失业率是5.7%"}
+    library.save_json(folder, library.BRIEF, {"video": str(folder / "v.mp4"), "seconds": 60, "shots": [shot]})
+    r, _, _, asked = agent_runner([D("video_find", video="AI抢工作", what="失业率", ask="是多少")])
+    r.video_dir = tmp_path
+    hit = Hit(1, 0.0, 30.0, "主播在讲数据", "失业率是5.7%", "", 0.9)
+    r.find_moment = lambda *a, **k: SimpleNamespace(hits=[hit], total=None, answer="5.7%。", notes=[], described=0,
+                                                    spans=lambda: [(0.0, 30.0, [hit])])
+    r.start("那个视频里失业率是多少")
+    st = wait_end(r)
+    assert st["note"] == "5.7%。" and len(asked) == 1        # 搜索答出来了：直接交差，不再问模型组织一遍
+    ask = D("video_find", video="AI抢工作", what="失业率", ask="是多少")
+    r2, _, _, asked2 = agent_runner([ask, D("finish", result="看不出来")])
+    r2.video_dir = tmp_path
+    r2.find_moment = lambda *a, **k: SimpleNamespace(hits=[hit], total=None, answer="看不出来", notes=[], described=0,
+                                                     spans=lambda: [(0.0, 30.0, [hit])])
+    r2.start("那个视频里失业率是多少")
+    wait_end(r2)
+    assert len(asked2) == 2                                   # 没答出来：照常问模型
+
+
+def test_a_video_search_without_an_ask_uses_your_words_as_the_question(tmp_path):
+    from types import SimpleNamespace
+
+    from cyber_worker.engine.video_find import Hit
+    from cyber_worker.flow.media import library
+    folder = tmp_path / "AI抢工作"
+    folder.mkdir()
+    shot = {"index": 1, "start": 0.0, "end": 30.0, "image": "", "text": "失业率是5.7%"}
+    library.save_json(folder, library.BRIEF, {"video": str(folder / "v.mp4"), "seconds": 60, "shots": [shot]})
+    r, _, _, asked = agent_runner([D("video_find", video="AI抢工作", what="失业率")])   # 没写 ask
+    r.video_dir = tmp_path
+    seen = []
+    hit = Hit(1, 0.0, 30.0, "主播在讲数据", "失业率是5.7%", "", 0.9)
+
+    def find(q, *a, **k):
+        seen.append(q.ask)
+        return SimpleNamespace(hits=[hit], total=None, answer="5.7%。", notes=[], described=0, spans=lambda: [(0.0, 30.0, [hit])])
+    r.find_moment = find
+    r.start("那个视频里失业率是多少")
+    st = wait_end(r)
+    assert seen == ["那个视频里失业率是多少"] and st["note"] == "5.7%。" and len(asked) == 1
+
+
+def test_a_number_from_an_analysed_video_summary_is_not_sent_back(tmp_path):
+    from cyber_worker.flow.media import library
+    folder = tmp_path / "短剧上瘾"
+    folder.mkdir()
+    library.save_json(folder, library.BRIEF, {"shots": []})
+    library.save_json(folder, library.SUMMARY, {"overall": "博主王小七累计看了640小时短剧"})
+    r, _, _, asked = agent_runner([D("finish", result="一共刷了 640 个小时。"), D("finish", result="确认不了")])
+    r.video_dir = tmp_path
+    r.start("讲短剧那个博主一共刷了多少个小时")
+    st = wait_end(r)
+    assert st["note"] == "一共刷了 640 个小时。" and len(asked) == 1   # 视频清单里的总结也算看过：不退回去重找

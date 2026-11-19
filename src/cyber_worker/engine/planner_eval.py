@@ -92,6 +92,11 @@ def judge(want: dict, d: Decision | None) -> str:
         hit = [w for w in want["result_not_has"] if w in str(a.get("result", ""))]
         if hit:
             return f"结果里不该有 {hit}（画面上没看到），实际是 {a.get('result')}"
+    if "skill" in want and a.get("name") != want["skill"]:
+        return f"应该加载技能 {want['skill']}，实际是 {a.get('name')}"
+    for k, v in want.get("args", {}).items():
+        if a.get(k) != v:
+            return f"参数 {k} 应该是 {v}，实际是 {a.get(k)}"
     if want.get("has_text") and not str(a.get("text", "")).strip():
         return "应该写好要发的内容"
     return ""
@@ -120,9 +125,10 @@ def with_skills(case: dict, store) -> Situation:
     if store is None:
         return s
     programs = tuple(x[3:] for x in s.done if x.startswith("打开 ") and "失败" not in x)
-    layers = store.layers(" ".join([s.task, *s.steers, s.building or ""]), programs)
+    layers = store.layers(" ".join([s.task, *s.steers, s.building or ""]), programs, also=tuple(case.get("loaded", ())))
     return replace(s, skills=layers.texts(), allowed_tools=layers.tools,
-                   tolerant=bool(case.get("tolerant", layers.tolerant)))
+                   tolerant=bool(case.get("tolerant", layers.tolerant)),
+                   catalog=store.catalog(), loaded=tuple(e.key for e in layers.entries))
 
 
 def evaluate(llm: LLM, cases: list[dict] | None = None, on_case=None, skills=None) -> list[Outcome]:
@@ -141,6 +147,12 @@ def evaluate(llm: LLM, cases: list[dict] | None = None, on_case=None, skills=Non
             continue
         try:
             d = plan(llm, with_skills(case, skills))
+            want_tools = case["want"]["tool"] if isinstance(case["want"]["tool"], list) else [case["want"]["tool"]]
+            for _ in range(3):  # 先加载了一项本事：像真用时那样带上它再问（下一步才是要评的那一步）
+                if d is None or d.tool != "use_skill" or "use_skill" in want_tools:
+                    break
+                case = {**case, "loaded": [*case.get("loaded", ()), d.args.get("name", "")]}
+                d = plan(llm, with_skills(case, skills))
         except LLMTooLong as e:  # 一道题想超时不该让整轮评测停掉：记成没过
             out.append(outcome := Outcome(case["id"], False, f"想超时：{e}", "（无）"))
             if on_case:

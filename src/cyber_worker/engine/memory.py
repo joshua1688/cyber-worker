@@ -6,6 +6,8 @@ import datetime
 import json
 import re
 import threading
+import traceback
+from collections.abc import Callable
 from pathlib import Path
 
 from cyber_worker.engine.llm import ask_json
@@ -63,9 +65,20 @@ class InMemoryStore:
 
 
 class MemoryBook:
-    def __init__(self, store: RecordStore | Path) -> None:
+    """记忆本。每次真的改了（记下、改了、忘掉），把改了什么交给 on_change，聊天里告诉用户。
+    改动：{"op": "add" | "update" | "forget", "content": 现在的（忘掉的那条）, "before": 改之前的（只有 update）}。"""
+
+    def __init__(self, store: RecordStore | Path, on_change: Callable[[list[dict]], None] | None = None) -> None:
         self.store = JsonFileStore(store) if isinstance(store, Path) else store
+        self.on_change = on_change
         self._lock = threading.Lock()
+
+    def _tell(self, changes: list[dict]) -> None:
+        if changes and self.on_change is not None:
+            try:
+                self.on_change(changes)
+            except Exception:  # noqa: BLE001 —— 告诉不了也不影响记下来
+                traceback.print_exc()
 
     def items(self) -> list[dict]:
         return self.store.load()
@@ -75,7 +88,7 @@ class MemoryBook:
 
     def apply(self, ops: list, said: str) -> int:
         """按模型给的改动更新。代码再核一遍：原话得真是用户说的，密码这类一律不记。"""
-        changed = 0
+        changed, changes = 0, []
         with self._lock:
             items = self.items()
             before = list(items)
@@ -87,6 +100,7 @@ class MemoryBook:
                 if kind == "forget" and index is not None and before[index] in items:
                     items.remove(before[index])
                     changed += 1
+                    changes.append({"op": "forget", "content": before[index]["content"]})
                     continue
                 if not content or not quote or quote not in said or _SECRET.search(content + quote):
                     continue
@@ -97,12 +111,46 @@ class MemoryBook:
                     items.append({"kind": op["kind"], "content": content[:200], "quote": quote,
                                   "at": datetime.date.today().isoformat()})
                     changed += 1
+                    changes.append({"op": "add", "content": content[:200]})
                 elif kind == "update" and index is not None and before[index] in items:
                     items[items.index(before[index])] = {**before[index], "content": content[:200], "quote": quote}
                     changed += 1
+                    changes.append({"op": "update", "content": content[:200], "before": before[index]["content"]})
             if changed:
                 self.store.save(items[-MAX_ITEMS:])
+        self._tell(changes)
         return changed
+
+    def unhabit(self, prefix: str) -> dict | None:
+        """偏好作废（用户改了照偏好做的事）：删掉这种情况记的那条。返回改动。"""
+        with self._lock:
+            items = self.items()
+            old = next((i for i in items if i.get("content", "").startswith(prefix)), None)
+            if old is None:
+                return None
+            items.remove(old)
+            self.store.save(items)
+            change = {"op": "forget", "content": old["content"]}
+        self._tell([change])
+        return change
+
+    def habit(self, prefix: str, content: str, quote: str) -> dict | None:
+        """记下学到的偏好（用户连着几次选了同一项）：同一种情况原来记的那条换成新的，没有就加一条。返回改动。"""
+        with self._lock:
+            items = self.items()
+            old = next((i for i in items if i.get("content", "").startswith(prefix)), None)
+            if old is not None and old.get("content") == content:
+                return None
+            row = {"kind": "preference", "content": content[:200], "quote": quote[:200], "at": datetime.date.today().isoformat()}
+            if old is not None:
+                items[items.index(old)] = row
+                change = {"op": "update", "content": row["content"], "before": old["content"]}
+            else:
+                items.append(row)
+                change = {"op": "add", "content": row["content"]}
+            self.store.save(items[-MAX_ITEMS:])
+        self._tell([change])
+        return change
 
 
 _FROM_NOW = re.compile(r"以后|往后|今后|此后|下次|下回|每次|每回|每一次|一直|总是|始终|永远|一律|从现在起|从今天起|从今往后")

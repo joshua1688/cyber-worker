@@ -10,20 +10,53 @@ const Growth = (() => {
   const TEST_BOOST = 30;   // 测试阶段审核修为放大，不设每日上限，几十条就能看完所有境界。正式发布前改成 1
 
   const dayKey = () => new Date().toLocaleDateString("sv");
+  // 人格存在工作室（state.db），这里是浏览器里的一份副本：页面同步读它，打开页面时和工作室对一遍，
+  // 存的时候两边都写；助手改了人格，工作室推 persona 事件，所有打开着的页面再拉一次
+  const TAB = Math.random().toString(36).slice(2);
+  // 人格页的 ?preview= 是看样子用的示例角色：只放在这个浏览器里，不交给工作室，也不被工作室的覆盖
+  const PREVIEW = new URLSearchParams(location.search).has("preview");
   const load = () => {
     try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; }
+  };
+  let pushTimer = 0;
+  const push = (p) => {
+    if (PREVIEW) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      fetch("/api/persona", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ persona: p, origin: TAB }) })
+        .catch(() => {});
+    }, 300);
   };
   // 存不下（多半是上传的图太大）时说清楚，不让页面没反应；返回有没有存上
   const save = (p) => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(p));
+      if (p == null) localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY, JSON.stringify(p));
     } catch (e) {
       toast("这张图太大，存不下：换一张小一点的", true);
       return false;
     }
+    push(p ?? null);
     renderPill();
     return true;
   };
+  // 和工作室对一遍：工作室有就以它为准（不一样就换掉副本，告诉页面重画）；工作室还没有、这里有，就交上去（以前只存在浏览器里的）
+  async function sync() {
+    if (PREVIEW) return;
+    let got;
+    try { got = await (await fetch("/api/persona")).json(); } catch (e) { return; }
+    const here = localStorage.getItem(KEY);
+    if (got.persona) {
+      const there = JSON.stringify(got.persona);
+      if (there === here) return;
+      try { localStorage.setItem(KEY, there); } catch (e) { return; }
+      renderPill();
+      window.dispatchEvent(new CustomEvent("cw:persona"));
+    } else if (here) push(JSON.parse(here));
+  }
+  if (typeof connectEvents === "function") {
+    connectEvents((ev) => { if (ev.type === "persona" && ev.origin !== TAB) sync(); }, sync);
+  }
 
   function realm(xp) {
     let i = 0;

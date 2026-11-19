@@ -43,6 +43,21 @@ def app_icon(platform: str, request: Request):
     return Response(data, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/brand-icon/{name}")
+def brand_icon(name: str, request: Request):
+    """图标库里按名字找的官方图标（直播平台、聊天软件）；找不到 404，页面上换成通用图标。
+    每次向服务端确认（ETag = 文件修改时间）：图标库换了图，页面刷新就是新的。"""
+    from cyber_worker.studio import app_icons
+    found = app_icons.find([name])
+    if found is None:
+        raise HTTPException(404, "图标库里没有")
+    tag = f'"{found.stat().st_mtime_ns:x}"'
+    headers = {"Cache-Control": "no-cache", "ETag": tag}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(app_icons.bundled(found), media_type="image/png", headers=headers)
+
+
 @router.put("/app-icon/{platform}")
 async def set_app_icon(platform: str, request: Request):
     """请求体就是图片文件（和导入应用包一样，不用 multipart）。"""

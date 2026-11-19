@@ -510,7 +510,7 @@ $("#flow-menu").addEventListener("click", (e) => {
 });
 // 点下拉外面、按 Esc 收起
 document.addEventListener("click", (e) => {
-  if (!e.composedPath().some((el) => el.classList?.contains("dd"))) closeDropdowns();
+  if (clickedOutside(e, ".dd")) closeDropdowns();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $$(".dd-pop").some((m) => !m.hidden)) {
@@ -547,6 +547,7 @@ connectEvents((ev) => {
   if (ev.type === "run_state" && ev.state === "done" && A.day === dayStr(new Date())) {
     attempt(async () => { await loadDays(); await load(selectedGroup()?.es[0].run_id); });
   }
+  if (ev.type === "apps") attempt(async () => { await loadDays(); await load(selectedGroup()?.es[0].run_id); });  // 助手清了记录、改了流程名
 });
 
 function startTour() {

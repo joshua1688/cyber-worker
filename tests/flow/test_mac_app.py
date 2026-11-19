@@ -320,3 +320,78 @@ def test_cut_read_is_not_a_change():
     moved.whole = False
     assert m.differs(whole, moved)
     assert m.differs(whole, m._Look(["a", "b"]))  # 两次都读全了，少了一条就是变了
+
+
+def test_a_program_you_closed_is_forgotten_instead_of_moved(monkeypatch):
+    a, _ = app(monkeypatch, E("AXButton", "1"))
+    gone = SimpleNamespace(isTerminated=lambda: True)
+    a._now = {"app": gone, "bundle": "com.apple.calculator"}
+    a._opened = [a._now]
+    a._launched = {"com.apple.calculator"}
+    a._keep_on_screen = lambda: (_ for _ in ()).throw(AssertionError("不该去搬已经关掉的窗口"))
+    assert a.elements() == []   # 画面当成空的：模型会重新打开它
+    assert a._opened == [] and a._win is None and not a._launched
+
+
+def test_programs_that_never_showed_a_window_are_quit_by_pid(monkeypatch, tmp_path):
+    a = m.MacApp(capture=None)
+    monkeypatch.setattr(m, "LEDGER", tmp_path / "ledger.json")
+
+    class R:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def processIdentifier(self):
+            return self.pid
+
+    running = [R(5), R(6)]  # 6 是你自己开的同一个程序
+    monkeypatch.setattr(m, "NSRunningApplication", SimpleNamespace(runningApplicationsWithBundleIdentifier_=lambda b: running))
+    quit_ = []
+    monkeypatch.setattr(m, "_quit", lambda apps: quit_.extend(x.pid for x in apps))
+    a._launched.add("b")
+    a._note_started("b", running[:1])
+    assert m._ledger() == [{"bundle": "b", "pid": 5}]
+    a.drop_strays()
+    assert quit_ == [5] and m._ledger() == [] and "b" not in a._launched
+
+
+def test_only_the_program_in_use_shows_on_the_virtual_display():
+    class A:
+        def __init__(self):
+            self.hidden = False
+
+        def hide(self):
+            self.hidden = True
+
+        def unhide(self):
+            self.hidden = False
+
+    a = m.MacApp(capture=None)
+    game, calc = ({"app": A(), "pid": n, "win": None, "text_doc": False} for n in (1, 2))
+    a._opened = [game, calc]
+    m._ended, ended = (lambda app: False), m._ended
+    try:
+        a._use(calc)
+        assert game["app"].hidden and not calc["app"].hidden  # 新开的不叠在旧的上面
+        a._use(game)
+        assert calc["app"].hidden and not game["app"].hidden  # 切回去又露出来
+    finally:
+        m._ended = ended
+
+
+def test_window_share_follows_its_display_when_displays_are_rearranged():
+    import numpy as np
+
+    from cyber_worker.flow.io.mac_live import _WindowShare
+
+    got = []
+    writer = type("W", (), {"write": lambda self, part: got.append(part.copy())})()
+    origin = {"x": 0.0}
+    share = _WindowShare(writer, lambda: (origin["x"], 0.0, 100.0), (10.0, 10.0, 20.0, 20.0))
+    frame = np.zeros((100, 100, 3), np.uint8)
+    frame[10:30, 10:30] = 255                       # 窗口那一块（这块屏自己的坐标）
+    share(frame)
+    origin["x"] = 1920.0                            # 别的帮手开了新屏：这块屏被系统挪到右边，窗口全局坐标跟着变
+    share.rect = (1930.0, 10.0, 20.0, 20.0)
+    share(frame)
+    assert len(got) == 2 and all(part.min() == 255 for part in got)

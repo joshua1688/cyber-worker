@@ -37,7 +37,7 @@ def test_one_timeout_is_tried_again(tmp_path):
 
 def test_two_timeouts_say_so(tmp_path):
     llm = Busy(2)
-    with pytest.raises(LiveError, match="连不上模型服务"):
+    with pytest.raises(LiveError, match="连不上"):
         ask(tmp_path, llm)
 
 
@@ -54,3 +54,16 @@ def test_thinking_too_long_asks_again_and_says_hurry(tmp_path):
 
     assert ask(tmp_path, Slow(0)).tool == "fail"
     assert "不要想太久" in asked[1][0][-1].content and asked[1][1]["temperature"] > 0
+
+
+def test_giving_up_after_a_dead_end_tells_the_real_reason(tmp_path):
+    class Stubborn(Busy):  # 打开失败了还一遍遍原样再开：每次都被拦
+        def chat(self, *_a, **_k):
+            return '{"think": "再开一次", "tool": "open", "args": {"target": "https://www.example.com/s?q=1"}}'
+
+    app = SimpleNamespace(llm=Stubborn(0), config=SimpleNamespace(paths=SimpleNamespace(user_data=tmp_path),
+                                                                   assistant=SimpleNamespace(remember=True, learn=True)),
+                          memory_store=None, lesson_store=None, class_store=None, proposal_store=None)
+    done = ("打开 https://www.example.com/s?q=1 失败：Safari已经开着了，可能是用户自己在用的，我不碰它",)
+    with pytest.raises(LiveError, match="做不下去了：Safari已经开着了"):
+        _planner(app)[0]("查一下", None, {}, done, ())

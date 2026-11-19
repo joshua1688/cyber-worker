@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 
 import CoreMedia
@@ -33,6 +34,7 @@ from Foundation import NSObject, NSPoint, NSSize
 
 from cyber_worker.flow.frame_share import FrameWriter
 from cyber_worker.flow.io.base import WindowGeometry
+from cyber_worker.flow.io.mac_post import Gesture
 from cyber_worker.flow.live import NOT_FOUND, TOGGLE_OFF, TOGGLE_ON, LiveError, Rect
 from cyber_worker.flow.locator.text import normalize
 
@@ -136,14 +138,59 @@ class _Frames(NSObject):
             pass
 
 
-class _WindowShare:
-    """每来一帧，把窗口那一块（全局坐标，点）原样写进共享内存，给游戏智能体。窗口挪了改 rect 就行。"""
+def display_origins() -> dict[int, tuple[float, float]]:
+    """现在每块屏的左上角（全局坐标，点）。"""
+    out = {}
+    for d in Quartz.CGGetActiveDisplayList(32, None, None)[1]:
+        b = Quartz.CGDisplayBounds(d)
+        out[int(d)] = (b.origin.x, b.origin.y)
+    return out
 
-    def __init__(self, writer: FrameWriter, display: tuple[float, float, float], rect: tuple[float, float, float, float]):
+
+def keep_arrangement(before: dict[int, tuple[float, float]], new_id: int) -> None:
+    """加一块屏时系统会重排显示器（新屏可能插到中间、把别的屏挤开）；窗口按全局坐标留在原地，就落到了别的屏上
+    （正在玩的游戏窗口落到新帮手的屏上，和它开的计算器叠在一起，游戏那块屏上反而空了）。
+    所以把原有的屏放回原位，新屏放到最右边。每块虚拟屏开出来都这样做（帮手的屏、直播场景屏）。"""
+    now = display_origins()
+    moved = {d: xy for d, xy in before.items() if d in now and now[d] != xy}
+    right = max((x + Quartz.CGDisplayBounds(d).size.width for d, (x, _) in before.items()), default=0)  # 按原来的位置算
+    if not moved and now.get(new_id, (0, 0))[0] >= right:
+        return
+    err, config = Quartz.CGBeginDisplayConfiguration(None)
+    if err:
+        return
+    for d, (x, y) in before.items():
+        if d in now:
+            Quartz.CGConfigureDisplayOrigin(config, d, int(x), int(y))
+    Quartz.CGConfigureDisplayOrigin(config, new_id, int(right), 0)
+    Quartz.CGCompleteDisplayConfiguration(config, Quartz.kCGConfigureForSession)
+
+
+def restore_arrangement(before: dict[int, tuple[float, float]]) -> None:
+    """关掉一块屏后系统也会重排剩下的屏：挪了的放回原位（留着的虚拟屏、正在用的帮手的屏上的窗口才对得上）。"""
+    now = display_origins()
+    moved = {d: xy for d, xy in before.items() if d in now and now[d] != xy}
+    if not moved:
+        return
+    err, config = Quartz.CGBeginDisplayConfiguration(None)
+    if err:
+        return
+    for d, (x, y) in moved.items():
+        Quartz.CGConfigureDisplayOrigin(config, d, int(x), int(y))
+    Quartz.CGCompleteDisplayConfiguration(config, Quartz.kCGConfigureForSession)
+
+
+class _WindowShare:
+    """每来一帧，把窗口那一块（全局坐标，点）原样写进共享内存，给游戏智能体。窗口挪了改 rect 就行。
+    这块屏在全局坐标里的位置每帧都重新问：别的帮手新开一块虚拟屏时系统会重排各块屏，这块屏跟着挪，
+    拿开始时的位置去裁就裁错了地方（游戏智能体看不到自己，每局一开局就当成结束了）。"""
+
+    def __init__(self, writer: FrameWriter, display: Callable[[], tuple[float, float, float]],
+                 rect: tuple[float, float, float, float]):
         self.writer, self.display, self.rect = writer, display, rect
 
     def __call__(self, bgr: np.ndarray) -> None:
-        bx, by, bw = self.display
+        bx, by, bw = self.display()
         x, y, w, h = self.rect
         k = bgr.shape[1] / bw  # 画面像素 / 点
         x0, y0 = max(0, round((x - bx) * k)), max(0, round((y - by) * k))
@@ -155,16 +202,30 @@ class _WindowShare:
         self.writer.write(part[:, :, ::-1])
 
 
+_SERIALS: set[int] = set()  # 开着的虚拟屏用了哪些序号：几个帮手同时干活时各一块，序号不能重
+_SERIALS_LOCK = threading.Lock()
+_FRONT = threading.Lock()  # 把程序换到前台做一下：几个帮手不能同时换，不然前台被抢来抢去
+
+
 class MacVirtualDisplay:
     def __init__(self) -> None:
+        self._serial = 0
         self._display = None
         self._id = 0
         self._size = BASE
         self._stream = None
         self._frames = None
 
+    def _take_serial(self) -> int:
+        """最小的一个空着的序号：只有一块时总是同一个（系统记得它放在哪）。"""
+        with _SERIALS_LOCK:
+            if not self._serial:
+                self._serial = next(SERIAL + i for i in range(64) if SERIAL + i not in _SERIALS)
+                _SERIALS.add(self._serial)
+            return self._serial
+
     @staticmethod
-    def _make_display(width: int, height: int):
+    def _make_display(width: int, height: int, serial: int = SERIAL):
         """建一块虚拟屏；系统没建出来就抛错（由 start 重试）。"""
         d = objc.lookUpClass("CGVirtualDisplayDescriptor").alloc().init()
         d.setName_("赛博打工人")
@@ -173,7 +234,7 @@ class MacVirtualDisplay:
         d.setSizeInMillimeters_((width * 0.25, height * 0.25))
         d.setVendorID_(0xC0DE)
         d.setProductID_(1)
-        d.setSerialNum_(SERIAL)
+        d.setSerialNum_(serial)
         display = objc.lookUpClass("CGVirtualDisplay").alloc().initWithDescriptor_(d)
         settings = objc.lookUpClass("CGVirtualDisplaySettings").alloc().init()
         settings.setHiDPI_(0)
@@ -183,15 +244,18 @@ class MacVirtualDisplay:
             raise RuntimeError("系统没有建出虚拟屏")
         return display
 
-    def start(self) -> Rect:
+    def start(self, size: tuple[int, int] | None = None, serial: int | None = None) -> Rect:
+        """size：固定分辨率（直播场景用 16:9）；不给就按主屏的比例。serial：固定序列号（直播场景用自己的，
+        不占帮手的序号段）；不给就取最小的空闲序号。"""
         if not Quartz.CGPreflightScreenCaptureAccess():
             raise LiveError("没有屏幕录制权限，看不到虚拟屏的画面",
                             "到 系统设置 › 隐私与安全性 › 屏幕录制 里打开终端的权限，然后重启工作室。")
-        self._size = main_screen_size()  # 每个任务开始时按当时的屏幕定：换了显示器，下个任务就跟上
+        self._size = size or main_screen_size()  # 每个任务开始时按当时的屏幕定：换了显示器，下个任务就跟上
+        before = display_origins()
         display, error = None, None
         for attempt in range(3):  # 上一个任务的虚拟屏刚关、系统还没收走时建不出来：清一下、等一会儿再建
             try:
-                display = self._make_display(*self._size)
+                display = self._make_display(*self._size, serial or self._take_serial())
                 break
             except Exception as e:  # noqa: BLE001 —— 系统接口报什么都只是「这次没建出来」
                 error = e
@@ -208,6 +272,7 @@ class MacVirtualDisplay:
         else:
             self.stop()
             raise LiveError("虚拟屏建好了，但系统没有启用它", "再试一次；还不行就重启工作室。")
+        keep_arrangement(before, self._id)
         b = Quartz.CGDisplayBounds(self._id)
         try:
             self._start_stream()
@@ -277,13 +342,17 @@ class MacVirtualDisplay:
     def share(self, rect: tuple[float, float, float, float]) -> str:
         """把这个窗口的画面原样分给别的进程：返回共享内存的名字（flow/frame_share.FrameReader 读）。"""
         self.unshare()
-        b = Quartz.CGDisplayBounds(self._id)
         writer = FrameWriter(int(rect[2]) + 64, int(rect[3]) + 64)  # 留点余量：窗口稍微变大也放得下
-        self._share = _WindowShare(writer, (b.origin.x, b.origin.y, b.size.width), rect)
+        self._share = _WindowShare(writer, self._bounds, rect)
         if self._frames is not None:
             self._frames.tap = self._share
         self._fps(SHARE_FPS)
         return writer.name
+
+    def _bounds(self) -> tuple[float, float, float]:
+        """这块屏现在在全局坐标里的左上角和宽（点）。"""
+        b = Quartz.CGDisplayBounds(self._id)
+        return b.origin.x, b.origin.y, b.size.width
 
     def _fps(self, fps: int) -> None:
         """改录屏的帧率（不用停）。改不了就照旧：只是游戏玩得差一点。"""
@@ -315,10 +384,27 @@ class MacVirtualDisplay:
             stopped = threading.Event()
             stream.stopCaptureWithCompletionHandler_(lambda _error: stopped.set())
             stopped.wait(3)
+        gone = self._id
+        others = {d: xy for d, xy in display_origins().items() if d != gone} if gone else {}
         self._id = 0
         self._display = None  # 放掉引用，虚拟屏就没了；进程崩溃时也一样
+        with _SERIALS_LOCK:
+            _SERIALS.discard(self._serial)
+            self._serial = 0
+        if gone:
+            gc.collect()
+            deadline = time.monotonic() + GONE_WAIT
+            while time.monotonic() < deadline and gone in Quartz.CGGetActiveDisplayList(32, None, None)[1]:
+                time.sleep(0.05)
+            restore_arrangement(others)
+
+    def bounds(self) -> Rect:
+        """这块屏现在在全局坐标里的位置和大小（点）：别的屏开开关关时系统可能挪它，用之前重新问。"""
+        b = Quartz.CGDisplayBounds(self._id)
+        return (b.origin.x, b.origin.y, b.size.width, b.size.height)
 
 
+GONE_WAIT = 2.0  # 关屏后等系统把它从显示器列表里拿掉，最多这么久，再把剩下的屏放回原位
 FRESH_WAIT = 0.15  # 截图时等一帧新的画面最多这么久：画面没变时系统不发新帧，最新那帧就是现在的样子
 
 
@@ -429,6 +515,10 @@ def _grab(capture, geo):
                 raise
             time.sleep(0.5)
     return None
+
+
+def _inside(bounds, x: float, y: float) -> bool:
+    return bounds["X"] <= x < bounds["X"] + bounds["Width"] and bounds["Y"] <= y < bounds["Y"] + bounds["Height"]
 
 
 def _rect(element) -> Rect | None:
@@ -642,6 +732,9 @@ def keep_ledger(path: Path) -> None:
     LEDGER = path
 
 
+_LEDGER_LOCK = threading.Lock()  # 几个帮手的程序同时开、同时关：账本一次只改一处
+
+
 def _ledger() -> list[dict]:
     try:
         got = json.loads(LEDGER.read_text()) if LEDGER else []
@@ -660,16 +753,30 @@ def _ledger_save(items: list[dict]) -> None:
         pass
 
 
+def _ended(app) -> bool:
+    """程序退出了没有。isTerminated 只在主线程的消息循环里更新（工作室的主线程是网页服务，没有这个循环），
+    程序退了它还一直说没退：直接问系统这个进程还在不在。"""
+    if app.isTerminated():
+        return True
+    try:
+        os.kill(int(app.processIdentifier()), 0)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    return False
+
+
 def _quit(apps) -> None:
     """请它退出；QUIT_WAIT 秒还没退就强制退（程序不理「退出」时窗口会一直留在你屏幕上）。"""
-    apps = [a for a in apps if not a.isTerminated()]
+    apps = [a for a in apps if not _ended(a)]
     for a in apps:
         a.terminate()
     gone = time.monotonic() + QUIT_WAIT
-    while any(not a.isTerminated() for a in apps) and time.monotonic() < gone:
+    while any(not _ended(a) for a in apps) and time.monotonic() < gone:
         time.sleep(0.1)
     for a in apps:
-        if not a.isTerminated():
+        if not _ended(a):
             a.forceTerminate()
 
 
@@ -692,6 +799,7 @@ class MacApp:
         self._capture = capture  # ScreenIO.capture：截窗口自己的画面
         self._opened: list[dict] = []  # 这次任务自己开的程序，收尾时只关这些
         self._launched: set[str] = set()  # 这次任务自己启动过的程序（包括窗口没出来的）
+        self._started: dict[str, set[int]] = {}  # 自己启动的程序 → 见过的进程号：没接上窗口的按进程号关，不碰你开的
         self._now: dict = {}
         self._pid = 0
         self._win = None
@@ -702,6 +810,7 @@ class MacApp:
         self._text_doc = False
         self._refs: dict[object, str] = {}  # 控件 → 编号：同一个控件一直是同一个编号，编号也不会给别的控件
         self._unsure = None  # 上一下发出去了但画面没变；模型看过画面还要再来，才换到前台做
+        self._held = None  # 按下还没松开的手势（长按、拖动）
         self._hidden = 0
         self._groups: dict[str, int] = {}
         self._complete = True
@@ -722,7 +831,7 @@ class MacApp:
         for mine in list(self._opened):  # 这次任务自己开过的，切回去就行
             if mine["bundle"] != bundle:
                 continue
-            if mine["app"].isTerminated():  # 中途被关掉了（你关了窗口，或者它自己退了）：当没开过，重新打开
+            if _ended(mine["app"]):  # 中途被关掉了（你关了窗口，或者它自己退了）：当没开过，重新打开
                 self._opened.remove(mine)
                 self._launched.discard(bundle)
                 continue
@@ -755,6 +864,7 @@ class MacApp:
                 deadline = max(deadline, time.monotonic() + RELAUNCH_AFTER * 2)  # 重开的这一次也给够时间
                 continue
             if apps:
+                self._note_started(bundle, apps)
                 self._pid, self._text_doc = int(apps[0].processIdentifier()), bundle == "com.apple.TextEdit"
                 if self._text_doc and not self._document():  # 第一次打开可能只弹「打开文件」，要一个空白文档
                     subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to make new document'],
@@ -764,10 +874,32 @@ class MacApp:
                     self._use({"bundle": bundle, "app": apps[0], "pid": self._pid, "win": self._win,
                                "text_doc": self._text_doc, "home": None, "size": None})
                     self._opened.append(self._now)
-                    _ledger_save([*_ledger(), {"bundle": bundle, "pid": int(self._pid)}])
+                    self._started.pop(bundle, None)
                     return
             time.sleep(0.1)
         raise LiveError(f"{target}打开了，但窗口一直没出来。再用 open 打开一次试试")
+
+    def _note_started(self, bundle: str, apps) -> None:
+        """记下这次启动起来的进程（也写进账本：工作室中途退出，下次启动照样关掉）。"""
+        pids = self._started.setdefault(bundle, set())
+        new = {int(a.processIdentifier()) for a in apps} - pids
+        if new:
+            pids |= new
+            with _LEDGER_LOCK:
+                _ledger_save([*_ledger(), *({"bundle": bundle, "pid": pid} for pid in sorted(new))])
+
+    def drop_strays(self) -> None:
+        """这次启动了却一直没接上窗口的程序：一件事做完就关掉（虚拟屏留着也一样，它们没用了）。"""
+        strays = {b: pids for b, pids in self._started.items() if b not in {m["bundle"] for m in self._opened}}
+        for bundle, pids in strays.items():
+            _quit([a for a in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
+                   if int(a.processIdentifier()) in pids])
+            self._started.pop(bundle, None)
+            self._launched.discard(bundle)
+        gone = {pid for pids in strays.values() for pid in pids}
+        if gone:
+            with _LEDGER_LOCK:
+                _ledger_save([x for x in _ledger() if x.get("pid") not in gone])
 
     def _goto(self, url: str) -> None:
         """打开网址：让系统把网址交给这次任务自己开的浏览器（和在别的程序里点一个链接一样），它在当前窗口开一个新标签页。
@@ -795,6 +927,15 @@ class MacApp:
         self._now, self._pid, self._win, self._text_doc = mine, mine["pid"], mine["win"], mine["text_doc"]
         self._input, self._seen = None, {}
         self._unsure, self._wanted = None, ""
+        self._only(mine)
+
+    def _only(self, mine: dict) -> None:
+        """虚拟屏上只露出正在用的程序：这次（或留着的屏上上一件事）开过的别的程序先藏起来，不关，切回去再露出来。
+        不藏的话新开的窗口叠在旧窗口上（计算器盖在贪吃蛇上）。藏、露都不会把程序换到前台。"""
+        for other in self._opened:
+            if other is not mine and not _ended(other["app"]):
+                other["app"].hide()
+        mine["app"].unhide()  # 不先问藏没藏：isHidden 在工作室进程里不更新（没有主线程的消息循环）
 
     def pid(self) -> int | None:
         return self._pid or None
@@ -873,6 +1014,17 @@ class MacApp:
         time.sleep(0.5)  # 还焦点后再确认一次：有的程序会弹回去
         return self._arrived(x)
 
+    def _gone(self) -> bool:
+        """当前程序已经退出了（你关掉了它，或者它自己退了）：忘掉它，当成现在没有在用的程序。
+        不忘的话，留着的虚拟屏会把它带进下一件事，一读画面就去搬一个已经没有的窗口，每件事一开始就失败。"""
+        app = self._now.get("app")
+        if app is None or not _ended(app):
+            return False
+        self._opened = [m for m in self._opened if m is not self._now]
+        self._launched.discard(self._now.get("bundle"))
+        self._now, self._pid, self._win, self._screen_at = {}, 0, None, None
+        return True
+
     def _keep_on_screen(self) -> None:
         """操作过程中窗口跑回你的屏幕（比如程序自己调整位置）：搬回来；搬不回来就停。"""
         if self._screen_at and not self._arrived(self._screen_at[0]):
@@ -891,6 +1043,8 @@ class MacApp:
 
     def elements(self) -> list[tuple[str, str]]:
         """给模型看的控件。放不下时：正在输入的和 find 找到的最优先，然后弹窗里的、能操作的、普通文字；显示时还按屏幕顺序。"""
+        if self._win is None or self._gone():  # 没有在用的程序（或刚被关掉）：画面是空的，要用就重新打开
+            return []
         self._keep_on_screen()
         found = self._read()
         focused = _attr(AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement")
@@ -1033,6 +1187,11 @@ class MacApp:
         if app is None:
             act()
             return
+        with _FRONT:
+            self._front_now(app, act)
+
+    @staticmethod
+    def _front_now(app, act) -> None:
         front = _front_bundle()
         try:
             app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
@@ -1046,24 +1205,33 @@ class MacApp:
 
     def _click_in_window(self, x: float, y: float, button: str = "left", count: int = 1, mods: tuple[str, ...] = ()) -> bool:
         """只发给这个程序的一次点击：不动你的鼠标，也不抢你正在用的窗口。count：第几下（2 = 双击的第二下）。"""
-        try:
-            number = int(self._cg_window()["kCGWindowNumber"])
-        except LiveError:
+        g = self._gesture_at(x, y)
+        if g is None:
             return False
         code, down, up, _ = _BUTTONS[button]
+        flags = 0
+        for mod in mods:
+            flags |= _MODS.get(mod.casefold(), 0)
+        g.focus()
+        if count == 1:  # 双击的第二下不再垫一下：中间多一次按下就不算双击了
+            g.prime((x, y))
         for kind in (down, up):
-            event = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), code)
-            flags = 0
-            for mod in mods:
-                flags |= _MODS.get(mod.casefold(), 0)
-            if flags:
-                Quartz.CGEventSetFlags(event, flags)
-            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, count)
-            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointer, number)
-            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, number)
-            Quartz.CGEventPostToPid(self._pid, event)
+            g.send(kind, (x, y), state=count, button=code, flags=flags)
             time.sleep(0.05)
         return True
+
+    def _gesture_at(self, x: float, y: float) -> Gesture | None:
+        """发给 (x, y) 处这个程序的窗口（弹出的小窗口在主窗口前面）；都不在那里就发给主窗口。"""
+        listed = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+        mine = [w for w in listed if w.get("kCGWindowOwnerPID") == self._pid and w.get("kCGWindowLayer") == 0]
+        hit = next((w for w in mine if _inside(w["kCGWindowBounds"], x, y)), None)
+        if hit is None:
+            try:
+                hit = self._cg_window()
+            except LiveError:
+                return None
+        b = hit["kCGWindowBounds"]
+        return Gesture(self._pid, int(hit["kCGWindowNumber"]), (float(b["X"]), float(b["Y"])))
 
     def _cg_window(self) -> dict:
         listed = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
@@ -1338,25 +1506,28 @@ class MacApp:
                 self._unsure = same
 
     def mouse_event(self, kind: str, x: float, y: float, button: str = "left") -> None:
-        """按下、拖着走、松开（长按和拖动用）。和点击一样写明是哪个窗口的事：程序在后台时，
-        不写窗口的鼠标事件它不收（实测长按、拖动都没反应，按钮连「按下」都没收到）。"""
+        """按下、拖着走、松开（长按和拖动用）。按下时开始一个手势，拖动和松开沿用它（同一个窗口、同一个编号）。"""
         code, down, up, moved = _BUTTONS[button]
-        event = Quartz.CGEventCreateMouseEvent(None, {"down": down, "up": up, "drag": moved}[kind], (x, y), code)
-        try:
-            number = int(self._cg_window()["kCGWindowNumber"])
-        except LiveError:
-            number = 0
-        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, 1)
-        if number:
-            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointer, number)
-            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, number)
-        Quartz.CGEventPostToPid(self._pid, event)
+        g = self._held if kind != "down" else None
+        if g is None:
+            g = self._gesture_at(x, y)
+            if g is None:
+                raise LiveError("找不到这个程序的窗口")
+            if kind == "down":
+                g.focus()
+                g.prime((x, y))
+        self._held = None if kind == "up" else g
+        g.send({"down": down, "up": up, "drag": moved}[kind], (x, y), button=code)
 
     def hover(self, ref: str) -> None:
         self.hover_at(*self._center(ref))
 
     def hover_at(self, x: float, y: float) -> None:
-        Quartz.CGEventPostToPid(self._pid, Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), 0))
+        g = self._gesture_at(x, y)
+        if g is None:
+            return
+        g.focus()
+        g.move((x, y))
 
     def drag(self, ref: str, to: str, steps: int = 12) -> None:
         start, end = self._center(ref), self._center(to)
@@ -1379,27 +1550,53 @@ class MacApp:
                 AX.AXUIElementPerformAction(button, "AXPress")
         time.sleep(0.3)  # 等窗口真的关上，再退出才不会被记成「退出时还开着」
 
+    def _let_go(self, mine: dict) -> None:
+        """放回原处再关掉一个自己开的程序。"""
+        mine["app"].unhide()  # 藏起来的先露出来，才放得回原处
+        if mine.get("size"):  # 在虚拟屏上缩过：先放回原来的大小
+            AX.AXUIElementSetAttributeValue(mine["win"], "AXSize",
+                                            AX.AXValueCreate(AX.kAXValueCGSizeType, NSSize(*mine["size"])))
+        if mine["home"]:  # 放回原处，下次打开不会跑到一块已经没了的屏幕上
+            AX.AXUIElementSetAttributeValue(mine["win"], "AXPosition",
+                                            AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(*mine["home"])))
+        if mine["text_doc"]:  # 这次的草稿不留
+            subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to quit saving no'],
+                           capture_output=True, timeout=5)
+        else:
+            if mine["bundle"] == BROWSER:
+                self._close_pages(mine["pid"])
+            _quit([mine["app"]])  # 只关这次自己打开的；不理「退出」就强制退
+
+    def _mine_for(self, target: str) -> dict | None:
+        raw = target.strip().removesuffix(".app")
+        bundle = _bundle_of(APP_NAMES.get(raw.casefold(), raw))
+        return next((m for m in self._opened if bundle and m["bundle"] == bundle), None)
+
+    def holds(self, target: str) -> bool:
+        """这个程序是不是这里开的（留在虚拟屏上、藏着的也算）。"""
+        return self._mine_for(target) is not None
+
+    def give_up(self, target: str) -> None:
+        """别的帮手要用这个程序、这里又没在用：关掉它，让那边自己开（只关这里开的）。"""
+        mine = self._mine_for(target)
+        if mine is None:
+            return
+        self._let_go(mine)
+        self._opened = [m for m in self._opened if m is not mine]
+        if mine is self._now:
+            self._now, self._pid, self._win, self._screen_at = {}, 0, None, None
+        with _LEDGER_LOCK:
+            _ledger_save([x for x in _ledger() if x.get("pid") != int(mine["pid"])])
+
     def close(self) -> None:
         for mine in self._opened:
-            if mine.get("size"):  # 在虚拟屏上缩过：先放回原来的大小
-                AX.AXUIElementSetAttributeValue(mine["win"], "AXSize",
-                                                AX.AXValueCreate(AX.kAXValueCGSizeType, NSSize(*mine["size"])))
-            if mine["home"]:  # 放回原处，下次打开不会跑到一块已经没了的屏幕上
-                AX.AXUIElementSetAttributeValue(mine["win"], "AXPosition",
-                                                AX.AXValueCreate(AX.kAXValueCGPointType, NSPoint(*mine["home"])))
-            if mine["text_doc"]:  # 这次的草稿不留
-                subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to quit saving no'],
-                               capture_output=True, timeout=5)
-            else:
-                if mine["bundle"] == BROWSER:
-                    self._close_pages(mine["pid"])
-                _quit([mine["app"]])  # 只关这次自己打开的；不理「退出」就强制退
-        for bundle in self._launched - {mine["bundle"] for mine in self._opened}:  # 开了却没出窗口的也关掉
-            _quit(NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle))
+            self._let_go(mine)
+        self.drop_strays()  # 开了却没出窗口的也关掉
         mine_pids = {int(mine["pid"]) for mine in self._opened}
-        _ledger_save([x for x in _ledger() if x.get("pid") not in mine_pids])
+        with _LEDGER_LOCK:
+            _ledger_save([x for x in _ledger() if x.get("pid") not in mine_pids])
         self._opened, self._now, self._pid, self._win = [], {}, 0, None
-        self._launched = set()
+        self._launched, self._started = set(), {}
 
 
 class MacCalculator:

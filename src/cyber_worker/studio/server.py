@@ -11,27 +11,42 @@ from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket
-from fastapi.responses import FileResponse, Response
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from cyber_worker.adapters.skill_store import SkillStore
+from cyber_worker.adapters.worker_store import WorkerStore
 from cyber_worker.bootstrap import App
+from cyber_worker.engine import choice, video_find, video_summary
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import quick_chat, reach_out
+from cyber_worker.engine.coordinator import route
 from cyber_worker.engine.lessons import LessonBook, shared
 from cyber_worker.engine.lessons import extract as extract_lessons
 from cyber_worker.engine.lessons import known as lesson_known
 from cyber_worker.engine.lessons import owner as lesson_owner
+from cyber_worker.engine.links import complete_links
 from cyber_worker.engine.memory import InMemoryStore as MemoryStoreInMemory
 from cyber_worker.engine.memory import MemoryBook, extract
-from cyber_worker.engine.planner import Situation, classify_app, hurried, judge_outcome, plan, tidy_steps
+from cyber_worker.engine.planner import Situation, classify_app, hurried, judge_outcome, only_input, plan, tidy_steps
 from cyber_worker.engine.planner_eval import record_miss
 from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.review import Review
+from cyber_worker.engine.schedule import Scheduler
+from cyber_worker.engine.schedule import describe as describe_rule
+from cyber_worker.engine.tone.generator import Edit as ReplyEdit
+from cyber_worker.engine.tone.generator import Persona as ReplyPersona
+from cyber_worker.engine.workflow.reply import ReplyDrafter
 from cyber_worker.flow.live import LiveError, LiveRunner
+from cyber_worker.flow.media import headless, library, page_read, parse_service
 from cyber_worker.flow.runner import Cancelled
+from cyber_worker.flow.schema import Flow
+from cyber_worker.infra import models
 from cyber_worker.infra.llm import providers
+from cyber_worker.infra.vision import clip
+from cyber_worker.infra.web import HttpWebLookup
+from cyber_worker.studio.actions import PersonaBook, Registry
 from cyber_worker.studio.guard import LocalOnly
 from cyber_worker.studio.library import StudioLibrary
 from cyber_worker.studio.routes import (
@@ -43,12 +58,21 @@ from cyber_worker.studio.routes import (
     llm,
     memory,
     monitors,
+    notify,
     packs,
+    parse,
     preview,
     record,
+    recordings,
     review,
     run,
+    schedule,
     settings,
+    stream,
+    videos,
+)
+from cyber_worker.studio.routes import (
+    persona as persona_routes,
 )
 from cyber_worker.studio.state import Studio
 
@@ -60,6 +84,10 @@ FAVICON_SVG = (
 )
 
 log = logging.getLogger(__name__)
+
+CARRY_TASKS = 2  # 前面几件事用过的程序技能，接着问时还带着
+LOAD_MAX = 3  # 一步里模型最多连着加载几项本事（再多就当没想出来）
+BARE_INPUT_SKILLS = ("video",)  # 只发来链接或文件时总带上的技能：视频帮手（打开网页之外的另一种做法）
 
 
 def build_id(static: Path = STATIC) -> str:
@@ -120,12 +148,71 @@ def _game_env(app):
     return make
 
 
+VIDEO_LINES = 120  # 认得的视频：分析过的都给（只给 20 个时，排在后面的被当成「没有这个视频」）
+
+
+_COMMON = {"那个", "这个", "一个", "什么", "多少", "怎么", "为什么", "一共", "视频", "里面", "的是", "是什", "么时", "时候"}
+
+
+def _about_videos(app, task: str) -> bool:
+    """这句话多半在问分析过的视频（说了「视频」，或者有两个以上的词出现在某个视频的名字、总结里）：先把视频帮手带上，
+    省掉模型「先加载技能」那一问。只是提示，模型自己判断的那条路照旧。"""
+    if "视频" in task:
+        return True
+    grams = {task[i:i + 2] for i in range(len(task) - 1)
+             if all("\u4e00" <= c <= "\u9fff" for c in task[i:i + 2])} - _COMMON
+    if len(grams) < 2:
+        return False
+    root = app.config.paths.user_data / "videos"
+    for brief in root.glob(f"*/{library.BRIEF}"):
+        text = brief.parent.name + library.about(brief.parent, 300)
+        if sum(g in text for g in grams) >= 2:
+            return True
+    return False
+
+
+def _video_lines(app, recent=None) -> tuple[str, ...]:
+    """分析过的视频（名字 + 一句话讲什么）：闲聊时用户问到其中的内容，交给能去视频里查的那条路，不凭记忆答。
+    recent：刚才在聊的那个视频（LiveRunner._last_brief）排第一并标出来：「那个视频」多半说的就是它，聊了别的事也记得。"""
+    root = app.config.paths.user_data / "videos"
+    briefs = sorted(root.glob(f"*/{library.BRIEF}"), key=lambda f: f.stat().st_mtime, reverse=True)[:VIDEO_LINES]
+    folders = [b.parent for b in briefs]
+    if recent is not None and Path(recent) in folders:
+        folders = [Path(recent), *(f for f in folders if f != Path(recent))]
+    return tuple(f"{f.name}" + ("（刚才在聊的就是这个）" if recent is not None and f == Path(recent) else "")
+                 + (f"：{a}" if (a := library.about(f, 50)) else "") for f in folders)
+
+
+def _learn_choices(app, st, planner_state: dict) -> None:
+    """选择题选完学偏好（同一种情况连着几次选同一项 → 记进记忆）；记忆一改就在聊天里告诉你。"""
+    book, habits, live = planner_state["memory_book"], planner_state["habits"], st.live
+
+    def chose(about: str, title: str, said: str) -> None:
+        if app.config.assistant.remember and habits.vote(about, title):
+            book.habit(f"{about}时：", choice.habit_line(about, title), said)
+
+    def overruled(about: str, said: str) -> None:
+        if app.config.assistant.remember and habits.overrule(about, said):
+            book.unhabit(f"{about}时：")
+
+    live.chose = chose
+    live.overruled = overruled
+    book.on_change = live.remembered
+    live.on_memo = lambda changes: st.hub.publish({"type": "memo", "changes": changes})
+
+
 def _planner(app, api_state: dict | None = None):
     """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。api_state：后面才建好的东西（待审队列）放这里。"""
     api_state = api_state if api_state is not None else {}
 
     book = MemoryBook(app.memory_store or MemoryStoreInMemory())
+    habits = choice.Habits(getattr(app, "choice_store", None) or MemoryStoreInMemory())
+    api_state["memory_book"], api_state["habits"] = book, habits  # 助手建好后接上：选了什么学偏好、记忆改了告诉你
     skills = SkillStore()
+    app_keys = {a.key for a in skills.apps}
+    # 技能目录（渐进加载）：每项名字和一句说明都给模型，要用哪项它自己 use_skill，不靠话里有没有某个词
+    catalog = skills.catalog()
+    recent: dict[str, tuple[str, ...]] = {}  # 最近几件事（按先后）各用了哪些程序技能
 
     def _too_long(task, e, *, retry):
         """记下来：打转的样子（tail 是空的说明一个字没写出来，一直在想），好查原因。retry：催过、不想了还超时。"""
@@ -146,6 +233,7 @@ def _planner(app, api_state: dict | None = None):
     def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
              groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=()):
         llm = app.llm  # 设置里换了模型，下一步就用新的
+        task, steers = complete_links(task), tuple(complete_links(s) for s in steers)  # 丢了 https:// 的链接补上再给模型
         if llm is None or not llm.model:
             raise LiveError("还没选模型", "到 ⚙ 设置 › 模型服务 里选一个，再试一次。")
         why: list[str] = []
@@ -161,59 +249,97 @@ def _planner(app, api_state: dict | None = None):
                 got = ""
             class_store.save([{"category": got or "none"}], p)
             classes[p] = got
-        layers = skills.layers(" ".join([task, *steers, building or ""]), programs, classes)
+        # 只发来一个链接 / 本机文件：能拿它做事的工具都要在手上（问你选哪种时列的就是这些，你选了也接得住）
+        also = BARE_INPUT_SKILLS if only_input(task) or _about_videos(app, task) else ()
+        # 接着问（「他一共出现了几次？」）：话里不一定有那类词，前面几件事用过的程序技能接着带上（上下文延续）。
+        # 这件事自己认出来的、或者真用了它的工具的，才算这件用过（换了话题就不会一直带下去）
+        carried = tuple(k for t, keys in recent.items() if t != task for k in keys)
+        text = " ".join([task, *steers, building or ""])
+        own = {e.key for e in skills.layers(text, programs, classes, also).entries if e.key in app_keys}
+        recent[task] = tuple(dict.fromkeys([*recent.pop(task, ()), *own]))
+        while len(recent) > CARRY_TASKS + 1:  # 这件 + 前面 CARRY_TASKS 件
+            recent.pop(next(iter(recent)))
         review = api_state.get("review")
         taught = review.feedback() if review else ""  # 审核里用户怎么改你写的回复：写回复时照着学
         taught_block = (f"【你以前拟的回复，用户是怎么处理的】\n{taught}",) if taught else ()
         context = " ".join([task, *(t for _, t in screen)])
         learn_on = app.config.assistant.learn  # 人格页 › 记忆里能关掉
-        kinds = [e for e in layers.entries if e.group]
-        # 大类的经验在前（你在人格页点过「留下」的），再是具体程序的
-        sources = [(f"@{c.key}", f"{c.name}类软件") for c in kinds] + [(p, p) for p in programs]
         given = api_state.setdefault("given", {}).setdefault(task, {})  # 这件事给过模型哪些经验：办完按结果算
-        learned = tuple(f"【{title} 的经验（以前走过的弯路）】\n" + "\n".join(f"- {x}" for x in got)
-                        for key, title in sources
-                        if learn_on and (got := lesson_book.pick(key, context, given.setdefault(key, set()))))
-        situation = Situation(task=task, operations=operations, building=building, variables=variables,
-                              done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
-                              persona=persona, model=model_name(llm),
-                              grit=getattr(api_state.get("live"), "grit", None) or effort.DEFAULT,
-                              memory=book.lines() if app.config.assistant.remember else (),
-                              skills=(*layers.texts(), *learned, *taught_block),
-                              allowed_tools=layers.tools, tolerant=layers.tolerant, turn_based=layers.turn_based,
-                              groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
-                              jobs=tuple(jobs), notices=tuple(notices))
+
+        def build():
+            """这一步的技能和要给模型看的全部；模型 use_skill 加载了新的，再搭一遍。"""
+            layers = skills.layers(text, programs, classes, (*also, *carried, *recent.get(task, ())))
+            kinds = [e for e in layers.entries if e.group]
+            # 大类的经验在前（你在人格页点过「留下」的），再是具体程序的
+            sources = [(f"@{c.key}", f"{c.name}类软件") for c in kinds] + [(p, p) for p in programs]
+            learned = tuple(f"【{title} 的经验（以前走过的弯路）】\n" + "\n".join(f"- {x}" for x in got)
+                            for key, title in sources
+                            if learn_on and (got := lesson_book.pick(key, context, given.setdefault(key, set()))))
+            return layers, Situation(
+                task=task, operations=operations, building=building, variables=variables,
+                done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
+                persona=persona, model=model_name(llm),
+                grit=getattr(api_state.get("live"), "grit", None) or effort.DEFAULT,
+                memory=book.lines() if app.config.assistant.remember else (),
+                habit=habits.held(choice.situation_of(task), (i["content"] for i in book.items()))
+                if app.config.assistant.remember else "",
+                skills=(*layers.texts(), *learned, *taught_block),
+                allowed_tools=layers.tools, tolerant=layers.tolerant, turn_based=layers.turn_based,
+                catalog=catalog, loaded=tuple(e.key for e in layers.entries),
+                groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
+                jobs=tuple(jobs), notices=tuple(notices), schedules=_schedule_lines(api_state),
+                actions=_action_list(api_state),
+                videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)))
+
+        layers, situation = build()
         try:
             if task not in slow:
                 slow.clear()
             rushed = hurried(situation, slow.get(task, 0))
             # 这一步走的哪一档，记进运行记录：催（不等它想）、想、不想（错了能重来又赶时间的）
             step.gear = "催" if rushed else "想" if not situation.tolerant or situation.turn_based else "不想"
-            try:
-                decided = plan(llm, situation, why=why, hurry=rushed)
-            except (LLMUnavailable, LLMTooLong) as e:  # 可能正忙，也可能这一步想太久：催一下再问一次
-                if isinstance(e, LLMTooLong):
-                    _too_long(task, e, retry=rushed)
-                    slow[task] = slow.get(task, 0) + 1
+            for _ in range(LOAD_MAX + 1):
                 try:
-                    decided = plan(llm, situation, why=why, hurry=True)
-                except LLMTooLong as again:
-                    _too_long(task, again, retry=True)
-                    raise
+                    decided = plan(llm, situation, why=why, hurry=rushed)
+                except (LLMUnavailable, LLMTooLong) as e:  # 可能正忙，也可能这一步想太久：催一下再问一次
+                    if isinstance(e, LLMTooLong):
+                        _too_long(task, e, retry=rushed)
+                        slow[task] = slow.get(task, 0) + 1
+                    try:
+                        decided = plan(llm, situation, why=why, hurry=True)
+                    except LLMTooLong as again:
+                        _too_long(task, again, retry=True)
+                        raise
+                if decided is None or decided.tool != "use_skill":
+                    break
+                # 模型要加载一项本事：这件事记下用了它（接着问也还带着），搭好新的技能再问它下一步
+                recent[task] = (*recent.get(task, ()), decided.args["name"])
+                layers, situation = build()
+            else:
+                decided = None
             if why:  # 被硬规矩拦过：存成一道题，以后改说明书先跑它
                 category = next((e.key for e in layers.entries if e.group), "")
                 record_miss(app.config.paths.user_data / "eval" / "auto_cases.jsonl", situation, why, category)
             if decided is None:
                 # 拦下的原因是写给模型看的规矩，不给用户看：照实记进日志（也存进了 auto_cases），对用户说人话
                 log.warning("planner gave up on %r: %s", task, " | ".join(why) if why else "unreadable answer")
+                blocked = next((x for x in reversed(situation.done) if " 失败：" in x), "")
+                if blocked:  # 卡在一个做不成的地方、模型又只会原样再试：把真正的原因告诉用户，不说「没想出来」
+                    raise LiveError(f"做不下去了：{blocked.split(' 失败：', 1)[1]}", "换个办法跟我说，或者等它能用了再叫我。")
                 raise LiveError("下一步该怎么做没想出来", "换个说法再试一次。")
+            step.stats = dict(getattr(llm, "stats", None) or {})  # 这一问的用时（读提示多久、缓存命中多少），进运行记录
+            for e in layers.entries:  # 带上的技能真用上了：这件也算用过它，再接着问还带着
+                if e.key in carried and decided.tool in e.tools and e.key not in recent.get(task, ()):
+                    recent[task] = (*recent.get(task, ()), e.key)
             return decided
         except LLMTooLong as e:
             raise LiveError("这一步太难了，模型想了很久也没想出下一步", "把这件事拆小一点，或者换个说法再试。") from e
         except LLMUnavailable as e:
-            raise LiveError(f"连不上模型服务：{e}", "看看那台机器开着没有、网络通不通，再试一次。") from e
+            log.warning("model unreachable: %s", e)  # 地址、错误码只进日志，聊天框里说人话
+            raise LiveError(*_unreachable(app)) from e
         except LLMError as e:
-            raise LiveError(f"模型服务报错：{e}", "到 ⚙ 设置 › 模型服务 里看看。") from e
+            log.warning("model error: %s", e)
+            raise LiveError("模型出了点问题，没给回答", "过一会儿再试；一直这样的话，到 ⚙ 设置 › 模型服务 看看。") from e
 
     def judge(goal, answer):
         try:
@@ -227,7 +353,8 @@ def _planner(app, api_state: dict | None = None):
             return None
         try:
             return quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else (),
-                              model=model_name(app.llm))
+                              model=model_name(app.llm),
+                              videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)))
         except (LLMUnavailable, LLMError, LLMTooLong):
             return None
 
@@ -293,6 +420,23 @@ def _planner(app, api_state: dict | None = None):
     return step, judge, learn, tidy, lessons, chat, reach
 
 
+def _coordinator(app, workers):
+    """总管：几个帮手在干活时，新说的一句交给谁。连不上、读不懂返回 None（照旧交给眼前的帮手）。"""
+    def decide(words, roster, history):
+        if app.llm is None or not app.llm.model:
+            return None
+        tries = 2  # 超时再问一次：判断不出来就会交给眼前的帮手（当插话、当回答），错了代价大
+        for _ in range(tries):
+            try:
+                return route(app.llm, words, roster, workers.roster(), history)
+            except LLMTooLong:
+                continue
+            except (LLMUnavailable, LLMError):
+                return None
+        return None
+    return decide
+
+
 def _after_run(app, planner_state):
     """一件事做完：存运行记录，再给用过的经验记一笔。"""
     log = _run_log(app)
@@ -325,14 +469,153 @@ def _reader(app):
     return read
 
 
+def recording_of(app) -> dict:
+    """设置 › 录像与直播 → 助手按局录像用的参数。"""
+    r = app.config.recording
+    return {"root": app.config.paths.user_data / "recordings", "enabled": r.enabled, "keep_days": r.keep_days, "max_gb": r.max_gb}
+
+
+def _prune_recordings(app) -> None:
+    """启动时按保留天数和总大小清一次录像（每局录完也会清）。"""
+    from cyber_worker.flow.broadcast.retention import prune
+    r = app.config.recording
+    with suppress(OSError):
+        prune(app.config.paths.user_data / "recordings", r.keep_days, int(r.max_gb * (1 << 30)))
+
+
+def _unreachable(app) -> tuple[str, str]:
+    """连不上模型时的提示：本地服务说那台电脑，云端服务说网络。"""
+    conf = getattr(app.config, "llm", None)
+    if conf is not None and providers.get(conf.provider).kind == "cloud":
+        return ("连不上模型", "看看网络通不通，再试一次。")
+    return ("连不上放模型的那台电脑", "看看它开着没有、和这台电脑连在同一个网络没有，再试一次。")
+
+
+def _scene(st):
+    """直播场景源：macOS 上开一块专用虚拟屏 + 只读场景窗口（/scene）；别的平台还没有（录像、推流退回原来的帧源）。"""
+    from cyber_worker.flow.broadcast.scene import SceneFeed
+    st.scene_view = {}
+    st.base_url = getattr(st, "base_url", "http://127.0.0.1:9999")
+    if sys.platform != "darwin" or st.app.live is None:
+        return SceneFeed(None)
+
+    def make():
+        from cyber_worker.flow.io.mac_scene import MacSceneSource
+        from cyber_worker.studio.cover import open_scene
+        return MacSceneSource(lambda display_id: open_scene(
+            st.user_data, display_id, f"{st.base_url}/scene", dict(st.scene_view.get("storage") or {})))
+
+    return SceneFeed(make)
+
+
+def _scene_for(st):
+    """每个帮手录像用的直播场景：只显示这个帮手（/scene?worker=编号），和它干活的屏一样大。不是 macOS 就没有。"""
+    if sys.platform != "darwin" or st.app.live is None:
+        return None
+    from urllib.parse import quote
+
+    def make(worker: str, size):
+        from cyber_worker.flow.io.mac_scene import MacSceneSource
+        from cyber_worker.studio.cover import open_scene
+        return MacSceneSource(lambda display_id: open_scene(
+            st.user_data, display_id, f"{st.base_url}/scene?worker={quote(worker)}",
+            dict(st.scene_view.get("storage") or {})), size=size, serial=None)
+
+    return make
+
+
+def _notifier(st, service):
+    """推送分发器：助手、审核的事件推给各渠道；双向渠道收到的话交给助手 / 审核。"""
+    from cyber_worker.engine.notify import Notifier
+
+    def approve(item_id: int):
+        item = service.queue.get(item_id)
+        if item is None:
+            raise KeyError(item_id)
+        return service.approve(item_id, item.draft)
+
+    st.notify_errors = {}
+    st.notifier = Notifier(say=lambda text: st.live.say(text),
+                           spoken=lambda: choice.as_text(st.live.spoken, st.live.spoken_options),
+                           approve=approve if service else None,
+                           reject=(lambda item_id: service.reject(item_id, "跳过")) if service else None,
+                           on_error=lambda bot_id, msg: st.notify_errors.__setitem__(bot_id, msg))
+    st.live.notify = st.notifier.event
+    notify.load_all(st)
+    return st.notifier
+
+
+def _stored_persona_line(app: App) -> str:
+    """存着的人格里的名字和类型（页面每次说话会送更全的一句；这是还没送来时的底）。"""
+    p = (app.persona_store.load() or [{}])[0] if app.persona_store is not None else {}
+    if not p.get("name"):
+        return ""
+    return f"你叫「{p['name']}」" + (f"，人格是「{p['typeName']}」" if p.get("typeName") else "") \
+        + (f"，{p['gender']}生" if p.get("gender") else "")
+
+
+def _reply_persona(app: App, live) -> ReplyPersona:
+    """拟回复用的人格：页面送来的（名字、说话方式、兴趣、雷区、不理的人）；还没送来过就只用聊天时的说话方式。"""
+    try:
+        d = json.loads((app.user_data / review.REPLY_PERSONA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    p = (app.persona_store.load() or [{}])[0] if app.persona_store is not None else {}
+    if p:  # 名字、兴趣、雷区、不理的人以存着的人格为准（助手刚改的也算上）；说话方式用页面送来的那句
+        talk = max(1, min(10, int(p.get("talk") or 5)))
+        d = {**d, "name": p.get("name") or d.get("name"), "interests": "、".join(p.get("likes") or []),
+             "boundaries": f"不聊{'、'.join(p['noTopics'])}" if p.get("noTopics") else "",
+             "never": p.get("noPeople") or [], "max_chars": (15, 20, 30, 45, 60)[(talk - 1) // 2]}
+    return ReplyPersona(name=str(d.get("name") or ""), style=str(d.get("style") or getattr(live, "persona", "") or ""),
+                        interests=str(d.get("interests") or ""), boundaries=str(d.get("boundaries") or ""),
+                        never_people=tuple(str(x) for x in d.get("never") or ()),
+                        max_chars=int(d.get("max_chars") or 30))
+
+
+def _recent_edits(service) -> tuple:
+    """用户最近改过的草稿（原稿 → 改成的）：拟新回复时照着学。"""
+    items = service.queue.items(("sent", "failed", "approved", "sending"), limit=60)
+    return tuple(ReplyEdit(i.draft, i.final) for i in items if i.edited)[:8]
+
+
+def _monitor_program(app: App, spec) -> str:
+    """监控读的是哪个程序（发回复时要打开它）：读的那个流程的窗口所属程序；找不到就用应用名。"""
+    try:
+        flow = Flow.load(app.platforms_dir / spec.app / "flows" / f"{spec.flow}.yaml")
+        return flow.window.app or spec.app
+    except (OSError, ValueError):  # 流程挪走、读坏了：用应用名
+        return spec.app
+
+
+def _action_list(api_state: dict) -> tuple[tuple[str, str, str], ...]:
+    """软件操作清单给模型看：（名字, 说明, 风险档）。"""
+    reg = api_state.get("actions")
+    return tuple((a.name, a.title, a.risk) for a in reg.actions.values()) if reg is not None else ()
+
+
+def _schedule_lines(api_state: dict) -> tuple[tuple[int, str], ...]:
+    """已有的定时任务给模型看：（编号, 「名字」规则：到点说的话）。"""
+    sched = api_state.get("schedule")
+    if sched is None:
+        return ()
+    return tuple((j.id, f"「{j.name}」{describe_rule(j)}{'' if j.on else '（暂停中）'}：{j.say}") for j in sched.store.all())
+
+
 def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     """run_idle_sec：点执行后等鼠标和键盘停几秒才开始；不给就用配置里的（测试传 0）。"""
 
     @asynccontextmanager
     async def lifespan(_):
         if app.monitor is not None:  # 监控：每读一次推给页面（读到新内容、读失败）
-            app.monitor.on_run = lambda key, run: api.state.studio.hub.publish(
-                {"type": "monitor_run", "key": key, "ok": run.ok, "new": len(run.new), "reason": run.reason})
+            def on_run(key, run):
+                api.state.studio.hub.publish(
+                    {"type": "monitor_run", "key": key, "ok": run.ok, "new": len(run.new), "reason": run.reason})
+                drafter = api.state.studio.drafter  # 读到新消息：值得回的拟好放进审核（问模型要几秒，不挡着监控）
+                spec = next((m for m in app.monitor.watch.monitors() if m.key == key), None) if drafter else None
+                if spec is not None and run.ok and run.new and not run.first:
+                    threading.Thread(target=drafter.handle, args=(spec, run), daemon=True, name="reply-draft").start()
+
+            app.monitor.on_run = on_run
             # 在等你停手 / 在读：页面上要说清楚在等什么，能取消
             app.monitor.on_state = lambda key, state: api.state.studio.hub.publish(
                 {"type": "monitor_state", "key": key, "state": state})
@@ -340,9 +623,17 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         if app.sweep_leftovers is not None:  # 上次工作室没正常退出：助手开过的程序还开着，现在关掉
             threading.Thread(target=app.sweep_leftovers, daemon=True).start()
         yield
+        api.state.studio.notifier.close()
+        if getattr(api.state.studio, "downloads", None) is not None:
+            api.state.studio.downloads.close()  # 没下完的视频：子进程一起结束
+        if getattr(api.state.studio, "stream", None) is not None:
+            api.state.studio.stream.stop()  # 帧源释放前先结束推流
+        api.state.studio.scene.close()
         api.state.studio.live.release()  # 留着的虚拟显示器和程序：程序放回原处再关
         if app.monitor is not None:
             app.monitor.stop()
+        if api.state.studio.scheduler is not None:
+            api.state.studio.scheduler.stop()
         app.hotkeys.stop()
 
     api = FastAPI(title="赛博打工人 Studio", lifespan=lifespan)
@@ -351,31 +642,94 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
     planner_state: dict = {}
     step, judge, learn, tidy, lessons, chat, reach = _planner(app, planner_state)
+    workers = WorkerStore()
     holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
     service = None
     if app.review is not None:
         service = Review(app.review, lambda text: holder["live"].start(text), lambda: holder["live"].state())
+        queue_add = service.add
+
+        def review_add(**kw) -> int:  # 进审核队列后通知推送渠道、刷新页面
+            item_id = queue_add(**kw)
+            with suppress(Exception):
+                api.state.studio.hub.publish({"type": "review", "id": item_id})
+            with suppress(Exception):
+                holder["notifier"].review_added(item_id, kw.get("to", ""), kw.get("draft", ""))
+            return item_id
+
+        service.add = review_add
     api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
                                        agent=app.live_agent, plan=step, judge=judge, learn=learn, tidy=tidy, lessons=lessons,
                                        chat=chat, reach=reach, record=_after_run(app, planner_state),
                                        read_text=_reader(app), review=service.add if service else None,
                                        motion=lambda: bool(app.effects and app.effects.enabled),
-                                       game=_game_env(app) if sys.platform == "darwin" else None)
+                                       game=_game_env(app) if sys.platform == "darwin" else None,
+                                       route=_coordinator(app, workers), icons={k: w.icon for k, w in workers.kinds.items()})
     api.state.studio.live.keep_display = app.config.assistant.keep_virtual_display
+    api.state.studio.live.persona = _stored_persona_line(app)  # 页面还没说过话（定时任务、聊天软件发来的）：也认得自己叫什么
+    # 操作音效不再从页面放的那一份送进声音总线：录像、直播都按帮手的步骤自己合成（broadcast.cursor），
+    # 页面开着直播窗时再送一份会响两遍
+    api.state.studio.live.recording = recording_of(app)
+    api.state.studio.live.speech_models = app.config.paths.user_data / "models" / "speech"  # 视频帮手分析视频时的语音识别模型
+    api.state.studio.live.sound_on = lambda: bool(getattr(app.effects, "sound_enabled", False))  # 录像里的操作音效跟着开关
+    api.state.studio.live.video_dir = app.config.paths.user_data / "videos"  # 视频帮手下载、分析的视频放这里（和视频页同一处）
+    api.state.studio.live.parse_file = app.config.paths.user_data / parse_service.FILE  # 下载找不到视频时用的解析地址
+    api.state.studio.live.downloads = lambda: videos.queue_for(api.state.studio)  # 助手下的视频排进视频页的下载队列
+    api.state.studio.live.summarize = (  # 视频分析的总结
+        lambda title, shots, seconds=0: video_summary.summarize(app.llm, title, shots, seconds))
+    api.state.studio.live.find_moment = (  # 在分析过的视频里找片段
+        lambda query, shots, grids, read, progress, stop, vectors=None, found=None, context="": video_find.find(
+            app.llm, query, shots, grids, read, progress, stop, vectors, api.state.studio.live.embed, found, context))
+    shelf = models.Shelf(app.config.paths.user_data / "models")  # 本机小模型：用到时先问用户，再下
+    api.state.studio.live.models = shelf
+    api.state.studio.live.make_embed = lambda: clip.Clip(models.folder(shelf.root, "clip"))
+    if models.ready(shelf.root, "clip"):  # 画面搜索模型已经在本机：按画面找人找物先用它挑候选
+        api.state.studio.live.embed = api.state.studio.live.make_embed()
+    shell = str(headless.helper(app.config.paths.user_data))  # 后台网页窗口：直接读不到的网页用它再读（只读）
+    api.state.studio.live.web = HttpWebLookup(render=lambda url: page_read.read(url, path=shell))
+    if app.llm is not None:  # 以前分析的视频补写总结：没事干时在后台一个个补（按内容找视频靠它）
+        threading.Thread(target=api.state.studio.live.backfill_summaries, args=(threading.Event(),), daemon=True,
+                         name="backfill-summaries").start()
+    _learn_choices(app, api.state.studio, planner_state)
+    api.state.studio.scene = api.state.studio.live.scene = _scene(api.state.studio)
+    api.state.studio.live.scene_for = _scene_for(api.state.studio)
     holder["live"] = planner_state["live"] = api.state.studio.live
     api.state.studio.review = service
     planner_state["review"] = service
+    holder["notifier"] = _notifier(api.state.studio, service)
     if service is not None and app.live is not None:  # 用户点了「确认发送」的，后台排着交给助手去发
         threading.Thread(target=service.run_forever, daemon=True, name="review-send").start()
+    # 监控读到新消息 → 模型拟回复 → 进审核（只拟不发）
+    api.state.studio.drafter = ReplyDrafter(
+        lambda: app.llm, lambda: _reply_persona(app, api.state.studio.live), service.add,
+        edits=lambda: _recent_edits(service), program=lambda spec: _monitor_program(app, spec)) if service else None
+    api.state.studio.scheduler = None
+    # 人格存在 state.db：人格页和助手都改它（助手改了推 persona 事件，页面重新拉）
+    api.state.studio.persona = PersonaBook(app.persona_store, api.state.studio.hub.publish)
+    if app.schedule is not None:  # 定时任务：到点把那句话交给助手，和你自己说一句一样
+        live = api.state.studio.live
+        api.state.studio.scheduler = Scheduler(
+            app.schedule, lambda text: live.start(text, live.persona), live.run_status, live.busy,
+            on_change=lambda: api.state.studio.hub.publish({"type": "schedule"}))
+        planner_state["schedule"] = api.state.studio.scheduler
+        if app.live is not None:
+            threading.Thread(target=api.state.studio.scheduler.run_forever, daemon=True, name="schedule").start()
+    # 软件操作清单：助手的「查 / 做」，改人格、设置、记忆、定时
+    api.state.studio.actions = planner_state["actions"] = api.state.studio.live.actions = Registry(
+        api.state.studio, api.state.studio.persona)
     app.prune_audit(date.today())  # 保留期以前的审计记录和截图
+    _prune_recordings(app)
     api.state.studio.migrate_layout()  # 以前的 templates/ 挪成 flows/
+    library.migrate(app.config.paths.user_data / "videos")  # 以前平铺的视频：每个搬进自己的文件夹
     api.state.studio.collect_garbage()  # 流程目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）
     hotkeys.bind(api.state.studio)  # 全局快捷键：配置的键被占用时自动换一个，界面上会提示
     _warm_ocr(app)
 
     for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router, review.router,
-              memory.router,
-              settings.router, packs.router, monitors.router, llm.router, assistant.router):
+              schedule.router, persona_routes.router,
+              memory.router, parse.router,
+              settings.router, packs.router, monitors.router, llm.router, assistant.router, recordings.router, stream.router,
+              notify.router, videos.router):
         api.include_router(r)
 
     @api.websocket("/ws")
@@ -405,6 +759,19 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     @api.get("/init")
     def init_page():
         return FileResponse(STATIC / "persona.html")
+
+    @api.get("/videos")
+    def videos_page():
+        return FileResponse(STATIC / "videos.html")
+
+    @api.get("/recordings")
+    def recordings_page(request: Request):
+        query = request.url.query
+        return RedirectResponse("/videos" + (f"?{query}" if query else ""), status_code=301)
+
+    @api.get("/scene")
+    def scene_page():
+        return FileResponse(STATIC / "scene.html")
 
     @api.get("/review")
     def review_page():

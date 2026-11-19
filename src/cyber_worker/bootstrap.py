@@ -18,6 +18,7 @@ from cyber_worker.engine.monitor import MonitorLoop
 from cyber_worker.engine.ports.llm import LLM
 from cyber_worker.engine.ports.memory import RecordStore
 from cyber_worker.engine.ports.review import ReviewQueue
+from cyber_worker.engine.ports.schedule import ScheduleStore
 from cyber_worker.flow.executor import Executor
 from cyber_worker.flow.io.base import ActivityMonitor, ScreenIO
 from cyber_worker.flow.io.effects import EffectsIO, NullOverlay, Overlay
@@ -35,6 +36,7 @@ from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.memory_store import SqliteRecordStore
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
 from cyber_worker.infra.sqlite.review_queue import SqliteReviewQueue
+from cyber_worker.infra.sqlite.schedule_store import SqliteScheduleStore
 
 # 录制监听：阻塞到 stop 被置位，期间把真实输入喂给 builder
 Listen = Callable[[RecordingBuilder, threading.Event], None]
@@ -69,11 +71,14 @@ class App:
     sweep_leftovers: Callable[[], list[str]] | None = None  # 工作室启动时：上次助手开了没关掉的程序补关
     # 待审队列、记忆、经验（state.db）。None = 测试里没给，用的地方自己退回内存或文件
     review: ReviewQueue | None = None
+    schedule: ScheduleStore | None = None  # 定时任务（engine/schedule.Scheduler 在 studio 里跑）
+    persona_store: RecordStore | None = None  # 人格（一条 JSON：个性、名字、兴趣、雷区……；人格页和助手都改它）
     memory_store: RecordStore | None = None
     lesson_store: RecordStore | None = None
     class_store: RecordStore | None = None  # 没见过的程序问模型属于哪一类，存下来
     proposal_store: RecordStore | None = None  # 好几个同类程序都学到的经验：提议升级到大类，等用户点头
     thing_store: RecordStore | None = None  # 打游戏时认出来的「画面上的东西」（engine/things.py）
+    choice_store: RecordStore | None = None  # 选择题每种情况最近选了什么（engine/choice.Habits）：连着几次一样就记成偏好
 
     @property
     def user_data(self) -> Path:
@@ -212,7 +217,8 @@ def build(config_path: str | Path = "config.toml") -> App:
     config = Config.load(config_path)
     data = config.paths.user_data
     io = _platform_io()
-    effects = EffectsIO(io, _platform_overlay(), sound=_platform_sound(), enabled=config.executor.show_effects,
+    from cyber_worker.flow.io.sounds import TeeSound
+    effects = EffectsIO(io, _platform_overlay(), sound=TeeSound(_platform_sound()), enabled=config.executor.show_effects,
                         sound_enabled=config.executor.play_sounds)
     storage = ScreenshotStorage(data / "screenshots")
     ocr = Ocr()  # 执行时按文字找、自动运行看名字那一行，共用一个（模型只加载一次）
@@ -250,11 +256,14 @@ def build(config_path: str | Path = "config.toml") -> App:
                         data / "monitor_signals", idle_remaining=app.executor.idle_remaining, ocr=ocr)
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
     app.review = SqliteReviewQueue(conn)
+    app.schedule = SqliteScheduleStore(conn)
     app.memory_store = SqliteRecordStore(conn, "memory")
+    app.persona_store = SqliteRecordStore(conn, "persona")
     app.lesson_store = SqliteRecordStore(conn, "lesson")
     app.class_store = SqliteRecordStore(conn, "app_class")
     app.proposal_store = SqliteRecordStore(conn, "lesson_proposal")
     app.thing_store = SqliteRecordStore(conn, "thing")
+    app.choice_store = SqliteRecordStore(conn, "choice")
     _move_old_memory(data / "memory.json", app.memory_store)
     app.monitor.paused = config.monitor.paused
     return app

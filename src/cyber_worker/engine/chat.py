@@ -19,8 +19,26 @@ REACH_WHY = ("morning", "night", "care")  # 主动开口的理由：早上问候
 REACH_MAX = 120
 IDENTITY = Path(__file__).parent / "prompts" / "identity.md"
 ANSWER_MAX = 400  # 闲聊的回答不该太长：太长多半不是闲聊
+LONG_MAX = 8000  # 用户点名要长文（1500 字、写篇文章）：最多这么长
+LONG_DEFAULT = 800  # 要文章、故事但没说多少字
+WRITE_CPS = 12  # 不写思考时大约每秒写几个字（偏保守）：按要的字数算最多等多久
+_WANT_N = re.compile(r"(\d{2,5})\s*个?字")
+_WANT_K = re.compile(r"([一二两三四五六七八九十]|\d)\s*千\s*字")
+_WANT_LONG = re.compile(r"文章|作文|小说|故事|稿子|长文|演讲稿|段子|一篇")
+_CN = dict(zip("一二两三四五六七八九十", (1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10)))
+
+
+def wanted_length(text: str) -> int:
+    """用户要多长的回答（字）：说了字数照字数，要文章、故事没说字数按 LONG_DEFAULT；不是要长文返回 0。"""
+    if m := _WANT_K.search(text):
+        k = m.group(1)
+        return min(LONG_MAX, (int(k) if k.isdigit() else _CN[k]) * 1000)
+    if m := _WANT_N.search(text):
+        return min(LONG_MAX, int(m.group(1)))
+    return LONG_DEFAULT if _WANT_LONG.search(text) else 0
 # 个性怎么用（规划和闲聊共用）。口头禅出现的次数由页面定（几次回答里才给一次），这里只管用得合不合语境
 STYLE_RULE = (
+    "下面写了你叫什么、是什么人格的，那就是你：用户问你是谁、叫什么时用这个名字介绍自己，不说「电脑助手」「没有名字」。"
     "用在给用户的回答里，也用在你替用户写给别人的话里（聊天、回复、评论），think 里不用。"
     "写着口头禅时：只在语境合适的那句话里用，话要通顺，不硬塞；"
     "用户说的是难过、着急、生气或者严肃的事，就不用「哈哈哈」这类轻松的口头禅；"
@@ -65,7 +83,7 @@ def say(text: str) -> str:
 
 
 def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
-               model: str = "") -> str | None:
+               model: str = "", videos: tuple[str, ...] = ()) -> str | None:
     """返回给用户的回答；要动手、拿不准、模型答不上来都返回 None。"""
     identity = IDENTITY.read_text(encoding="utf-8").split("\n\n")[0]  # 只要第一段：它是谁
     parts = [identity, PROMPT.read_text(encoding="utf-8").strip()]
@@ -75,6 +93,9 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         parts.append(model_block(model))
     if memory:
         parts.append("## 关于用户（用户自己说过的）\n" + "\n".join(f"- {m}" for m in memory))
+    if videos:
+        parts.append("## 用户下载、分析过的视频（问到这些视频里的人和事，回 task 去视频里查，不凭记忆答）\n"
+                     + "\n".join(f"- {v}" for v in videos))
     lines = []
     if history:
         lines.append("之前的对话：")
@@ -82,12 +103,16 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
     now = datetime.datetime.now()
     lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
     lines.append(f"用户这句：{text}")
+    want = wanted_length(text)  # 要长文：照样不想直接写，只是放宽长度、多等一会儿
+    if want:
+        lines.append(f"用户要的是长文，写够大约 {want} 字，不要拆成几条")
+    long = {"max_seconds": 40 + want / WRITE_CPS} if want else {}
     raw = ask_json(llm, [Message("system", "\n\n".join(parts)), Message("user", "\n".join(lines))],
-                   temperature=0.3, think=False)
+                   temperature=0.3, think=False, **long)
     if not raw or raw.get("route") != "chat":
         return None
     answer = say(str(raw.get("answer") or ""))
-    if not 0 < len(answer) <= ANSWER_MAX:
+    if not 0 < len(answer) <= max(ANSWER_MAX, min(LONG_MAX, want * 2)):
         return None
     if "顺口追问" not in persona:  # 这次没轮到追问：结尾那句「要不要我帮你……」去掉，答完就停
         answer = drop_offer(answer) or answer

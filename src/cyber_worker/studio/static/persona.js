@@ -472,7 +472,7 @@ function testLevel(step) {
   if (to > now) Growth.celebrate(p, now);
 }
 // 平时的人格页：角色站在舞台中央，旁边是最近修炼，下面是设定
-const LOG_KIND = { edit: "修改", no: "不像我", ok: "通过" };
+const LOG_KIND = { edit: "修改", no: "不像我", ok: "通过", talk: "你说" };  // talk：在聊天里叫助手改的
 function editBody(p, key) {
   if (key === "who") return `<h4>名字</h4><input class="pn-name small" id="edit-name" maxlength="12" value="${esc(p.name)}" autocomplete="off"><h4>性别</h4>${picker(GENDERS, p.gender, "set-gender")}<h4>年龄段</h4>${picker(AGES, p.age, "set-age")}`;
   if (key === "voice") {
@@ -537,6 +537,7 @@ function memSummary() {
 }
 async function loadMem() {
   try { S.mem = await api("GET", "/api/memory"); } catch { S.mem = null; }
+  if (S.openMem && S.mem) { S.dialog = "memory"; S.memTab = S.openMem; S.openMem = null; }
   render();
 }
 async function memDo(method, url, body) {
@@ -1232,9 +1233,9 @@ MAIN.addEventListener("click", (e) => {
     if (row) { S.memEdit = `${row.dataset.memRow}#${cell.dataset.memCell}`; render(); memFocusEdit(); return; }
   }
   const t = e.target.closest("button, [data-slot-edit], [data-close], [data-play], [data-pick-move], .pn-ladder");
-  if (S.thingPick && !e.target.closest(".pn-th-k")) { S.thingPick = null; memRefreshRows(); }  // 点别处：收起类别菜单
-  if (S.thingView && e.target.classList?.contains("pn-lb")) { S.thingView = null; render(); return; }  // 点大图外面的暗处：关掉
-  if (S.memMenu && !e.target.closest(".pn-mem-more")) {  // 点别处：收起「⋯」菜单；点的是按钮就接着做那个按钮的事
+  if (S.thingPick && clickedOutside(e, ".pn-th-k")) { S.thingPick = null; memRefreshRows(); }  // 点别处：收起类别菜单
+  if (S.thingView && e.target.classList?.contains("pn-lb") && backdropClick(e, e.target)) { S.thingView = null; render(); return; }  // 点大图外面的暗处：关掉
+  if (S.memMenu && clickedOutside(e, ".pn-mem-more")) {  // 点别处：收起「⋯」菜单；点的是按钮就接着做那个按钮的事
     S.memMenu = null;
     render();
     if (!t?.matches("button")) return;
@@ -1263,7 +1264,7 @@ MAIN.addEventListener("click", (e) => {
     return;
   }
   if ("close" in d) {
-    if (t.classList.contains("pn-dialog") && e.target !== t) return;
+    if (t.classList.contains("pn-dialog") && !backdropClick(e, t)) return;  // 遮罩：按下和松开都在暗处才关
     dropPortraitChange();
     S.dialog = null; S.movePick = null; render();
     return;
@@ -1476,7 +1477,7 @@ document.addEventListener("keydown", (e) => {
 });
 // 点别处收起最近修炼
 document.addEventListener("click", (e) => {
-  if (S.logOpen && !S.dialog && !e.target.closest(".pn-side, [data-log]")) { S.logOpen = false; render(); }
+  if (S.logOpen && !S.dialog && clickedOutside(e, ".pn-side, [data-log]")) { S.logOpen = false; render(); }
 });
 // 拖动时间条选时段
 let drag = null;
@@ -1538,6 +1539,16 @@ if (preview === "new") { localStorage.removeItem(DRAFT_KEY); localStorage.remove
 
 const onInit = location.pathname === "/init";
 const retesting = onInit && params.has("reset");
+// 这个浏览器里还没有角色（换了浏览器、清过数据）：先问工作室要，有就不用重做测试
+if (!Growth.load() && !preview) {
+  try {
+    const x = new XMLHttpRequest();
+    x.open("GET", "/api/persona", false);  // 决定去哪个页面之前要知道：同步问一下，只在副本是空的时候
+    x.send();
+    const got = JSON.parse(x.responseText).persona;
+    if (got) localStorage.setItem("cw.persona", JSON.stringify(got));
+  } catch (e) { /* 问不到就当没有 */ }
+}
 const hasCharacter = !!Growth.load();
 let goTo = null;
 if (onInit) {
@@ -1558,6 +1569,8 @@ if (goTo) {
   if (onInit) S.wiz = loadDraft(retesting);
   if (retesting && !S.wiz) startRetest();
   else render();
+  // 助手改了人格（「换个温和点的语气」）：工作室推过来，页面跟着变；正在做测试、正在改一格字时不打断
+  window.addEventListener("cw:persona", () => { if (!S.wiz && !S.slotEdit && !document.activeElement?.matches("input, textarea")) render(); });
   if (!onInit) {
     if (preview === "up") Growth.celebrate(Growth.load(), Math.max(0, Growth.realm(Growth.load().xp).i - 1));
     api("GET", "/api/apps").then((a) => {
@@ -1566,7 +1579,11 @@ if (goTo) {
       if (S.hasFlow && !S.dialog && !S.adding) render();
     }).catch(() => {});
     document.getElementById("btn-tour").addEventListener("click", startTour);
-    if (!Tour.seen("cw.tour.persona")) startTour();
+    const memTab = params.get("memory");  // 从助手的「记忆更新」点「管理记忆」过来：直接打开记忆
+    if (memTab) {
+      history.replaceState(null, "", "/persona");
+      S.openMem = memTab === "skill" ? "skill" : "about";  // 记忆读回来再打开（loadMem）
+    } else if (!Tour.seen("cw.tour.persona")) startTour();
   }
 }
 loadMem();

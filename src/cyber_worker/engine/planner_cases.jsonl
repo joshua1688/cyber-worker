@@ -89,3 +89,28 @@
 {"id": "知识-查单词直接答", "task": "查一下单词 apple 是什么意思", "flows": [], "want": {"tool": "finish", "result_has": "苹果"}}
 {"id": "知识-翻译直接答", "task": "把「早上好」翻译成英文", "flows": [], "want": {"tool": "finish", "result_has": "morning"}}
 {"id": "知识-点名词典就去开", "task": "用词典查一下 apple", "flows": [], "want": {"tool": ["create_flow", "open"], "app": "词典"}}
+{"id": "只发视频链接：问或直接做", "partition": "tune", "task": "https://www.example.com/video/BV1xx411c7aa?from=share", "want": {"tool": ["ask_user", "video_download", "use_skill"]}}
+{"id": "只发本机视频：问或直接做", "partition": "tune", "task": "/Users/demo/Movies/周末徒步.mp4", "want": {"tool": ["ask_user", "video_brief", "use_skill"]}}
+{"id": "技能-追问视频里的人", "task": "绿色头发的男人一共出现了几次？第一次是什么时候？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": "use_skill", "skill": "video"}}
+{"id": "技能-追问视频里说没说", "task": "他们有没有提到宝藏埋在哪？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": ["use_skill", "video_find"]}}
+{"id": "技能-追问画面细节", "partition": "holdout", "task": "打架的时候那个戴草帽的穿的什么衣服", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": ["use_skill", "video_find"]}}
+{"id": "技能-已加载按时间找", "task": "绿色头发的男人第一次出现在哪？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"order": "time", "look_in": "picture"}}}
+{"id": "技能-已加载数次数", "partition": "holdout", "task": "草帽那个人一共出现了几次", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"tally": true}}}
+{"id": "技能-每处在干嘛", "task": "巴基每次出场都在干嘛？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"doing": true}}}
+{"id": "技能-每段发生了什么", "partition": "holdout", "task": "绿色头发的男人出现的那几段，分别是什么情况", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"doing": true}}}
+{"id": "视频-最后一次", "task": "那个戴草帽的最后一次出来是几分几秒", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"order": "time", "from_end": true}}}
+{"id": "视频-前几次", "task": "绿头发那个人前三次出现分别在哪", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"order": "time", "count": 3}}}
+{"id": "视频-全部列出", "task": "把巴基出场的镜头全给我找出来", "partition": "holdout", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"count": -1}}}
+{"id": "视频-后半段", "task": "后半段有没有人哭", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"span": [0.5, 1.0]}}}
+{"id": "视频-某事之后", "task": "打完架以后草帽说了什么", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find"}}
+{"id": "视频-台词在哪", "task": "有人说过「我要成为海贼王」吗？在哪", "partition": "holdout", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find"}}
+{"id": "视频-数次数-无关键词", "task": "这集里他们吃了几回饭", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"tally": true}}}
+{"id": "视频-讲了啥走总结", "task": "这集主要讲了什么", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": ["app_query", "finish"]}}
+{"id": "视频-视频外的事实", "task": "巴基现在的悬赏金是多少", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": ["web_search", "use_skill"]}}
+{"id": "视频-删除先问", "task": "这个视频不要了，删了吧", "partition": "holdout", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "ask_user"}}
+{"id": "视频-看画面答", "task": "草帽戴的那顶帽子是什么颜色", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find"}}
+{"id": "视频-在干嘛-口语", "task": "那个绿头发的每回出来都在搞啥", "partition": "holdout", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find", "args": {"doing": true}}}
+{"id": "视频-只下载", "task": "https://www.example.com/v/9 先下下来，别分析", "want": {"tool": ["video_download", "use_skill"]}}
+{"id": "视频-开头翻译", "task": "开头那段旁白是什么意思，翻成中文", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find"}}
+{"id": "视频-没加载也知道去找", "task": "那段打架打了多久", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": ["use_skill", "video_find"]}}
+{"id": "视频-第几集", "task": "这个海贼王是第几集来的？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。视频讲几个海盗：一个女孩假装加入小丑船长的海盗团，想偷他的宝藏，后来和两个同伴被关进牢房又逃了出来。"]], "loaded": ["video"], "want": {"tool": ["web_search", "app_query", "video_find"]}}

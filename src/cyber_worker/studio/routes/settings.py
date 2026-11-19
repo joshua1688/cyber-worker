@@ -30,6 +30,9 @@ FIELDS = {
     "play_sounds": ("executor", "play_sounds"),
     "keep_virtual_display": ("assistant", "keep_virtual_display"),
     "debug_mode": ("studio", "debug_mode"),
+    "recording_enabled": ("recording", "enabled"),
+    "recording_keep_days": ("recording", "keep_days"),
+    "recording_max_gb": ("recording", "max_gb"),
 }
 
 
@@ -49,6 +52,9 @@ class SettingsPatch(BaseModel):
     play_sounds: bool | None = None
     keep_virtual_display: bool | None = None
     debug_mode: bool | None = None
+    recording_enabled: bool | None = None
+    recording_keep_days: int | None = Field(None, ge=1, le=365)
+    recording_max_gb: float | None = Field(None, ge=1, le=2000)
 
 
 def _version() -> str:
@@ -78,9 +84,13 @@ def get_settings(request: Request):
 
 @router.patch("")
 def update(body: SettingsPatch, request: Request):
-    st = studio(request)
+    return apply(studio(request), body.model_dump(exclude_none=True))
+
+
+def apply(st, values: dict) -> dict:
+    """改设置：写回 config.toml、立即生效、推给页面。values 的键是 FIELDS 里的名字（已经校验过）。"""
     cfg = st.app.config
-    for name, value in body.model_dump(exclude_none=True).items():
+    for name, value in values.items():
         sec, key = FIELDS[name]
         setattr(getattr(cfg, sec), key, value)
         if st.app.config_path is not None:
@@ -97,6 +107,8 @@ def update(body: SettingsPatch, request: Request):
     live = getattr(st, "live", None)
     if live is not None:
         live.keep_display = cfg.assistant.keep_virtual_display
+        from cyber_worker.studio.server import recording_of
+        live.recording = recording_of(st.app)
         if not live.keep_display:
             live.release()  # 关掉保留：留着的虚拟显示器现在就关
     data = payload(st)

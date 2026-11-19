@@ -8,7 +8,17 @@ from dataclasses import replace
 import pytest
 
 from cyber_worker.engine import planner
-from cyber_worker.engine.planner import Decision, Rejected, Situation, check, describe, plan, system_prompt, tidy_steps
+from cyber_worker.engine.planner import (
+    Decision,
+    Rejected,
+    Situation,
+    check,
+    describe,
+    plan,
+    system_prompt,
+    tidy_steps,
+    tool_specs,
+)
 from cyber_worker.engine.planner_eval import evaluate, judge, load_cases, situation
 from cyber_worker.engine.ports.platform import Operation
 
@@ -340,7 +350,7 @@ def test_plan_tells_the_model_why_and_asks_again():
 
 
 def test_no_answer_means_no_action():
-    assert plan(Script("不是 JSON", "还不是"), BUILDING) is None
+    assert plan(Script("不是 JSON", "还不是", "还不是", "还不是"), BUILDING) is None  # 提醒过格式还读不懂：不动手
     assert plan(Script({"tool": "rm"}, {"tool": "rm"}, {"tool": "rm"}), BUILDING) is None
 
 
@@ -350,6 +360,30 @@ def _new(name, app, variables):
 
 
 GOLD = {
+    "视频-第几集": {"tool": "web_search", "args": {"query": "海贼王 小丑船长 女孩假装入伙 偷宝藏 关进牢房 第几集"}},
+    "技能-每处在干嘛": {"tool": "video_find", "args": {"what": "巴基", "tally": True, "doing": True}},
+    "技能-每段发生了什么": {"tool": "video_find", "args": {"what": "绿色头发的男人", "count": -1, "doing": True}},
+    "视频-最后一次": {"tool": "video_find", "args": {"what": "戴草帽的人", "order": "time", "from_end": True}},
+    "视频-前几次": {"tool": "video_find", "args": {"what": "绿头发的人", "order": "time", "count": 3}},
+    "视频-全部列出": {"tool": "video_find", "args": {"what": "巴基", "count": -1}},
+    "视频-后半段": {"tool": "video_find", "args": {"what": "有人哭", "span": [0.5, 1.0]}},
+    "视频-某事之后": {"tool": "video_find", "args": {"what": "草帽说的话", "after": "打架"}},
+    "视频-台词在哪": {"tool": "video_find", "args": {"what": "我要成为海贼王", "said": "我要成为海贼王"}},
+    "视频-数次数-无关键词": {"tool": "video_find", "args": {"what": "吃饭", "tally": True}},
+    "视频-讲了啥走总结": {"tool": "app_query", "args": {"what": "videos"}},
+    "视频-视频外的事实": {"tool": "web_search", "args": {"query": "巴基 悬赏金"}},
+    "视频-删除先问": {"tool": "ask_user", "args": {"question": "确定删掉这个视频吗？", "confirm": True}},
+    "视频-看画面答": {"tool": "video_find", "args": {"what": "戴草帽的人", "ask": "帽子是什么颜色"}},
+    "视频-在干嘛-口语": {"tool": "video_find", "args": {"what": "绿头发的人", "count": -1, "doing": True}},
+    "视频-只下载": {"tool": "video_download", "args": {"url": "https://www.example.com/v/9"}},
+    "视频-开头翻译": {"tool": "video_find", "args": {"what": "开头的旁白", "span": [0.0, 0.1], "ask": "翻成中文"}},
+    "视频-没加载也知道去找": {"tool": "use_skill", "args": {"name": "video"}},
+    "技能-追问视频里的人": {"tool": "use_skill", "args": {"name": "video"}},
+    "技能-追问视频里说没说": {"tool": "use_skill", "args": {"name": "video"}},
+    "技能-追问画面细节": {"tool": "use_skill", "args": {"name": "video"}},
+    "技能-已加载按时间找": {"tool": "video_find", "args": {"what": "绿色头发的男人", "order": "time", "count": 1,
+                                                       "look_in": "picture"}},
+    "技能-已加载数次数": {"tool": "video_find", "args": {"what": "戴草帽的人", "tally": True}},
     "复用-换数字": {"tool": "reuse_flow", "args": {"flow": "计算器算术", "inputs": {"算式": "25×4"}}},
     "复用-搜索词": {"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "机械键盘"}}},
     "复用-说法不同": {"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "人体工学椅"}}},
@@ -361,6 +395,8 @@ GOLD = {
     "新建-事情不同不能复用": _new("京东看购物车", "京东", []),
     "新建-名字不带这次内容": _new("淘宝搜索商品", "淘宝", ["商品名"]),
     "缺信息要问": {"tool": "ask_user", "args": {"question": "要搜什么？"}},
+    "只发视频链接：问或直接做": {"tool": "ask_user", "args": {"question": "打开网页看看，还是做视频分析？"}},
+    "只发本机视频：问或直接做": {"tool": "ask_user", "args": {"question": "要播放，还是做视频分析？"}},
     "下一步-弹窗挡住先关": {"tool": "click", "args": {"target": "e2"}},
     "下一步-点搜索框": {"tool": "click", "args": {"target": "e3"}},
     "下一步-输入存成变量": {"tool": "type", "args": {"text": "{商品名}"}},
@@ -451,7 +487,8 @@ GOLD = {
 def test_every_case_has_a_passing_answer():
     cases = load_cases()
     assert {c["id"] for c in cases} == set(GOLD)
-    results = evaluate(Script(*[GOLD[c["id"]] for c in cases]), cases)
+    from cyber_worker.adapters.skill_store import SkillStore
+    results = evaluate(Script(*[GOLD[c["id"]] for c in cases]), cases, skills=SkillStore())
     assert [r.why for r in results if not r.ok] == []
 
 
@@ -609,11 +646,17 @@ class ToolCaller(Script):
         return self.answers.pop(0)
 
 
-def test_native_tool_calls_are_used_and_only_allowed_tools_are_offered():
+def test_native_tool_calls_are_used_and_the_tool_list_never_changes():
+    from cyber_worker.engine.planner import tool_specs
     llm = ToolCaller(("finish", {"think": "好了", "result": "做好了"}))
     d = plan(llm, Situation(task="x", allowed_tools=("calc",)))
     assert (d.tool, d.args, d.think) == ("finish", {"result": "做好了"}, "好了")
-    assert "calc" in llm.tools and "route" not in llm.tools and "reuse_flow" in llm.tools
+    # 工具定义排在提示词最前面：每一步都一样，前缀缓存才不会整段作废（能不能用由 check 拦）
+    same = tool_specs(Situation(task="x"))
+    for s in (Situation(task="x", allowed_tools=("calc",)), Situation(task="x", jobs=("game1：玩",)),
+              Situation(task="x", new_words=("几分了",))):
+        assert tool_specs(s) == same
+    assert "calc" in llm.tools and "route" in llm.tools
 
 
 def test_a_native_tool_call_can_answer_an_interjection():
@@ -622,10 +665,9 @@ def test_a_native_tool_call_can_answer_an_interjection():
     d = plan(llm, s)
     assert d.tool == "wait_agent" and d.reply == "这局 99 分了" and "reply" not in d.args
     from cyber_worker.engine.planner import tool_specs
-    def offers_reply(s):
-        return all("reply" in t["function"]["parameters"]["properties"] for t in tool_specs(s))
-    assert offers_reply(s) and not any("reply" in t["function"]["parameters"]["properties"]
-                                       for t in tool_specs(Situation(task="x")))
+    assert all("reply" in t["function"]["parameters"]["properties"] for t in tool_specs(s))   # 每个工具都能顺带回一句
+    assert check({"tool": "finish", "args": {"result": "好"}, "think": "", "reply": "多嘴"},
+                 Situation(task="x")).reply == ""   # 没插话：写了也不要
 
 
 def test_a_rejected_tool_call_is_shown_back_and_asked_again():
@@ -770,6 +812,16 @@ def test_quick_chat_answers_small_talk_and_hands_work_back():
     assert llm.seen[0][1]["think"] is False and "说话简短" in llm.seen[0][0][0].content
     assert quick_chat(L('{"route": "task"}'), "打开微信") is None  # 要动手：交回完整规划
     assert quick_chat(L("看不懂的回答"), "你好") is None
+    essay = "哈" * 1500
+    said = json.dumps({"route": "chat", "answer": essay})
+    long = L(said)
+    assert quick_chat(long, "给我整个1500字的") == essay   # 要长文：照样走短路，不嫌长
+    assert long.seen[0][1]["max_seconds"] > 100 and "max_seconds" not in llm.seen[0][1]   # 按字数多等一会儿
+    assert quick_chat(L(said), "你好") is None   # 没要长文：太长就不算闲聊
+    knows = L('{"route": "task"}')  # 认得用户分析过的视频：问到里面的事交给能查视频的那条路
+    videos = ("wsyzym3u8 2026-11-18 22.13：海贼王，娜美想偷巴基的宝藏",)
+    assert quick_chat(knows, "海贼王里娜美想偷谁的宝藏？", videos=videos) is None
+    assert "wsyzym3u8 2026-11-18 22.13：海贼王" in knows.seen[0][0][0].content
 
 
 def test_after_two_timeouts_a_game_stops_waiting_for_thinking():
@@ -834,10 +886,210 @@ def test_while_a_background_job_runs_the_model_only_waits_answers_or_stops_it():
     for tool, args in (("finish", {"result": "玩完了"}), ("open", {"target": "计算器"})):
         with pytest.raises(Rejected, match="后台任务还在跑"):
             check({"tool": tool, "args": args, "think": "x"}, busy)
+    quiet = Situation(task="分析这个视频", jobs=("video1：视频分析，已完成 40%",))
+    with pytest.raises(Rejected, match="用户没叫停"):   # 用户没说话：模型自己不能停掉再重来
+        check({"tool": "job_kill", "args": {"job": "video1"}, "think": "上一个还在分析，先停掉它"}, quiet)
+    told = Situation(task="分析这个视频", jobs=quiet.jobs, steers=("别分析了",))
+    assert check({"tool": "job_kill", "args": {"job": "video1"}, "think": "停"}, told).tool == "job_kill"
     idle = Situation(task="贪吃蛇连续玩3局")
     with pytest.raises(Rejected, match="没有在跑的后台任务"):
         check({"tool": "wait_agent", "args": {}, "think": "等"}, idle)
-    def names(s):
-        return {t["function"]["name"] for t in tool_specs(s)}
-    assert {"wait_agent", "job_kill"} <= names(busy) and not {"wait_agent", "job_kill"} & names(idle)
+    assert tool_specs(busy) == tool_specs(idle)   # 工具列表不变，跑着时只能用哪几个由 check 拦
     assert "后台任务" in describe(busy) and "game1" in describe(busy)
+
+
+def test_each_step_says_what_day_it_is():
+    import datetime
+
+    from cyber_worker.engine.planner import Situation, describe
+    text = describe(Situation(task="查下明天的天气", now=datetime.datetime(2026, 11, 15, 10, 22)))
+    assert "现在：2026-11-15 星期日 10:22" in text  # 「明天」是 16 号星期一，不靠程序画面猜
+
+
+def test_play_game_rounds_follow_what_the_user_said():
+    """说了几局就玩几局：模型把「回放流程打开游戏」算成一局、只安排 2 局，也改回 3 局；已经玩完的局数要减掉。"""
+    from cyber_worker.engine.planner import Situation, check, rounds_wanted
+    assert rounds_wanted("贪吃蛇连续玩3局") == 3 and rounds_wanted("来两盘贪吃蛇") == 2 and rounds_wanted("玩贪吃蛇") is None
+    raw = {"think": "", "tool": "play_game", "args": {"rounds": 2}}
+    s = Situation(task="贪吃蛇连续玩3局", building="玩贪吃蛇", allowed_tools=frozenset({"play_game"}))
+    assert check(raw, s).args["rounds"] == 3
+    s2 = Situation(task="贪吃蛇连续玩3局", building="玩贪吃蛇", allowed_tools=frozenset({"play_game"}),
+                   done=("play_game：玩了 1 局，每局得分：40",))
+    assert check(raw, s2).args["rounds"] == 2
+
+
+LINK = "https://www.example.com/video/abc?from=share&t=1"
+
+
+def test_a_bare_link_is_the_models_call_ask_or_do():
+    s = Situation(task=LINK, allowed_tools=("video_download",))
+    assert check({"tool": "video_download", "args": {"url": LINK}}, s).tool == "video_download"  # 不硬拦：模型定
+    asked = check({"tool": "ask_user", "args": {"question": "是要做视频分析吗？"}}, s)  # 只发来链接时问一句也不算多余
+    assert asked.tool == "ask_user"
+
+def test_an_open_that_failed_is_not_tried_again_as_is():
+    s = Situation(task="看看这个网页", done=("打开 https://www.example.com/video/abc 失败：Safari已经开着了",))
+    with pytest.raises(Rejected, match="刚才打开失败了"):
+        check({"tool": "open", "args": {"target": LINK}}, s)  # 同一个网页，参数不同也算
+    assert check({"tool": "open", "args": {"target": "https://www.example.com/other"}}, s).tool == "open"
+
+
+def test_a_bare_link_brings_the_video_tools_along():
+    from cyber_worker.adapters.skill_store import SkillStore
+    store = SkillStore()
+    assert "video_brief" not in store.layers(LINK).tools
+    with_video = store.layers(f"{LINK} 2", also=("video",))  # 你回了「2」：工具还在
+    assert {"video_download", "video_brief"} <= set(with_video.tools)
+    assert planner.only_input(LINK) and not planner.only_input(f"看看 {LINK}")
+
+
+def test_a_habit_is_followed_and_said_out_loud():
+    from cyber_worker.engine.planner import Situation, describe
+
+    s = Situation(task="https://www.bilibili.com/video/BV1x/", screen=[], operations=[], habit="只下载")
+    assert "照用户的习惯直接「只下载」" in describe(s) and "照习惯做的" not in describe(s)
+    s = Situation(task="分析一下 https://www.bilibili.com/video/BV1x/", screen=[], operations=[], habit="只下载")
+    assert "照用户的习惯" not in describe(s)
+
+
+ACTIONS = (("persona.stat", "个性", "change"), ("schedule.add", "新建定时", "change"),
+           ("schedule.change", "改定时", "change"), ("schedule.delete", "删定时", "delete"))
+
+
+def test_app_do_checks_the_action_rules_ids_and_asks_before_deleting():
+    s = Situation(task="每天 9 点看一下评论", actions=ACTIONS)
+    add = {"action": "schedule.add", "args": {"name": "看评论", "say": "看一下评论", "at": "09:00"}}
+    assert check({"tool": "app_do", "think": "建定时", "args": add}, s).args == add
+    with pytest.raises(Rejected, match="清单里没有"):
+        check({"tool": "app_do", "think": "x", "args": {"action": "video.delete"}}, s)
+    with pytest.raises(Rejected, match="什么时候"):
+        check({"tool": "app_do", "think": "x", "args": {"action": "schedule.add", "args": {"say": "看一下评论"}}}, s)
+    with pytest.raises(Rejected, match="最短"):
+        check({"tool": "app_do", "think": "x", "args": {"action": "schedule.add", "args": {"say": "看", "every_minutes": 1}}},
+              s)
+    has = Situation(task="改成两小时一次", actions=ACTIONS, schedules=((3, "「看家庭群」每 30 分钟：看一下家庭群"),))
+    change = {"action": "schedule.change", "args": {"id": "3", "every_minutes": 120}}
+    assert check({"tool": "app_do", "think": "x", "args": change}, has).args["args"]["id"] == 3
+    with pytest.raises(Rejected, match="先用 ask_user"):   # 删除：没问过用户不能删
+        check({"tool": "app_do", "think": "x", "args": {"action": "schedule.delete", "args": {"id": 3}}}, has)
+    asked = Situation(task="删掉看家庭群", actions=ACTIONS, schedules=has.schedules,
+                      done=("问了用户「确认删除？」，用户回答：删除",))
+    delete = {"action": "schedule.delete", "args": {"id": 3}}
+    assert check({"tool": "app_do", "think": "x", "args": delete}, asked).tool == "app_do"
+    assert "#3 「看家庭群」" in describe(has) and "persona.stat" in describe(has)
+    for rule in ({"at": "09:00", "days": "工作日"}, {"at": "09:00", "monthday": 1}, {"once": "2026-11-19 15:00"},
+                 {"every_minutes": 60, "between": "09:00-18:00"}):
+        ok = {"action": "schedule.add", "args": {"name": "x", "say": "看一下", **rule}}
+        assert check({"tool": "app_do", "think": "x", "args": ok}, s).tool == "app_do"
+    with pytest.raises(Rejected, match="时间段"):
+        bad = {"action": "schedule.change", "args": {"id": 3, "between": "18:00-09:00"}}
+        check({"tool": "app_do", "think": "x", "args": bad}, has)
+
+
+def test_delete_confirmation_and_option_changes():
+    s = Situation(task="把那个视频删了")
+    ask = {"question": "确认删除「手冲咖啡」？", "confirm": "视频和分镜一起删"}
+    got = check({"tool": "ask_user", "think": "删之前问", "args": ask}, s)
+    assert [o["title"] for o in got.args["options"]] == ["删除", "算了"] and got.args["options"][0]["danger"] is True
+    options = [{"title": "温和一点", "detail": "不冲你", "changes": ["脾气 −2"]},
+               {"title": "活泼一点", "changes": ["活泼 +2", "表情 +1"]}]
+    tone = check({"tool": "ask_user", "think": "问往哪边", "args": {"question": "换成哪种语气？", "options": options}}, s)
+    assert tone.args["options"][1]["changes"] == ["活泼 +2", "表情 +1"]
+
+
+def test_common_ways_to_ask_for_a_download_reach_the_video_helper():
+    from cyber_worker.adapters.skill_store import SkillStore
+    s = SkillStore()
+    for words in ("https://example.com/a/1 把这个网页里的视频下下来", "下载这个网页的视频", "把这个视频下载下来",
+                  "帮我把这里的视频下载一下"):
+        assert "video" in [k.key for k in s.layers(words).entries], words
+
+
+def test_skills_are_loaded_by_name_from_the_catalog():
+    cat = (("video", "视频帮手", "下载视频、视频分析、在分析过的视频里找人", ("video_download", "video_brief", "video_find")),)
+    s = Situation(task="绿色头发的男人出现了几次", catalog=cat)
+    assert check({"tool": "use_skill", "args": {"name": "video"}}, s).args == {"name": "video"}
+    with pytest.raises(Rejected, match="没有"):
+        check({"tool": "use_skill", "args": {"name": "videos"}}, s)
+    with pytest.raises(Rejected, match="已经在手上"):
+        check({"tool": "use_skill", "args": {"name": "video"}}, replace(s, loaded=("video",)))
+    with pytest.raises(Rejected, match="use_skill"):  # 工具属于没加载的技能：告诉它先加载哪项
+        check({"tool": "video_find", "args": {"what": "绿色头发的男人"}}, s)
+    assert "use_skill" in {t["function"]["name"] for t in tool_specs(s)}
+    assert "use_skill" not in {t["function"]["name"] for t in tool_specs(Situation(task="x"))}
+
+
+def test_show_needs_the_content_of_its_kind():
+    s = Situation(task="都找出来")
+    assert check({"tool": "show", "args": {"kind": "grid", "groups": [{"shots": [3, 4]}]}}, s).tool == "show"
+    for args, why in (({"kind": "card"}, "只能是"), ({"kind": "table"}, "cells"),
+                      ({"kind": "image", "shots": [1, 2, 3]}, "最多两张")):
+        with pytest.raises(Rejected, match=why):
+            check({"tool": "show", "args": args}, s)
+
+
+def test_the_same_kind_of_show_is_not_given_twice():
+    s = Situation(task="都找出来", done=(f"{planner.SHOWN}拼图（卡片接在你的回答后面）",))
+    with pytest.raises(Rejected, match="finish"):
+        check({"tool": "show", "args": {"kind": "grid", "groups": [{"shots": [3]}]}}, s)
+    assert check({"tool": "show", "args": {"kind": "table", "cells": [["1:12", "上山"]]}}, s).tool == "show"  # 换一种可以
+
+
+def test_show_may_carry_the_final_answer_but_not_a_still_working_one():
+    s = Situation(task="看一下他第一次出现的镜头")
+    got = check({"tool": "show", "args": {"kind": "image", "shots": [3], "answer": "他第一次出现在山脚下"}}, s)
+    assert got.args["answer"] == "他第一次出现在山脚下"
+    with pytest.raises(Rejected, match="answer"):
+        check({"tool": "show", "args": {"kind": "image", "shots": [3], "answer": "正在继续找"}}, s)
+
+
+def test_web_fetch_reads_only_addresses_that_came_from_a_search_or_the_user():
+    found = "搜索「土豆姐」：2 条结果\n1. Lauren Tan: Bio\n   https://ai.engineer/speakers/lauren-tan"
+    s = Situation(task="土豆姐为什么叫土豆姐", done=(found,))
+    assert check({"tool": "web_fetch", "args": {"url": "https://ai.engineer/speakers/lauren-tan"}}, s).tool == "web_fetch"
+    with pytest.raises(Rejected, match="web_search"):  # 不是查到的、也不是用户给的：不读
+        check({"tool": "web_fetch", "args": {"url": "https://evil.example.com/?q=secret"}}, s)
+    many = Situation(task="查", done=tuple(f"搜索「第{i}次」：结果" for i in range(planner.SEARCH_MAX)))
+    with pytest.raises(Rejected, match="已经搜了"):
+        check({"tool": "web_search", "args": {"query": "再搜一次"}}, many)
+
+
+def test_a_suggestion_never_proposes_sending_paying_or_deleting():
+    s = Situation(task="分析一下")
+    ok = check({"tool": "finish", "args": {"result": "好了", "suggest": "把这个视频改名叫「海贼王 第 1 集」"}}, s)
+    assert ok.args["suggest"] == "把这个视频改名叫「海贼王 第 1 集」"
+    for risky in ("把这个视频删了", "发给张三看看", "x" * 80):
+        assert check({"tool": "finish", "args": {"result": "好了", "suggest": risky}}, s).args["suggest"] == ""
+
+
+def test_a_total_from_a_tool_result_is_not_held_back_for_scrolling():
+    # 「一共看了多少小时」答案来自查视频（没在画面上翻内容）：不该要求「滚到头」
+    s = Situation(task="讲短剧那个博主一共看了多少小时", done=("查 videos：- 某视频 总结：一共看了 640 小时",))
+    assert check({"tool": "finish", "args": {"result": "一共 640 小时"}, "think": ""}, s).tool == "finish"
+
+
+def test_an_unreadable_answer_gets_one_more_try_with_a_format_reminder():
+    from cyber_worker.engine.planner import UNREADABLE
+    llm = Script("这不是 JSON", "还是不是", '{"think": "", "tool": "finish", "args": {"result": "好了"}}')
+    d = plan(llm, Situation(task="x"))
+    assert d is not None and d.tool == "finish"
+    assert any(m.content == UNREADABLE for m in llm.asked[-1])
+
+
+def test_ending_with_an_offer_to_look_it_up_means_look_it_up_first():
+    raw = {"tool": "finish", "think": "", "args": {"result": "视频里没提到他的名字。要我上网搜一下吗？"}}
+    with pytest.raises(Rejected, match="web_search"):
+        check(raw, Situation(task="那个人叫什么"))
+    searched = Situation(task="那个人叫什么", done=("搜索「某某 名字」：0 条结果",))
+    assert check(raw, searched).tool == "finish"            # 查过了还没有：照实说、再问别的办法都行
+    plain = {"tool": "finish", "think": "", "args": {"result": "一共 3 处。要我把截图发给你吗？"}}
+    assert check(plain, Situation(task="出现了几次")).tool == "finish"   # 不是提议上网查的：不管
+
+
+def test_a_clear_app_change_can_carry_its_answer():
+    s = Situation(task="把音效关了", actions=(("setting.set", "改设置", "change"),))
+    d = check({"tool": "app_do", "think": "", "args": {"action": "setting.set", "args": {"key": "play_sounds", "value": False},
+                                                        "answer": "音效关了。"}}, s)
+    assert d.args["answer"] == "音效关了。" and d.args["action"] == "setting.set"
+    with pytest.raises(Rejected, match="最后回答"):
+        check({"tool": "app_do", "think": "", "args": {"action": "setting.set", "args": {}, "answer": "正在改"}}, s)

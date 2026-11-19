@@ -757,7 +757,10 @@ const Greet = (() => {
     const left = Math.min(Math.max(16, cx + tip + half - w), innerWidth - 16 - w);
     b.style.left = `${left}px`;
     b.style.right = "auto";
-    b.style.bottom = `${Math.min(innerHeight - r.top + 12, innerHeight - h - 8)}px`;
+    // 全屏底栏里的头像：和你说的那句一样，对着输入框的上边留 10，两边气泡一样高
+    const bar = face.closest(".fs-bar")?.getBoundingClientRect();
+    const above = bar ? innerHeight - bar.top + 10 : innerHeight - r.top + 12;
+    b.style.bottom = `${Math.min(above, innerHeight - h - 8)}px`;
     b.style.setProperty("--tip-size", `${size}px`);
     b.style.setProperty("--tip", `${Math.min(Math.max(8, left + w - cx - half), w - 8 - size)}px`);
   }
@@ -780,8 +783,57 @@ const Greet = (() => {
   // 干活时插的话它读到了：点一下头，说它回的那句；模型没回就说一句「收到」
   function ack(face, body, open, text = "") {
     const say = text ? { title: text } : voicedPick("ack");
+    const p = pondering;
+    pondering = null;
+    if (p?.b.isConnected && p.face === face) {  // 头像上正冒着「思考中」：就在这个气泡里开口，不收起来再冒一个
+      const fresh = bubble(say, 0, open);
+      state.parts.splice(state.parts.indexOf(fresh), 1);
+      p.b.replaceChildren(...fresh.childNodes);
+      fresh.remove();
+      p.b.classList.remove("greet-think");
+      aim(p.b, face);
+      if (!calm() && body) busy.anims.push(body.animate(BUSY_MOVES.nod, { duration: MOVE_MS, easing: "ease-in-out" }));
+      linger(p.b, say.title);
+      return say.title;
+    }
     act(say, "nod", face, body, open);
     return say.title;  // 实际说出口的那句：链里照这个记
+  }
+  // 你插了话、它还在想：头像上先冒「思考中」（html 由聊天窗那边给，和窗口里那行一样跳、闪），想好了 ack 在原处换成回的话
+  let pondering = null;
+  function think(face, open, html) {
+    if (!face?.isConnected) return;
+    if (pondering?.b.isConnected && pondering.face === face) return;  // 还在想：你又说一句，接着想，不重新冒
+    busy.run++;
+    busy.timers.splice(0).forEach(clearTimeout);
+    busy.parts.splice(0).forEach((n) => n.remove());  // 永远只有一个气泡
+    const b = bubble({ title: "" }, 0, open);
+    state.parts.splice(state.parts.indexOf(b), 1);
+    busy.parts.push(b);
+    b.classList.add("greet-tease", "greet-think");
+    b.firstChild.innerHTML = html;
+    aim(b, face);
+    pondering = { b, face };
+    const my = busy.run;  // 想得太久（出错、断线）：一分钟后自己收掉，不一直挂着
+    busy.timers.push(setTimeout(() => { if (my === busy.run) unthink(); }, 60000));
+  }
+  // 想完了却没回话（或这件事已经结束）：「思考中」悄悄收掉
+  function unthink() {
+    const p = pondering;
+    pondering = null;
+    if (!p?.b.isConnected) return;
+    p.b.classList.add("greet-bye");
+    setTimeout(() => p.b.remove(), 400);
+  }
+  // 气泡说完留一会儿再走；鼠标放上去就不走
+  function linger(b, title) {
+    let timer;
+    const leave = () => { b.classList.add("greet-bye"); busy.timers.push(setTimeout(() => b.remove(), 400)); };
+    const typed = ([...title].length * .05 + .2) * 1000;
+    const arm = (ms) => { clearTimeout(timer); timer = setTimeout(leave, ms); busy.timers.push(timer); };
+    arm(typed + SHOW_MS);
+    b.addEventListener("mouseenter", () => clearTimeout(timer));
+    b.addEventListener("mouseleave", () => arm(CLEAR_MS));
   }
 
   // 先做小动作，做完再冒气泡
@@ -796,13 +848,7 @@ const Greet = (() => {
       busy.parts.push(b);
       b.classList.add("greet-tease");
       aim(b, face);
-      let timer;
-      const leave = () => { b.classList.add("greet-bye"); busy.timers.push(setTimeout(() => b.remove(), 400)); };
-      const typed = ([...say.title].length * .05 + .2) * 1000;
-      const arm = (ms) => { clearTimeout(timer); timer = setTimeout(leave, ms); busy.timers.push(timer); };
-      arm(typed + SHOW_MS);
-      b.addEventListener("mouseenter", () => clearTimeout(timer));
-      b.addEventListener("mouseleave", () => arm(CLEAR_MS));
+      linger(b, say.title);
     };
     if (calm() || !body) { talk(); return; }
     wait(BEAT_IN, () => {
@@ -818,5 +864,5 @@ const Greet = (() => {
     });
   }
 
-  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, hush };
+  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, think, unthink, hush };
 })();

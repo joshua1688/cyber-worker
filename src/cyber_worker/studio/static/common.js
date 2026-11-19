@@ -43,6 +43,7 @@ const ICON_PATHS = {
   skip: '<path d="M5 5l8 7-8 7zM19 5v14"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  down: '<path d="m19 12-7 7-7-7"/><path d="M12 5v14"/>',
   square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
   diamond: '<path d="M12 3l9 9-9 9-9-9z"/>',
   star4: '<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>',
@@ -53,6 +54,10 @@ const ICON_PATHS = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   scan: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
   play: '<path d="M7 4l13 8-13 8z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>',
+  "volume-low": '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  "volume-off": '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
   read: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   auto: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 3v4.5h4.5"/><path d="M12 8v4l3 2"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -60,9 +65,13 @@ const ICON_PATHS = {
   alert: '<path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
   chevron: '<path d="M6 9l6 6 6-6"/>',
+  link: '<path d="M9 7H6a5 5 0 0 0 0 10h3M15 7h3a5 5 0 0 1 0 10h-3M8 12h8"/>',
   octagon: '<path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z"/><path d="M12 8v5M12 16h.01"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   audit: '<path d="M3 6l2 2 3-3M3 13l2 2 3-3M11 7h10M11 14h10M11 20h10"/>',
+  video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/>',
+  folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h9A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  plug: '<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
   page: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>',
@@ -217,17 +226,40 @@ function reloadNotice() {
   toastBox().append(el);
 }
 
+// ---------- 「点外面」的统一规则：按下和松开都在外面才算 ----------
+// 在弹窗 / 菜单里面按下、拖到外面才松开，浏览器也会发一次 click（落在两者共同的外层，比如遮罩上），那不算点外面。
+// 所以记下每次按下时的位置，判断「点外面」时两头都看。
+const Press = { path: [] };
+document.addEventListener("pointerdown", (e) => { Press.path = e.composedPath(); }, true);
+const inPath = (path, sel) => path.some((el) => el instanceof Element && (typeof sel === "string" ? el.matches(sel) : el === sel));
+// 这次点击是不是点在 sel（选择器或元素）外面：按下和松开都不在它里面
+function clickedOutside(e, sel) {
+  return !inPath(e.composedPath(), sel) && !inPath(Press.path, sel);
+}
+// 点的是遮罩（弹窗外面的暗处）：按下和松开都直接落在遮罩元素本身
+function backdropClick(e, mask) {
+  return e.target === mask && Press.path[0] === mask;
+}
+
 // onOpen：每次（重新）连上时调用。断线期间的事件会丢，调用方应借此跟服务端对一次状态
+// 页面上的各个部分（页面自己、助手窗、角色成长）共用一条 WebSocket：第一次调用时连上，之后的只登记自己的回调
+const Events = { listeners: [], opens: [], ws: null };
 function connectEvents(onEvent, onOpen) {
+  Events.listeners.push(onEvent);
+  if (onOpen) Events.opens.push(onOpen);
+  if (Events.ws) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
   let retry = 500;
   const open = () => {
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
-    ws.onmessage = (m) => onEvent(JSON.parse(m.data));
+    const ws = Events.ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws.onmessage = (m) => {
+      const ev = JSON.parse(m.data);
+      Events.listeners.forEach((fn) => { try { fn(ev); } catch (e) { console.error(e); } });
+    };
     ws.onopen = () => {
       retry = 500;
       Build.check();
-      onOpen?.();
+      Events.opens.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
     };
     ws.onclose = () => setTimeout(open, (retry = Math.min(retry * 2, 8000)));
   };
@@ -472,3 +504,66 @@ document.addEventListener("DOMContentLoaded", () => {
     setInterval(() => document.visibilityState === "visible" && WatchPill.refresh(), 30000);
   }
 });
+
+// ---------- 直播推流：直播窗（开播按钮）和设置共用 ----------
+// 平台标识：图标库里的官方图标（/api/brand-icon）；没有的（自定义）用通用链接图标
+function brandIcon(p, cls) {
+  if (!p.icon) return `<span class="${cls} plain" aria-hidden="true">${icon("link")}</span>`;
+  return `<span class="${cls}" aria-hidden="true"><img src="/api/brand-icon/${encodeURIComponent(p.icon)}?v=2" alt="" loading="lazy"></span>`;
+}
+const platLogo = (p) => brandIcon(p, "plat-logo");
+
+// 下拉列表放进可见区域：下面放不下、上面更宽就往上展开（.up），高度不超过那一边能放下的空间
+function fitDropdown(pop, box = document.documentElement) {
+  if (!pop || pop.hidden) return;
+  pop.classList.remove("up");
+  pop.style.maxHeight = "";
+  const r = pop.getBoundingClientRect(), b = box.getBoundingClientRect(), t = pop.parentElement.getBoundingClientRect();
+  const below = b.bottom - t.bottom - 12, above = t.top - b.top - 12;
+  if (r.bottom <= b.bottom - 6) return;
+  if (above > below) pop.classList.add("up");
+  pop.style.maxHeight = `${Math.max(120, Math.min(r.height, above > below ? above : below))}px`;
+}
+
+// 直播平台下拉的选项（顺序按后台给的：国内在前、国外在后、组内按热度），attr 是选项上的 data 属性名
+function platMenu(list, current, attr) {
+  return list.map((x) => `<button type="button" class="ctx-item dd-item ${x.id === current ? "on" : ""}"
+    role="option" ${attr}="${x.id}">${platLogo(x)}<span>${escapeHtml(x.name)}</span>${x.id === current ? icon("check") : ""}</button>`).join("");
+}
+
+// 网页里找到好几个视频时让你挑（视频页下载弹窗、助手聊天里同一个样子）：一个视频一行，勾选框、缩略图（右下角时长）、
+// 第几个、清晰度 · 时长 · 大小；底下「全选」和「下载选中的 N 个」。sel：勾上的序号（Set）；done：挑过了（只看不能改）
+const PickList = {
+  label(c) {
+    const p = Math.min(c.width || 0, c.height || 0), mb = Math.round((c.bytes || 0) / 1048576);
+    return [p ? `${p}p` : "", clockText(c.seconds || 0), mb ? `${mb} MB` : ""].filter(Boolean).join(" · ");
+  },
+  html(c, sel, done = false) {
+    const items = c.items || [];
+    const rows = items.map((v, k) => `<button type="button" class="pk-row ${sel.has(k) ? "on" : ""}" data-pk="${k}" ${done ? "disabled" : ""}>
+        <span class="pk-box">${sel.has(k) ? icon("check") : ""}</span>
+        <span class="pk-thumb">${v.thumb ? `<img src="/api/videos/sniff/${encodeURIComponent(v.thumb)}" alt="" loading="lazy">` : ""}<em>${clockText(v.seconds || 0)}</em></span>
+        <span class="pk-n"><b>视频 ${k + 1}</b><small>${escapeHtml(PickList.label(v))}</small></span></button>`).join("");
+    const host = (() => { try { return new URL(c.page).hostname; } catch { return ""; } })();
+    const foot = done ? `<div class="pk-foot"><span class="pk-done">已经挑过了</span></div>`
+      : `<div class="pk-foot"><button type="button" class="linkish" data-pk-all>${sel.size === items.length ? "全不选" : "全选"}</button><span class="grow"></span>
+          <button type="button" class="btn primary" data-pk-go ${sel.size ? "" : "disabled"}>${icon("download")}下载选中的 ${sel.size} 个</button></div>`;
+    return `<div class="pk"><div class="pk-h"><span>${c.title ? `在「${escapeHtml(c.title)}」里` : "在这个网页里"}找到 ${items.length} 个视频</span><small>${escapeHtml(host)}</small></div>${rows}${foot}</div>`;
+  },
+  // 点了列表里的什么：返回新的勾选（Set），或者 "go"（要下载），或者 null（没点到）
+  click(e, c, sel) {
+    const row = e.target.closest("[data-pk]");
+    if (row) { const k = Number(row.dataset.pk), next = new Set(sel); next.has(k) ? next.delete(k) : next.add(k); return next; }
+    if (e.target.closest("[data-pk-all]")) return sel.size === (c.items || []).length ? new Set() : new Set((c.items || []).map((_, k) => k));
+    if (e.target.closest("[data-pk-go]")) return "go";
+    return null;
+  },
+  send: (id, c, sel) => api("POST", "/api/videos/pick", { id, urls: [...sel].sort((a, b) => a - b).map((k) => c.items[k].url) }),
+};
+
+// 时长 / 播放位置（同视频平台）：不到一小时 m:ss，一小时以上 h:mm:ss
+function clockText(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = String(sec % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}

@@ -89,7 +89,7 @@ def test_run_without_a_virtual_display_says_why(env):
     c, *_ = env
     assert c.get("/api/assistant/state").json() == {"supported": False, "run": None}
     r = c.post("/api/assistant/run", json={"text": "算 2+3"})
-    assert r.status_code == 400 and "macOS" in r.json()["detail"]
+    assert r.status_code == 400 and "Mac" in r.json()["detail"]
     assert c.post("/api/assistant/stop").json() == {"stopped": False}
 
 
@@ -122,7 +122,8 @@ def test_the_chat_transcript_survives_page_reloads(env):
     assert client.get("/api/assistant/transcript").json() == {"items": []}
     live = client.app.state.studio.live
     live._keep({"kind": "reach", "text": "早呀"})
-    assert client.get("/api/assistant/transcript").json()["items"] == [{"kind": "reach", "text": "早呀"}]
+    assert [{k: v for k, v in e.items() if k != "at"} for e in client.get("/api/assistant/transcript").json()["items"]] == [
+        {"kind": "reach", "text": "早呀"}]
     assert client.post("/api/assistant/forget").status_code in (404, 405)  # 不再有「页面一开就清空」
 
 
@@ -141,3 +142,44 @@ def test_the_project_ships_a_star_flow_that_is_always_there(env):
     assert st.install_defaults() == [] and "点个赞赞" in path.read_text()  # 改过的不覆盖
     path.unlink()
     assert st.install_defaults() == [star["id"]]  # 删了：补回来
+
+
+def test_cover_opens_the_fullscreen_page_with_the_pages_storage(env, monkeypatch):
+    import cyber_worker.studio.cover as cover
+
+    calls = []
+    monkeypatch.setattr(cover, "open_cover", lambda data, url, storage: calls.append((url, storage)) or True)
+    c, _, _ = env
+    r = c.post("/api/assistant/cover", json={"storage": {"cw.theme": "light", "other": "x"}})
+    assert r.json() == {"ok": True}
+    assert calls == [("http://127.0.0.1:9999/apps?cover=1", {"cw.theme": "light"})]  # 只带工作室自己的
+
+
+def test_cover_not_built_yet_falls_back_and_builds_in_background(tmp_path, monkeypatch):
+    import cyber_worker.studio.cover as cover
+
+    started = []
+    monkeypatch.setattr(cover.sys, "platform", "darwin")
+    monkeypatch.setattr(cover, "install", lambda data: started.append(data))
+    assert cover.open_cover(tmp_path, "http://127.0.0.1:9999/apps?cover=1", {}) is False
+    for _ in range(50):
+        if started:
+            break
+        __import__("time").sleep(0.01)
+    assert started == [tmp_path]
+
+
+def test_words_about_an_analysed_video_bring_the_video_helper_along(tmp_path):
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.media import library
+    from cyber_worker.studio.server import _about_videos
+    folder = tmp_path / "videos" / "周末徒步记"
+    folder.mkdir(parents=True)
+    library.save_json(folder, library.BRIEF, {"shots": []})
+    library.save_json(folder, library.SUMMARY, {"overall": "博主带着家人去爬山，山顶看日出"})
+    app = SimpleNamespace(config=SimpleNamespace(paths=SimpleNamespace(user_data=tmp_path)))
+    assert _about_videos(app, "那个视频里第几分钟到的山顶")          # 说了视频
+    assert _about_videos(app, "爬山那个博主几点看的日出")           # 词对得上那个视频的总结
+    assert not _about_videos(app, "帮我打开计算器算一下")
+    assert not _about_videos(app, "明天北京天气怎么样")

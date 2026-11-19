@@ -148,6 +148,15 @@ class SkillStore:
     def entries(self) -> list[Skill]:
         return [*self.categories.values(), *self.apps]
 
+    def catalog(self) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]:
+        """技能目录（渐进加载）：每项（英文名, 中文名, 管什么, 它给的工具），模型看了自己决定 use_skill 哪项。"""
+        out = []
+        for e in self.entries:
+            title = self.title_of(e.key) if e.group else e.name
+            desc = e.description.removeprefix(f"{e.name}：").removeprefix(f"{e.name}（")
+            out.append((e.key, title, desc, tuple(e.tools)))
+        return tuple(out)
+
     def match(self, text: str) -> tuple[Skill, ...]:
         """这句话和已做的步骤里提到了哪些程序。"""
         low = text.casefold()
@@ -172,10 +181,12 @@ class SkillStore:
         return [p for p in programs if p.casefold() not in known and not any(a in p.casefold() for a in known)
                 and self.category_of(p) is None]
 
-    def layers(self, text: str, programs: tuple[str, ...] = (), classes: dict[str, str] | None = None) -> Layers:
-        """text：任务和已做的步骤；programs：打开过的程序名；classes：问过模型、存下来的「程序 → 大类」。
-        返回从上到下的技能。"""
+    def layers(self, text: str, programs: tuple[str, ...] = (), classes: dict[str, str] | None = None,
+               also: tuple[str, ...] = ()) -> Layers:
+        """text：任务和已做的步骤；programs：打开过的程序名；classes：问过模型、存下来的「程序 → 大类」；
+        also：不管这句话说了什么都要带上的技能（大类或程序）（比如只发来一个链接：视频帮手也能拿它做事）。返回从上到下的技能。"""
         apps = list(self.match(" ".join([text, *programs])))
+        apps += [a for a in self.apps if a.key in also and a not in apps]
         cats: dict[str, Skill] = {}
 
         def add(key: str) -> None:  # 连上面几层一起：从最稳定的往下排，模型服务的前缀缓存才命中
@@ -184,6 +195,9 @@ class SkillStore:
 
         for app in apps:
             add(app.extends)
+        for key in also:
+            if key in self.categories:
+                add(key)
         known = {a.casefold() for app in apps for a in app.aliases}
         for name in programs:
             if name.casefold() in known:
@@ -192,7 +206,7 @@ class SkillStore:
             c = self.categories.get((classes or {}).get(name, "")) or self.category_of(name) or self.category_of(text)
             if c:
                 add(c.key)
-        if not cats and not programs and (c := self.category_of(text)):  # 还没打开程序：按这句话猜一类
+        if not programs and (c := self.category_of(text)):  # 还没打开程序：这句话说的那一类也算上（视频链接里带着网站名）
             add(c.key)
         ordered = sorted(cats.values(), key=lambda c: (self._root_of(self.categories, c.key),
                                                        self._depth(self.categories, c.key)))

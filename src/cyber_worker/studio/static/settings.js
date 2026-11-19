@@ -12,7 +12,10 @@ const Settings = (() => {
     ["general", "sliders", "通用"],
     ["hotkeys", "keyboard", "快捷键"],
     ["run", "play", "录制与执行"],
+    ["media", "video", "录像与直播"],
+    ["parse", "link", "解析服务"],
     ["model", "brain", "模型服务"],
+    ["push", "plug", "推送"],
     ["about", "info", "关于"],
   ];
   const OLD_SERVER = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";
@@ -23,6 +26,11 @@ const Settings = (() => {
   const hk = { items: [], msgs: {}, capturing: null };
   // 模型服务：data = GET /api/llm；check = 最近一次连接的结果；open = 展开着的下拉（provider / model）
   const llm = { data: null, check: null, open: null, seq: 0 };
+  const strm = { data: null, open: false };  // 直播推流设置（GET /api/stream）
+  // 解析服务：list = 地址列表（GET /api/parse）；checks[地址] = 检测结果；adding = 最下面多一行空框在填
+  const prs = { list: null, checks: {}, adding: false };
+  // 推送（通知渠道）：list 列表 / bot 管理一个 / add 添加
+  const push = { data: null, view: "list", bot: null, plat: "feishu", busy: false };
 
   // ---------------- 同步 ----------------
 
@@ -78,18 +86,23 @@ const Settings = (() => {
       if (e.target === dlg) e.stopImmediatePropagation();
     }, true);
     dlg.addEventListener("click", (e) => {
-      if (e.target === dlg) dlg.close(); // 点遮罩关闭
+      if (backdropClick(e, dlg)) dlg.close(); // 点遮罩关闭（在里面按下、拖到遮罩上松开不算）
       const sec = e.target.closest("[data-sec]");
       if (sec) show(sec.dataset.sec);
     });
     dlg.addEventListener("close", stopCapture);
     dlg.addEventListener("cancel", (e) => {
       if (hk.capturing) e.preventDefault(); // 录键时 Esc 只取消录键，不关窗口
+      const pin = document.activeElement?.closest?.(".px-in");
+      if (pin) { e.preventDefault(); pin.value = pin.defaultValue; prs.adding = false; pin.blur(); render(); } // 改地址时 Esc：放弃这次修改
       if (llm.open) { e.preventDefault(); llm.open = null; render(); } // 下拉开着：Esc 只收起下拉
     });
     const body = dlg.querySelector("#set-body");
     body.addEventListener("click", onBodyClick);
     body.addEventListener("change", onBodyChange);
+    body.addEventListener("focusout", (e) => {  // 新加的一行什么都没填就点开了：不留
+      if (e.target.dataset?.parseI === "new" && !e.target.value.trim()) setTimeout(() => { prs.adding = false; render(); });
+    });
     // 捕获阶段拦下按键：录键时 Ctrl+S、Delete 之类不能再触发页面自己的快捷键
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", (e) => {
@@ -108,21 +121,56 @@ const Settings = (() => {
     section = sec;
     render();
     if (sec === "model") loadLlm();
+    if (sec === "parse") loadParse();
+    if (sec === "media") loadStream();
+    if (sec === "push") loadPush();
     if (!dlg.open) dlg.showModal();
   }
 
   function show(sec) {
     stopCapture();
     llm.open = null;
+    strm.open = false;
+    prs.adding = false;
+    section = sec;
+    render();
+    prs.adding = false;
     section = sec;
     render();
     if (sec === "model") loadLlm();
+    if (sec === "parse") loadParse();
+    if (sec === "media") loadStream();
+    if (sec === "push") { push.view = "list"; loadPush(); }
+  }
+
+  async function loadPush() {
+    const r = await api("GET", "/api/notify").catch(() => null);
+    if (!r) return;
+    push.data = r;
+    if (section === "push" && dlg?.open) render();
+  }
+
+  async function loadStream() {
+    const r = await api("GET", "/api/stream").catch(() => null);
+    if (!r) return;
+    strm.data = r;
+    if (section === "media" && dlg?.open) render();
+  }
+
+  async function patchStream(body) {
+    try {
+      strm.data = await api("PATCH", "/api/stream", body);
+    } catch (e) {
+      toast(e.message, true);
+    }
+    strm.open = false;
+    render();
   }
 
   function render() {
     dlg.querySelectorAll("[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === section));
     dlg.querySelector("#set-title").textContent = SECTIONS.find((x) => x[0] === section)[2];
-    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, model, about }[section]();
+    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, media, parse: parseView, model, push: pushView, about }[section]();
   }
 
   const row = (title, desc, control, cls = "") => `
@@ -332,6 +380,92 @@ const Settings = (() => {
   }
 
 
+  // ---------------- 解析服务 ----------------
+  // 公开视频直接下不了时，下载会把链接交给这些地址一起解析，先挑最清楚的、再挑最快的。
+  // 一行一个：状态圆点 · 地址（点一下就能改，回车或点别处保存并检测）· 连接时间 · 上次解出的清晰度 · 删除
+
+  async function loadParse() {
+    const r = await api("GET", "/api/parse").catch(() => null);
+    if (!r) return toast(OLD_SERVER, true);
+    prs.list = r.services;
+    if (section === "parse" && dlg?.open) render();
+    prs.list.forEach((s) => checkParse(s.url));
+  }
+
+  async function checkParse(url) {
+    prs.checks[url] = { state: "checking" };
+    redrawParse();
+    const r = await api("POST", "/api/parse/check", { url }).catch((e) => ({ ok: false, error: e.message }));
+    prs.checks[url] = r.ok ? { state: "ok", ms: r.ms } : { state: "bad", error: r.error };
+    redrawParse();
+  }
+
+  // 检测结果是陆续回来的：重画时正在填的那一格保住（内容、光标）
+  function redrawParse() {
+    if (section !== "parse" || !dlg?.open) return;
+    const a = document.activeElement?.closest?.(".px-in");
+    const keep = a && { i: a.dataset.parseI, v: a.value, s: a.selectionStart, e: a.selectionEnd, d: a.defaultValue };
+    render();
+    if (!keep) return;
+    const b = dlg.querySelector(`.px-in[data-parse-i="${keep.i}"]`);
+    if (!b) return;
+    b.value = keep.v;
+    b.defaultValue = keep.d;
+    b.focus();
+    b.setSelectionRange(keep.s, keep.e);
+  }
+
+  async function saveParse(urls, changed) {
+    try {
+      prs.list = (await api("PUT", "/api/parse", { urls })).services;
+    } catch (e) {
+      toast(e.message, true);
+    }
+    prs.adding = false;
+    render();
+    if (changed && prs.list.some((s) => s.url === changed)) checkParse(changed);
+  }
+
+  function parseView() {
+    if (!prs.list) return `<p class="muted">正在读取…</p>`;
+    const top = Math.max(0, ...prs.list.map((s) => (prs.checks[s.url]?.state === "ok" ? s.height || 0 : 0)));
+    const input = (i, v) => `<input class="px-in" data-parse-i="${i}" value="${escapeHtml(v)}" title="${escapeHtml(v)}"
+      spellcheck="false" autocomplete="off" placeholder="粘贴解析地址，例如 https://…/?url=">`;
+    const del = (i) => `<button type="button" class="icon-btn px-del" data-parse-del="${i}" title="删除">${icon("trash")}</button>`;
+    const rows = prs.list.map((s, i) => {
+      const c = prs.checks[s.url] || { state: "checking" };
+      const cells = c.state === "ok"
+        ? `<span class="px-num">${c.ms}<small>毫秒</small></span>
+           <span class="px-num ${s.height ? (s.height === top ? "best" : "") : "dim"}" ${s.at ? `title="上次解出：${escapeHtml(s.at.replace("T", " "))}"` : ""}>${s.height ? `${s.height}p` : "—"}</span>`
+        : `<span class="px-msg ${c.state === "bad" ? "" : "wait"}">${c.state === "bad" ? escapeHtml(c.error || "连不上，检查地址") : "正在检测…"}</span>`;
+      return `<div class="px-row"><span class="px-dot ${c.state}"></span>${input(i, s.url)}${cells}${del(i)}</div>`;
+    }).join("");
+    const adding = prs.adding ? `<div class="px-row"><span class="px-dot"></span>${input("new", "")}<span></span><span></span><span></span></div>` : "";
+    const head = rows || adding ? `<div class="px-head"><span></span><span>地址</span><span>连接时间</span><span>清晰度</span><span></span></div>` : "";
+    return `
+      <div class="set-group px">
+        <p class="muted px-lead">公开视频直接下不了时，所有地址一起解析：先挑最清楚的，再挑最快的</p>
+        ${head}${rows}${adding}
+        <button type="button" class="btn px-add" data-parse-add>${icon("plus")}添加解析地址</button>
+      </div>`;
+  }
+
+  function onParseChange(e) {
+    const i = e.target.dataset.parseI;
+    const urls = prs.list.map((s) => s.url);
+    const v = e.target.value.trim();
+    if (i === "new") {
+      if (!v) { prs.adding = false; return render(); }
+      urls.push(v);
+    } else if (v) {
+      if (v === urls[i]) return;
+      urls[i] = v;
+    } else {
+      urls.splice(i, 1);  // 改成空 = 不要这一个
+    }
+    return saveParse(urls, v);
+  }
+
   // ---------------- 模型服务 ----------------
   // 只做两件事：选服务商、填地址（本地）或密钥（云端）。填完自动连，模型自动列出、自动选上（只有一个就一项）
 
@@ -423,6 +557,168 @@ const Settings = (() => {
 
   // ---------------- 关于 ----------------
 
+  // ---------------- 录像与直播 ----------------
+
+  function media() {
+    const gb = `<span class="num-unit"><input type="number" class="input" data-set="recording_max_gb"
+      min="1" max="2000" step="1" value="${data.recording_max_gb}"><span class="muted">GB</span></span>`;
+    return `
+      <div class="set-group">
+        <div class="set-group-head"><b>录像</b></div>
+        ${row("自动录像", "玩游戏时每一局自动录一个视频，存在本机。录下来的就是直播窗口里看到的样子，右上角带「赛博打工人」水印", sw("recording_enabled"))}
+        ${row("保留几天", "超过这么多天的录像自动删掉", days("recording_keep_days", 1, 365))}
+        ${row("最多占用", "录像加起来超过这么大，先删最旧的", gb)}
+        ${row("存放位置", `<span title="${escapeHtml(`${data.user_data}/recordings`)}">${escapeHtml(`${String(data.user_data).split(/[\\/]/).pop()}/recordings`)}</span>`,
+          `<button type="button" class="btn sm" data-open-recordings>打开文件夹</button>`)}
+      </div>
+      ${streamGroup()}`;
+  }
+
+  function streamGroup() {
+    const d = strm.data;
+    if (!d) return "";
+    const p = d.platforms.find((x) => x.id === d.platform) || d.platforms[0];
+    const items = platMenu(d.platforms, d.platform, "data-stream-plat");
+    const plat = `<div class="dd stream-dd"><button type="button" class="dd-trigger" data-stream-dd aria-haspopup="listbox"
+        aria-expanded="${strm.open}">${platLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
+        <div class="menu dd-pop" role="listbox" ${strm.open ? "" : "hidden"}>${items}</div></div>`;
+    const keyPh = d.has_key ? `••••••••${d.key_tail || ""}` : "粘贴推流码";
+    const get = p.key_link ? ` · <a href="${escapeHtml(p.key_link)}" target="_blank" rel="noopener">${escapeHtml(p.key_label)} ›</a>` : "";
+    const qNote = d.qualities.map((x) => `${x.label} ${x.note}`).join(" · ");
+    const live = ["connecting", "live", "reconnecting", "switching"].includes(d.status?.state);
+    return `
+      <div class="set-group">
+        <div class="set-group-head"><b>直播</b></div>
+        ${row("直播平台", "开播时推到这里", plat)}
+        ${row("推流地址", `在直播平台的开播设置里复制${get}`, `<input class="input stream-in" data-stream="url" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(`例如 ${p.example || p.url}`)}" value="${escapeHtml(d.url)}">`)}
+        ${row("推流码", `只存在本机，不会显示出来${get}`, `<input class="input stream-in" type="password" data-stream="key" autocomplete="off" placeholder="${escapeHtml(keyPh)}">`)}
+        ${row("清晰度", live ? `${qNote}；直播中点一下就换，会断一两秒` : qNote,
+          `<div class="seg" role="radiogroup" aria-label="清晰度">${d.qualities.map((x) => `<button type="button" data-stream-q="${x.id}" class="${x.id === d.quality ? "on" : ""}">${escapeHtml(x.label)}</button>`).join("")}</div>`)}
+      </div>`;
+  }
+
+  // ---------------- 推送 ----------------
+
+  const botLogo = (p, big = false) => brandIcon(p, `bot-logo${big ? " big" : ""}`);
+  const platOf = (id) => push.data.platforms.find((p) => p.id === id) || push.data.platforms[0];
+  const botTitle = (b) => { const p = platOf(b.platform); return b.name && b.name !== p.name ? `${p.name} · ${b.name}` : p.name; };
+  function botState(b) {
+    if (b.state === "error") return `<span class="bot-st bad">${escapeHtml(b.note || "连不上")}</span>`;
+    if (b.state === "binding") return `<span class="bot-st warn">${escapeHtml(b.note || "等你绑定")}</span>`;
+    return `<span class="bot-st ok">${b.two_way ? "双向" : "仅推送"}</span>`;
+  }
+
+  function pushView() {
+    if (!push.data) return `<p class="muted">正在读取…</p>`;
+    if (push.view === "add") return pushAdd();
+    const bot = push.view === "bot" && push.data.bots.find((b) => b.id === push.bot);
+    if (bot) return pushBot(bot);
+    const rows = push.data.bots.map((b) => `
+      <button type="button" class="push-row" data-push-bot="${escapeHtml(b.id)}">
+        ${botLogo(platOf(b.platform))}<span class="push-name"><b>${escapeHtml(botTitle(b))}</b>${botState(b)}</span>${icon("chevron")}
+      </button>`).join("");
+    return `
+      <div class="set-group push-list">
+        ${rows || `<p class="muted push-empty">把助手连到你常用的聊天软件：它问你问题、审核里有待处理的、任务做完了，都推给你；双向的还能直接在里面回答、派活。</p>`}
+        <button type="button" class="btn push-add" data-push-new>${icon("plus")}添加机器人</button>
+      </div>`;
+  }
+
+  function pushBot(b) {
+    const p = platOf(b.platform);
+    const status = b.state === "connected" ? `<span class="bot-st ok">已连接 · ${b.two_way ? "双向" : "仅推送"}</span>` : botState(b);
+    const kinds = push.data.kinds.map((k) => row(escapeHtml(k.title), escapeHtml((b.two_way ? k.two_way : k.push_only).replace("{name}", p.name)),
+      `<label class="switch"><input type="checkbox" data-push-ev="${k.id}" ${b.events.includes(k.id) ? "checked" : ""}><span></span></label>`)).join("");
+    return `
+      <button type="button" class="push-back" data-push-back>${icon("chevron")}推送</button>
+      <div class="push-head">${botLogo(p, true)}<span class="push-name"><b>${escapeHtml(botTitle(b))}</b>${status}</span>
+        <span class="push-acts"><button type="button" class="btn sm" data-push-test ${push.busy ? "disabled" : ""}>发测试消息</button>
+        <button type="button" class="btn sm" data-push-del>删除</button></span></div>
+      <div class="set-group"><div class="set-group-head"><b>推什么</b></div>${kinds}</div>
+      ${b.two_way ? `<div class="set-group"><div class="set-group-head"><b>回过来</b></div>
+        ${row(`在${escapeHtml(p.name)}里给助手派任务`, "像在助手小窗里说话一样：派活、回答它的问题、批准审核",
+          `<label class="switch"><input type="checkbox" data-push-in ${b.inbound ? "checked" : ""}><span></span></label>`)}</div>` : ""}`;
+  }
+
+  function pushAdd() {
+    const p = platOf(push.plat);
+    const cards = push.data.platforms.map((x) => `
+      <button type="button" class="push-card ${x.id === p.id ? "on" : ""}" data-push-plat="${x.id}" aria-pressed="${x.id === p.id}">
+        ${botLogo(x, true)}<b>${escapeHtml(x.name)}</b><small>${x.two_way ? "双向" : "仅推送"}${x.recommended ? " · 推荐" : ""}</small>
+      </button>`).join("");
+    const fields = p.fields.map((f) => `<label class="push-f"><span>${escapeHtml(f.label)}</span>
+      <input class="input" data-push-f="${f.key}" ${f.secret ? 'type="password"' : ""} spellcheck="false" autocomplete="off" placeholder="${escapeHtml(f.placeholder)}"></label>`).join("");
+    return `
+      ${push.data.bots.length ? `<button type="button" class="push-back" data-push-back>${icon("chevron")}推送</button>` : ""}
+      <p class="muted push-lead">选一个你常用的聊天软件</p>
+      <div class="push-grid">${cards}</div>
+      <ol class="push-steps">${p.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
+      ${fields}
+      <button type="button" class="btn primary push-go" data-push-connect ${push.busy ? "disabled" : ""}>${push.busy ? "正在连接…" : "连接"}</button>
+      <p class="muted push-note">密钥只存在本机。推送的内容（截图、对话）会经过${escapeHtml(p.name)}</p>`;
+  }
+
+  async function pushCall(method, path, body) {
+    push.busy = true; render();
+    try {
+      return await api(method, path, body);
+    } catch (e) {
+      toast(e.message, true);
+      return null;
+    } finally {
+      push.busy = false;
+    }
+  }
+
+  async function onPushClick(e) {
+    const t = e.target;
+    const bot = t.closest("[data-push-bot]");
+    if (bot) { push.view = "bot"; push.bot = bot.dataset.pushBot; return render(); }
+    if (t.closest("[data-push-new]")) { push.view = "add"; return render(); }
+    if (t.closest("[data-push-back]")) { push.view = "list"; return loadPush(); }
+    const plat = t.closest("[data-push-plat]");
+    if (plat) { push.plat = plat.dataset.pushPlat; return render(); }
+    if (t.closest("[data-push-connect]")) {
+      const values = Object.fromEntries([...dlg.querySelectorAll("[data-push-f]")].map((i) => [i.dataset.pushF, i.value.trim()]));
+      const r = await pushCall("POST", "/api/notify", { platform: push.plat, values });
+      if (r) {
+        toast(r.state === "binding" ? `连上了：${r.note}` : "连上了，发了一条测试消息");
+        push.view = "bot"; push.bot = r.id;
+        return loadPush();
+      }
+      return render();
+    }
+    if (t.closest("[data-push-test]")) {
+      const r = await pushCall("POST", `/api/notify/${push.bot}/test`, {});
+      if (r) toast("发了，去看看收到没有");
+      return loadPush();
+    }
+    const del = t.closest("[data-push-del]");
+    if (del) {
+      return confirmClick(del, "确认删除", async () => {
+        const r = await pushCall("DELETE", `/api/notify/${push.bot}`);
+        if (r) { push.data = r; push.view = "list"; }
+        render();
+      });
+    }
+  }
+
+  async function onPushChange(e) {
+    const ev = e.target.dataset.pushEv, inbound = "pushIn" in e.target.dataset;
+    if (!ev && !inbound) return false;
+    const b = push.data.bots.find((x) => x.id === push.bot);
+    if (!b) return true;
+    const body = inbound ? { inbound: e.target.checked }
+      : { events: e.target.checked ? [...new Set([...b.events, ev])] : b.events.filter((x) => x !== ev) };
+    try {
+      Object.assign(b, await api("PATCH", `/api/notify/${b.id}`, body));
+    } catch (err) {
+      toast(err.message, true);
+      render();
+    }
+    return true;
+  }
+
   function about() {
     const path = (p) => p ? `<code class="path">${escapeHtml(p)}</code>` : `<span class="muted">没有（只改内存）</span>`;
     return `
@@ -443,6 +739,32 @@ const Settings = (() => {
   // ---------------- 交互 ----------------
 
   function onBodyClick(e) {
+    if (e.target.closest("[data-parse-add]")) {
+      prs.adding = true;
+      render();
+      dlg.querySelector('.px-in[data-parse-i="new"]')?.focus();
+      return;
+    }
+    const pd = e.target.closest("[data-parse-del]");
+    if (pd) return saveParse(prs.list.map((s) => s.url).filter((_, i) => i !== Number(pd.dataset.parseDel)));
+    if (section === "push" && e.target.closest("[data-push-bot], [data-push-new], [data-push-back], [data-push-plat], [data-push-connect], [data-push-test], [data-push-del]")) {
+      return onPushClick(e);
+    }
+    if (e.target.closest("[data-stream-dd]")) {
+      strm.open = !strm.open;
+      render();
+      fitDropdown(dlg.querySelector(".stream-dd .dd-pop"), dlg.querySelector("#set-body"));  // 靠近底边就往上展开
+      return;
+    }
+    const sp = e.target.closest("[data-stream-plat]");
+    if (sp) return sp.dataset.streamPlat === strm.data?.platform ? (strm.open = false, render()) : patchStream({ platform: sp.dataset.streamPlat });
+    const sq = e.target.closest("[data-stream-q]");
+    if (sq) return patchStream({ quality: sq.dataset.streamQ });
+    if (strm.open && clickedOutside(e, ".stream-dd")) { strm.open = false; render(); }
+    if (e.target.closest("[data-open-recordings]")) {
+      api("POST", "/api/recordings/reveal", {}).catch((err) => toast(err.message, true));
+      return;
+    }
     const dd = e.target.closest("[data-llm-dd]");
     if (dd) {
       llm.open = llm.open === dd.dataset.llmDd ? null : dd.dataset.llmDd;
@@ -455,7 +777,7 @@ const Settings = (() => {
     }
     const m = e.target.closest("[data-llm-model]");
     if (m) return patchLlm({ model: m.dataset.llmModel });
-    if (llm.open && !e.target.closest(".llm-pop")) { llm.open = null; render(); }
+    if (llm.open && clickedOutside(e, ".llm-pop")) { llm.open = null; render(); }
     const theme = e.target.closest("[data-theme-pref]");
     if (theme) {
       Theme.set(theme.dataset.themePref); // 先换上，不等服务端
@@ -476,6 +798,11 @@ const Settings = (() => {
   }
 
   function onBodyChange(e) {
+    if ("parseI" in e.target.dataset) return onParseChange(e);
+    if (section === "push" && (e.target.dataset.pushEv || "pushIn" in e.target.dataset)) return onPushChange(e);
+    const sk = e.target.dataset.stream;
+    if (sk === "url") return patchStream({ url: e.target.value });
+    if (sk === "key") return e.target.value.trim() ? patchStream({ key: e.target.value }) : null;
     const lk = e.target.dataset.llm;
     if (lk === "base_url") return patchLlm({ base_url: e.target.value });
     if (lk === "api_key") return e.target.value.trim() ? patchLlm({ api_key: e.target.value }) : null;

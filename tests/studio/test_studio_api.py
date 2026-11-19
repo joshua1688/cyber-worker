@@ -329,6 +329,10 @@ def test_dry_run_streams_progress_then_audit(client):
 def test_pages_served(client):
     assert "<canvas" in client.get("/").text
     assert client.get("/audit").status_code == 200
+    videos = client.get("/videos")
+    assert videos.status_code == 200 and "/static/videos.js" in videos.text
+    old = client.get("/recordings?play=1", follow_redirects=False)  # 旧地址跳到新地址，参数保留
+    assert old.status_code == 301 and old.headers["location"] == "/videos?play=1"
     fav = client.get("/favicon.ico")  # 浏览器默认会请求它，不能 404
     assert fav.status_code == 200 and "🤖" in fav.text
 
@@ -564,6 +568,20 @@ def test_settings_apply_immediately_and_persist(client, tmp_path):
 
     assert client.patch("/api/settings", json={"theme": "pink"}).status_code == 422
     assert client.patch("/api/settings", json={"run_idle_sec": -1}).status_code == 422
+
+
+def test_recording_settings_reach_the_assistant_and_persist(client, tmp_path):
+    """设置 › 录像与直播：默认开着、保留 3 天、最多 10 GB；改了马上交给助手，写进 config.toml。"""
+    s = client.get("/api/settings").json()
+    assert (s["recording_enabled"], s["recording_keep_days"], s["recording_max_gb"]) == (True, 3, 10)
+    r = client.patch("/api/settings", json={"recording_keep_days": 5, "recording_enabled": False}).json()
+    assert r["recording_keep_days"] == 5 and r["recording_enabled"] is False
+    live = client.app.state.studio.live
+    if live is not None:
+        assert live.recording["keep_days"] == 5 and live.recording["enabled"] is False
+    from cyber_worker.config import Config
+    assert Config.load(tmp_path / "config.toml").recording.keep_days == 5
+    assert client.patch("/api/settings", json={"recording_keep_days": 0}).status_code == 422
 
 
 def test_run_countdown_restarts_when_user_moves(client):
@@ -1650,3 +1668,43 @@ def test_delete_app_goes_to_trash_and_can_be_undone(client, tmp_path):
     st = client.app.state.studio
     st.collect_garbage(now=(datetime.now() + timedelta(days=8)).timestamp())
     assert not (tmp_path / "user_data/.trash" / r2["trash"]).exists()
+
+
+def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
+    """录像页：列出每局录像（按日期新的在前），能取视频和缩略图，导出片段到「下载」，删除；路径不能越出录像目录。"""
+    pytest.importorskip("av")
+    import json as _json
+
+    import cv2
+    import numpy as np
+
+    from cyber_worker.flow.broadcast.encoder import VideoSpec, VideoWriter
+    from cyber_worker.studio.routes import recordings as rec
+    root = client.app.state.studio.user_data / "recordings" / "2026-11-15"
+    root.mkdir(parents=True)
+    video = root / "贪吃蛇-第2局-141805.mp4"
+    w = VideoWriter(str(video), VideoSpec(64, 48, fps=10, bitrate=200_000))
+    for i in range(20):
+        w.write(np.full((48, 64, 3), i * 10, np.uint8))
+    w.close()
+    video.with_suffix(".json").write_text(_json.dumps({"game": "贪吃蛇", "round": 2, "score": 45, "seconds": 2.0,
+                                                       "started": "2026-11-15T14:18:05", "marks": [{"t": 1.0, "kind": "got"}]}))
+    cv2.imwrite(str(video.with_suffix(".jpg")), np.zeros((30, 48, 3), np.uint8))
+
+    r = client.get("/api/recordings").json()
+    it = r["items"][0]
+    assert r["games"] == ["贪吃蛇"] and it["round"] == 2 and it["score"] == 45 and it["thumb"] and it["marks"][0]["kind"] == "got"
+    assert client.get(f"/api/recordings/video/{it['id']}").headers["content-type"] == "video/mp4"
+    assert client.get(f"/api/recordings/thumb/{it['id']}").status_code == 200
+    assert client.get("/api/recordings/video/../../config.toml").status_code == 404
+
+    dl = tmp_path / "user_data" / "exports"  # 导出放项目自己的文件夹，不要系统「下载」文件夹的权限
+    shown = []
+    monkeypatch.setattr(rec, "reveal", shown.append)
+    out = client.post("/api/recordings/export", json={"id": it["id"], "clip": "all", "height": 720}).json()
+    assert (dl / out["name"]).exists()
+    assert client.post("/api/recordings/reveal-file", json={"path": out["path"]}).status_code == 200 and shown
+    assert client.post("/api/recordings/reveal-file", json={"path": str(video)}).status_code == 404
+
+    assert client.delete(f"/api/recordings/{it['id']}").json()["ok"]
+    assert client.get("/api/recordings").json()["items"] == [] and not video.with_suffix(".jpg").exists()

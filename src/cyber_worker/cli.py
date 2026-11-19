@@ -34,6 +34,12 @@ def _install_games() -> None:
         print(f"装好了小游戏「{name}」（在「应用程序」里）")
 
 
+def _install_cover(user_data: Path) -> None:
+    from cyber_worker.studio.cover import install_all
+
+    install_all(user_data)  # 全屏窗口、直播场景窗口
+
+
 def cmd_studio(args) -> int:
     import uvicorn
 
@@ -42,8 +48,10 @@ def cmd_studio(args) -> int:
 
     app = build(args.config)
     api = create_app(app)  # 里面注册全局快捷键（录制开关、急停），被占用时自动换备选
+    api.state.studio.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景窗口打开 /scene 用
     api.state.studio.install_defaults()  # 项目自带的流程（给本项目点个赞）：没有就装上，删了补回来
     threading.Thread(target=_install_games, daemon=True).start()  # 自带的小游戏（贪吃蛇）：第一次要编译几十秒，不挡启动
+    threading.Thread(target=_install_cover, args=(app.user_data.resolve(),), daemon=True).start()  # macOS 的全屏窗口
     hk = app.hotkeys
     print(f"studio：http://127.0.0.1:{args.port}    录制开关：{hk.effective('record')}    "
           f"急停：{hk.effective('panic')}")
@@ -227,6 +235,9 @@ def cmd_plan_eval(args) -> int:
 
             cases = [c for c in cases if args.category in category_of(c).split()]  # 写大类也算上它下面的小类
             print(f"{args.category} 类：{len(cases)} 道")
+        if args.only:  # 只跑名字以这个开头的题（刚加的一组题）
+            cases = [c for c in cases if c["id"].startswith(args.only)]
+            print(f"「{args.only}」开头：{len(cases)} 道")
         from cyber_worker.adapters.skill_store import SkillStore
         results = evaluate(llm, cases, on_case=show, skills=SkillStore())
     except LLMUnavailable as e:
@@ -368,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="tune = 调提示词时看的题（默认）；holdout = 保留题，只在决定能不能用时才跑；"
                         "auto = 真实使用时被拦下、自动记下的题")
     p.add_argument("--category", help="只跑这一类软件的题（技能名，如 games、social-chat）")
+    p.add_argument("--only", help="只跑名字以这个开头的题（如 技能-）")
     p.set_defaults(func=cmd_plan_eval)
 
     args = parser.parse_args(argv)

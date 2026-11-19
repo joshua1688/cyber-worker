@@ -3,8 +3,15 @@
 // 每个页面都有（第一次做人格测试的 /init 除外）；聊天记录在后台，换页、刷新都还在。
 (() => {
   if (location.pathname.startsWith("/init")) return;
+  // 直播场景（/scene）：专用虚拟屏上的只读页面，录像和推流抓它。永远是全屏直播的样子，跟着你页面上的聊天开合和输入框
+  const SCENE = location.pathname === "/scene";
+  // 帮手自己的直播场景（/scene?worker=编号，录像用）：只跟这一个帮手，永远是全屏、聊天收着、输入栏空着
+  const WORKER = SCENE ? new URLSearchParams(location.search).get("worker") || "" : "";
+  const ONLY = WORKER ? `?worker=${encodeURIComponent(WORKER)}` : "";
   const GAP = 12;
   const SNAP = 80;  // 拖回原位附近多少像素就贴回去
+  const HIT_ROWS = 3;  // 找到的片段超过这么多处：卡片里排成一格一格的拼图
+  const JUMP_AT = 240;  // 离最底下多远（至少这么多、且超过一屏）出「回到最新消息」
   const ASSIST_W = 384;
   const MIN_LIVE_W = 300;
   const LIVE_LINGER_MS = 1500;  // 做完后直播窗再留这么久：最后一个动作的结果（按完「=」出来的 2）传过来，扫一眼再收
@@ -29,15 +36,19 @@
   // 真在干活：已经做了一步、或者开了虚拟屏。只是在想怎么回你一句话时不算（不亮小点、不写「上班中」、不摆任务卡片）
   const doing = (d) => d?.status === "running" && (d.steps?.length > 0 || !!d.live || !!d.task);
   // 用户设定的个性：助手回答、做事时用
+  // 个性的每一条都是 10 格、两格一档：这一档对应的一句话（空的 = 中间档，不用特别说）。没设过的那条不提
+  const said = (v, lines) => (v >= 1 && v <= 10 ? lines[Math.ceil(v / 2) - 1] : "");
+  const TALK = ["话很少，一条消息说完，不分条", "短句为主，一般一条说完", "长短都有", "话比较多，爱分成几条发", "话很多，爱展开说，常常连发几条"];
+  const LIVELY = ["语气冷淡", "语气平淡", "", "语气活泼", "语气很热闹"];
+  const EMOJI = ["不用表情符号", "很少用表情符号", "偶尔带一个表情符号", "常带表情符号", "几乎每句都带表情符号"];
+  const HUMOR = ["说话一本正经，不开玩笑、不玩梗", "很少开玩笑，基本不玩梗", "", "说话风趣，爱开玩笑，合适时带个网络流行梗", "句句想逗人：比喻、夸张、自嘲、吐槽、网络流行梗都用，梗只挑意思正好合这句话的"];
   const personaLine = () => {
     const p = Growth.load();
     if (!p) return "";
-    // 个性的每一条都是 10 格、两格一档：这一档对应的一句话（空的 = 中间档，不用特别说）。没设过的那条不提
-    const said = (v, lines) => (v >= 1 && v <= 10 ? lines[Math.ceil(v / 2) - 1] : "");
-    const talk = said(p.talk, ["话很少，一条消息说完，不分条", "短句为主，一般一条说完", "长短都有", "话比较多，爱分成几条发", "话很多，爱展开说，常常连发几条"]);
-    const lively = said(p.lively, ["语气冷淡", "语气平淡", "", "语气活泼", "语气很热闹"]);
-    const emoji = said(p.emoji, ["不用表情符号", "很少用表情符号", "偶尔带一个表情符号", "常带表情符号", "几乎每句都带表情符号"]);
-    const humor = said(p.humor ?? 5, ["说话一本正经，不开玩笑、不玩梗", "很少开玩笑，基本不玩梗", "", "说话风趣，爱开玩笑，合适时带个网络流行梗", "句句想逗人：比喻、夸张、自嘲、吐槽、网络流行梗都用，梗只挑意思正好合这句话的"]);
+    const talk = said(p.talk, TALK);
+    const lively = said(p.lively, LIVELY);
+    const emoji = said(p.emoji, EMOJI);
+    const humor = said(p.humor ?? 5, HUMOR);
     // 勤奋只管做事的劲头
     const drive = said(p.grit ?? 5, ["做事懒洋洋的", "做事有点懒散", "", "做事勤快", "做事有股死磕的劲"]);
     // 脾气：越往上火气越大。暴躁的粗口也按 5 次抽 3 次，不是句句都骂
@@ -52,6 +63,28 @@
     // 名字和人格放最前面：问它是谁时照这个介绍自己
     const who = p.name ? `你叫「${p.name}」，是用户在人格测试里捏出来的打工人${p.typeName ? `，人格是「${p.typeName}」` : ""}${p.summary ? `（${p.summary}）` : ""}${p.gender ? `，${p.gender}生` : ""}` : "";
     return [who, talk, lively, emoji, humor, reach, drive, temper, ...quirks, follow].filter(Boolean).join("，");
+  };
+  // 自动拟回复（监控读到新消息）用的人格：替你回别人，所以用你的名字、说话方式、兴趣、雷区和不理的人；
+  // 不抽签（口头禅只说「偶尔用」，粗口不带），话量定字数上限。有变化才送给工作室
+  const REPLY_CHARS = [15, 20, 30, 45, 60];
+  const replyProfile = (p) => ({
+    name: p.name || "",
+    style: [said(p.talk, TALK), said(p.lively, LIVELY), said(p.emoji, EMOJI), said(p.humor ?? 5, HUMOR),
+      (p.temper ?? 5) >= 7 ? "说话冲、直来直去" : (p.temper ?? 5) <= 4 ? "说话客气" : "",
+      ...(p.quirks || []).slice(0, 2).map((q) => `偶尔用口头禅「${q}」`)].filter(Boolean).join("，"),
+    interests: (p.likes || []).join("、"),
+    boundaries: (p.noTopics || []).length ? `不聊${p.noTopics.join("、")}` : "",
+    never: p.noPeople || [],
+    max_chars: REPLY_CHARS[Math.ceil(Math.max(1, Math.min(10, p.talk ?? 5)) / 2) - 1],
+  });
+  const sendReplyProfile = () => {
+    const p = Growth.load();
+    if (!p) return;
+    const body = JSON.stringify(replyProfile(p));
+    try { if (localStorage.getItem("cw.replyProfile") === body) return; } catch { /* 存不了就每次送 */ }
+    fetch("/api/review/persona", { method: "PUT", headers: { "Content-Type": "application/json" }, body })
+      .then((r) => { if (r.ok) try { localStorage.setItem("cw.replyProfile", body); } catch { /* 下次再送 */ } })
+      .catch(() => {});
   };
   // 口头禅不是句句都说：每 5 次回答里随机 3 次才告诉模型有口头禅，另外 2 次它不知道，就说不出来。
   // 剩下几次存在本机，刷新后接着数；存不了就每次按 3/5 的机会抽
@@ -124,10 +157,11 @@
   const assist = el(`<section class="dock-win assist-win" aria-label="助手" hidden>
     <header class="assist-head"><span class="assist-spark" aria-hidden="true">✦</span>助手<button class="icon-btn" type="button" data-close title="收起" aria-label="收起助手">${icon("x")}</button></header>
     <div class="assist-body" aria-live="polite"><div class="assist-empty"><span data-empty-line>说一句话，让它帮你做事</span><button class="assist-example" type="button" data-example>比如：打开 GitHub，给本项目点个赞</button></div></div>
-    <footer class="assist-foot"><form class="assist-form"><input placeholder="让它做点什么…" aria-label="让它做点什么" autocomplete="off"><button class="assist-send" type="submit" aria-label="发送" disabled>${icon("up")}</button></form></footer>
+    <footer class="assist-foot"><button class="assist-jump" type="button" hidden title="回到最新消息" aria-label="回到最新消息">${icon("down")}<span></span></button><form class="assist-form"><input placeholder="让它做点什么…" aria-label="让它做点什么" autocomplete="off"><button class="assist-send" type="submit" aria-label="发送" disabled>${icon("up")}</button></form></footer>
   </section>`);
   const live = el(`<section class="dock-win live-win idle" aria-label="直播" hidden>
     <header class="live-head"><span class="live-dot"></span>直播<span class="tools">
+      <button class="go-live" type="button" data-go hidden><i class="go-dot"></i><span>开播</span></button>
       <span class="live-seg" role="group" aria-label="直播窗大小"><button type="button" data-size="side" title="并排" aria-label="并排小窗">${icon("side")}</button><button type="button" data-size="center" class="on" title="居中" aria-label="居中中窗">${icon("center")}</button><button type="button" data-full title="全屏" aria-label="全屏看直播">${icon("fullscreen")}</button></span><span class="live-sep"></span>
       <button class="icon-btn" type="button" data-min title="收起" aria-label="收起直播">${icon("minus")}</button></span></header>
     <canvas class="live-screen"></canvas>
@@ -140,6 +174,35 @@
   const fsCap = el(`<div class="fs-cap" hidden aria-live="polite"><div class="fs-done d2"></div><div class="fs-done d1"></div><div class="fs-now"><i class="fs-spin"></i><i class="fs-end"></i><span></span></div><div class="fs-win"><div class="fs-txt"></div></div></div>`);
   const fsInput = fsBar.querySelector("input"), fsSend = fsBar.querySelector(".assist-send");
   const body = assist.querySelector(".assist-body");
+  // 停在最新处的时候，卡片里的图片晚一步加载出来把内容撑高了：接着停在最新处（你往上翻着看时不动）
+  let atBottom = true;
+  body.addEventListener("scroll", () => { atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40; }, { passive: true });
+  body.addEventListener("load", (e) => { if (e.target.tagName === "IMG" && atBottom) body.scrollTop = body.scrollHeight; }, true);
+  // 往上翻远了：输入框上方出一个「回到最新消息」的圆按钮；翻上去时来了新消息，按钮上写「N 条新消息」（同常见聊天软件）
+  const jump = assist.querySelector(".assist-jump");
+  let unread = 0;
+  const fromBottom = () => body.scrollHeight - body.scrollTop - body.clientHeight;
+  function syncJump() {
+    const far = fromBottom() > Math.max(JUMP_AT, body.clientHeight);
+    if (fromBottom() < 40) unread = 0;
+    jump.hidden = !far && !unread;
+    jump.classList.toggle("news", unread > 0);
+    jump.querySelector("span").textContent = unread ? `${unread} 条新消息` : "";
+  }
+  body.addEventListener("scroll", syncJump, { passive: true });
+  new MutationObserver((list) => {
+    if (fromBottom() >= 40) {  // 你在看上面：新来的（不算你自己说的）记一笔
+      for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.classList.contains("assist-you")) unread++;
+    }
+    syncJump();
+  }).observe(body, { childList: true });
+  jump.addEventListener("click", () => {
+    const far = fromBottom() > body.clientHeight * 3;  // 很远：直接到（慢慢滚要滚好久），近的平滑滚过去
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    body.scrollTo({ top: body.scrollHeight, behavior: far || calm ? "auto" : "smooth" });
+    unread = 0;
+    syncJump();
+  });
   const input = assist.querySelector("input");
   // 发送键：空着是灰的点不了，有字变绿 ↑；任务进行中、框里没字时变成 ■，点它就停下（有字照样发，插话给正在做的事）
   const sendBtn = assist.querySelector(".assist-send");
@@ -162,11 +225,144 @@
   }
   input.addEventListener("input", syncSend);
   fsInput.addEventListener("input", syncSend);
+  // 建议的下一句（做完时模型给的 suggest）：输入框里灰着显示，Tab 填进去再发；你打了别的字、发了别的话就没了
+  const boxes = [input, fsInput];
+  function showSuggest(text) {
+    S.suggest = text;
+    for (const box of boxes) {
+      box.dataset.placeholder ??= box.placeholder;
+      box.placeholder = text;
+      box.closest("form")?.classList.add("suggesting");
+    }
+  }
+  function clearSuggest() {
+    if (!S.suggest) return;
+    S.suggest = "";
+    for (const box of boxes) {
+      if (box.dataset.placeholder != null) box.placeholder = box.dataset.placeholder;
+      delete box.dataset.placeholder;
+      box.closest("form")?.classList.remove("suggesting");
+    }
+  }
+  for (const box of boxes) {
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab" || e.shiftKey || box.value || !S.suggest || e.isComposing) return;
+      e.preventDefault();
+      box.value = S.suggest;
+      clearSuggest();
+      syncSend();
+    });
+    box.addEventListener("input", () => { if (box.value && box.value !== S.suggest) clearSuggest(); });
+  }
   const assistHead = assist.querySelector(".assist-head");
   const canvas = live.querySelector("canvas");
   const head = live.querySelector(".live-head");
 
-  const S = { full: false, chat: false, ratio: 16 / 9, open: false, liveOpen: false, run: null, moved: null, ripples: [], image: null, cursor: null, label: null, queue: [] };
+  const S = { full: false, chat: false, ratio: 16 / 9, open: false, liveOpen: false, run: null, moved: null, ripples: [], image: null, cursor: null, label: null, queue: [], runs: {}, workers: [] };
+
+  // ---------- 帮手栏：两个以上帮手同时干活时才出现（一个就是平常的聊天）。一格 = 图标 + 简称；
+  // 橙边 = 在等你回答，绿边 = 直播窗正放着它。放不下的收进「+N」。点一格：直播窗、字幕、思考链换成它的 ----------
+  const strip = el(`<div class="wk-strip" hidden></div>`);
+  assistHead.after(strip);
+
+  const WK_SHOWN = 3;
+  const stopBody = () => JSON.stringify({ worker: S.run?.data?.worker || "" });  // 停正看着的那个帮手
+  const wkBusy = () => S.workers.filter((w) => w.status === "running" || w.status === "waiting");
+  const wkTip = (w) => `${w.title} · ${w.status === "waiting" ? "在等你回答" : w.progress || "在干活"}`;
+  // 另派的做完了：打勾；还没看过结果的再带个小圆点（看过、离开以后并回主助手，这一格就没了）
+  const wkChip = (w, cls = "wk-chip") => {
+    const done = w.side && !isBusy(w);
+    return `<button class="${cls}${w.status === "waiting" ? " ask" : ""}${w.focus ? " on" : ""}${done ? " done" : ""}${done && !w.seen ? " new" : ""}" type="button" data-wk="${esc(w.id)}" title="${esc(done ? `${w.title}（做完了${w.seen ? "" : "，还没看"}）` : wkTip(w))}"><span>${done ? icon("check") : esc(w.icon || "✦")}</span>${esc(w.short || w.title)}</button>`;
+  };
+  // 帮手栏：最左边是主助手（最早交代的那件事，它的窗口是完整的聊天记录；它先做完了也留着当入口），后面是另派出去的、还在干的帮手
+  const isBusy = (w) => w.status === "running" || w.status === "waiting";
+  function wkShown() {
+    const sides = S.workers.filter((w) => w.side);
+    if (!sides.length) return wkBusy();  // 没有另派的帮手：照旧，两个以上在干才显示
+    const main = S.workers.find((w) => !w.side);  // 最早交代的那件 = 主助手，排最左边
+    return main ? [main, ...sides] : sides;
+  }
+  // 帮手 → 它这件事（正看着的那个，帮手卡片里不带 run：记下来，点回它时不用等后台）
+  const workerRun = {};
+  const runOf = (w) => w && (w.run?.id || (w.focus ? S.run?.id : null) || workerRun[w.id] || null);
+  // 看主助手：完整记录，只收起另派出去、还没并回来的帮手（它们在自己的小窗里，并回来以后按你交代的时间出现）；
+  // 看另派的帮手：只有它自己这件事，之前的记录一条都不显示
+  function scopeView(list, many) {
+    const kids = [...body.children];
+    if (!many) { kids.forEach((n) => n.classList.remove("wk-off")); return; }
+    const main = runOf(list[0]), view = S.run?.id;
+    // 另派的（还在干的、做完了还没并回去的）各在自己的小窗里；并回去以后不在帮手栏了，在完整记录里照常显示
+    const sides = new Set(list.slice(1).map(runOf).filter(Boolean));
+    const inSide = view && view !== main && sides.has(view);
+    kids.forEach((n) => n.classList.toggle("wk-off", inSide ? n.dataset.run !== view : sides.has(n.dataset.run)));
+  }
+  function renderStrip() {
+    const busy = wkBusy(), list = wkShown();
+    const many = list.length >= 2;
+    scopeView(list, many);
+    strip.hidden = !many;
+    // 全屏时画面上不放帮手栏（在推出的聊天面板里切换）；有帮手等你回答，聊天按钮亮小橙点
+    fsBar.querySelector(".fs-chat")?.classList.toggle("ask", busy.some((w) => w.status === "waiting"));
+    if (!many) { S.wkPop?.remove(); S.wkPop = null; return; }
+    const shown = list.slice(0, WK_SHOWN);
+    const at = list.findIndex((w) => w.focus);
+    if (at >= WK_SHOWN) shown[WK_SHOWN - 1] = list[at];  // 正看着的收在「+N」里：换到最后一格，看得到在看谁
+    const more = list.length - shown.length;
+    const html = shown.map((w) => wkChip(w)).join("") + (more ? `<button class="wk-more" type="button" data-wk-more aria-label="还有 ${more} 个帮手">+${more}</button>` : "");
+    if (html !== strip.dataset.html) { strip.dataset.html = html; strip.innerHTML = html; }
+    if (S.wkPop) S.wkPop.innerHTML = list.map((w) => `<button class="wk-row${w.status === "waiting" ? " ask" : ""}${w.focus ? " on" : ""}" type="button" data-wk="${esc(w.id)}"><span>${esc(w.icon || "✦")}</span><b>${esc(w.title)}</b><small>${esc(w.status === "waiting" ? "等你回答" : w.progress || "在干活")}</small></button>`).join("");
+  }
+  strip.addEventListener("click", (e) => {
+    const chipEl = e.target.closest("[data-wk]");
+    if (chipEl) { focusWorker(chipEl.dataset.wk); return; }
+    if (!e.target.closest("[data-wk-more]")) return;
+    if (S.wkPop) { S.wkPop.remove(); S.wkPop = null; return; }
+    S.wkPop = el(`<div class="wk-pop" role="menu"></div>`);
+    assist.append(S.wkPop);
+    S.wkPop.style.top = `${strip.offsetTop + strip.offsetHeight + 4}px`;
+    S.wkPop.addEventListener("click", (ev) => { const row = ev.target.closest("[data-wk]"); if (row) focusWorker(row.dataset.wk); });
+    renderStrip();
+  });
+  addEventListener("pointerdown", (e) => { if (S.wkPop && !e.composedPath().includes(S.wkPop) && !e.target.closest("[data-wk-more]")) { S.wkPop.remove(); S.wkPop = null; } });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && S.wkPop) { S.wkPop.remove(); S.wkPop = null; } });
+  function focusWorker(id) {
+    S.wkPop?.remove(); S.wkPop = null;
+    // 点下去马上切（等后台推新状态要一两秒，像没点上）；后台的状态随后再对齐
+    const w = S.workers.find((x) => x.id === id), run = S.runs[runOf(w)];
+    if (w && run && run !== S.run) {
+      S.workers.forEach((x) => { x.focus = x.id === id; });
+      switchTo(run);
+      run.card.innerHTML = cardHtml(run);
+      renderStrip();
+      sync();
+    }
+    fetch("/api/assistant/focus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ worker: id }) }).catch(() => {});
+  }
+  // 换成看另一个帮手：卡片还是它自己的那张，光标、波纹、标签重新来（画面等它那块屏的下一帧）
+  function switchTo(run) {
+    if (S.run !== run) {  // 换了看哪个帮手：旧画面不留（它没有画面时还停在上一个的最后一帧，像没切过去）
+      S.image?.close?.();
+      S.image = null;
+    }
+    S.run = run;
+    S.ripples = [];
+    S.cursor = null;
+    S.label = null;
+    S.typed = null;
+    if (run.data?.live && !S.liveClosedByUser && room() >= MIN_LIVE_W) S.liveOpen = true;
+    drawLive();  // 马上换：有画面的等它下一帧，没画面的写明在后台干活
+  }
+  // 没在看的帮手：卡片照常更新（收着也更新，点开就是最新的），回话冒气泡，做完把结果写进聊天
+  function onOther(d) {
+    const run = S.runs[d.id];
+    if (!run) return;
+    const before = run.data;
+    run.data = d;
+    run.secAt = performance.now();
+    heard(run, d);
+    run.card.innerHTML = cardHtml(run);
+    if (!active(d) && active(before) && !run.told) tell(run, d);
+  }
 
   // ---------- 位置 ----------
   // 直播窗默认大，在页面居中；可以缩小成和助手窗并排、一样高
@@ -261,8 +457,9 @@
     }
     if (m && !S.hinted) {
       S.hinted = true;
-      input.placeholder = `让${m.name}干点什么…`;
-      input.setAttribute("aria-label", input.placeholder);
+      const own = `让${m.name}干点什么…`;
+      if (S.suggest) input.dataset.placeholder = own; else input.placeholder = own;
+      input.setAttribute("aria-label", own);
       const line = body.querySelector("[data-empty-line]");
       if (line) line.textContent = QUIPS.assistant.idle;
     }
@@ -273,6 +470,7 @@
     if (S.open && line && me() && !input.value && Date.now() - S.openedAt > 60000) line.textContent = QUIPS.assistant.nudge;
   }, 5000);
   function sync() {
+    if (SCENE) S.liveOpen = true;  // 没在干活时也留着直播画面（黑屏 + 输入栏），不收起
     assist.hidden = !S.open;
     fab.hidden = S.open;
     const running = !!S.run && active(S.run.data);
@@ -306,6 +504,7 @@
     if (fsAva.innerHTML !== ava) fsAva.innerHTML = ava;
     syncSend();
     if (S.liveOpen) { placeLive(); wake(); }
+    renderStrip();  // 进出全屏、推出聊天窗：帮手栏换地方
   }
   Greet.bind(fab, () => me()?.move ?? 0, (from) => enterChat(from));  // 按住放招，单击照常打开
   const working = () => !!S.run && active(S.run.data);
@@ -328,19 +527,175 @@
   }));
   addEventListener("resize", () => { if (S.liveOpen) placeLive(); });
 
+  // ---------- 开播：直播窗标题栏的按钮。没填过 stream key 时点它弹出设置面板，填过就直接开播；
+  // 直播中按钮变红显示时长，再点一下停播。状态在直播中每 2 秒轮询一次（时长每秒本地走） ----------
+  const goBtn = live.querySelector("[data-go]");
+  const Go = { cfg: null, pop: null, ddOpen: false, poll: 0, tick: 0, busy: false, draft: {} };
+  const goState = () => Go.cfg?.status?.state || "off";
+  const goOn = () => ["connecting", "live", "reconnecting", "switching"].includes(goState());
+  function renderGo() {
+    if (!Go.cfg) return;
+    goBtn.hidden = false;
+    const st = Go.cfg.status || {}, state = goState();
+    const t = st.started ? clockText(Date.now() / 1000 - st.started) : "";
+    const text = { connecting: "连接中…", live: `直播中 <small>${t}</small>`, reconnecting: `重连中 <small>${t}</small>`,
+      switching: `换清晰度 <small>${t}</small>` }[state] || "开播";
+    goBtn.classList.toggle("on", goOn());
+    goBtn.querySelector("span").innerHTML = text;
+    goBtn.title = goOn() ? "点一下停播" : "开播";
+    goBtn.setAttribute("aria-label", goOn() ? "停播" : "开播");
+  }
+  async function loadGo() {
+    try { Go.cfg = await api("GET", "/api/stream"); } catch { return; }
+    renderGo();
+    syncGoPoll();
+  }
+  function syncGoPoll() {
+    const want = goOn();
+    if (want && !Go.poll) {
+      Go.poll = setInterval(async () => {
+        const was = goState();
+        try { Go.cfg = await api("GET", "/api/stream"); } catch { return; }
+        const st = Go.cfg.status || {};
+        if (st.state === "failed" && was !== "failed") toast(st.error || "开播失败", true);
+        renderGo();
+        syncGoPoll();
+      }, 2000);
+      Go.tick = setInterval(renderGo, 1000);
+    } else if (!want && Go.poll) {
+      clearInterval(Go.poll); clearInterval(Go.tick);
+      Go.poll = Go.tick = 0;
+    }
+  }
+  function closeGoPop() { Go.pop?.remove(); Go.pop = null; Go.ddOpen = false; }
+  function goPopHtml() {
+    const c = Go.cfg, d = Go.draft;
+    const pid = d.platform || c.platform;
+    const p = c.platforms.find((x) => x.id === pid) || c.platforms[0];
+    const q = d.quality || c.quality;
+    const items = platMenu(c.platforms, pid, "data-go-plat");
+    const url = d.url ?? (pid === c.platform ? c.url : p.url);  // 换了平台：显示新平台的默认地址
+    const get = p.key_link ? `<a class="go-get" href="${escapeHtml(p.key_link)}" target="_blank" rel="noopener">${escapeHtml(p.key_label)}</a>` : "";
+    return `<b class="go-title">开播</b>
+      <p class="muted">第一次开播填好就行，以后点一下直接开</p>
+      <label class="go-label">直播平台</label>
+      <div class="dd"><button type="button" class="dd-trigger" data-go-dd aria-haspopup="listbox" aria-expanded="${Go.ddOpen}">${platLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
+        <div class="menu dd-pop" role="listbox" ${Go.ddOpen ? "" : "hidden"}>${items}</div></div>
+      <div class="go-lh"><label class="go-label" for="go-url">推流地址</label>${get}</div>
+      <input class="input" id="go-url" data-go-field="url" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(`例如 ${p.example || p.url}`)}" value="${escapeHtml(url)}">
+      <div class="go-lh"><label class="go-label" for="go-key">推流码</label>${get}</div>
+      <input class="input" id="go-key" type="password" data-go-field="key" autocomplete="off" placeholder="${c.has_key ? `已填（末尾 ${escapeHtml(c.key_tail || "…")}）` : "粘贴推流码"}" value="${escapeHtml(d.key || "")}">
+      <label class="go-label">清晰度</label>
+      <div class="seg go-seg" role="radiogroup" aria-label="清晰度">${c.qualities.map((x) => `<button type="button" data-go-q="${x.id}" class="${x.id === q ? "on" : ""}">${escapeHtml(x.label)}</button>`).join("")}</div>
+      <small class="go-note">${escapeHtml(c.qualities.map((x) => `${x.label} ${x.note}`).join(" · "))}</small>
+      <button type="button" class="btn danger go-start" data-go-start ${Go.busy ? "disabled" : ""}>${Go.busy ? "正在开播…" : "开播"}</button>`;
+  }
+  function renderGoPop() {
+    if (!Go.pop) return;
+    const focused = document.activeElement?.dataset?.goField;
+    Go.pop.innerHTML = goPopHtml();
+    hydrateIcons(Go.pop);
+    if (focused) Go.pop.querySelector(`[data-go-field="${focused}"]`)?.focus();
+  }
+  // 浮在直播窗外（直播窗裁掉溢出的部分），贴着开播按钮的右下
+  function placeGoPop() {
+    if (!Go.pop) return;
+    const b = goBtn.getBoundingClientRect(), w = live.getBoundingClientRect();
+    const top = b.bottom + 8;
+    Object.assign(Go.pop.style, { top: `${top}px`, right: `${Math.max(8, innerWidth - w.right + 8)}px`, maxHeight: `${innerHeight - top - 12}px` });
+  }
+  function openGoPop() {
+    Go.draft = {};
+    Go.pop = el(`<div class="go-pop" role="dialog" aria-label="开播"></div>`);
+    Go.pop.addEventListener("click", onGoPopClick);
+    Go.pop.addEventListener("input", (e) => { const f = e.target.dataset?.goField; if (f) Go.draft[f] = e.target.value; });
+    document.body.append(Go.pop);
+    renderGoPop();
+    placeGoPop();
+    Go.pop.querySelector("[data-go-field]")?.focus();
+  }
+  addEventListener("resize", placeGoPop);
+  async function goStart(body) {
+    Go.busy = true; renderGoPop();
+    try {
+      Go.cfg = await api("POST", "/api/stream/start", body);
+      closeGoPop();
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      Go.busy = false; renderGoPop();
+    }
+    renderGo();
+    syncGoPoll();
+  }
+  goBtn.addEventListener("click", async () => {
+    if (goOn()) {
+      try { Go.cfg = await api("POST", "/api/stream/stop", {}); } catch (err) { toast(err.message, true); }
+      renderGo(); syncGoPoll();
+      return;
+    }
+    if (Go.pop) return closeGoPop();
+    const c = Go.cfg;
+    if (c && c.has_key && c.url) return goStart(null);  // 填过：直接开播
+    openGoPop();
+  });
+  function onGoPopClick(e) {
+    if (e.target.closest("[data-go-dd]")) { Go.ddOpen = !Go.ddOpen; return renderGoPop(); }
+    const plat = e.target.closest("[data-go-plat]");
+    if (plat) { Go.draft.platform = plat.dataset.goPlat; Go.ddOpen = false; return renderGoPop(); }
+    const q = e.target.closest("[data-go-q]");
+    if (q) { Go.draft.quality = q.dataset.goQ; return renderGoPop(); }
+    if (Go.ddOpen && clickedOutside(e, ".dd-pop")) { Go.ddOpen = false; renderGoPop(); }
+    if (e.target.closest("[data-go-start]")) {
+      const d = Go.draft;
+      if (!d.key?.trim() && !Go.cfg.has_key) { toast("先填推流码：在直播平台的开播设置里复制", true); return; }
+      const p = Go.cfg.platforms.find((x) => x.id === d.platform);
+      const url = d.url ?? (p && d.platform !== Go.cfg.platform ? p.url : null);
+      if (!(url ?? Go.cfg.url)?.trim()) { toast("先填推流地址：在直播平台的开播设置里复制", true); return; }
+      goStart({ platform: d.platform ?? null, quality: d.quality ?? null, url, key: d.key?.trim() || null });
+    }
+  }
+  addEventListener("pointerdown", (e) => {
+    if (Go.pop && !e.composedPath().includes(Go.pop) && !e.composedPath().includes(goBtn)) closeGoPop();
+  });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && Go.pop) { closeGoPop(); goBtn.focus(); } });
+  if (!SCENE) loadGo();
+
   // ---------- 全屏 ----------
   const fsAva = fsBar.querySelector(".fs-ava");
+  // macOS 的全屏是一个盖满屏幕的窗口（?cover=1）：系统全屏是单独的桌面空间，那时后台开的程序读不到窗口
+  const COVER = new URLSearchParams(location.search).has("cover");
+  const DRAFT_KEY = "cw.cover.draft";
+  async function goFull() {
+    if (!COVER && /Mac/.test(navigator.platform)) {
+      const storage = {};
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k.startsWith("cw.")) storage[k] = localStorage.getItem(k);
+        }
+      } catch { /* 读不到：全屏窗口里用默认 */ }
+      storage[DRAFT_KEY] = input.value;  // 没打完的字带过去
+      try {
+        const r = await fetch("/api/assistant/cover", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storage }) });
+        if (r.ok && (await r.json()).ok) { input.value = ""; S.covered = true; return; }  // 全屏窗口盖在上面：这一页不打字、不出声
+      } catch { /* 开不了：用浏览器的全屏 */ }
+    }
+    setFull(true);
+  }
   function setFull(on) {
+    if (COVER && !on) { window.webkit?.messageHandlers?.cover?.postMessage("close"); return; }  // 关掉全屏窗口，回到浏览器
     if (on === S.full) return;
     S.full = on;
     S.chat = false;
     if (on) {
+      cap.shown = false;  // 进全屏时字幕上已经有的那句不再从头打
       S.liveOpen = true;
       S.liveClosedByUser = false;
       saveView();
       fsInput.value = input.value;  // 没打完的字带过去
       input.value = "";
-      document.documentElement.requestFullscreen?.().catch(() => { /* 浏览器不让：照样铺满这一页 */ });
+      if (!COVER && !SCENE) document.documentElement.requestFullscreen?.().catch(() => { /* 浏览器不让：照样铺满这一页 */ });
     } else {
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
       input.value = fsInput.value || input.value;
@@ -362,16 +717,17 @@
     renderCap();
     if (on) { body.scrollTop = body.scrollHeight; input.focus(); } else fsInput.focus();
   }
-  live.querySelector("[data-full]").addEventListener("click", () => setFull(true));
+  live.querySelector("[data-full]").addEventListener("click", goFull);
   document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.full) setFull(false); });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && S.full) setFull(false); });
   canvas.addEventListener("click", () => setChat(false));
   fsBar.querySelector(".fs-chat").addEventListener("click", () => setChat(true));
   fsBar.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (SCENE) return;
     const text = fsInput.value.trim();
     if (!text) {
-      if (fsSend.dataset.kind === "stop") { fsSend.disabled = true; fetch("/api/assistant/stop", { method: "POST" }).catch(() => {}); }
+      if (fsSend.dataset.kind === "stop") { fsSend.disabled = true; fetch("/api/assistant/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: stopBody() }).catch(() => {}); }
       return;
     }
     fsInput.value = "";
@@ -382,10 +738,20 @@
   const CAP_CPS = 40;  // 和聊天里打字一样快
   const cap = { key: "", text: "", n: 0, timer: 0 };
   const capTxt = fsCap.querySelector(".fs-txt"), capWin = fsCap.querySelector(".fs-win");
+  // 一行放得下：居中，整句的位置一开始就定好（没打到的字先透明占着位），字在原位出现、整行不左右挪。
+  // 放不下要换行、往上滚的：靠左，照常打
   function paintCap() {
     capTxt.textContent = cap.text.slice(0, cap.n);
     if (cap.n < cap.text.length) capTxt.append(el(`<span class="fs-caret"></span>`));
+    if (cap.one && cap.n < cap.text.length) capTxt.append(Object.assign(document.createElement("span"), { className: "fs-rest", textContent: cap.text.slice(cap.n) }));
     capTxt.style.transform = `translateY(${-Math.max(0, capTxt.scrollHeight - capWin.clientHeight)}px)`;
+  }
+  function fitsOneLine(text) {
+    capTxt.textContent = text;
+    const line = parseFloat(getComputedStyle(capTxt).lineHeight) || 24;
+    const one = capTxt.scrollHeight < line * 1.5;
+    capTxt.textContent = "";
+    return one;
   }
   function typeCap() {
     cap.n = Math.min(cap.text.length, cap.n + 1);
@@ -410,6 +776,8 @@
           : steps.length || !d.task ? "思考中" : "规划中";
     fsCap.querySelector(".fs-now span").textContent = title;
     fsCap.classList.toggle("ended", ended);
+    // 只是回你一句话（没动手）：想完胶囊就收起来，只留回答的字幕；「做完了」只给干完的活
+    fsCap.classList.toggle("talk", ended && d.status === "done" && !d.task && !steps.length);
     const end = ended ? ({ failed: "failed", stopped: "stopped" }[d.status] || "done") : "";
     const mark = fsCap.querySelector(".fs-end");  // 做完以后不再闪：只有这个小图标带颜色，字和胶囊不变
     if (mark.dataset.st !== end) { mark.dataset.st = end; mark.innerHTML = end ? icon({ done: "check", failed: "x", stopped: "stop" }[end]) : ""; }
@@ -418,6 +786,10 @@
     if (text !== cap.text) {
       const goOn = text.startsWith(cap.text) && cap.text;  // 同一段想法变长了：接着打，不从头来
       cap.text = text;
+      cap.one = fitsOneLine(text);
+      capTxt.classList.toggle("one", cap.one);
+      const seen = !cap.shown && text;  // 刚进全屏：已经有的这句之前看过，整句直接出来；之后的新想法才一个字一个字打
+      cap.shown ||= !!text;
       if (!goOn) {
         cap.n = 0;
         capTxt.style.transition = "none";
@@ -425,7 +797,7 @@
         void capTxt.offsetHeight;
         capTxt.style.transition = "";
       }
-      if (calmMotion()) cap.n = text.length;
+      if (calmMotion() || seen) cap.n = text.length;
       paintCap();
     }
     if (!cap.timer && cap.n < cap.text.length) cap.timer = setInterval(typeCap, 1000 / CAP_CPS);
@@ -450,9 +822,13 @@
   // 干活时插的话（读到了的）：一行灰字记在链里，气泡没了也查得到。回答它问的问题照常在聊天框里
   const talkRow = (t) => `<div class="assist-node talk"><div class="assist-step"><span class="mark">${icon("chat")}</span>你：${esc(t.you)}</div>${
     t.reply ? `<div class="assist-think">${ta()}：${esc(t.reply)}</div>` : ""}</div>`;
+  // 后台任务的进度：灰底小圆，绿色扇形从 12 点钟方向顺时针填（半径 3.5、线宽 7 的一圈描边正好是一块扇形）
+  const pie = (pct) => `<svg class="assist-pie" viewBox="0 0 16 16" aria-hidden="true"><circle class="tr" cx="8" cy="8" r="7"/><circle class="ar" cx="8" cy="8" r="3.5" pathLength="100" stroke-dasharray="${Math.max(0, Math.min(100, pct))} 100"/></svg>`;
   function chainHtml(d, base = 0) {
     const running = d.status === "running";
-    const acting = running && d.phase === "act" && d.steps.length > 0;  // 正在动手：这一步自己转圈，做完才打勾
+    const lastStep = d.steps[d.steps.length - 1];
+    // 正在动手、或者在等后台任务（下载、分析视频，带进度）：这一步自己转圈 / 画圆环，做完才打勾
+    const acting = running && d.steps.length > 0 && (d.phase === "act" || !!lastStep.progress);
     const talks = (d.talk || []).filter((t) => t.heard && !t.answer && t.at >= base);
     const talkAt = (k) => talks.filter((t) => Math.min(t.at - base, d.steps.length) === k).map(talkRow).join("");
     const rows = d.steps.map((st, i) => {
@@ -460,8 +836,11 @@
       const after = talkAt(i + 1);
       if (acting && last) {
         const ago = `${-((performance.now() / 1000) % .8).toFixed(3)}s`;  // 每次重画接着转，不从头来
-        const doing = st.doing || "操作中";  // 游戏控制器在等模型：「思考中」
-        return `<div class="assist-node now" role="status" aria-label="${esc(doing)}" style="--spin-at:${ago}"><div class="assist-step"><span class="mark"><span class="assist-spin sm"></span></span>${esc(st.name)}<small>${esc(doing)}</small></div><div class="assist-think">${thinkHtml(gameSay(d, i, st))}</div></div>${after}`;
+        const doing = st.doing || "操作中";  // 游戏控制器在等模型：「思考中」；等后台任务：「等待中」
+        const p = st.progress;  // 后台任务的进度：圆环填到几成，小字最左边是百分比
+        const mark = p?.pct != null ? pie(p.pct) : `<span class="assist-spin sm"></span>`;
+        const line = p ? `${p.pct != null ? `<b class="assist-pct">${p.pct}%</b>` : ""}${p.pct != null && p.text ? " · " : ""}${esc(p.text || "")}` : thinkHtml(gameSay(d, i, st));
+        return `<div class="assist-node now" role="status" aria-label="${esc(doing)}" style="--spin-at:${ago}"><div class="assist-step"><span class="mark">${mark}</span>${esc(st.name)}<small>${esc(doing)}</small></div><div class="assist-think">${line}</div></div>${after}`;
       }
       const bad = st.failed || (d.status === "failed" && last);
       const stopped = d.status === "stopped" && last;
@@ -511,7 +890,18 @@
   // 出错、停下这类正经话（cls 有值）一次显示
   // run：这句回答属于哪件事——接在那件事的卡片后面，你排着队的下一句还在它下面
   function place(n, run) {
-    if (run?.tail?.isConnected) { run.tail.after(n); run.tail = n; } else body.append(n);
+    if (run?.id) n.dataset.run = run.id;  // 属于哪件事：几个帮手同时干时，没在看的那个的东西整组收起来
+    if (run?.tail?.isConnected && !othersAfter(run)) { run.tail.after(n); run.tail = n; return; }
+    // 它的卡片后面已经有别的帮手的事了（几件同时干、那件先做完）：按发生的先后接在最后，不插回前面
+    body.append(n);
+    if (run) run.tail = n;
+  }
+  // 这件事的卡片后面，有没有别的帮手的东西（你排队的话、它自己的回答不算）
+  function othersAfter(run) {
+    for (let n = run.tail?.nextElementSibling; n; n = n.nextElementSibling) {
+      if (n.dataset.run && n.dataset.run !== run.id) return true;
+    }
+    return false;
   }
   // 像真人连着发几条：回答里空一行就是下一条，一条一个气泡，上一条打完停一下再发下一条（split）。
   // 最多 BUBBLES 条，多的并进最后一条；它问你的问题、出错和停下的说明不拆
@@ -520,13 +910,20 @@
     const parts = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
     return parts.length > BUBBLES ? [...parts.slice(0, BUBBLES - 1), parts.slice(BUBBLES - 1).join("\n")] : parts;
   };
+  // 全屏窗口（另一个页面）盖在这一页上面、或者这一页看不见时：同一段回答那边在打，这边不再打一遍、不再响一遍；
+  // 回到这一页时，还没打完的直接整段出来（被盖住时计时器被放慢，回来会像又打了一遍）
+  const typers = new Set();
+  const quiet = () => document.hidden || !!S.covered;
+  const finishTyping = () => [...typers].forEach((f) => f());
+  addEventListener("focus", () => { if (S.covered) { S.covered = false; finishTyping(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) finishTyping(); });
   function note(text, cls = "", run = null, split = false) {
     body.querySelector(".assist-empty")?.remove();
     const parts = split && !cls ? bubbles(text) : [text];
     // 先把位置都占好（还没轮到的藏着）：中间你又发了话，也不会插到这几条当中
     const nodes = parts.map((_, i) => { const n = el(`<div class="assist-result ${cls}"></div>`); n.hidden = i > 0; place(n, run); return n; });
     const all = () => nodes.forEach((n, i) => { n.hidden = false; n.textContent = parts[i]; });
-    if (cls || restoring || calmMotion() || [...text].length < 2) { all(); body.scrollTop = body.scrollHeight; return; }
+    if (cls || restoring || calmMotion() || quiet() || [...text].length < 2) { all(); body.scrollTop = body.scrollHeight; return; }
     let tick = 0, wait = 0, done = false;
     const type = (i) => {
       const n = nodes[i], chars = [...parts[i]];
@@ -539,14 +936,23 @@
         if (keep) body.scrollTop = body.scrollHeight;
         if (shown < chars.length) return;
         clearInterval(tick);
-        if (i + 1 < nodes.length) wait = setTimeout(type, BUBBLE_GAP, i + 1); else done = true;
+        if (i + 1 < nodes.length) wait = setTimeout(type, BUBBLE_GAP, i + 1); else { done = true; typers.delete(finish); }
       }, 25);
     };
+    const finish = () => {  // 一下子整段出来（切回这一页、点了气泡）：原来停在最新处就接着停在最新处，不被多出来的几行顶上去
+      if (done) return;
+      done = true; clearInterval(tick); clearTimeout(wait);
+      const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      all();
+      if (keep) body.scrollTop = body.scrollHeight;
+      typers.delete(finish);
+    };
+    typers.add(finish);
     type(0);
-    nodes.forEach((n) => n.addEventListener("click", () => { if (done) return; done = true; clearInterval(tick); clearTimeout(wait); all(); }, { once: true }));
+    nodes.forEach((n) => n.addEventListener("click", finish, { once: true }));
   }
   function sound(event) {
-    if (!S.liveOpen || document.hidden) return;  // 音效只在直播窗开着时响
+    if (SCENE || !S.liveOpen || quiet()) return;  // 场景页不出声：声音由你看的那一页放，录像里的由后台按帮手合成  // 音效只在直播窗开着时响；全屏窗口开着时由它响，这一页不再响一遍
     fetch("/api/assistant/sound", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(event),
@@ -655,7 +1061,31 @@
     ctx.shadowBlur = 0; ctx.lineWidth = 5; ctx.strokeStyle = "#fff"; ctx.lineJoin = "round"; ctx.stroke(); ctx.fill();
     ctx.restore();
   }
+  // 全屏时有帮手问你问题：底栏右边的聊天按钮上冒一个气泡提醒，点它推出聊天面板回答
+  function askedYou(workers) {
+    S.wkAsked ||= {};
+    for (const w of workers) {
+      const was = S.wkAsked[w.id];
+      S.wkAsked[w.id] = w.status;
+      if (w.status !== "waiting" || was === "waiting" || !S.full || S.chat || !me()) continue;
+      const btn = fsBar.querySelector(".fs-chat");
+      speaking.then(() => Greet.ack(btn, btn, () => setChat(true), `${w.icon || "✦"} ${w.short || w.title}在等你回答`));
+    }
+  }
   function onState(d) {
+    if (d?.workers) {
+      askedYou(d.workers);
+      S.workers = d.workers;
+      for (const w of d.workers) if (w.run?.id) workerRun[w.id] = w.run.id;
+      if (d.worker) workerRun[d.worker] = d.id;
+      for (const w of d.workers) if (w.run && active(w.run) && !S.runs[w.run.id] && S.run) addRun(w.run.id, w.run.text, w.run, false);  // 刷新后没在看的帮手：卡片也接上
+      for (const w of d.workers) if (w.run && S.runs[w.run.id]) S.runs[w.run.id].icon = w.icon;  // 做完收起时那一行用它的图标
+      for (const w of d.workers) if (w.run) onOther(w.run);  // 没在看的帮手（也包括刚才还在看的那个）
+    }
+    if (d && S.run && S.run.id !== d.id) {
+      if (S.runs[d.id]) switchTo(S.runs[d.id]);  // 正看着的帮手换了
+      else if (active(d) && !d.prev && !S.sending) { addRun(d.id, d.text, d); return; }  // 别处派的、正看着的帮手：跟上
+    }
     let run = S.run;
     if (d && run && run.id !== d.id && d.prev?.id === run.id) {  // 上一句做完、马上接着做排着队的下一句：先把上一句收尾，再跟上新的
       onState(d.prev);
@@ -688,25 +1118,55 @@
     const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     run.card.innerHTML = cardHtml(run);
     if (keep) body.scrollTop = body.scrollHeight;
-    if (d.status === "waiting" && run.asked !== d.note) { run.asked = d.note; note(d.note, "", run); }
+    if (d.status === "waiting" && run.asked !== d.note) {
+      run.asked = d.note;
+      if (d.options?.length) { run.askBlock = choiceBlock(d.note, d.options); place(run.askBlock, run); body.scrollTop = body.scrollHeight; }
+      else note(d.note, "", run);
+    }
+    if (run.askBlock && d.status !== "waiting") {  // 答过了（点的、打字回的都算）：按钮收起来，标出选的哪项
+      settleChoice(run.askBlock);
+      run.askBlock = null;
+    }
+    drawAnswers(run, d);
     if (d.status === "running") run.asked = null;
+    for (const c of d.cards || []) {  // 网页里有好几个视频：挑选卡片（和视频页弹窗里的是同一项）
+      if (c.kind !== "pick" || (run.pickShown ||= new Set()).has(c.id)) continue;
+      run.pickShown.add(c.id);
+      place(pickCard(c, false), run);
+      body.scrollTop = body.scrollHeight;
+    }
     if (!active(d) && before?.status !== d.status && !run.told) {
       tell(run, d);
       if (d.status === "stopped") {  // 你点了停下：排着队的那几句也不做了
         for (const q of S.queue.splice(0)) { q.tag.textContent = "已停下，没回"; }
       }
       // 虚拟显示器留着（设置里保留）：直播窗和画面都留着。不留：收完最后一帧再收起直播窗
-      if (!d.kept) setTimeout(() => { if (S.run === run) { closeStream(); hideLive(run); } }, LIVE_LINGER_MS);
+      // 别的帮手还在干：通道留着（状态更新也走它，关了帮手栏、别的帮手的进展都不再动），只收起直播窗
+      if (!d.kept) setTimeout(() => { if (S.run === run) { if (!wkBusy().length) closeStream(); hideLive(run); } }, LIVE_LINGER_MS);
     }
     sync();
+    renderStrip();
     renderCap();
     wake();
   }
   // 一件事做完了：把回答（或停下、出错的说明）写在它的卡片后面；做成了流程再给个链接
   function tell(run, d) {
     run.told = true;
+    queueMicrotask(() => (run.memos || []).splice(0).forEach((c) => place(memoCard(c), run)));  // 等回答放好再接上记忆更新
+    // 改了软件里的东西：回答后面跟「设置改了」卡片（停下、出错了也照样列出已经改了的）
+    queueMicrotask(() => (d.cards || []).forEach((c) => { if (c.kind === "settings") place(settingsCard(c), run); }));
     if (d.status === "done") {
       note(d.note || "做完了。", "", run, true);
+      if (d.suggest && !restoring && run === S.run) showSuggest(d.suggest);
+      (d.cards || []).forEach((c) => {
+        if (c.kind === "pick" && !(run.pickShown ||= new Set()).has(c.id)) place(pickCard(c, true), run);  // 回看旧任务：只看
+        if (c.kind === "moments" && c.hits?.length) place(momentsCard(c), run);
+        if (c.kind === "show") place(showCard(c), run);
+        if (c.kind !== "video") return;
+        place(videoCard(c), run);
+        const sum = videoSummary(c);
+        if (sum) place(sum, run);
+      });
       if (d.flow_id) {
         place(el(`<a class="assist-link" href="/?flow=${encodeURIComponent(d.flow_id)}">打开流程 ›</a>`), run);
         body.scrollTop = body.scrollHeight;
@@ -726,7 +1186,7 @@
   }
   function openStream() {
     closeStream();
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/assistant/live`);
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/assistant/live${ONLY}`);
     ws.binaryType = "blob";
     ws.onmessage = async (e) => {
       if (typeof e.data === "string") { onState(JSON.parse(e.data)); return; }
@@ -740,11 +1200,274 @@
       if (Math.abs(ratio - S.ratio) > 0.01) { S.ratio = ratio; if (S.liveOpen) placeLive(); }
       drawLive();
     };
-    ws.onclose = () => { S.ws = null; if (active(S.run?.data)) setTimeout(openStream, 1000); };
+    ws.onclose = () => { S.ws = null; if (active(S.run?.data) || wkBusy().length) setTimeout(openStream, 1000); };
     S.ws = ws;
   }
+  // ---------------- 让你挑一个（选择题） ----------------
+  // 问题 + 一项一块按钮（圆圈序号、做法、一句说明），最可能的在最上面。点一下 = 回答；回序号、回名字也行（后台认）。
+  // 答过以后按钮不能再点，选中的那项标出来
+  // 「设置改了」：哪一项 旧 → 新，右上角「撤销」（点了改回去，卡片划掉、写「已撤销」）
+  function settingsCard(c) {
+    const n = el(`<div class="assist-set"></div>`);
+    const draw = () => {
+      const tail = c.undone ? `<span class="u">已撤销</span>` : c.undo ? `<button type="button" data-undo>${icon("undo")}撤销</button>` : "";
+      n.classList.toggle("undone", !!c.undone);
+      n.innerHTML = `<h5>${icon("gear")}设置改了${tail}</h5>${(c.rows || []).map((r) => `<div class="r"><b>${esc(r.label)}</b><span>${
+        r.after ? `${r.before ? `<s>${esc(r.before)}</s><i>→</i>` : ""}<em>${esc(r.after)}</em>` : `<s>${esc(r.before)}</s>`}</span></div>`).join("")}`;
+    };
+    draw();
+    n.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-undo]");
+      if (!b || c.undone) return;
+      b.disabled = true;
+      try {
+        const r = await fetch(`/api/actions/undo/${encodeURIComponent(c.id)}`, { method: "POST" });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "撤销不了");
+        c.undone = true;
+        draw();
+      } catch (err) {
+        b.disabled = false;
+        toast(err.message || String(err), true);
+      }
+    });
+    return n;
+  }
+  // 删东西前的确认：红色「删除」和「算了」，点了就当你说了那一句
+  function deleteBlock(question, options) {
+    const n = el(`<div class="assist-del"></div>`);
+    const [yes, no] = options;
+    n.innerHTML = `<b>${esc(question)}</b>${yes.detail ? `<p>${esc(yes.detail)}</p>` : ""}
+      <div class="acts"><button type="button" class="btn" data-pick="1">${esc(no?.title || "算了")}</button><button type="button" class="btn danger-fill" data-pick="0">${esc(yes.title)}</button></div>`;
+    n.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick]");
+      if (!b || n.classList.contains("done")) return;
+      n.classList.add("done");
+      n.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+      start(options[Number(b.dataset.pick)].title);
+    });
+    return n;
+  }
+  function choiceBlock(question, options) {
+    if (options[0]?.danger) return deleteBlock(question, options);
+    const n = el(`<div class="assist-result ask-opts"></div>`);
+    n.innerHTML = `<p>${esc(question)}</p><div class="ao-opts">${options.map((o, i) => `
+      <button type="button" class="ao-opt" data-pick="${i}"><b>${i + 1}</b><span>${esc(o.title)}${i === 0 ? `<i class="ao-rec">推荐</i>` : ""}${o.detail ? `<small>${esc(o.detail)}</small>` : ""}${o.changes?.length ? `<span class="ao-chips">${o.changes.map((x) => `<em>${esc(x)}</em>`).join("")}</span>` : ""}</span>${icon("chevron")}</button>`).join("")}</div>
+      <div class="ao-tip">点一个，或者回个序号${options.map((_, i) => `「${i + 1}」`).join("")}，直接说也行</div>`;
+    n.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick]");
+      if (!b || n.classList.contains("done")) return;
+      settleChoice(n);
+      start(options[Number(b.dataset.pick)].title);
+    });
+    return n;
+  }
+  // 答过了（点的、打字回的都算）：选项收起来，只留问题那一句；你的回答照常作为你的一句话出现在下面
+  function settleChoice(n) {
+    const q = n.querySelector("p");
+    if (!q) return;  // 已经收起过了（点了一下收一次，状态变了又来一次）：再收就把问题那句也清空了
+    n.classList.remove("ask-opts");
+    n.textContent = q.textContent;  // 变回一个普通气泡：只有问题那句
+  }
+
+  // ---------------- 记忆更新 ----------------
+  // 记忆里记下、改了、忘了什么：聊天里一张小卡片，每条一行（改了的把旧内容划掉），右上角去人格页管理
+  const MEMO_OP = { add: "记住", update: "改了", forget: "忘了" };
+  function memoCard(changes) {
+    const n = el(`<div class="assist-memo"></div>`);
+    n.innerHTML = `<h5>${icon("brain")}记忆更新<a href="/persona?memory=about">管理记忆</a></h5>${changes.map((c) => `
+      <div><b class="${esc(c.op)}">${MEMO_OP[c.op] || "记住"}</b><span>${c.op === "forget" ? `<s>${esc(toYou(c.content))}</s>`
+        : esc(toYou(c.content))}${c.op === "update" && c.before ? ` <s>${esc(toYou(c.before))}</s>` : ""}</span></div>`).join("")}`;
+    return n;
+  }
+  function showMemo(changes) {
+    if (!changes?.length) return;
+    // 有事还在做（回答还没出来）：先留着，这件事的回答出来以后跟在回答下面
+    const busy = Object.values(S.runs || {}).find((r) => active(r.data));
+    if (busy) { (busy.memos ||= []).push(changes); return; }
+    body.querySelector(".assist-empty")?.remove();
+    const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    body.append(memoCard(changes));
+    if (keep) body.scrollTop = body.scrollHeight;
+  }
+
+  // ---------------- 视频分析的结果卡片 ----------------
+  // 网格图 + 每个分镜的开始时间和说的话（原样）；总结是卡片后面单独的气泡；点网格图看大图（单个分镜 + 底下一排小图，顶上切「整体」）
+  const briefUrl = (rel) => `/api/videos/brief/${rel.split("/").map(encodeURIComponent).join("/")}`;
+  const clockOf = clockText;
+  const shotSaid = (r) => r.text ? esc(r.text)
+    : `<span class="va-none">${r.repeat ? `（画面又回到镜头 ${r.n}）` : r.continued ? "（接上一段）" : "（这一段没有说话）"}</span>`;
+  // 每段标时间段（像视频章节）；以前存下的总结没有时间，照旧显示镜头号
+  const segLabel = (x) => x.start != null ? `${clockOf(x.start)}–${clockOf(x.end ?? x.start)}`
+    : x.from === x.to ? x.from : `${x.from}–${x.to}`;
+  // 总结单独一个气泡，放在卡片后面：聊天滚到底就是它，不用翻过长长的分镜列表
+  function videoSummary(c) {
+    if (!c.summary) return null;
+    return el(`<div class="assist-result va-sum"><h4>总结</h4><p>${esc(c.summary.overall)}</p>
+      ${c.summary.parts.map((x) => `<div class="va-seg"><b>${segLabel(x)}</b><span>${esc(x.text)}</span></div>`).join("")}</div>`);
+  }
+  function videoCard(c) {
+    const n = el(`<div class="assist-result va"></div>`);
+    const shots = c.shots || [];
+    const count = shots.filter((r) => !r.repeat).length;
+    const pic = c.grids?.length ? `<button type="button" class="va-grid" data-va="grid" title="看网格图"><img src="${briefUrl(c.grids[0])}" alt="网格图"></button>` : "";
+    n.innerHTML = `<div class="va-h">分镜和文字稿<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span><span class="va-num">· ${count} 个分镜 · ${clockOf(c.seconds || 0)}</span></small></div>
+      ${pic}${c.speech_ok === false ? `<p class="va-note">语音识别用不了，只有分镜画面</p>` : ""}
+      <ol class="va-list" style="--nd:${String(Math.max(1, ...shots.map((r) => r.n || 0))).length}">${shots.map((r) => r.repeat  // 画面切回之前的镜头：不占序号，写明回到第几个，再接这段说的话
+        ? `<li class="re"><b title="画面回到镜头 ${esc(r.n)}">↺</b><span><small>${clockOf(r.start || 0)}</small><em>回到镜头 ${esc(r.n)}</em>${r.text ? `：${esc(r.text)}` : ""}</span></li>`
+        : `<li><b>${esc(r.n)}</b><span><small>${clockOf(r.start || 0)}</small>${shotSaid(r)}</span></li>`).join("")}</ol>`;
+    n.addEventListener("click", (e) => {  // 点网格图打开查看器（在文件夹中显示在视频页的播放窗口里）
+      const b = e.target.closest("[data-va]");
+      if (b) viewShots(c, b.dataset.va, 0);
+    });
+    return n;
+  }
+  // 网页里找到好几个视频：勾选要下的（同视频页的下载弹窗），下载选中的交给同一个下载队列
+  function pickCard(c, done) {
+    const n = el(`<div class="assist-result pk-card"></div>`);
+    let sel = new Set([0]);
+    const draw = () => { n.innerHTML = PickList.html(c, sel, done); };
+    n.addEventListener("click", async (e) => {
+      if (done) return;
+      const got = PickList.click(e, c, sel);
+      if (got === "go") {
+        try { await PickList.send(c.id, c, sel); } catch (err) { toast(err.message, true); }
+        done = true;
+        return draw();
+      }
+      if (got) { sel = got; draw(); }
+    });
+    draw();
+    return n;
+  }
+  // 在视频里找到的片段：每处一张分镜图（序号、时间角标同网格图）+ 时间段 + 画面里发生了什么 + 这段说的话；点图打开查看器
+  function momentsCard(c) {
+    const n = el(`<div class="assist-result va"></div>`);
+    const tile = (h, k) => `<button type="button" class="va-pic" data-hit="${k}" title="${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>`;
+    // 找到的多（数几次、都找出来）：像网格图那样一格一格全排出来，点一格看那个镜头；少的照旧一处一行
+    const many = c.hits.length > HIT_ROWS;
+    n.innerHTML = `<div class="va-h">找到的片段<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span><span class="va-num">· ${c.total != null && c.total > c.hits.length ? `${c.hits.length} / 共 ${c.total} 处` : `${c.hits.length} 处`}</span></small></div>
+      ${many ? `<div class="va-hits">${c.hits.filter((h) => h.image).map((h) => tile(h, c.hits.indexOf(h))).join("")}</div>` : ""}
+      ${(many ? [] : c.hits).map((h, k) => `<div class="va-hit">
+        ${h.image ? `<button type="button" class="va-pic" data-hit="${k}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : ""}
+        <div class="va-hit-t"><b>${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}</b>${h.what ? ` ${esc(h.what)}` : ""}</div>
+        ${h.said ? `<div class="va-hit-said">「${esc(h.said)}」</div>` : ""}</div>`).join("")}`;
+    n.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-hit]");
+      if (!b) return;
+      const want = c.hits[Number(b.dataset.hit)].n;
+      const at = (c.shots || []).filter((r) => r.image && !r.repeat).findIndex((r) => r.n === want);
+      viewShots(c, "one", Math.max(0, at));
+    });
+    return n;
+  }
+  // 把找到的东西给你看（模型用 show 挑的方式）：拼图按出场分段 / 列表左图右字（没图就只有文字）/ 表格 / 一两张大图。
+  // 图都是分析过的视频里的镜头：点一张打开大图查看器，前后翻得到
+  function showCard(c) {
+    const n = el(`<div class="assist-result va sh sh-${esc(c.view)}"></div>`);
+    const pic = (h, cls = "va-pic") => h?.image ? `<button type="button" class="${cls}" data-n="${esc(h.n)}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : "";
+    const count = (c.groups || []).reduce((k, g) => k + g.items.length, 0);
+    const head = c.title ? `<div class="va-h">${esc(c.heading || "找到的片段")}<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span>${count ? `<span class="va-num">· ${count} 处</span>` : ""}</small></div>`
+      : c.heading ? `<div class="va-h">${esc(c.heading)}</div>` : "";
+    let body = "";
+    if (c.view === "grid") {
+      body = (c.groups || []).map((g) => `<div class="sh-seg">${g.title || g.note ? `<div class="sh-seg-h"><b>${esc(g.title)}</b><small>${g.items.length} 个镜头${g.note ? ` · ${esc(g.note)}` : ""}</small></div>` : ""}
+        <div class="sh-strip">${g.items.map((h) => pic(h)).join("")}</div></div>`).join("");
+    } else if (c.view === "list") {
+      const imgs = (c.rows || []).some((r) => r.image);
+      body = `<div class="sh-list ${imgs ? "" : "plain"}">${(c.rows || []).map((r) => `<div class="sh-row">${imgs ? pic(r) || "<span></span>" : ""}
+        <div>${r.time ? `<b>${esc(r.time)}</b>` : ""}${r.text ? `<p>${esc(r.text)}</p>` : ""}${r.small ? `<small>${esc(r.small)}</small>` : ""}</div></div>`).join("")}</div>`;
+    } else if (c.view === "table") {
+      body = `<div class="sh-tw"><table class="sh-table">${c.columns?.length ? `<tr>${c.columns.map((x) => `<th>${esc(x)}</th>`).join("")}</tr>` : ""}
+        ${(c.cells || []).map((row) => `<tr>${row.map((x, i) => `<td${i === 0 ? ' class="first"' : ""}>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+    } else if (c.view === "image") {
+      const two = (c.images || []).length > 1;
+      body = `<div class="sh-big ${two ? "two" : ""}">${(c.images || []).map((h) => `<figure>${pic(h)}${h.caption ? `<figcaption>${esc(h.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`;
+    }
+    n.innerHTML = head + body;
+    n.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-n]");
+      if (!b) return;
+      const at = (c.shots || []).filter((r) => r.image && !r.repeat).findIndex((r) => String(r.n) === b.dataset.n);
+      viewShots(c, "one", Math.max(0, at));
+    });
+    return n;
+  }
+  // 大图：铺满整个页面、盖在助手窗上。单个分镜 = 大图 + 说的话 + 底下一排小图；整体 = 所有分镜排成网格，点一格看它
+  function viewShots(c, mode, at) {
+    // 只放不重复的分镜（和生成的网格图一样）：画面又回到之前某个镜头的那几段不再摆一格，序号 1、2、3……一直数下去
+    const shots = (c.shots || []).filter((r) => r.image && !r.repeat);
+    if (!shots.length) return;
+    const box = el(`<div class="va-lb" role="dialog" aria-modal="true" aria-label="视频分析：${esc(c.title)}"></div>`);
+    document.body.append(box);
+    let i = Math.max(0, Math.min(at, shots.length - 1));
+    // 回到网格图：停在离开时滚到的地方，标出刚才看的那一格（翻到看不见的地方就滚到它在中间）；只在这次打开期间记着
+    let gridTop = null, viewed = mode === "one";
+    let fromGrid = false;  // 从网格图点进的单个分镜：✕ / Esc 先回网格图，在网格图上再关
+    const thumb = (r, k, cls) => `<button type="button" class="va-pic ${cls} ${k === i && (mode === "one" || viewed) ? "on" : ""}" data-go="${k}">
+      <img src="${briefUrl(r.image)}" alt="" loading="lazy"><span class="va-no">${esc(r.n)}</span><span class="va-tm">${clockOf(r.start || 0)}</span></button>`;
+    const draw = () => {
+      const r = shots[i];
+      if (box.querySelector(".va-lb-grid")) gridTop = box.querySelector(".va-lb-main").scrollTop;
+      const seg = `<span class="va-lb-seg">${[["grid", "网格图"], ["one", "单个分镜"]].map(([m, t]) =>
+        `<button type="button" class="${m === mode ? "on" : ""}" data-mode="${m}">${t}</button>`).join("")}</span>`;
+      // 网格图：所有分镜排成一格一格（角标和网格图文件里的一样），点一格看那个分镜
+      const main = mode === "grid"
+        ? `<div class="va-lb-grid" style="--cols:${Math.min(6, Math.ceil(Math.sqrt(shots.length)))}">${shots.map((x, k) => thumb(x, k, "")).join("")}</div>`
+        : `<button type="button" class="va-lb-arrow l" data-step="-1" ${i ? "" : "disabled"} aria-label="上一个">${icon("chevron")}</button>
+           <div class="va-lb-shot"><span class="va-pic big"><img src="${briefUrl(r.image)}" alt=""><span class="va-no">${esc(r.n)}</span><span class="va-tm">${clockOf(r.start || 0)}</span></span>
+             <div class="va-lb-say">${shotSaid(r)}</div></div>
+           <button type="button" class="va-lb-arrow r" data-step="1" ${i < shots.length - 1 ? "" : "disabled"} aria-label="下一个">${icon("chevron")}</button>`;
+      box.innerHTML = `<div class="va-lb-top"><b>${esc(c.title)}</b><small>${shots.length} 个分镜 · ${clockOf(c.seconds || 0)}</small>${seg}
+          <button type="button" class="va-lb-x" data-close aria-label="关闭">${icon("x")}</button></div>
+        <div class="va-lb-main">${main}</div>
+        ${mode === "one" ? `<div class="va-lb-strip">${shots.map((x, k) => thumb(x, k, "")).join("")}</div>` : ""}`;
+      box.querySelector(".va-lb-strip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
+      if (mode === "grid") {
+        const main = box.querySelector(".va-lb-main"), on = box.querySelector(".va-lb-grid .on");
+        main.scrollTop = gridTop ?? 0;
+        if (on) {
+          const a = on.getBoundingClientRect(), m = main.getBoundingClientRect();
+          if (a.top < m.top || a.bottom > m.bottom) on.scrollIntoView({ block: "center" });
+        }
+      }
+      const say = box.querySelector(".va-lb-say");  // 字超过三行：底部淡出，滚到底就不淡
+      if (say) {
+        const fade = () => say.classList.toggle("more", say.scrollTop + say.clientHeight < say.scrollHeight - 2);
+        fade();
+        say.addEventListener("scroll", fade, { passive: true });
+      }
+    };
+    const close = () => { removeEventListener("keydown", onKey, true); box.remove(); };
+    const back = () => {
+      if (mode === "one" && fromGrid) { mode = "grid"; fromGrid = false; draw(); } else close();
+    };
+    const go = (k) => {
+      if (mode === "grid") fromGrid = true;
+      i = Math.max(0, Math.min(shots.length - 1, k)); mode = "one"; viewed = true; draw();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); }
+      else if (e.key === "ArrowLeft" && mode === "one") { e.preventDefault(); go(i - 1); }
+      else if (e.key === "ArrowRight" && mode === "one") { e.preventDefault(); go(i + 1); }
+    };
+    addEventListener("keydown", onKey, true);
+    box.addEventListener("click", (e) => {
+      const t = e.target.closest("[data-close], [data-mode], [data-go], [data-step]");
+      if (t?.dataset.close !== undefined) return back();
+      if (t?.dataset.mode) {
+        if (t.dataset.mode === "one" && mode === "grid") fromGrid = true;  // 用顶上的切换进单个分镜：也算从网格图来的
+        if (t.dataset.mode === "grid") fromGrid = false;
+        mode = t.dataset.mode;
+        return draw();
+      }
+      if (t?.dataset.go) return go(Number(t.dataset.go));
+      if (t?.dataset.step) return go(i + Number(t.dataset.step));
+      // 点空白处什么都不做：只有右上角的 ✕ 和 Esc 能关（网格图、单个分镜都一样）
+    });
+    draw();
+  }
   function cardOf(card, data) {
-    const run = { id: data.id, card, tail: card, data, open: false, secAt: performance.now() };
+    const run = { id: data.id, card, tail: card, data, open: false, secAt: performance.now(), answered: answersOf(data).length };
     card.addEventListener("click", (e) => {  // 每张卡片管自己的展开，回看旧任务也行
       if (!e.target.closest("[data-toggle]")) return;
       run.open = !run.open;
@@ -753,7 +1476,29 @@
     card.innerHTML = cardHtml(run);
     return run;
   }
-  // 这次启动以来做完的一件事：你说的话、收起的卡片、它的回答，照原样直接显示
+  // 你回答它的问题（在这一页点的、打的，还是别处回的：聊天软件、另一个标签页）：聊天里是「你的回答」，思考链从这里接一张新卡片
+  function answersOf(d) { return (d?.talk || []).filter((t) => t.answer); }
+  function answerTurn(run, text, at = run.data.steps.length) {
+    body.querySelector(".assist-empty")?.remove();
+    const you = el(`<div class="assist-you"></div>`);
+    you.textContent = text;
+    const card = el(`<div class="assist-card"></div>`);
+    run.card.innerHTML = chainHtml({ ...run.data, status: "done", steps: run.data.steps.slice(run.base || 0, at) });
+    run.base = at;
+    you.dataset.run = card.dataset.run = run.id;
+    if (run.tail?.isConnected) run.tail.after(you, card); else body.append(you, card);
+    run.card = card;
+    run.tail = card;
+    card.innerHTML = cardHtml(run);
+    body.scrollTop = body.scrollHeight;
+  }
+  // 后台记着的回答里，这一页还没画的（不是在这一页回的）：照记录补上
+  function drawAnswers(run, d) {
+    const got = answersOf(d);
+    for (let i = run.answered || 0; i < got.length; i++) answerTurn(run, got[i].shown || got[i].you, Math.min(got[i].at ?? d.steps.length, d.steps.length));
+    run.answered = Math.max(run.answered || 0, got.length);
+  }
+  // 这次启动以来做完的一件事：你说的话、它问你的和你答的、收起的卡片、它的回答，照原样直接显示
   function pastRun(d) {
     body.querySelector(".assist-empty")?.remove();
     if (d.text) {
@@ -761,9 +1506,15 @@
       you.textContent = d.text;
       body.append(you);
     }
+    for (const t of answersOf(d)) {
+      if (t.q) note(t.q);
+      const you = el(`<div class="assist-you"></div>`);
+      you.textContent = t.shown || t.you;
+      body.append(you);
+    }
     const card = el(`<div class="assist-card"></div>`);
     body.append(card);
-    tell(cardOf(card, d), d);
+    return cardOf(card, d);  // 结果由 restore 在它真正做完的位置放（tell）
   }
   // 聊天记录在后台留到程序重启：打开、刷新、换页都照着重画，和模型记得的一致
   let restoring = false;
@@ -771,29 +1522,67 @@
     let items = [];
     try { items = (await (await fetch("/api/assistant/transcript")).json()).items || []; } catch { return; }
     restoring = true;
+    // 问题和卡片按开始的先后放；结果等到它做完的那个时间点再放（几件同时干，先做完的结果排前面，和当时看到的一样）
+    const pending = [];
+    const flush = (until) => {
+      pending.sort((a, b) => a.end - b.end);
+      while (pending.length && (until === undefined || pending[0].end <= until)) {
+        const { run, d } = pending.shift();
+        run.tail = body.lastElementChild;
+        tell(run, d);
+      }
+    };
     for (const e of items) {
-      if (e.kind === "reach") note(e.text, "", null, true);
-      else pastRun(e.run);
+      flush(e.at);
+      if (e.kind === "active") body.append(el(`<div class="assist-slot" data-slot="${esc(e.id)}"></div>`));  // 还在干的：先占位
+      else if (e.kind === "reach") note(e.text, "", null, true);
+      else if (e.kind === "memo") body.append(memoCard(e.changes || []));
+      else if (e.kind === "chat") {  // 帮手在干活时助手自己回的一句
+        const you = el(`<div class="assist-you"></div>`);
+        you.textContent = e.you;
+        body.querySelector(".assist-empty")?.remove();
+        body.append(you);
+        if (e.options?.length) body.append(choiceBlock(e.text, e.options)); else note(e.text, "", null, true);
+      } else pending.push({ run: pastRun(e.run), d: e.run, end: e.end ?? e.at ?? 0 });
     }
+    flush();
     restoring = false;
     body.scrollTop = body.scrollHeight;
   }
-  function addRun(id, text, data = null) {
+  // 视频的队：「排队中 · 第 N 个」（正在做的算第 1 个），轮到一个就往前挪
+  function placeQueue() {
+    let n = 2;
+    for (const q of S.queue) if (q.video) q.tag.textContent = `排队中 · 第 ${n++} 个`;
+  }
+  function addRun(id, text, data = null, look = true) {
+    if (S.runs[id]) {  // 已经有这件事的卡片（状态推送和发消息的回复谁先到不一定）：不再加一份
+      if (look && S.run !== S.runs[id]) switchTo(S.runs[id]);
+      return;
+    }
     body.querySelector(".assist-empty")?.remove();
     const card = el(`<div class="assist-card"></div>`);
     // 排着队的那几句一起轮到了（后台合成一句交给它）：去掉「排队中」，卡片接在最后一句下面
     const all = S.queue.map((q) => q.text).join("\n");
-    const waited = S.queue.length && (text === all || text === S.queue[0].text) ? S.queue.splice(0, text === all ? S.queue.length : 1) : null;
+    const one = S.queue.findIndex((q) => q.text === text);  // 视频的队：一个一个轮到，不一定排在最前
+    const waited = S.queue.length && text === all ? S.queue.splice(0) : one >= 0 ? S.queue.splice(one, 1) : null;
+    if (waited) placeQueue();
     if (waited) {
       waited.forEach((q) => q.tag.remove());
       waited[waited.length - 1].you.after(card);
     } else {
       const you = el(`<div class="assist-you"></div>`);
       you.textContent = text;
-      body.append(you, card);
+      const slot = body.querySelector(`[data-slot="${CSS.escape(id)}"]`)  // 刷新前就在干的：放回它原来的位置
+        || [...body.querySelectorAll(".assist-spot")].find((x) => x.dataset.text === text);  // 你说这句时占好的位置
+      if (slot) slot.replaceWith(you, card); else body.append(you, card);
     }
     const keptLive = S.liveOpen && !!S.run?.data?.kept;  // 上一件留着虚拟显示器：直播窗不收，接着看
     const run = cardOf(card, data || { id, text, status: "running", steps: [], sec: 0 });
+    S.runs[id] = run;
+    card.dataset.run = id;
+    const mine = card.previousElementSibling;  // 你说的那句（排过队的是最后一句）：和卡片一起算这件事的
+    if (mine?.classList.contains("assist-you")) mine.dataset.run = id;
+    if (!look) { body.scrollTop = body.scrollHeight; renderStrip(); return; }  // 只添一张卡片，接着看现在这个
     S.run = run;
     S.ripples = [];
     S.cursor = null;
@@ -835,8 +1624,9 @@
     return speaking;
   }
   // 干活时它回话从哪个头像冒、点气泡做什么。全屏、聊天窗收着：右下角头像藏起来了，冒在底栏左边的头像上，点它推出聊天窗
+  // 全屏推出了聊天窗：回的话聊天记录里就有，不再从右上角的头像冒气泡
   function talkFace() {
-    if (S.full && !S.chat) return [fsAva, () => setChat(true)];
+    if (S.full) return S.chat ? [null, null] : [fsAva, () => setChat(true)];
     return S.open ? [assist.querySelector(".assist-me"), () => {}] : [fab.querySelector(".assist-face"), (spot) => enterChat(spot)];
   }
   // 模型读到插的话、想好下一步了：头像点一下头，把它回的那句冒在头顶（没回就说「收到」）
@@ -844,72 +1634,108 @@
     // 排着队的那句被当成了回答（它想完接着问了个问题）：不再是「排队中」
     (d.talk || []).filter((t) => t.answer).forEach((t) => {
       const at = S.queue.findIndex((q) => q.text === t.you);
-      if (at >= 0) S.queue.splice(at, 1)[0].tag.remove();
+      if (at >= 0) { S.queue.splice(at, 1)[0].tag.remove(); run.answered = (run.answered || 0) + 1; }
     });
+    let settled = false, replied = false;
     (d.talk || []).forEach((t, i) => {
       run.bubbled ||= new Set();
       if (run.bubbled.has(i) || !t.heard || t.answer) return;
-      if (!t.reply && d.phase !== "act" && active(d)) return;  // 还在想怎么回
+      if (!t.reply && !t.settled && active(d)) return;  // 还在想怎么回：后台想完会标 settled
       run.bubbled.add(i);
+      settled = true;
       if (!t.reply || !active(d) || !me()) return;  // 没回这句、活干完了（回答在聊天框的结果里）：不冒「收到」这种空话
+      replied = true;
+      const who = wkBusy().length >= 2 ? S.workers.find((w) => (w.run?.id || (w.focus && S.run?.id)) === run.id)?.icon : "";
       speaking.then(() => {  // 你的话还没说完，它不抢话
         const [face, open] = talkFace();
-        Greet.ack(face, face, open, t.reply);
+        if (face) Greet.ack(face, face, open, who ? `${who} ${t.reply}` : t.reply);  // 几个帮手在干：开头是哪个帮手
       });
     });
+    // 你又说了、它还没想完的：「思考中」留着；回完上一句还有没想完的，等回的那句念完再冒「思考中」
+    const pending = active(d) && (d.talk || []).some((t) => !t.answer && !t.settled && !t.reply);
+    if (replied && pending) {
+      const said = (d.talk || []).filter((t) => t.reply).pop()?.reply || "";
+      speaking.then(() => setTimeout(ponder, ([...said].length * .05 + .2) * 1000 + REPLY_READ_MS));
+    } else if ((settled || !active(d)) && !replied && !pending) speaking.then(() => Greet.unthink());  // 想完了没回话：收掉
+  }
+  const REPLY_READ_MS = 3000;  // 回的那句念完后留多久（和气泡的 SHOW_MS 一样）
+  // 头像上的「思考中」：和窗口里那行一样，字一个个跳、亮光扫过、三个点闪
+  function ponder() {
+    const [face, open] = talkFace();
+    if (!S.full || !face || !S.run || !active(S.run.data)) return;
+    const now = performance.now() / 1000, ago = (period) => `${-(now % period).toFixed(3)}s`;
+    Greet.think(face, open, `<span class="assist-wave" style="--hop-at:${ago(1.2)};--sweep-at:${ago(1.8)}">${
+      [..."思考中"].map((c, i) => `<i style="--i:${i}">${c}</i>`).join("")}<span class="assist-dots">${
+      [3, 4, 5].map((i) => `<b style="--i:${i}"></b>`).join("")}</span></span>`);
   }
   async function start(text, flow = "") {
     let r;
+    clearSuggest();
+    // 发出去这一刻它是不是在等你回答：回答要进聊天框。不能等后台回话再看——那时它多半已经接着干活了，会被当成插话
+    const answering = !!S.run && S.run.data?.status === "waiting";
+    const answered = answering ? S.run : null;
+    if (answered) answered.answered = (answered.answered || 0) + 1;
     heardYou();
     S.sending = true;  // 发出去到显示之间，别让「跟上」抢先显示一遍
     setTimeout(() => { S.sending = false; }, FOLLOW_MS);
+    // 按下发送就在聊天末尾占个位置：几句话同时在等后台判断，谁的回复先到都放回各自的位置，顺序跟你说话的先后一样
+    const spot = el(`<div class="assist-spot" hidden></div>`);
+    spot.dataset.text = text;
+    if (!answering) body.append(spot);
+    const put = (...nodes) => { body.querySelector(".assist-empty")?.remove(); if (spot.isConnected) spot.replaceWith(...nodes); else body.append(...nodes); };
     try {
       r = await fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, flow, persona: personaLine(), grit: Growth.load()?.grit ?? null }) });
-    } catch (e) { note("连不上工作室。确认它还开着，再试一次。", "stopped"); return; }
+    } catch (e) { spot.remove(); if (answered) answered.answered--; note("连不上工作室。确认它还开着，再试一次。", "stopped"); return; }
     const j = await r.json().catch(() => ({}));
+    if (answered && r.ok && !j.steered) answered.answered--;  // 没当成回答（另开了一件事、排队了）：不算
     if (r.ok && S.full && !S.chat && !j.steered) mine(text);  // 全屏时聊天窗收着：你说的话从输入框上方冒出来（插话本来就冒）
     if (!r.ok) {
+      if (answered) answered.answered--;
       const you = el(`<div class="assist-you"></div>`);
       you.textContent = text;
-      body.querySelector(".assist-empty")?.remove();
-      body.append(you);
+      put(you);
       // 404：页面是新的，后端还在跑旧代码（后端不会自动更新）
       note(r.status === 404 ? "工作室还在运行旧版本。关掉它，再运行一次 uv run cyber-worker studio。" : j.detail || "没有开始，再试一次。", "stopped");
+      return;
+    }
+    if (j.answer) {  // 帮手在干活时，助手自己回了一句（闲聊、常识，或者问你交给谁）：照聊天那样进聊天框
+      const you = el(`<div class="assist-you"></div>`);
+      you.textContent = text;
+      put(you);
+      const after = { id: "", tail: you };  // 回答紧跟在你这句后面（后面已经有别的了也一样）
+      if (j.options?.length) { place(choiceBlock(j.answer, j.options), after); body.scrollTop = body.scrollHeight; }
+      else note(j.answer, "", after, true);
+      if (S.full && !S.chat) { const [face, open] = talkFace(); if (face) speaking.then(() => Greet.ack(face, face, open, j.answer)); }
       return;
     }
     if (j.queued) {  // 它还在想怎么回上一句：这句照常进聊天记录，标「排队中」，回完上一句接着回它
       const you = el(`<div class="assist-you"></div>`);
       you.textContent = text;
       const tag = el(`<div class="assist-queued">排队中</div>`);
-      body.append(you, tag);
-      S.queue.push({ text, you, tag });
+      put(you, tag);
+      S.queue.push({ text: j.as || text, you, tag, video: !!j.place });
+      placeQueue();
       body.scrollTop = body.scrollHeight;
       return;
     }
-    if (j.steered && S.run && S.run.data.status !== "waiting") {  // 干活时插话：不进聊天记录、不切断思考链，用气泡对话
-      mine(text);  // 不先回「等一下」：等模型想好了，直接回对应的那句（heard）
+    if (j.steered) spot.remove();  // 插话、回答它的问题：不占这个位置
+    if (j.steered && S.run && !answering) {  // 干活时插话：不进聊天记录、不切断思考链，用气泡对话
+      mine(text).then(ponder);  // 不先回「等一下」：你的话收走后头像上「思考中」，想好了在原处换成回的那句（heard）
       return;
     }
     if (j.steered && S.run) {  // 回答它问的问题：它没在干活，照常进聊天框
-      const you = el(`<div class="assist-you"></div>`);
-      you.textContent = text;
-      const card = el(`<div class="assist-card"></div>`);
-      S.run.card.innerHTML = chainHtml({ ...S.run.data, status: "done", steps: S.run.data.steps.slice(S.run.base || 0) });
-      S.run.base = S.run.data.steps.length;
-      S.run.card = card;
-      S.run.tail = card;
-      body.append(you, card);
-      card.innerHTML = cardHtml(S.run);
-      body.scrollTop = body.scrollHeight;
+      answerTurn(answered || S.run, j.shown || text);
       return;
     }
+    if (j.dispatched && S.run && active(S.run.data)) { addRun(j.id, text, null, false); return; }  // 另派的帮手：画面不换，点帮手栏才换
     addRun(j.id, text);
   }
   assist.querySelector("form").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (SCENE) return;
     const text = input.value.trim();
     if (!text) {
-      if (sendBtn.dataset.kind === "stop") { sendBtn.disabled = true; fetch("/api/assistant/stop", { method: "POST" }).catch(() => {}); }
+      if (sendBtn.dataset.kind === "stop") { sendBtn.disabled = true; fetch("/api/assistant/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: stopBody() }).catch(() => {}); }
       return;
     }
     input.value = "";
@@ -922,7 +1748,7 @@
   });
   // 刷新页面时任务还在跑：接着看
   // 任务不管从哪发起（别的页面、定时、命令），开着的这一页都跟上：对话、直播、音效、特效都在这里
-  const follow = () => fetch("/api/assistant/state").then((r) => r.json()).then(({ run }) => {
+  const follow = () => fetch(`/api/assistant/state${ONLY}`).then((r) => r.json()).then(({ run }) => {
     if (active(run) && !S.sending && S.run?.id !== run.id) { S.open = true; S.openedAt = Date.now(); addRun(run.id, run.text, run); }
     else if (run?.kept && !active(run) && !S.run && !S.ws) {  // 刷新、换页时虚拟显示器还留着：直播窗接着放
       S.run = { id: run.id, data: run, card: document.createElement("div") };
@@ -931,7 +1757,10 @@
       sync();
     }
   }).catch(() => { /* 连不上时等你发指令再说 */ });
-  restore().finally(follow);
+  if (!SCENE) sendReplyProfile();
+  window.addEventListener("cw:persona", () => { if (!SCENE) sendReplyProfile(); });  // 助手改了人格：说话方式跟着换  // 人格设定改过（人格页改完换页、刷新）就送一次，自动拟回复照新的来
+  (WORKER ? Promise.resolve() : restore()).finally(follow);
+  if (!SCENE) connectEvents((ev) => { if (ev.type === "memo") showMemo(ev.changes); });  // 记忆改了：马上说  // 帮手自己的场景不放聊天记录
   setInterval(() => { if (!document.hidden && !active(S.run?.data)) follow(); }, FOLLOW_MS);
 
   // ---------- 直播画面：真实画面，上面只叠当前动作（光标、波纹、目标框、标签）。
@@ -945,7 +1774,10 @@
     const img = S.image;
     if (!img) {
       ctx.fillStyle = "#fff"; ctx.font = `${14 * (W / 600)}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(active(S.run?.data) ? "正在准备虚拟屏…" : "开始干活后这里显示操作", W / 2, H / 2);
+      const d = S.run?.data;
+      const say = !active(d) ? "开始干活后这里显示操作"
+        : d.live || doing(d) && d.steps?.some((x) => x.at) ? "正在准备虚拟屏…" : "这个帮手在后台干活，没有画面";
+      ctx.fillText(say, W / 2, H / 2);
       return;
     }
     // 不变形：按比例放进窗口。比例只差一点点（取整造成的）就铺满，免得边上露出一条细黑边
@@ -1050,6 +1882,54 @@
   const keepOpen = (on) => { try { sessionStorage.setItem(OPEN_KEY, on ? "1" : ""); } catch { /* 隐私模式：换页就收起 */ } };
   try { if (sessionStorage.getItem(OPEN_KEY)) { S.open = true; S.openedAt = Date.now(); } } catch { /* 同上 */ }
   sync();
+  // ---------- 直播场景：你看到的样子（全屏没有、聊天开没开、输入框里的字）报给后台，场景页照着显示 ----------
+  const view = { sent: "", timer: 0 };
+  function reportView() {
+    // 后台标签页、被全屏窗口盖住的这一页都不报：以你正看着的那一页为准（全屏窗口自己会报）
+    if (SCENE || S.covered || (document.hidden && !COVER)) return;
+    clearTimeout(view.timer);
+    view.timer = setTimeout(() => {
+      // 直播画面一律是全屏的样子：只有你在全屏里拉出了聊天窗，直播里才拉出来；不在全屏时打的字显示在底下的输入栏
+      const v = JSON.stringify({ full: !!S.full, chat: !!S.full && !!S.chat, draft: (S.full && !S.chat ? fsInput : input).value });
+      if (v === view.sent) return;
+      view.sent = v;
+      fetch("/api/assistant/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: v }).catch(() => {});
+    }, 100);
+  }
+  if (!SCENE) {
+    input.addEventListener("input", reportView);
+    fsInput.addEventListener("input", reportView);
+    document.addEventListener("visibilitychange", () => { view.sent = ""; reportView(); });
+    const syncThen = sync;
+    sync = function () { syncThen(); reportView(); };  // 聊天窗开合、全屏进出都经过 sync
+    try {  // 角色、主题这些存在浏览器里：场景页（网页视图，不共用存储）开的时候带上
+      const storage = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k.startsWith("cw.")) storage[k] = localStorage.getItem(k);
+      }
+      fetch("/api/assistant/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storage }) }).catch(() => {});
+    } catch { /* 读不到：场景页用默认 */ }
+  } else {
+    const applyView = (v) => {
+      if (!v) return;
+      if (S.chat !== !!v.chat) setChat(!!v.chat);
+      const box = S.chat ? input : fsInput;  // 聊天窗开着：字在聊天窗的输入框里；收着：在底下那条输入栏
+      if (typeof v.draft === "string" && box.value !== v.draft) { box.value = v.draft; (box === input ? fsInput : input).value = ""; syncSend(); }
+    };
+    input.readOnly = fsInput.readOnly = true;
+    goBtn.hidden = true;
+    setFull(true);
+    if (!WORKER) {  // 推流的场景照你页面上的样子；帮手录像的场景不跟（聊天收着、输入栏空着）
+      fetch("/api/assistant/view").then((r) => r.json()).then(applyView).catch(() => {});
+      connectEvents((ev) => { if (ev.type === "scene_view") applyView(ev); });
+    }
+  }
+  if (COVER) {
+    setFull(true);
+    try { fsInput.value = localStorage.getItem(DRAFT_KEY) || ""; localStorage.removeItem(DRAFT_KEY); } catch { /* 没有就算了 */ }
+    syncSend();
+  }
 
   // 页面上的按钮叫助手（Assistant.open("提示语")），或者链接带 ?assistant=提示语：打开助手，提示语放进输入框
   function openWith(hint) {
@@ -1186,6 +2066,7 @@
     return tier >= 3 ? "care" : null;  // 被动只问早，正常问早和晚，主动、黏人随时关心
   }
   async function reachOut() {
+    if (SCENE) return;
     const p = Growth.load();
     if (!p || reaching || document.hidden || S.queue.length || input.value.trim()) return;
     if ((S.run && active(S.run.data)) || Date.now() - saidAt < REACH_QUIET_MS) return;

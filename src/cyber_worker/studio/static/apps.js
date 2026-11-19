@@ -336,7 +336,7 @@ function startInlineEdit(pencil) {
 // 点菜单外面就关掉。用点击那一刻的路径判断：第一次点「删除」时按钮的内容会被换成「确认删除…」，
 // 被点中的那个元素已经不在页面上了，用 e.target.closest 会以为点在了外面、把菜单关掉，第二下就点不到了
 document.addEventListener("click", (e) => {
-  if (!e.composedPath().some((el) => el.classList?.contains("more-group"))) $(".app-menu")?.setAttribute("hidden", "");
+  if (clickedOutside(e, ".more-group")) $(".app-menu")?.setAttribute("hidden", "");
 });
 
 // 删除整个应用：点两次才删（第一次按钮变红写明删什么），删了挪进回收站，回到总览时能撤销
@@ -404,6 +404,7 @@ connectEvents((ev) => {
   if (ev.type === "settings") Settings.applyRemote(ev);
   if (ev.type === "run_state" && ev.state === "done") attempt(load);
   if (ev.type === "monitor_run") attempt(load);
+  if (ev.type === "apps") attempt(load);  // 助手改了流程名、说明，删了流程或应用
   // 卡片上的「等你停手再读 / 正在读」：只在换了一种状态时刷新（倒计时每秒都推，不跟着刷）
   if (ev.type === "monitor_state") {
     const kind = ev.state ? (ev.state.wait ? "wait" : "busy") : "";

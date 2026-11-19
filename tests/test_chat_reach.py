@@ -48,3 +48,11 @@ def test_memes_are_checked_one_by_one():
     many = FakeLLM('{"ok": true}')
     check_memes(many, "加班", "牛马本马，血压拉满")
     assert "只留最贴切的一个" in many.asked[0][1].content
+
+
+def test_a_long_piece_is_still_chat_with_room_and_time_to_write():
+    from cyber_worker.engine.chat import wanted_length
+    assert wanted_length("给我整个1500字的") == 1500
+    assert wanted_length("写一篇两千字的作文") == 2000
+    assert wanted_length("讲个故事") == 800
+    assert wanted_length("你好") == 0
