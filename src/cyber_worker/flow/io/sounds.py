@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import random
+import time
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Protocol
@@ -40,6 +42,28 @@ class NullSound:
 
     def close(self) -> None:
         pass
+
+
+class TeeSound:
+    """Sound 的包装：照常出声，同时把同一组声音按播放时刻交给 listener(at, pcm)（48 kHz int16 立体声），
+    让录像和推流也带上操作音效。listener 为 None 时只出声。"""
+
+    def __init__(self, inner: Sound, listener: Callable | None = None):
+        self.inner, self.listener = inner, listener
+        self._rng = random.Random()
+
+    def play(self, kind: str, **kw) -> None:
+        self.inner.play(kind, **kw)
+        listener = self.listener
+        if listener is None:
+            return
+        from cyber_worker.flow.broadcast.audio import resample
+        now = time.monotonic()
+        for name, delay in cues(kind, kw):
+            listener(now + delay, resample(pick(name, self._rng) * VOLUME, RATE))
+
+    def close(self) -> None:
+        self.inner.close()
 
 
 # ---------------- 合成 ----------------
