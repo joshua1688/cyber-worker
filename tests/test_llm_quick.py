@@ -54,3 +54,19 @@ def test_hard_decisions_may_think():
     llm.chat([Message("user", "问")], think=True)
     assert "chat_template_kwargs" not in sent[0]
 
+
+
+def test_thinking_asks_for_the_configured_depth_and_drops_it_if_refused():
+    llm, sent = _client(lambda body: ANSWER)
+    llm.effort = "medium"
+    llm.chat([Message("user", "问")], think=True)
+    assert sent[0]["chat_template_kwargs"] == {"reasoning_effort": "medium"}
+
+    def refuse(body):
+        if "reasoning_effort" in (body.get("chat_template_kwargs") or {}):
+            raise LLMError("不认识的字段", 400)
+        return ANSWER
+    llm, sent = _client(refuse)
+    llm.effort = "medium"
+    assert llm.chat([Message("user", "问")], think=True) == "好"
+    assert llm.effort == "" and "chat_template_kwargs" not in sent[-1]   # 不认就不再带

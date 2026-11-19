@@ -13,6 +13,7 @@ from typing import Literal, Protocol
 class Message:
     role: Literal["system", "user", "assistant"]
     content: str
+    images: tuple[bytes, ...] = ()  # 跟这句话一起给模型看的图片（JPEG / PNG 字节）；模型要能看图
 
 
 class LLMTooLong(Exception):
@@ -37,6 +38,6 @@ class LLMError(RuntimeError):
 
 class LLM(Protocol):
     def chat(self, messages: list[Message], *, max_tokens: int | None = None,
-             temperature: float | None = None) -> str:
+             temperature: float | None = None, max_seconds: float | None = None) -> str:
         """返回模型的正式回答（思考过程已去掉）。连不上抛 LLMUnavailable，其余错误抛 LLMError。"""
         ...

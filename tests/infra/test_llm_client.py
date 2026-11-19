@@ -89,6 +89,37 @@ def test_unreachable_is_unavailable():
         OpenAICompatLLM(f"http://127.0.0.1:{port}/v1", "m", timeout=2).chat([Message("user", "hi")])
 
 
+def test_a_machine_that_is_off_fails_fast(monkeypatch):
+    """机器关着：连接一直建不起来，几秒就说连不上，不等满读超时。"""
+    import http.client
+    asked = []
+
+    def hang(address, timeout=None, *a, **kw):
+        asked.append(timeout)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(http.client.socket, "create_connection", hang)
+    with pytest.raises(LLMUnavailable, match=r"连不上.*秒没连上"):
+        OpenAICompatLLM("http://192.0.2.1:8080/v1", "m", timeout=60).chat([Message("user", "hi")])
+    assert asked == [client_module.CONNECT_TIMEOUT]
+
+
+def test_reading_keeps_the_long_timeout(server, monkeypatch):
+    import http.client
+    real = http.client.socket.create_connection
+    socks = []
+
+    def spy(address, timeout=None, *a, **kw):
+        sock = real(address, timeout, *a, **kw)
+        socks.append((timeout, sock))
+        return sock
+
+    monkeypatch.setattr(http.client.socket, "create_connection", spy)
+    assert OpenAICompatLLM(server, "qwen-27b", timeout=60).chat([Message("user", "你好")]) == "你好"
+    assert socks[0][0] == client_module.CONNECT_TIMEOUT
+    assert socks[0][1].gettimeout() == 60
+
+
 @pytest.mark.parametrize("raw, want", [
     ("<think>a\nb</think>答案", "答案"),
     ("开头的 think 在模板里\n</think>\n答案", "答案"),
@@ -123,6 +154,7 @@ class _Streaming(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        time.sleep(getattr(type(self), "first_wait", 0.0))  # 读提示词：第一个字出来以前
         for delta in type(self).chunks:
             time.sleep(type(self).gap)
             self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": delta}]}).encode() + b"\n\n")
@@ -157,6 +189,15 @@ def test_a_quick_answer_that_runs_on_is_stopped_early(streaming, monkeypatch):
     assert OpenAICompatLLM(streaming, "m").chat([Message("user", "问")], think=True) == "按" * 8
 
 
+def test_reading_a_long_prompt_does_not_count_as_thinking_too_long(streaming, monkeypatch):
+    monkeypatch.setattr(client_module, "MAX_QUICK", 0.3)  # 写回答的时限：从第一个字出来才算
+    _Streaming.chunks, _Streaming.gap, _Streaming.first_wait = [{"content": "好"}] * 3, 0.01, 0.6
+    try:
+        assert OpenAICompatLLM(streaming, "m").chat([Message("user", "问")]) == "好好好"
+    finally:
+        _Streaming.first_wait = 0.0
+
+
 def test_thinking_too_long_says_so(streaming, monkeypatch):
     monkeypatch.setattr(client_module, "MAX_THINK", 0.1)
     _Streaming.chunks, _Streaming.gap = [{"reasoning_content": "想"}] * 8, 0.05
@@ -170,3 +211,19 @@ def test_a_call_written_as_text_is_read_once_instead_of_looping(streaming):
     _Streaming.chunks, _Streaming.gap = [{"content": loop}] * 50, 0.0
     got = OpenAICompatLLM(streaming, "m").chat_tool([Message("user", "问")], [])
     assert got == ("finish", {"result": "好", "think": "发好了"})
+
+
+def test_a_reply_stuck_repeating_is_stopped_at_once(streaming):
+    for key in ("content", "reasoning_content"):  # 写在回答里、写在思考里都算
+        _Streaming.chunks, _Streaming.gap = [{key: "</br>\n"}] * 400, 0.0
+        began = time.monotonic()
+        with pytest.raises(LLMTooLong, match="复读"):
+            OpenAICompatLLM(streaming, "m").chat([Message("user", "问")], think=True)
+        assert time.monotonic() - began < 5   # 不等满 MAX_THINK
+
+
+def test_timings_are_kept_for_the_run_log(streaming):
+    _Streaming.chunks, _Streaming.gap = [{"content": "好"}], 0.0
+    llm = OpenAICompatLLM(streaming, "m")
+    assert llm.chat([Message("user", "问")], think=True) == "好"
+    assert set(llm.stats) >= {"first", "all"}

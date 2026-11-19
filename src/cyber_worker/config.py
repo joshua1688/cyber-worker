@@ -44,6 +44,18 @@ class AssistantConfig(BaseModel):
     keep_virtual_display: bool = True  # 任务结束后保留虚拟显示器和上面的程序，下一件事接着用
 
 
+class RecordingConfig(BaseModel):
+    enabled: bool = True  # 玩游戏时每局自动录像
+    keep_days: int = 3  # 录像保留天数，更早的自动删掉
+    max_gb: float = 10  # 录像总大小上限，超出先删最旧的
+
+
+class StreamConfig(BaseModel):
+    platform: str = "bilibili"  # ingest 预设 id（flow/broadcast/stream.PLATFORMS）
+    url: str = ""  # ingest 服务器地址，仅自定义平台用；stream key 只存 .env 的 STREAM_KEY
+    quality: str = "hd"  # 输出预设 id（stream.QUALITIES）
+
+
 class AuditConfig(BaseModel):
     keep_days: int = 30  # 审计记录和截图保留多少天，更早的在启动时自动删掉
 
@@ -57,6 +69,9 @@ class LLMConfig(BaseModel):
     base_url: str = "http://localhost:11434/v1"  # 本地服务器的地址和端口，到 /v1 为止（默认是 Ollama 的）
     model: str = ""  # 服务上的模型名；空 = 还没配，用到模型的地方会提示
     timeout: float = 60  # 一次请求最多等几秒（本地模型写长回答可能要几十秒）
+    # 要想的时候想多深（chat template 的 reasoning_effort：low / medium / high / xhigh）。实测 medium 和默认 xhigh 一样准、
+    # 快三成多，而且提示词开头和不想时一样，前缀缓存共用。空 = 不带，用服务自己的默认
+    reasoning_effort: str = "medium"
 
 
 class PathsConfig(BaseModel):
@@ -67,6 +82,8 @@ class Config(BaseModel, extra="allow"):
     executor: ExecutorConfig = ExecutorConfig()
     studio: StudioConfig = StudioConfig()
     audit: AuditConfig = AuditConfig()
+    recording: RecordingConfig = RecordingConfig()
+    stream: StreamConfig = StreamConfig()
     assistant: AssistantConfig = AssistantConfig()
     monitor: MonitorSettings = MonitorSettings()
     llm: LLMConfig = LLMConfig()
@@ -126,4 +143,20 @@ def save_env(path: str | Path, key: str, value: str) -> None:
         lines.append(f"{key}={value}")
     else:
         lines[hit] = f"{key}={value}"
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
+def delete_section(path: str | Path, section: str) -> None:
+    """删掉 config.toml 里的一整段（[section] 到下一段之前），其余原样保留。"""
+    path = Path(path)
+    if not path.exists():
+        return
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.split("#", 1)[0].strip() == f"[{section}]"), None)
+    if start is None:
+        return
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    while start > 0 and not lines[start - 1].strip():
+        start -= 1
+    del lines[start:end]
     path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
