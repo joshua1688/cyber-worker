@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException, Request
@@ -11,6 +12,7 @@ from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.style import guess_off
 
 router = APIRouter(prefix="/api/review")
+REPLY_PERSONA = "reply_persona.json"  # 人格页的设定里写回复要用的那几样（页面每次打开时送来）
 TABS = {"todo": ("pending",), "sent": ("approved", "sending", "sent", "failed"), "no": ("rejected",)}
 
 
@@ -63,6 +65,25 @@ def reject(item_id: int, body: Reject, request: Request):
         raise HTTPException(404, "没有这一条") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class ReplyPersonaBody(BaseModel):
+    name: str = ""
+    style: str = ""
+    interests: str = ""
+    boundaries: str = ""
+    never: list[str] = []
+    max_chars: int = 30
+
+
+@router.put("/persona")
+def reply_persona(body: ReplyPersonaBody, request: Request):
+    """人格页里写回复要用的几样（名字、说话方式、兴趣、雷区、不理的人）：页面打开时送来，自动拟回复时用。"""
+    path = request.app.state.studio.user_data / REPLY_PERSONA
+    data = {**body.model_dump(), "max_chars": max(10, min(120, body.max_chars))}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True}
 
 
 @router.post("/style-guess")
