@@ -22,6 +22,7 @@ from .paths import KNOW
 from .replay_buffer import ReplayBuffer
 
 LOOK_AHEAD = os.environ.get("PA_AHEAD", "1") == "1"
+HIER = os.environ.get("RP_HIER", "1") == "1"   # 摆放由通用分层智能体（behavior.ModelAgent）决定；0 = 回退旧规划
 TRUST_CODE = 0.95
 FIT_TRUST = 0.8
 OVER_AFTER = 1.5      # 没有正在落的块、盘面又这么久不变：这局结束了       # 拟合出的规则至少推对这么多，才换上     # 代码世界模型一步预测准确率到这么高，才用它推演
@@ -339,6 +340,7 @@ def play_round(app, win, grab, keys, rules, know, seconds, score_now=lambda: Non
             rules = fitted
     t = world_model(app, rules, log)
     w = Weights(**know["weights"]) if know.get("weights") else DEFAULT_W
+    planner = None                                 # 通用分层智能体（和贪吃蛇、跑酷同一个类），RP_HIER=0 回退旧规划
     if know.get("weights"):
         log(f"打分权重：以前在脑子里练出来的 {know['weights']}")
     rgb = grab()
@@ -413,7 +415,16 @@ def play_round(app, win, grab, keys, rules, know, seconds, score_now=lambda: Non
                 log(f"  确认了，存下来：{t.rules}")
         shapes = turns(piece)
         nxt = next_piece(board, grab()) if LOOK_AHEAD else None
-        (r, x), v = best(t, State(rest, shapes, nxt), depth=2 if nxt else 1, w=w)
+        if HIER:
+            from .behavior import ModelAgent
+            from .state import from_falling
+            depth = 2 if nxt else 1
+            if planner is None or planner.options["advance"].depth != depth or planner.weights is not w:
+                planner = ModelAgent(t, depth=depth, collect_depth=1, horizon=depth, weights=w)
+            now = score_now()
+            r, x = planner.act(from_falling(State(rest, shapes, nxt), now if isinstance(now, int | float) else 0))
+        else:
+            (r, x), _ = best(t, State(rest, shapes, nxt), depth=2 if nxt else 1, w=w)
         want = shapes[r]
         for _ in range(4):                     # 转到形状（连颜色）对上为止：每个游戏转法不一样，不假设
             if norm(piece) == want:

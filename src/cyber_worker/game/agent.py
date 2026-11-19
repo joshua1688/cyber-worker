@@ -21,9 +21,11 @@ import numpy as np
 from cyber_worker.flow.vision.ocr import Ocr
 
 from . import entity_model, env, grid_sim, hud, llm_label, renderer, reward_spec, view
+from .behavior import HierarchicalAgent
 from .color_names import color_name
 from .entity_model import primary
 from .grid_sim import DELTA
+from .state import from_grid
 from .world_model_specs import grid_move as wm
 
 DIRS = ["up", "down", "left", "right"]
@@ -126,6 +128,7 @@ POSITIVE = {"奖励", "道具", "补给", "钥匙", "出口"}
 EXPLAIN_FOR = 150   # 自己解释得了的卡住，最多等这么多步；还没进展说明等也没用，照常上报
 NOT_YET = ("挡板接球", "滑动合并", "交换消除")   # 已经能认出、但还没有控制器的玩法
 ESCALATE = 3     # 同一种调整做了这么多次还是没进展：办法没用，停下告诉用户
+SURVIVE_FOR = 120  # 奖励被挡住够不到：先保命这么多步（路一开就提前回去吃），还不行再照常上报
 
 
 def escalation_reason(history_do, said_why, reach):
@@ -172,6 +175,46 @@ def shortest_path(w, start, goals, limit=400):
     return None
 
 
+def timed_path(w, start, goals, limit=20000):
+    """时间扩展图上的广度优先搜索（time-expanded BFS）：蛇身距尾部第 k 节的格子在 k 步后释放（时变障碍）。
+    状态 = (格子, 步数, 朝向)；步数超过身长后截断（障碍已全部释放）。禁止反向。
+    返回动作序列，不可达返回 None。路径上新生成的身体未计入，调用方需用前向模型校验。"""
+    from collections import deque
+    goals = set(goals)
+    body = list(getattr(w, "body", []) or [])
+    n = len(body) + getattr(w, "grow", 0)
+    free_at = {c: n - i for i, c in enumerate(body) if i} if getattr(w, "snake", False) else {}
+    cap = max(free_at.values(), default=0)
+    back = {"up": "down", "down": "up", "left": "right", "right": "left"}
+
+    def open_at(c, t):
+        x, y = c
+        if not (0 <= x < w.w and 0 <= y < w.h) or c in w.walls or c in getattr(w, "pits", ()):
+            return False
+        return c in goals or t >= free_at.get(c, 0)
+    first = (start, 0, w.heading if getattr(w, "snake", False) else None)
+    prev, q = {first: None}, deque([first])
+    while q and len(prev) < limit:
+        st = q.popleft()
+        c, t, h = st
+        if c in goals and st != first:
+            out = []
+            while prev[st] is not None:
+                st, d = prev[st]
+                out.append(d)
+            return out[::-1]
+        for d in DIRS:
+            if h is not None and d == back[h]:
+                continue
+            nc = (c[0] + DELTA[d][0], c[1] + DELTA[d][1])
+            nt = min(t + 1, cap)
+            ns = (nc, nt, d if h is not None else None)
+            if ns not in prev and open_at(nc, t + 1):
+                prev[ns] = (st, d)
+                q.append(ns)
+    return None
+
+
 def has_escape_route(w):
     """这时候还有没有退路：身子会跟着走的，头能走到尾巴就有；不然看剩下的空间够不够自己的大小。"""
     if w.snake and len(w.body) > 1 and grid_sim.bfs(w, w.head, [w.body[-1]]) is not None:
@@ -181,7 +224,7 @@ def has_escape_route(w):
 
 def plan_to_goal(w):
     """在脑子里沿最短路线走过去、吃掉（身子跟着变长），到时候还有退路，才去。返回第一步，没有安全的就 None。"""
-    route = shortest_path(w, w.head, w.goals)
+    route = shortest_path(w, w.head, w.goals) or timed_path(w, w.head, w.goals)
     if not route:
         return None
     sim = w.copy()
@@ -215,17 +258,108 @@ def keep_escape_route(w, fallback):
     return best or fallback
 
 
-def go_for_goal(w, fallback):
-    """有奖励：路线走得通、吃完还有退路就去；没有退路就先绕着、留退路，等形势好了再去。"""
+def go_for_goal(w, fallback, commit=False):
+    """目标导向移动：路径可行且到达后仍有逃生路径（escape route）则执行；否则保持逃生路径、延后执行。
+    commit：放宽逃生路径约束（局面静止或上层指令要求时）。路径上存活即执行：有限回报优于无限循环的零回报。"""
     if not w.goals:
         return fallback
     first = plan_to_goal(w)
     if first is not None:
         return first
+    if commit:
+        route = commit_route(w)
+        if route:
+            return route[0]
     return keep_escape_route(w, fallback)
 
 
+def _candidate_routes(w):
+    """候选路线：最短路、时间扩展最短路，以及先偏一步再走最短路的绕行路线（detour）。"""
+    for route in (shortest_path(w, w.head, w.goals), timed_path(w, w.head, w.goals)):
+        if route:
+            yield route
+    for a in DIRS:
+        sim = w.copy()
+        sim.respawn_goals = False
+        grid_sim.step(sim, a, "none")
+        if sim.dead or sim.score > w.score:
+            continue
+        rest = shortest_path(sim, sim.head, sim.goals) or timed_path(sim, sim.head, sim.goals)
+        if rest:
+            yield [a, *rest]
+
+
+def _after_reward(w, route):
+    """沿路线执行到获得回报为止；途中终止或没拿到回报返回 None。"""
+    sim = w.copy()
+    sim.respawn_goals = False
+    before = sim.score
+    for d in route:
+        grid_sim.step(sim, d, "none")
+        if sim.dead:
+            return None
+        if sim.score > before:
+            return sim
+    return None
+
+
+def survives(w, horizon):
+    """按保逃生路径的走法往前推 horizon 步仍不终止（有限视野的存活检查）。"""
+    sim = w.copy()
+    sim.respawn_goals = False
+    for _ in range(horizon):
+        a = keep_escape_route(sim, None)
+        if a is None:
+            return False
+        grid_sim.step(sim, a, "none")
+        if sim.dead:
+            return False
+    return True
+
+
+def commit_route(w):
+    """commit 的路线：放宽「到达后有逃生路径」，但不接受拿到回报后立即困死的路线。
+    依次取：到达后仍有逃生路径的；到达后还能存活一个身长步数的。都没有返回 None（继续等待）。"""
+    if not w.goals:
+        return None
+    reached = [(r, sim) for r in _candidate_routes(w) if (sim := _after_reward(w, r)) is not None]
+    for r, sim in reached:
+        if has_escape_route(sim):
+            return r
+    horizon = len(getattr(w, "body", []) or []) + 2
+    for r, sim in reached:
+        if survives(sim, horizon):
+            return r
+    return None
+
+
+def reaches_alive(w, route):
+    """前向模型校验：沿路径执行到获得回报之前不终止。"""
+    sim = w.copy()
+    sim.respawn_goals = False
+    before = sim.score
+    for d in route:
+        grid_sim.step(sim, d, "none")
+        if sim.dead:
+            return False
+        if sim.score > before:
+            return True
+    return sim.score > before
+
+
+COMMIT_AFTER = 150   # 停滞阈值：无回报且目标静止超过该步数，等待不再有期望收益，转为 commit
+
+
+def commit_if_stalled(est, m, dry, static):
+    """停滞处理（stall handling）：无进展且局面静止时，等待策略无收益，改为 commit。"""
+    if dry >= COMMIT_AFTER and static and est.goals:
+        return go_for_goal(est, m, commit=True)
+    return m
+
+
 POLICY = os.environ.get("RP_POLICY", "shared")
+MEASURED = ("number", "text", "advance")   # measure_reward 真正喂了数据的奖励目标类型（count / bar 还没接）
+HIER = os.environ.get("RP_HIER", "1") == "1"   # 规则已知的自动移动网格游戏由分层智能体（behavior.HierarchicalAgent）决策；0 = 回退旧决策
 # shared：通用搜索 + 共用的手写价值函数（genre/）；value：往前推几步 + 学出来的价值网络（lookahead.py 的 value_net）+ 保命检查；
 # old：最早的专用写法
 _GRID = None
@@ -240,11 +374,15 @@ def use_world_model(template):
     _GRID = template
 
 
+SHIELD = os.environ.get("RP_SHIELD", "0") == "1"   # 安全护盾（shielding）：自困动作作为硬约束排除；评测 A/B 未见收益，默认关
+
+
 def decide_shared(est, heading, fallback, late=False):
     """通用搜索选方向（模板 grid_move + 共用价值函数）。前向模型是 _GRID：默认手写的，世界模型学准了就换成学出来的。
     延迟补偿（latency compensation）按实际延迟来：late = 这一帧画面已经老到按键可能赶不上下一格，
     才要求「晚到一格也不死」；来得及就照实际局面判断（不然冲向墙角吃东西永远算不安全）。"""
     global _GRID
+    from . import lookahead
     from .genre.search import best, scale_of
     from .genre.templates.grid_move import GridMove
     from .genre.value import value
@@ -271,11 +409,28 @@ def decide_shared(est, heading, fallback, late=False):
             continue
         _, v_next = best(T, nxt, depth=1)
         v = 0.5 * value(T.measure(nxt, r, dead), T.weights, scale_of(T)) + 0.5 * v_next
-        scored.append((ok(a), v, a))
+        free = not (SHIELD and est.snake and len(est.body) > 3 and lookahead.trapped(est, a))
+        scored.append((ok(a), free, v, a))
     if not scored:
         return fallback
-    scored.sort(reverse=True)                          # 先挑晚到也安全的，再按分
-    return scored[0][2]
+    scored.sort(reverse=True)                          # 字典序：延迟安全 > 非自困（护盾）> 价值
+    return scored[0][-1]
+
+
+def cell_color(img, cx, cy, size, skip, bgs):
+    """单元格主色（dominant color）：以 (cx, cy) 为中心、边长一格的区域内，排除背景调色板和 skip 后出现最多的颜色。
+    与 entity_model.grid 的单元格外观编码一致；单像素采样会落在高光或背景上，导致自身识别失败。"""
+    h = max(1, size // 2)
+    tile = img[max(0, cy - h):cy + h, max(0, cx - h):cx + h].reshape(-1, 3)
+    if not len(tile):
+        return None
+    vals, n = np.unique(tile, axis=0, return_counts=True)
+    for i in np.argsort(-n):
+        v = tuple(int(t) for t in vals[i])
+        if v == skip or any(sum(abs(a - int(b)) for a, b in zip(v, bg)) < 30 for bg in bgs):
+            continue
+        return v
+    return None
 
 
 def _moved_along(a, b, ex, ey):
@@ -492,9 +647,12 @@ class GameAgent:
 
     @property
     def gain(self):
-        """这一局的进展：奖励规格算的累计事件奖励（没有规格就是得分）。"""
+        """这一局的进展：奖励规格算的累计事件奖励；规格里没有程序量得到的事件目标（只有 count 等没接数据的），
+        或者没有规格，就用 HUD 读到的得分——不然进展永远是 0，字幕和停滞判断都会错。"""
         rw = getattr(self, "reward", None)
-        return rw.progress if rw is not None else self.score
+        if rw is None or not any(g["kind"] in MEASURED for g in rw.spec):
+            return self.score
+        return rw.progress
 
     def review_reward(self):
         """每局结束：经历和「什么算好」对不上，就带着证据再问模型一次。"""
@@ -848,9 +1006,8 @@ class GameAgent:
                                 step0 = np.hypot(*(p1[col] - p0[col]))
                                 self.keys, self.me = keys, col
                                 ox, oy = int(pprev[col][0]), int(pprev[col][1])     # 蛇头刚离开的那一格
-                                v = tuple(int(t) for t in nb[oy, ox])
-                                near = {v: 1} if v != tuple(self.bg) and v != tuple(col) else {}
-                                self.body_col = max(near, key=near.get) if near else None
+                                self.body_col = cell_color(nb, ox, oy, int(round(along)), tuple(col),
+                                                           getattr(self, "bgs", None) or [self.bg])
                                 self.cell = int(round(along))
                                 self.me_at = (self.box[0] + float(pn[col][0]), self.box[1] + float(pn[col][1]))  # 蛇头中心（窗口坐标）：对齐格子用
                                 self.remember_look(nb, pn[col])
@@ -932,6 +1089,7 @@ class GameAgent:
         trail_votes = {}
         r, redo = 0, 0
         tot, gain_tot, zero_rounds, results = 0, 0, 0, []
+        goal_set, goal_since = set(), 0          # 目标集合及其保持不变的起始步：判断局面是否静止
         stuck_job, stuck_asked, mode, mode_until = None, -999, None, 0
         since_gain = set()
         self.history = []                            # 模型之前的判断和让控制器做的调整
@@ -954,6 +1112,7 @@ class GameAgent:
                 trail_votes = {}                    # 换了样子：「我的身子是什么颜色」的票数清零重投，头的记录也清掉
                 self._mine_cells = set()
             per.new_episode()
+            self.hier = HierarchicalAgent()          # 每回合重置目标仲裁与停滞计数
             self.hud.new_episode()
             if getattr(self, "reward", None) is not None:
                 self.reward.new_round()
@@ -1043,11 +1202,17 @@ class GameAgent:
                 m, f = per.choose(est)
                 self.prof_add('choose', _t0)
                 _t_dec = time.perf_counter()
+                hier_now = False
                 if POLICY == "value":
                     pass                                    # per.choose 已经是「推几步 + 价值网络 + 保命检查」选的
                 elif not per.labels or os.environ.get("RP_NOGOAL"):
                     m = (decide_shared(est, heading, m, self.frame_late()) if POLICY == "shared" else       # 规则还没确认：奖励不明，打分里只剩保命那几项
                          decide(est, heading, False, m) if self.auto else survival_move(est, m))
+                elif HIER and self.auto and POLICY == "shared":
+                    st = from_grid(est)
+                    st.hud["score"] = self.gain * 1000 + len(est.body)   # 进展信号：回报或身长增加
+                    m = str(self.hier.act(st, late=self.frame_late()).value)
+                    hier_now = True
                 else:
                     m = (decide_shared(est, heading, m, self.frame_late()) if POLICY == "shared" else
                          decide(est, heading, True, m) if self.auto else go_for_goal(est, m))
@@ -1087,7 +1252,15 @@ class GameAgent:
                             stuck_job = None
                             self.thinking("stuck", False)
                             break
-                        if mode == "tell_user":
+                        if mode == "tell_user" and not why_up:   # 模型觉得这局走不通：只放弃这一局，后面的局照玩
+                            self.say(f"  这局走不通（{ans.get('why')}），重开下一局")
+                            self.win.key(self.restart_key)
+                            self.just_restarted = True
+                            quit_round = True
+                            stuck_job = None
+                            self.thinking("stuck", False)
+                            break
+                        if mode == "tell_user":                  # 同一个办法试了好几次都没用：整个停下告诉用户
                             self.say(f"  要告诉用户：{ans.get('why')}")
                             self.told_user = ans.get("why")
                             quit_round = True
@@ -1122,11 +1295,18 @@ class GameAgent:
                 circling = tot - gain_tot >= 60 and len(trail_heads) >= 60 and len(set(trail_heads)) <= 20
                 no_progress = tot - gain_tot >= 100
                 # 程序自己解释得了的没进展不问模型：奖励到得了、只是现在吃了会困死自己 → 控制器接着拉开身子等时机
-                explained = tot - gain_tot < EXPLAIN_FOR and bool(est.goals) and ((shortest_path(est, head, est.goals) is not None and plan_to_goal(est) is None)
-                                                 or blocked_only_by_body(est, head))
+                no_exit = bool(est.goals) and shortest_path(est, head, est.goals) is not None and plan_to_goal(est) is None
+                by_body = bool(est.goals) and not no_exit and blocked_only_by_body(est, head)
+                explained = tot - gain_tot < EXPLAIN_FOR and (no_exit or by_body)
                 if explained and (circling or no_progress) and tot - stuck_asked >= 120:
                     stuck_asked = tot
-                    self.say(f"控制器：{tot - gain_tot} 步没得分，原因自己算得出（挡路的是自己的身子，身子会挪开），先拉开身子等时机，不问模型")
+                    why = "吃了以后没有退路，先拉开身子等时机" if no_exit else "被自己的身子挡住了，身子会挪开，等它让开"
+                    self.say(f"控制器：{tot - gain_tot} 步没得分，原因自己算得出（{why}），不问模型")
+                elif (stuck_job is None and self.auto and est.goals and tot - stuck_asked >= 120 and (circling or no_progress)
+                      and grid_sim.bfs(est, head, est.goals) is None):
+                    stuck_asked = tot                            # 活着、只是够不到：身子挪开、新奖励出来路就开了，先保命，不问模型
+                    mode, mode_until, self.phase = "survive", tot + SURVIVE_FOR, "保命，等路打开"
+                    self.say(f"控制器：{tot - gain_tot} 步没得分，奖励被挡住够不到，先保命绕着走，等路打开")
                 elif stuck_job is None and tot - stuck_asked >= 120 and (circling or no_progress) and per.labels:
                     stuck_asked = tot
                     self.phase = "等模型看画面"
@@ -1153,7 +1333,19 @@ class GameAgent:
                         cy = sum(c[1] for c in trail_heads) / len(trail_heads)
                         m = escape_loop_move(est, m, (cx, cy))
                     elif mode == "go_goal" and est.goals:
-                        m = go_for_goal(est, m)
+                        m = go_for_goal(est, m, commit=True)      # 上层指令 go_goal：放宽逃生路径约束
+                    elif mode == "survive":
+                        if est.goals and grid_sim.bfs(est, head, est.goals) is not None:
+                            mode, self.phase = None, "按规则行动"   # 路开了：照常去吃
+                        else:
+                            m = survival_move(est, m)
+                if set(est.goals) != goal_set:
+                    goal_set, goal_since = set(est.goals), tot
+                if not mode and not hier_now:              # 分层智能体由仲裁者自己做停滞处理
+                    m2 = commit_if_stalled(est, m, tot - gain_tot, tot - goal_since >= COMMIT_AFTER)
+                    if m2 != m and tot - gain_tot == COMMIT_AFTER:
+                        self.say(f"控制器：{COMMIT_AFTER} 步没得分、奖励一直在原处，等也等不来，直接去吃")
+                    m = m2
                 if DEBUG:      # 早死诊断：留最后几步的画面和格子图（world model），死了以后对比
                     why = {str(sg): (per.kinds.get(sg), {k2: round(v2, 2) for k2, v2 in per.belief(sg).items()}, "试探中" if sg == per.trying else "",
                                      per.fixed.get(sg), dict((k2, round(v2, 2)) for k2, v2 in per.cls[sg].items() if k2 in ("good", "bad", "none", "rew", "eff")))
@@ -1199,6 +1391,9 @@ class GameAgent:
                 self.trace = []
                 self.lastlog = []
             if getattr(self, "told_user", None):
+                if steps >= 5:                              # 停下前这一局也算：分数报上去（录像、结果里都有）
+                    results.append(self.score)
+                    self.say(f"第 {r + 1} 局结束：走了 {steps} 步，得分 {self.score}")
                 self.say(f"停下不玩了，告诉用户：{self.told_user}")
                 break
             if steps >= 5:

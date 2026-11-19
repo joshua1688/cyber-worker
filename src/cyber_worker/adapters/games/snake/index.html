@@ -20,11 +20,25 @@ function onSnake(x,y){return s.some(p=>p[0]==x&&p[1]==y)}
 function holeAt(x,y){return holes.some(t=>t.x==x&&t.y==y)}
 function taken(x,y){return walls.has(k(x,y))||onSnake(x,y)||holeAt(x,y)||fruits.some(f=>f[0]==x&&f[1]==y)||(gift&&gift.x==x&&gift.y==y)||(bolt&&bolt.x==x&&bolt.y==y)}
 function freeCell(){for(;;){const x=rnd(W),y=rnd(H);if(!taken(x,y))return[x,y]}}
+// 道具生成约束：只放在空闲格图的 2-core（迭代剔除度 < 2 的节点，排除死胡同）且与蛇头连通的格子；
+// 蛇身是时变障碍，不参与约束。
+function solid(x,y){return x<0||y<0||x>=W||y>=H||walls.has(k(x,y))||holeAt(x,y)}
+const NB=[[1,0],[-1,0],[0,1],[0,-1]];
+function fairCells(){const open=new Set();for(let x=0;x<W;x++)for(let y=0;y<H;y++)if(!solid(x,y))open.add(k(x,y));
+ const deg=c=>{const[x,y]=c.split(',').map(Number);return NB.filter(([dx,dy])=>open.has(k(x+dx,y+dy))).length};
+ for(let cut=true;cut;){cut=false;for(const c of[...open])if(deg(c)<2){open.delete(c);cut=true}}
+ const seen=new Set(),q=[k(s[0][0],s[0][1])];
+ for(const[dx,dy]of NB){const c=k(s[0][0]+dx,s[0][1]+dy);if(!solid(s[0][0]+dx,s[0][1]+dy))q.push(c)}
+ while(q.length){const c=q.pop();if(seen.has(c))continue;seen.add(c);const[x,y]=c.split(',').map(Number);
+  for(const[dx,dy]of NB)if(!solid(x+dx,y+dy))q.push(k(x+dx,y+dy))}
+ return[...open].filter(c=>seen.has(c))}
+function foodCell(){const ok=fairCells().map(c=>c.split(',').map(Number)).filter(([x,y])=>!taken(x,y));
+ return ok.length?ok[rnd(ok.length)]:freeCell()}
 function reset(){walls=new Set();for(let i=0;i<5;i++){const x=2+rnd(W-4),y=2+rnd(H-4),h=Math.random()<.5,L=2+rnd(3);for(let j=0;j<L;j++){const a=h?x+j:x,b=h?y:y+j;if(a<W&&b<H&&b!=6)walls.add(k(a,b))   /* 蛇头那一行（第 6 行）不放墙：开局不会迎面撞上 */}}
  s=[[4,6],[3,6],[2,6]];dir=[1,0];next=dir;score=0;over=0;eaten=0;gift=null;doubleUntil=0;fruits=[];holes=[];bolt=null;cheered=false;
  if(fastUntil){fastUntil=0;pace()}
  const n=3+rnd(2);for(let i=0;i<n;i++){let c;do{c=freeCell()}while(c[1]==6);holes.push({x:c[0],y:c[1]})}
- fruits.push(freeCell());stars=[];for(let i=0;i<24;i++)stars.push([rnd(W*S),rnd(H*S)]);games++;SND.start();draw()}
+ fruits.push(foodCell());stars=[];for(let i=0;i<24;i++)stars.push([rnd(W*S),rnd(H*S)]);games++;SND.start();draw()}
 function die(){over=1;best=Math.max(best,score);if(fastUntil){fastUntil=0;pace()}SND.die();draw()}
 function pace(){clearInterval(timer);timer=setInterval(tick,Date.now()<fastUntil?Math.round(speed*FAST):speed)}   // 加速时每步快一点
 function tick(){if(over)return;const now=Date.now();dir=next;const h=[s[0][0]+dir[0],s[0][1]+dir[1]];
@@ -34,15 +48,15 @@ function tick(){if(over)return;const now=Date.now();dir=next;const h=[s[0][0]+di
  const fi=fruits.findIndex(f=>f[0]==h[0]&&f[1]==h[1]);
  if(fi>=0){score+=now<fastUntil?2:1;eaten++;grew=true;fruits.splice(fi,1);SND.eat();
   if(best&&score>best&&!cheered){cheered=true;SND.best()}                    // 这局超过最高分：欢呼一次
-  if(eaten%GIFT_EVERY==0&&!gift){const c=freeCell();gift={x:c[0],y:c[1],until:now+GIFT_LIFE}}
-  if(eaten%BOLT_EVERY==0&&!bolt){const c=freeCell();bolt={x:c[0],y:c[1],until:now+BOLT_LIFE}}}
+  if(eaten%GIFT_EVERY==0&&!gift){const c=foodCell();gift={x:c[0],y:c[1],until:now+GIFT_LIFE}}
+  if(eaten%BOLT_EVERY==0&&!bolt){const c=foodCell();bolt={x:c[0],y:c[1],until:now+BOLT_LIFE}}}
  if(gift&&gift.x==h[0]&&gift.y==h[1]){gift=null;doubleUntil=now+DOUBLE_FOR;SND.item()}
  if(bolt&&bolt.x==h[0]&&bolt.y==h[1]){bolt=null;fastUntil=now+FAST_FOR;SND.item();pace()}
  if(!grew)s.pop();
  refill(now);draw()}
 function refill(now){const want=now<doubleUntil?2:1;if(gift&&now>gift.until)gift=null;if(bolt&&now>bolt.until)bolt=null;
  if(fastUntil&&now>=fastUntil){fastUntil=0;pace()}
- if(fruits.length>want)fruits.length=want;while(fruits.length<want)fruits.push(freeCell())}
+ if(fruits.length>want)fruits.length=want;while(fruits.length<want)fruits.push(foodCell())}
 // ---------- 画：像素萌系 ----------
 function px(x,y,c){g.fillStyle=c;g.fillRect(x,y,P,P)}
 function blob(x0,y0,c,hi){for(let j=0;j<7;j++)for(let i=0;i<7;i++){if((i==0||i==6)&&(j==0||j==6))continue;px(x0+2+i*P,y0+2+j*P,(i<3&&j<2&&hi)?hi:c)}}

@@ -66,6 +66,7 @@ NEAR_CHASER = 8     # 追兵在这么多步以内才按安全领地算余地
 
 class GridMove:
     name = "grid_move"
+    idle = None       # 自动移动：没有「不动」
     # 这一类的默认权重：五个大类一起调参、再完整验证挑出来的（离输远近更重、余地更轻：有追兵时更会躲，别的不退步）
     weights = Weights(margin=5.0, mobility=1.0, progress=1.0, reward=1.5)
 

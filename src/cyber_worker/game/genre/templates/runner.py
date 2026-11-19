@@ -15,6 +15,7 @@ LOOK = 6          # 判断「这个动作撑不撑得过」往后看几帧
 
 class Runner:
     name = "runner"
+    idle = "none"
     depth = 3     # 跳一次要在空中好几帧：多看几层
 
     def actions(self, s):
@@ -48,3 +49,8 @@ class Runner:
         coins = [t.x for t in s.things if t.kind == "coin" and t.x >= 0]
         progress = 1.0 / (1 + min(coins)) if coins else 0.0
         return Measures(margin=margin, mobility=mobility, progress=progress, reward=reward)
+
+
+def learned_value(s) -> float:
+    """这一类学过的价值网络（runner_sim），换成和得分同一单位（训练时一枚金币记 EAT 分）。"""
+    return runner_sim.value(s) / runner_sim.EAT

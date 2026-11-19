@@ -130,7 +130,10 @@ class HudReader:
         return r
 
     def new_episode(self):
-        """新的一局：只涨不跌的数可以回到小值一次。"""
+        """新的一局：只涨不跌的数可以回到小值一次。上一局读到的字作废，等重新读到再用：
+        不然重开后的第一帧还拿着上一局的「输了！按 R 重来」，新的一局马上就被判成输了。"""
+        for ln in self.lines:
+            ln.text, ln.pix = "", None
         self._pending = {}
         self._resettable = set(MONOTONE) | {k for k, v in self.roles.items() if v in MONOTONE}
 

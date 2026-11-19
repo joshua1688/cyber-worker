@@ -134,7 +134,9 @@ CYCLE_STALE = 4.0     # 秒：这么久没变过就不当轮换了
 CYCLE_MARGIN = 1      # 推演时危险段前后各多算一步
 UNTESTED = 0.5       # 没亲身确认过的好东西，价值打几折
 EFFECT_WIN = 40       # 延迟效果看碰完以后多少帧
-STREAK_WIN, STREAK_N = 30, 3  # 30 步里拿了 3 次分：算连着得分（字幕说一句）
+STREAK_GAP = 12      # 两次得分隔不超过这么多步才算连上（连杀式：断了就重新数）
+STREAK_TIERS = (3, 5, 8, 12, 20)  # 连到这几档才说一句、标一个点（三连、五连……）
+BIG_GAIN_X, BIG_GAIN_MIN, BIG_GAIN_AFTER = 3, 3, 5  # 一次得分 ≥ 这一局平常的 3 倍且 ≥ 3 分（先攒 5 次再比）：大爆发
 EFFECT_BASE = 80      # 平常的得分速度按之前多少帧算
 EFFECT_MIN = 0.8      # 多得这么多分才算有好处
 RETRY_AFTER = 60     # 模型答「看不出来」后，过几帧再问
@@ -456,16 +458,16 @@ class EntityModel:
     def new_round(self, best_before):
         """一局开始：高光时刻的计数清零。best_before：开这局之前的最高分（没有就 None）。"""
         self.best_before, self._best_said = best_before, False
-        self._gains, self._streak_said = [], False
+        self._chain, self._last_gain, self._sizes = 0, None, []
 
-    def _highlights(self, score):
-        """分数涨了以后的高光时刻（直播字幕按人格加口气）：这一趟第一次得分、破纪录、短时间连着得分。
+    def _highlights(self, score, d=0.0):
+        """分数涨了以后的高光时刻（直播字幕按人格加口气）：这一趟第一次得分、破纪录、一次大爆发、连着得分（每次都紧挨着上一次，连到 3、5、8… 档才算）。
         先数连拿（纪录「最多连拿」每一分都要算），再挑一句说：开张 > 破纪录 > 连着得分。"""
-        self._gains = [t for t in getattr(self, "_gains", []) if self.clock - t <= STREAK_WIN] + [self.clock]
-        if len(self._gains) == 1:
-            self._streak_said = False
-        if len(self._gains) >= STREAK_N:
-            self.max_streak = max(getattr(self, "max_streak", 0), len(self._gains))
+        last = getattr(self, "_last_gain", None)
+        self._chain = getattr(self, "_chain", 0) + 1 if last is not None and self.clock - last <= STREAK_GAP else 1
+        self._last_gain = self.clock
+        if self._chain >= STREAK_TIERS[0]:
+            self.max_streak = max(getattr(self, "max_streak", 0), self._chain)
         b = getattr(self, "best_before", None)
         if not getattr(self, "_first_said", False):
             self._first_said = True
@@ -473,9 +475,18 @@ class EntityModel:
         elif b and score > b and not getattr(self, "_best_said", False):
             self._best_said = True
             self.note(f"高光：破纪录 {score:g}（以前 {b:g}）")
-        elif len(self._gains) >= STREAK_N and not self._streak_said:
-            self._streak_said = True
-            self.note(f"高光：连着拿了 {len(self._gains)} 次（现在 {score:g}）")
+        elif self._big(d):
+            self.note(f"高光：一下拿了 {d:g} 分（现在 {score:g}）")
+        elif self._chain in STREAK_TIERS:
+            self.note(f"高光：连着拿了 {self._chain} 次（现在 {score:g}）")
+
+    def _big(self, d) -> bool:
+        """一次得分比这一局平常的大得多（异常高的奖励，任何游戏都通用的高光）；平常的标准随这局的得分记录走。"""
+        sizes = getattr(self, "_sizes", [])
+        big = d > 0 and len(sizes) >= BIG_GAIN_AFTER and d >= max(BIG_GAIN_MIN, BIG_GAIN_X * float(np.median(sizes)))
+        if d > 0:
+            self._sizes = (sizes + [d])[-50:]
+        return big
 
     def _settle_effects(self, score, dead):
         """延迟效果归因（delayed credit assignment）：碰过 s 以后的 EFFECT_WIN 帧里，比平常多得的分算 s 的效果。"""
@@ -863,7 +874,7 @@ class EntityModel:
                     self.touched = [(t, y) for t, y in self.touched if t != t0]
                     self.effects = [e for e in self.effects if e[0] != x]   # 分数是晚到的当场分：撤掉对它的延后观察
                     self.note(f"分数涨了 {d_score:g}（现在 {score:g}）：记给 {self.whats.get(x) or ''}｜{self.verbs.get(x, '')}")
-                    self._highlights(score)
+                    self._highlights(score, d_score)
                     self.last_score, self.last_hp, self.hp_now = score, hp, hp
                     return
         elif dead or d_hp < 0:
@@ -906,7 +917,7 @@ class EntityModel:
         named, verb = (self.whats.get(who), self.verbs.get(who, "")) if who is not None else ("", "")
         if ev == "good":                                   # 字幕：吃到「苹果」，+1（动词跟着那样东西走）
             self.note(f"分数涨了 {d_score:g}（现在 {score:g}）：记给 {named}｜{verb}")
-            self._highlights(score)
+            self._highlights(score, d_score)
         if dead and not getattr(self, "_said_dead", False):
             self.note(f"这局没命了：碰到 {named}｜{verb}")
         self._said_dead = bool(dead)

@@ -57,3 +57,18 @@ def test_highlights_are_moments_the_page_can_voice():
 def test_scores_with_decimals_still_make_captions():
     assert plain("分数涨了 1.0（现在 4.0）：记给 苹果｜吃到") == "吃到「苹果」，+1（现在 4 分）"
     assert plain("高光：开张（现在 1.0）") == "开张了（现在 1 分）"
+
+
+def test_big_gain_is_a_highlight_in_any_game():
+    """一次得分比这一局平常的大得多（≥3 倍且 ≥3 分，先攒够 5 次）才算大爆发；平常的 +1、+2 不算。"""
+    from cyber_worker.game.entity_model import EntityModel
+    from cyber_worker.game.plain import tagged
+    m = EntityModel.__new__(EntityModel)
+    m.log, m.echo, m.clock = [], None, 0
+    m.new_round(None)
+    m._first_said = True
+    for i, d in enumerate([1, 1, 2, 1, 1, 2, 10]):
+        m.clock += 100                                      # 隔得远，不算连拿
+        m._highlights(i + 1, d)
+    assert [x for x in m.log if x.startswith("高光：一下拿了")] == ["高光：一下拿了 10 分（现在 7）"]
+    assert tagged("高光：一下拿了 10 分（现在 7）")["moment"] == "big"

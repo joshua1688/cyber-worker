@@ -108,6 +108,7 @@ def place(board, shape, x, rules):
 class Falling:
     rules: dict = field(default_factory=lambda: dict(DEFAULT_RULES))
     name: str = "falling"
+    idle = None       # 每一块都得放：没有「不动」
 
     def actions(self, s: State):
         if s.piece is None:
