@@ -1,0 +1,142 @@
+"""macOS 的辅助窗口程序（WKWebView 外壳），编到 user_data/bin 里，Swift 源码变了就重编；只在 macOS 上用。
+
+- 全屏窗口（cover.swift）：盖满屏幕的无边框程序，里面是工作室的全屏页面。系统全屏（浏览器的全屏 API）会开一个
+  单独的桌面空间，那时后台打开的程序读不到窗口，助手搬不动它；盖满屏幕的普通窗口没有这个问题。
+- 直播场景窗口（scene.swift）：放在一块专用虚拟屏上的只读页面（同 OBS 的浏览器源），录像和推流抓这块屏。
+- 后台网页（headless.swift）：macOS 外壳，看不见的网页里跑共用脚本（找视频 sniff.js、读标题 page_title.js），按行报回来。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from cyber_worker.flow.media import headless
+
+HERE = Path(__file__).parent
+COMPILE_TIMEOUT = 180  # 第一次编译 Swift 要几十秒
+
+
+@dataclass(frozen=True)
+class Helper:
+    source: Path
+    app_name: str     # user_data/bin 下的 .app 名
+    exe: str
+    bundle: str
+    title: str
+
+
+COVER = Helper(HERE / "cover.swift", "赛博打工人全屏.app", "cover", "com.cyberworker.cover", "赛博打工人全屏")
+SCENE = Helper(HERE / "scene.swift", "赛博打工人直播画面.app", "scene", "com.cyberworker.scene", "赛博打工人直播画面")
+HEADLESS = Helper(HERE / "headless.swift", headless.APP, headless.EXE, "com.cyberworker.headless", "赛博打工人后台网页")
+
+_building = threading.Lock()
+
+
+def app_path(user_data: Path, helper: Helper = COVER) -> Path:
+    return user_data / "bin" / helper.app_name
+
+
+def _source_hash(helper: Helper) -> str:
+    return hashlib.sha256(helper.source.read_bytes()).hexdigest()[:16]
+
+
+def _plist(helper: Helper) -> bytes:
+    return plistlib.dumps({
+        "CFBundleDisplayName": helper.title, "CFBundleName": helper.title, "CFBundleExecutable": helper.exe,
+        "CFBundleIdentifier": helper.bundle, "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0",
+        "LSMinimumSystemVersion": "12.0", "NSHighResolutionCapable": True, "LSUIElement": True,
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "CWSourceHash": _source_hash(helper),
+    })
+
+
+def ready(user_data: Path, helper: Helper = COVER) -> bool:
+    """编好了，而且是用现在的源码编的。"""
+    app = app_path(user_data, helper)
+    try:
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return False
+    return (app / "Contents/MacOS" / helper.exe).is_file() and info.get("CWSourceHash") == _source_hash(helper)
+
+
+def install(user_data: Path, helper: Helper = COVER) -> bool:
+    """缺了或过时了就编。编不了（不是 macOS、没有 swiftc）返回 False：全屏退回浏览器的做法，直播画面退回虚拟屏原画面。"""
+    if sys.platform != "darwin":
+        return False
+    with _building:
+        if ready(user_data, helper):
+            return True
+        dest = app_path(user_data, helper)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                app = Path(tmp) / helper.app_name
+                (app / "Contents/MacOS").mkdir(parents=True)
+                subprocess.run(["swiftc", "-O", str(helper.source), "-o", str(app / "Contents/MacOS" / helper.exe)],
+                               capture_output=True, timeout=COMPILE_TIMEOUT, check=True)
+                (app / "Contents/Info.plist").write_bytes(_plist(helper))
+                subprocess.run(["codesign", "--force", "--sign", "-", str(app)],
+                               capture_output=True, timeout=60, check=True)
+                if dest.exists():
+                    shutil.rmtree(dest)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(app), dest)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return True
+
+
+def open_cover(user_data: Path, url: str, storage: dict[str, str]) -> bool:
+    """打开全屏窗口。还没编好就在后台开始编，这次返回 False（页面先用浏览器全屏）。"""
+    if sys.platform != "darwin":
+        return False
+    if not ready(user_data):
+        threading.Thread(target=install, args=(user_data,), daemon=True).start()
+        return False
+    seed = _seed(user_data, storage, "cover")
+    try:
+        subprocess.Popen(["open", "-n", str(app_path(user_data)), "--args", url, str(seed)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        seed.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def install_all(user_data: Path) -> None:
+    for helper in (COVER, SCENE, HEADLESS):
+        install(user_data, helper)
+
+
+def _seed(user_data: Path, storage: dict[str, str], name: str) -> Path:
+    seed = user_data / "tmp" / f"{name}-{uuid.uuid4().hex}.json"
+    seed.parent.mkdir(parents=True, exist_ok=True)
+    seed.write_text(json.dumps(storage, ensure_ascii=False), encoding="utf-8")
+    return seed
+
+
+def open_scene(user_data: Path, display_id: int, url: str, storage: dict[str, str]) -> subprocess.Popen | None:
+    """在这块显示器（CGDirectDisplayID）上打开直播场景窗口；直接运行可执行文件（不经 open），父进程能结束它。
+    还没编好返回 None（这次退回虚拟屏原画面，后台开始编）。"""
+    if sys.platform != "darwin":
+        return None
+    if not ready(user_data, SCENE):
+        threading.Thread(target=install, args=(user_data, SCENE), daemon=True).start()
+        return None
+    seed = _seed(user_data, storage, "scene")
+    exe = app_path(user_data, SCENE) / "Contents/MacOS" / SCENE.exe
+    try:
+        return subprocess.Popen([str(exe), url, str(display_id), str(seed)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        seed.unlink(missing_ok=True)
+        return None
