@@ -67,15 +67,30 @@ STICKER_MARK = "[表情包]"  # 回答里放表情包的位置：单独一条，
 
 
 def place_sticker(text: str, sent: bool) -> str:
-    """把回答里的 [表情包] 变成单独一条（只留第一个）；这次没发图就去掉。"""
+    """把回答里的 [表情包] 变成单独一条（只留第一个）；这次没发图就去掉。
+    放哪由模型按怎么接最顺来定（开头、中间、结尾都行）；它忘了写才兜底：放在第一句后面，只有一句就放最后。"""
     if STICKER_MARK not in text:
-        return text
+        return _after_first(text) if sent else text
     head, _, tail = text.partition(STICKER_MARK)
     tail = tail.replace(STICKER_MARK, "")
     parts = [p.strip() for p in (head, tail)]
     if not sent:
         return "\n\n".join(p for p in parts if p)
     return "\n\n".join(p for p in (parts[0], STICKER_MARK, parts[1]) if p)
+
+
+_FIRST_END = re.compile(r"[。！？!?…~～]+")
+
+
+def _after_first(text: str) -> str:
+    paras = [p for p in text.split("\n\n") if p.strip()]
+    if len(paras) > 1:
+        return "\n\n".join([paras[0], STICKER_MARK, *paras[1:]])
+    m = _FIRST_END.search(text)
+    rest = text[m.end():].strip() if m else ""
+    if m and len(rest) >= 4:
+        return "\n\n".join([text[:m.end()].strip(), STICKER_MARK, rest])
+    return text
 
 
 _MD = (

@@ -7,6 +7,7 @@ import json
 import logging
 import sys
 import threading
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import date, datetime
 from pathlib import Path
@@ -364,15 +365,15 @@ def _planner(app, api_state: dict | None = None):
         if app.llm is None or not app.llm.model:
             return None
         try:
-            pool = stickers.pool(text, history)
+            find = stickers.finder()
             answer = quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else (),
                                 model=model_name(app.llm),
                                 videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)),
-                                stickers=pool)
+                                stickers=find)
             if isinstance(answer, Hunch):
                 return Hunch(humanize(answer.text, _voice(app)))
             sticker = stickers.send(answer.sticker) if isinstance(answer, Said) and answer.sticker else None
-            if not sticker and not pool and answer and stickers.ask_first():  # 页面在这句后面问要不要下模型
+            if not sticker and find is None and answer and stickers.ask_first():  # 页面在这句后面问要不要下模型
                 sticker = {"ask": "stickers"}
             words = humanize(answer, _voice(app)) if answer and not wanted_length(text) else answer  # 点名要的长文照原样
             return Said(str(words or ""), sticker) if sticker else words
@@ -632,14 +633,13 @@ class _StickerKit:
             path.write_text(json.dumps({**asked, "stickers": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
         return True
 
-    def pool(self, text: str, history) -> list[dict]:
-        """这句回话带不带表情包候选看「表情」一档；带的话按这句（加你上一句）的意思粗筛几张。
-        不带它自己的回答：里面常有题外话（聊过外卖，「拆穿老板的饼」就筛进了「把零食交出来」）。"""
+    def finder(self) -> Callable[[str], list[dict]] | None:
+        """这句回话能不能配表情包看「表情」一档；能配就给一个找图的：模型说要什么表情、写什么字，按这个意思在库里排。
+        不按用户的话找：那样挑出来的图都在学用户说话（你说「懂个屁」，它配「你懂个卵」）。"""
         book = self.book()
         if book is None or not offered(_emoji(self.app)):
-            return []
-        before = next((said for said, _ in reversed(tuple(history)) if said), "")
-        return book.pool(f"{before} {text}".strip())
+            return None
+        return book.pool
 
     def send(self, pick: dict) -> dict:
         """在后台换字，页面去 /api/stickers/made/<key> 取。"""

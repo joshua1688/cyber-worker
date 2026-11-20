@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image
 
 from cyber_worker.engine.chat import Said, quick_chat
-from cyber_worker.engine.stickers import StickerBook, lines, offer_rate, offered
+from cyber_worker.engine.stickers import StickerBook, offer_rate, offered
 from cyber_worker.flow.live import with_sticker
 from cyber_worker.flow.vision.meme_caption import CaptionJobs
 
@@ -74,37 +74,49 @@ class FakeLLM:
 POOL = [item("加班", text="打工人"), item("就这", text="就这？", editable=False)]
 
 
-def test_the_reply_ask_also_picks_a_sticker():
-    llm = FakeLLM({"route": "chat", "answer": "周末加班？", "sticker": 1, "sticker_text": "想得美"})
-    got = quick_chat(llm, "老板让我周末加班", stickers=POOL)
+def find(pool=POOL):
+    """按意思找图：测试里照给的顺序全给。"""
+    return lambda query: list(pool)
+
+
+WANT = {"face": "斜眼", "text": "想得美"}
+
+
+def test_the_reply_says_what_sticker_it_wants_and_the_program_finds_it():
+    asked = []
+    llm = FakeLLM({"route": "chat", "answer": "周末加班？", "sticker": WANT})
+    got = quick_chat(llm, "老板让我周末加班", stickers=lambda q: asked.append(q) or list(POOL))
     assert isinstance(got, Said) and got == "周末加班？" and got.sticker["text"] == "想得美"
-    assert "可以配的表情包" in llm.asked[0][0].content and "原字「打工人」" in llm.asked[0][0].content
+    assert asked == ["斜眼 想得美"]  # 按它自己要的找，不按用户的话
+    assert "可以配一张表情包" in llm.asked[0][0].content and "打工人" not in llm.asked[0][0].content
 
 
-def test_a_sticker_can_be_the_whole_reply_and_fixed_text_stays():
-    got = quick_chat(FakeLLM({"route": "chat", "answer": "", "sticker": 2, "sticker_text": "改了"}), "我写完了", stickers=POOL)
-    assert got and got == "" and got.sticker["text"] == "就这？"  # 字不能改的只用原字
+def test_a_sticker_can_be_the_whole_reply_and_fixed_text_must_match():
+    fixed = [item("就这", text="就这？", editable=False)]
+    got = quick_chat(FakeLLM({"route": "chat", "answer": "", "sticker": {"face": "不屑", "text": "就这"}}), "我写完了",
+                     stickers=find(fixed))
+    assert got and got == "" and got.sticker["text"] == "就这？"  # 字不能改：原字跟要说的差不多才用
+    other = quick_chat(FakeLLM({"route": "chat", "answer": "好", "sticker": {"face": "笑", "text": "冲鸭"}}), "我写完了",
+                       stickers=find(fixed))
+    assert other == "好" and not isinstance(other, Said)
 
 
-def test_a_wrong_number_is_no_sticker():
-    got = quick_chat(FakeLLM({"route": "chat", "answer": "好", "sticker": 9}), "嗯", stickers=POOL)
+def test_no_sticker_asked_or_one_that_echoes_the_user_is_not_sent():
+    got = quick_chat(FakeLLM({"route": "chat", "answer": "好", "sticker": None}), "嗯", stickers=find())
     assert got == "好" and not isinstance(got, Said)
-    assert quick_chat(FakeLLM({"route": "chat", "answer": "", "sticker": 0}), "嗯", stickers=POOL) is None
+    assert quick_chat(FakeLLM({"route": "chat", "answer": "", "sticker": None}), "嗯", stickers=find()) is None
+    echo = quick_chat(FakeLLM({"route": "chat", "answer": "哼", "sticker": {"face": "斜眼", "text": "你懂个屁"}}),
+                      "你懂个屁", stickers=find())
+    assert echo == "哼" and not isinstance(echo, Said)  # 学用户说话：不发
 
 
 def test_only_comfort_stickers_when_the_user_is_hurt():
     pool = [item("湖南考生", cat="嘲讽"), item("抱抱", cat="求抱抱")]
-    mocked = quick_chat(FakeLLM({"route": "chat", "feel": "受挫", "answer": "抱抱", "sticker": 1}), "挂科了", stickers=pool)
-    assert mocked == "抱抱" and not isinstance(mocked, Said)
-    hug = quick_chat(FakeLLM({"route": "chat", "feel": "难过", "answer": "抱抱", "sticker": 2}), "挂科了", stickers=pool)
-    assert isinstance(hug, Said) and hug.sticker["item"]["cat"] == "求抱抱"
-    joke = quick_chat(FakeLLM({"route": "chat", "feel": "斗嘴", "answer": "哈", "sticker": 1}), "你真菜", stickers=pool)
-    assert isinstance(joke, Said)
-
-
-def test_lines_tell_the_model_what_each_can_do():
-    text = lines(POOL)
-    assert "1. 脸：加班" in text and "字不能改，只能原样发" in text
+    hug = quick_chat(FakeLLM({"route": "chat", "feel": "难过", "answer": "抱抱", "sticker": {"face": "笑", "text": "抱抱"}}),
+                     "挂科了", stickers=find(pool))
+    assert isinstance(hug, Said) and hug.sticker["item"]["cat"] == "求抱抱"  # 跳过排在前面的嘲讽图
+    joke = quick_chat(FakeLLM({"route": "chat", "feel": "斗嘴", "answer": "哈", "sticker": WANT}), "你真菜", stickers=find(pool))
+    assert isinstance(joke, Said) and joke.sticker["item"]["cat"] == "嘲讽"
 
 
 def test_history_notes_the_sticker():
@@ -127,9 +139,9 @@ def test_caption_job_gives_a_picture(tmp_path):
 
 
 def test_no_emoji_next_to_a_sticker():
-    llm = FakeLLM({"route": "chat", "answer": "哇塞！500块🚀 快说😜\n\n请我吃饭🫂", "sticker": 1})
-    got = quick_chat(llm, "中奖了", stickers=POOL)
-    assert got == "哇塞！500块 快说\n\n请我吃饭" and got.sticker
+    llm = FakeLLM({"route": "chat", "answer": "哇塞！500块🚀 快说😜\n\n请我吃饭🫂", "sticker": WANT})
+    got = quick_chat(llm, "中奖了", stickers=find())
+    assert got == "哇塞！500块 快说\n\n[表情包]\n\n请我吃饭" and got.sticker  # 没写放哪：放第一句后面
 
 
 def test_a_sticker_just_sent_is_not_offered_again(tmp_path):
@@ -141,17 +153,73 @@ def test_a_sticker_just_sent_is_not_offered_again(tmp_path):
 
 
 def test_the_model_places_the_sticker_and_history_says_where():
-    llm = FakeLLM({"route": "chat", "answer": "[表情包]\n周末加班？想得美", "sticker": 1})
-    got = quick_chat(llm, "老板让我周末加班", stickers=POOL)
+    llm = FakeLLM({"route": "chat", "answer": "[表情包]\n周末加班？想得美", "sticker": WANT})
+    got = quick_chat(llm, "老板让我周末加班", stickers=find())
     assert got.startswith("[表情包]\n\n") and got.sticker
     assert with_sticker("[表情包]\n\n想得美", {"src": "/x", "alt": "打工人"}) == "（发了表情包「打工人」）\n\n想得美"
-    only = quick_chat(FakeLLM({"route": "chat", "answer": "[表情包]", "sticker": 1}), "嗯", stickers=POOL)
+    only = quick_chat(FakeLLM({"route": "chat", "answer": "[表情包]", "sticker": WANT}), "嗯", stickers=find())
     assert only == "" and only.sticker  # 只发一张图
 
 
 def test_the_emoji_tier_wording_is_hidden_when_stickers_are_offered():
-    llm = FakeLLM({"route": "chat", "answer": "恭喜😄", "sticker": 0})
-    got = quick_chat(llm, "发工资了", persona="你叫「小张」，说话随意，很少用表情符号，偶尔开玩笑", stickers=POOL)
+    llm = FakeLLM({"route": "chat", "answer": "恭喜😄", "sticker": None})
+    got = quick_chat(llm, "发工资了", persona="你叫「小张」，说话随意，很少用表情符号，偶尔开玩笑", stickers=find())
     system = llm.asked[0][0].content
     assert "很少用表情符号" not in system and "说话随意" in system
     assert got == "恭喜"  # 原来的档是很少用：程序去掉 emoji
+
+
+def test_one_broken_picture_does_not_stop_the_whole_library(tmp_path):
+    good, bad = item("好", text="好"), item("坏", text="坏")
+    (tmp_path / "index.json").write_text(json.dumps([good, bad], ensure_ascii=False))
+
+    def editable(path, boxes):
+        if "坏" in str(path):
+            raise OSError("image file is truncated")
+        return True
+
+    class Embed:
+        def texts(self, texts, query=False):
+            import numpy as np
+            return np.ones((len(texts), 4), np.float32)
+
+    book = StickerBook(tmp_path, Embed(), lambda p: (300, 300), editable)
+    for it in (good, bad):
+        (tmp_path / it["file"]).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / it["file"]).write_bytes(b"x")
+    assert [p["file"] for p in book.pool("好")] == [good["file"]]
+
+
+def test_the_lowest_emoji_tier_never_shows_emoji_and_high_tiers_are_told_to_send():
+    got = quick_chat(FakeLLM({"route": "chat", "answer": "好的 😏"}), "嗯", persona="不用表情符号")
+    assert got == "好的"  # 没带候选也去掉
+    llm = FakeLLM({"route": "chat", "answer": "哈", "sticker": WANT})
+    quick_chat(llm, "你真菜", persona="几乎每句都带表情符号", stickers=find())
+    assert "喜欢多发表情包" in llm.asked[0][0].content
+
+
+def test_a_gentle_persona_never_gets_rude_stickers():
+    pool = [item("懂个卵", mood="嘲讽", cat="嘲讽"), item("抱抱", cat="求抱抱")]
+    llm = FakeLLM({"route": "chat", "answer": "好嘛", "sticker": {"face": "委屈", "text": "好嘛好嘛"}})
+    got = quick_chat(llm, "你懂个屁", persona="性子温顺，顺着用户说", stickers=find(pool))
+    assert got.sticker["item"]["cat"] == "求抱抱"  # 排在前面的嘲讽图跳过
+
+
+def test_what_the_sticker_says_is_not_said_again_in_the_reply():
+    llm = FakeLLM({"route": "chat", "answer": "[表情包]\n就这？我还能帮你", "sticker": {"face": "叉腰", "text": "就这？"}})
+    got = quick_chat(llm, "就你还想帮我？", stickers=find())
+    assert got.sticker["text"] == "就这？" and "就这" not in got and "我还能帮你" in got
+
+
+def test_a_sticker_goes_after_the_first_sentence_unless_placed():
+    from cyber_worker.engine.humanize import place_sticker
+    assert place_sticker("你他妈又发一遍？刚才不是刚说过吗", True) == "你他妈又发一遍？\n\n[表情包]\n\n刚才不是刚说过吗"
+    assert place_sticker("好的", True) == "好的"  # 只有一句：放最后（页面接在后面）
+    assert place_sticker("[表情包]\n先甩图", True) == "[表情包]\n\n先甩图"  # 模型自己放了：照它的
+    assert place_sticker("没发图。后面的话", False) == "没发图。后面的话"
+
+
+def test_the_sticker_goes_where_the_model_says():
+    for where, want in (("开头", "[表情包]\n\n那是，你才发现？"), ("结尾", "那是，你才发现？\n\n[表情包]")):
+        llm = FakeLLM({"route": "chat", "answer": "那是，你才发现？", "sticker": {**WANT, "where": where}})
+        assert quick_chat(llm, "你可真厉害啊", stickers=find()) == want

@@ -10,14 +10,14 @@ import datetime
 import difflib
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from cyber_worker.engine.humanize import STICKER_MARK, place_sticker, plain
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
-from cyber_worker.engine.stickers import fits_feel
-from cyber_worker.engine.stickers import lines as sticker_lines
+from cyber_worker.engine.stickers import fits_feel, gentle
 
 PROMPT = Path(__file__).parent / "prompts" / "chat.md"
 REACH = Path(__file__).parent / "prompts" / "reach.md"
@@ -114,18 +114,19 @@ class Said(str):
 
 
 STICKER_RULE = (
-    "## 可以配的表情包\n下面是按这几句话挑出来的候选。多常发表情包程序已经按你的个性算过了，给了候选就是这次可以发；"
-    "发不发只看气氛和意思合不合。先看气氛：聊嗨了、斗嘴开玩笑、对方情绪上来了才发；"
-    "对方累了、要睡了、难过要安慰、在说正事就不发（sticker 填 0）。要发就按脸的表情挑接得最自然的一张"
-    "（「别用」的场合不能用，图的态度要跟你的回答一致：夸人、替人高兴时不配损人的图；"
-    "都不合适就填 0），也要合你的个性（温顺的不挑骂人的）；"
-    "标着「字不能改」的，图上的原字就是你发出去说的话：原字的意思得正好接得上这一句，接不上就不能用，脸再合适也不行；"
-    "再写图上的字 sticker_text：是你的反应，表情包口吻，不超过 14 个字，不照抄你的回答；原字正好接得上就照用，"
-    "接不上就改几个字或换一句（套梗的保留句式，字不能改的只能用原字）。发了表情包，回答里就不再加 emoji。"
-    "图放在哪看语境：先甩图再说话、说到一半插一张、说完再补一张都行，在 answer 里放图的地方单独写一行 [表情包]；"
-    "不写就放在最后。有时一张表情包就是回答，answer 可以空着。"
+    "## 这句可以配一张表情包\n多常发程序已经按你的个性算过了，这次可以发；发不发只看气氛：聊嗨了、斗嘴开玩笑、"
+    "对方情绪上来了才发；对方累了、要睡了、难过要安慰、在说正事就不发。"
+    "表情包像真人聊天里的回应：是你自己这一刻的态度和反应，不是学对方说话、不复述对方的原话，也不套别人的句子。"
+    "先想图，再写回答：sticker 里 face = 图上该是什么表情、动作（几个字，按这一句现想），"
+    "text = 图上写的字（你的反应，表情包口吻，不超过 14 个字）；where = 图放哪：「开头」= 图就是你对这句的第一反应，"
+    "先甩图再说话；「中间」= 先说一句，图接着你那句往下；「结尾」= 话说完补个态度。"
+    "然后写 answer，要跟图按这个顺序读下来意思顺、不前后打架：图和挨着它的那句话是同一个立场"
+    "（图上硬气，紧接着就别服软；图上认怂，紧接着就别嘴硬），图上说过的意思 answer 里不再说。"
+    "图的态度要跟回答一致，也要合你的个性（温顺的不发骂人的）。不发就写 \"sticker\": null。"
+    "发了表情包，回答里就不再加 emoji。有时一张表情包就是回答，answer 可以空着。"
     "feel 填用户这句的情绪，从「开心 平常 斗嘴 生气 累 难过 受挫 害怕」选一个。"
-    "回 {\"route\": \"chat\", \"feel\": …, \"answer\": …, \"sticker\": 编号或 0, \"sticker_text\": \"图上的字\"}。"
+    "回 {\"route\": \"chat\", \"feel\": …, \"sticker\": {\"face\": …, \"text\": …, \"where\": \"开头|中间|结尾\"} 或 null, "
+    "\"answer\": …}。"
 )
 STICKER_TEXT_MAX = 14
 
@@ -138,7 +139,8 @@ class Hunch:
 
 
 def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
-               model: str = "", videos: tuple[str, ...] = (), stickers: list[dict] | tuple = ()) -> str | Hunch | None:
+               model: str = "", videos: tuple[str, ...] = (),
+               stickers: Callable[[str], list[dict]] | None = None) -> str | Hunch | None:
     """返回给用户的回答；要动手、模型答不上来返回 None；拿不准但有个印象，返回先说的那句（Hunch），再去查。"""
     asked_persona = persona
     if stickers:
@@ -154,8 +156,8 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
     if videos:
         parts.append("## 用户下载、分析过的视频（问到这些视频里的人和事，回 task 去视频里查，不凭记忆答）\n"
                      + "\n".join(f"- {v}" for v in videos))
-    if stickers:  # 这句带了表情包候选（粗筛好的几张）：一起挑
-        parts.append(STICKER_RULE + "\n" + sticker_lines(stickers))
+    if stickers:  # 这句可以配表情包：模型说要什么表情、写什么字，程序去库里找
+        parts.append(STICKER_RULE + (STICKER_EAGER if any(f in asked_persona for f in MANY_EMOJI) else ""))
     lines = []
     if history:
         lines.append("之前的对话：")
@@ -179,8 +181,11 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         return Hunch(guess) if len(guess) <= REACH_MAX else None
     if not raw or raw.get("route") != "chat":
         return None
-    sticker = _sticker_of(raw, stickers)
-    answer = place_sticker(say(str(raw.get("answer") or "")), bool(sticker))
+    sticker = _sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
+    answer = no_lone_quote(say(str(raw.get("answer") or "")), text)
+    answer = place_sticker(put_mark(answer, raw.get("sticker")) if sticker else answer, bool(sticker))
+    if sticker and sticker["text"]:
+        answer = without_said(answer, sticker["text"])
     if only_sticker(answer):
         answer = ""  # 只发一张表情包
     if not (answer or sticker) or len(answer) > max(ANSWER_MAX, min(LONG_MAX, want * 2)):
@@ -193,7 +198,8 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         answer = check_live_facts(llm, text, answer)
     if sticker:
         return Said(no_emoji(answer), sticker)
-    if stickers and any(f in asked_persona for f in FEW_EMOJI):  # 模型这次看不到那段了：照原来的档去掉 emoji
+    if NO_EMOJI in asked_persona or (stickers and any(f in asked_persona for f in FEW_EMOJI)):
+        # 「不用」档一律去掉（只写在提示词里模型照样带 😏，实测）；「很少用」档带了候选时模型看不到那段了，也照原来的档去掉
         return no_emoji(answer)
     return answer
 
@@ -206,7 +212,11 @@ def no_emoji(text: str) -> str:
     return "\n\n".join(p for p in (" ".join(_EMOJI.sub(" ", part).split()) for part in text.split("\n\n")) if p)
 
 
-FEW_EMOJI = ("不用表情符号", "很少用表情符号")  # 页面送来的说话方式里「表情」低档的说法（assistant.js EMOJI）
+GENTLE = "性子温顺"  # 页面送来的说话方式里「脾气」最低档的说法（assistant.js personaLine）
+NO_EMOJI = "不用表情符号"  # 页面送来的说话方式里「表情」档的说法（assistant.js EMOJI）
+FEW_EMOJI = (NO_EMOJI, "很少用表情符号")
+MANY_EMOJI = ("常带表情符号", "几乎每句都带表情符号")  # 高档：带候选时提示词里那段被拿掉了，单独告诉模型多发
+STICKER_EAGER = "用户喜欢多发表情包：除了对方难过、在说正事，能接上这句的就发一张，别太省。"
 
 
 def for_stickers(persona: str) -> str:
@@ -220,21 +230,64 @@ def only_sticker(text: str) -> bool:
     return not text.replace(STICKER_MARK, "").strip()
 
 
-def _sticker_of(raw: dict, pool) -> dict | None:
-    """模型挑的那张（编号从 1 起）和图上的字；0、编号不对都是不发。字太长、没写就用原字。"""
-    try:
-        n = int(raw.get("sticker") or 0)
-    except (TypeError, ValueError):
+ECHO = 0.6  # 图上的字跟用户原话像到这个程度：是在学对方说话，不发
+
+
+def _sticker_of(raw: dict, find: Callable[[str], list[dict]] | None, said: str = "",
+                gentle_only: bool = False) -> dict | None:
+    """模型要的表情包（face 什么表情、text 图上的字）拿去库里找：按意思排好的候选里，第一张合用的——
+    字能换的直接换上模型写的字；字不能换的，原字得跟模型要说的差不多才用。没要、找不到、在学用户说话都是不发。"""
+    want = raw.get("sticker")
+    if find is None or not isinstance(want, dict):
         return None
-    if not 1 <= n <= len(pool):
+    face = " ".join(str(want.get("face") or "").split())
+    words = " ".join(str(want.get("text") or "").split())[:STICKER_TEXT_MAX]
+    if not (face or words) or (words and _alike(words, said) >= ECHO):
         return None
-    item = pool[n - 1]
-    if not fits_feel(item, str(raw.get("feel") or "")):
-        return None
-    words = " ".join(str(raw.get("sticker_text") or "").split())
-    if not words or len(words) > STICKER_TEXT_MAX or not item.get("editable", True):
-        words = item.get("text") or ""
-    return {"item": item, "text": words}
+    feel = str(raw.get("feel") or "")
+    for item in find(f"{face} {words}".strip()):
+        if (gentle_only and not gentle(item)) or not fits_feel(item, feel):
+            continue
+        if item.get("editable", True) and words:
+            return {"item": item, "text": words}
+        own = item.get("text") or ""
+        if own and (not words or _alike(own, words) >= ECHO) and _alike(own, said) < ECHO:
+            return {"item": item, "text": own}
+    return None
+
+
+def put_mark(answer: str, want) -> str:
+    """按模型说的 where 放图：开头 / 结尾，中间交给 place_sticker（第一句后面）。answer 里已经写了 [表情包] 就照它的。"""
+    where = str(want.get("where") or "") if isinstance(want, dict) else ""
+    if STICKER_MARK in answer or not answer.strip():
+        return answer
+    if "开头" in where:
+        return f"{STICKER_MARK}\n\n{answer}"
+    if "结尾" in where:
+        return f"{answer}\n\n{STICKER_MARK}"
+    return answer
+
+
+def no_lone_quote(answer: str, said: str) -> str:
+    """用户只发了一句，回答开头却引用了它（「> 原话」）：引用是连发几句时指明回哪句的，只有一句时去掉。"""
+    if "\n" in said.strip() or not answer.startswith(">"):
+        return answer
+    first, _, rest = answer.partition("\n")
+    return rest.strip() if rest.strip() and _alike(first.lstrip("> "), said) >= ECHO else answer
+
+
+def without_said(answer: str, words: str) -> str:
+    """图上的字回答里又写了一遍（同一句说两次）：回答里那句去掉，由图来说。"""
+    core = re.sub(r"[\s，。！？!?,.~～…]+$", "", words)
+    if len(core) < 2 or core not in answer:
+        return answer
+    lines = (x.replace(core, "", 1).strip(" ，。！？!?,.~～…") if core in x else x for x in answer.split("\n"))
+    return "\n".join(lines).strip()
+
+
+def _alike(a: str, b: str) -> float:
+    a, b = re.sub(r"\W+", "", a), re.sub(r"\W+", "", b)
+    return difflib.SequenceMatcher(None, a, b).ratio() if a and b else 0.0
 
 
 OFFER = re.compile(r"(?:^|(?<=[。！!？?～~…]))\s*(?:要不要|需要|要)?我(?:可以|来|帮|给|去|陪)"

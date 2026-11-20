@@ -18,7 +18,7 @@ from cyber_worker.engine.ports.embed import EmbedUnavailable, TextEmbedder
 
 INDEX = "index.json"
 VECS = "vecs.npz"
-POOL = 8  # 交给模型挑的候选张数
+POOL = 16  # 交给模型挑的候选张数（8 张时一半以上「字不能改」又接不上，实测 8 句只发 2–3 张；16 张发 4 张、挑得更准）
 RECENT = 10  # 最近发过的这么多张不再进候选：同一张图连着发很假
 TINY = 120  # 最长边小于这么多像素的图看不清，不用
 OFFER_MAX = 0.9  # 「表情」最高一档也不是每句都带候选
@@ -83,7 +83,10 @@ class StickerBook:
                 except OSError:
                     continue
                 if "editable" not in it and self._editable is not None:
-                    it["editable"], changed = bool(self._editable(path, it.get("boxes") or [])), True
+                    try:
+                        it["editable"], changed = bool(self._editable(path, it.get("boxes") or [])), True
+                    except (OSError, ValueError):  # 图坏了（GIF 截断）：跳过这一张，别让整个库挑不出图（实测一张坏图就一张不发）
+                        continue
                 items.append(it)
             if changed:
                 (self.root / INDEX).write_text(json.dumps(every, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -128,6 +131,14 @@ def lines(pool: list[dict]) -> str:
 
 HURT = frozenset({"难过", "受挫", "害怕"})  # 用户这种情绪下，只能发安慰类的图
 COMFORT = frozenset({"安慰", "加油", "求抱抱", "爱你", "想你"})
+
+
+# 骂人、损人的类别（图库标的 cat / mood）：温顺的个性不发这些。提示词里写了「温顺的不挑骂人的」，模型照样挑（实测）
+HARSH = frozenset({"嘲讽", "鄙视", "阴阳怪气", "生气", "愤怒", "威胁", "暴揍", "滚开", "嫌弃", "闭嘴", "你礼貌吗"})
+
+
+def gentle(item: dict) -> bool:
+    return item.get("cat") not in HARSH and item.get("mood") not in HARSH
 
 
 def fits_feel(item: dict, feel: str) -> bool:
