@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.parse
 import uuid
 from collections.abc import Callable
@@ -539,6 +540,11 @@ STOP_TYPE, STOP_LAG = 0.05, 1.0  # 叫停后先说完再停：气泡每个字打
 def _same_program(target: str, programs: set[str]) -> bool:
     t = target.casefold().removesuffix(".app")
     return any(t == p.casefold().removesuffix(".app") for p in programs)
+
+
+def name_key(text: str) -> str:
+    """比视频名用：全角半角、大小写统一，括号、标点、空格都去掉（模型把「「小白」…」写成「【小白】…」也算同一个）。"""
+    return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
 
 
 def tasky(text: str, operations=()) -> bool:
@@ -2704,7 +2710,7 @@ class LiveRunner:
         if not named or named == folder.name:
             return ""
         root = Path(self.video_dir or VIDEO_OUT)
-        fits = [f for f in root.glob(f"*/{library.BRIEF}") if named in f.parent.name]
+        fits = [f for f in root.glob(f"*/{library.BRIEF}") if name_key(named) and name_key(named) in name_key(f.parent.name)]
         fits = [f.parent for f in fits] or library.by_content(root, named)
         others = [f.name for f in fits if f != folder]
         if not others:
@@ -2721,7 +2727,8 @@ class LiveRunner:
             folder = p if p.is_dir() else library.brief_dir(root, p) if p.is_file() else None
             if folder is not None and (folder / library.BRIEF).exists():
                 return folder
-            hits = [f.parent for f in root.glob(f"*/{library.BRIEF}") if name in f.parent.name]
+            key = name_key(name)
+            hits = [f.parent for f in root.glob(f"*/{library.BRIEF}") if key and key in name_key(f.parent.name)]
             if hits:
                 return min(hits, key=lambda f: len(f.name))
             content = library.by_content(root, name)  # 用户叫的是内容（「海贼王那个」），名字常是网站起的

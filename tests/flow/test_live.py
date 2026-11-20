@@ -2863,3 +2863,14 @@ def test_skipping_a_model_download_says_where_to_get_it_later():
     assert r._need_models(run, ("bge",), "表情包", "这次不配表情包") is False
     assert "设置 › 功能组件" in asked[0][1]["detail"]
     assert run.steps[-1].name == "先不下载功能组件" and "设置 › 功能组件" in run.steps[-1].think
+
+
+def test_a_video_named_with_other_brackets_is_still_found(tmp_path):
+    from cyber_worker.flow.live import name_key
+    assert name_key("【小白】新Mac mini 实测！") == name_key("「小白」新Mac mini实测!")
+    folder = tmp_path / "「小白」新Mac mini Mac Studio实测！主观选购指南！"
+    folder.mkdir()
+    (folder / "brief.json").write_text("{}")
+    r = LiveRunner(lambda: (FakeDisplay(), FakeTarget()), FakeLibrary(), sleep=lambda s: None)
+    r.video_dir = tmp_path
+    assert r._brief_folder("【小白】新Mac mini Mac Studio实测！主观选购指南！") == folder
