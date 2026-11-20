@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message
-from cyber_worker.infra.llm.gate import MIN_OUT, gate_for, probe
+from cyber_worker.infra.llm.gate import MIN_OUT, gate_for, pinned, probe
 from cyber_worker.infra.llm.gate import small as small_ask
 
 MAX_THINK = 150.0  # 一次回答从第一个字出来起最多写多久（50 token/秒 约 7500 个）：再久多半是想绕了
@@ -273,8 +273,8 @@ class OpenAICompatLLM:
         """过闸门再问（几个帮手同时问同一个服务时，一次放几个由实测定，infra/llm/gate）；问完报出字速度。
         超时（limit / MAX_THINK）在拿到名额以后才开始算：排队的时间不算想太久。"""
         gate = gate_for(self.base_url)
-        with gate.slot(small_ask(body)) as together:
-            text = self._send(body, calls, limit)
+        with gate.slot(small_ask(body)) as together, pinned(body, gate) as sent:
+            text = self._send(sent, calls, limit)
         probe(gate, self.base_url)  # 连得上：后台问一次它能同时处理几个
         out, first, spent = self.stats.get("out") or 0, self.stats.get("first") or 0.0, self.stats.get("all") or 0.0
         if together and out >= MIN_OUT and spent - first > 0.2:

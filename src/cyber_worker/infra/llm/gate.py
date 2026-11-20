@@ -34,13 +34,14 @@ class Gate:
         self._good = 0
         self._cond = threading.Condition()
         self.probed = False  # 问过服务能同时处理几个没有
+        self.slots = 0  # llama.cpp 报的槽位数（/props total_slots）；0 = 不是 llama.cpp 或还没问到
 
     def set_cap(self, cap: int) -> None:
         """服务报了能同时处理几个：上限照它定（问不到的 0 不管）。"""
         if cap <= 0:
             return
         with self._cond:
-            self.cap = cap
+            self.cap = self.slots = cap
             self.limit = min(self.limit, cap)
             self._cond.notify_all()
 
@@ -111,6 +112,22 @@ def slots(base_url: str) -> int:
             return int(json.load(resp).get("total_slots") or 0)
     except (OSError, ValueError, TypeError):
         return 0
+
+
+PIN_FROM = 4  # 槽位至少这么多才分：最后一个给小请求，倒数第二个给其余不带工具的，前面的留给规划
+
+
+@contextmanager
+def pinned(body: dict, gate: Gate) -> Iterator[dict]:
+    """llama.cpp 槽位满了按「最久没用」腾：闲聊短路、判断办没办成、记忆提取这几次小提问会把规划的槽位挤掉，
+    两万字前缀全要重读（一次 15–40 秒）。不带工具的请求指定槽位（id_slot）：小请求最后一个、其余倒数第二个。
+    规划（带工具）不指定：指定了服务就不去存着的缓存里找前缀（实测连着几件事的第一次规划全部 cached 0）。
+    只对 llama.cpp 加：别的服务不认这个字段。"""
+    n = gate.slots
+    if n < PIN_FROM or body.get("tools"):
+        yield body
+        return
+    yield {**body, "id_slot": n - 1 if small(body) else n - 2}
 
 
 def small(body: dict) -> bool:

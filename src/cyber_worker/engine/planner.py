@@ -284,17 +284,9 @@ def _screen_lines(s: Situation) -> list[str]:
 
 
 def describe(s: Situation) -> str:
+    """几张清单（软件操作、分析过的视频、定时任务、现有流程）很少变，放最前面：模型服务按前缀缓存，
+    同一件事的后几步、清单没变的下一件事都不用重读它们。之后才是对话、时间、任务这些每次都变的。"""
     lines = []
-    if s.history:
-        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
-        lines += history_lines(s.history)
-    now = s.now or datetime.datetime.now()  # 「明天」「星期三」按这个算，不从程序画面上猜
-    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
-    lines.append(f"任务（这次要做的，从头做）：{s.task}")
-    if s.steers:
-        lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
-    if s.habit and only_input(s.task) and not s.steers:
-        lines.append(f"用户只发来这个、没说要做什么：照用户的习惯直接「{s.habit}」，不用问")
     if s.actions:
         lines.append("软件操作清单（app_do 的 action，args 照说明写）：")
         lines += [f"- {n}：{t}{'（删除：先 ask_user 确认）' if r == 'delete' else ''}" for n, t, r in s.actions]
@@ -306,6 +298,23 @@ def describe(s: Situation) -> str:
     if s.schedules:
         lines.append("已有的定时任务（改规则、暂停、恢复、删掉用 app_do 的 schedule.*，写编号 id）：")
         lines += [f"- #{i} {text}" for i, text in s.schedules]
+    lines.append("现有流程：")
+    for op in s.operations:
+        inputs = "、".join(f"{k}（{v}）" if v else k for k, v in op.inputs.items()) or "无"
+        tags = "，会发送" if op.sends else ""
+        lines.append(f"- {op.name}：{op.description or '没有说明'}（变量：{inputs}{tags}）")
+    if not s.operations:
+        lines.append("（没有）")
+    if s.history:
+        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
+        lines += history_lines(s.history)
+    now = s.now or datetime.datetime.now()  # 「明天」「星期三」按这个算，不从程序画面上猜
+    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
+    lines.append(f"任务（这次要做的，从头做）：{s.task}")
+    if s.steers:
+        lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
+    if s.habit and only_input(s.task) and not s.steers:
+        lines.append(f"用户只发来这个、没说要做什么：照用户的习惯直接「{s.habit}」，不用问")
     if s.new_words:
         lines.append(("用户在你干活时刚插了话（在 reply 里回他一句）：" if len(s.new_words) == 1 else
                       "用户在你干活时刚插了几句话（在 reply 里用一句话把每句都回到，别只回最后一句）：") + "；".join(s.new_words))
@@ -315,13 +324,6 @@ def describe(s: Situation) -> str:
     if s.notices:
         lines.append("后台任务刚结束（完成通知）：")
         lines += [f"- {n}" for n in s.notices]
-    lines.append("现有流程：")
-    for op in s.operations:
-        inputs = "、".join(f"{k}（{v}）" if v else k for k, v in op.inputs.items()) or "无"
-        tags = "，会发送" if op.sends else ""
-        lines.append(f"- {op.name}：{op.description or '没有说明'}（变量：{inputs}{tags}）")
-    if not s.operations:
-        lines.append("（没有）")
     if s.building:
         have = "、".join(f"{k}={v}" for k, v in s.variables.items()) or "无"
         lines.append(f"正在新建：{s.building}；这次的内容：{have}")

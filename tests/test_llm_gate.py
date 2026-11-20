@@ -59,3 +59,18 @@ def test_the_server_reported_slots_cap_the_limit():
     assert (g.cap, g.limit) == (4, 4)
     g.set_cap(0)                          # 问不到：不变
     assert g.cap == 4
+
+
+def test_requests_without_tools_keep_off_the_planner_slots():
+    from cyber_worker.infra.llm.gate import pinned
+    g = Gate()
+    chat = {"messages": [{"role": "user", "content": "你好"}], "chat_template_kwargs": {"enable_thinking": False}}
+    with pinned(chat, g) as sent:
+        assert "id_slot" not in sent  # 不是 llama.cpp（没报槽位）：不加，别的服务不认这个字段
+    g.set_cap(4)
+    with pinned(chat, g) as sent:
+        assert sent["id_slot"] == 3  # 小请求：最后一个
+    with pinned({"messages": chat["messages"]}, g) as sent:
+        assert sent["id_slot"] == 2  # 要想的：倒数第二个
+    with pinned({**chat, "tools": [{}]}, g) as sent:
+        assert "id_slot" not in sent  # 规划：服务自己按缓存挑
