@@ -32,7 +32,8 @@ import numpy as np
 
 from cyber_worker.engine import choice, planner
 from cyber_worker.engine import grit as effort
-from cyber_worker.engine.chat import wanted_length
+from cyber_worker.engine.chat import Hunch, wanted_length
+from cyber_worker.engine.humanize import STICKER_MARK, plain, without_mark
 from cyber_worker.engine.lessons import worth_learning
 from cyber_worker.engine.links import complete_links, find_links
 from cyber_worker.engine.video_find import Hit
@@ -472,6 +473,8 @@ class Run:
     options: list[dict] = field(default_factory=list)  # 正在问你的问题的选项（{title, detail}，最可能的在前）
     choices: list[dict] = field(default_factory=list)  # 问过的选择题：{question, options, picked（第几项，None = 没对上）}
     picks: list[tuple[str, str, str]] = field(default_factory=list)  # 选好的（情况, 选的那项, 原话）：这件事做完再学偏好
+    sticker: dict | None = None  # 闲聊回答配的表情包（{src, alt}：图在后台换字，页面字发完再取）
+    hunch: str = ""  # 拿不准的事先凭印象回的那句（「好像是…我查一下」），接着真去查；页面放在你那句和卡片之间
     suggest: str = ""  # 做完以后建议你接着说的一句（输入框里灰色显示，Tab 填进去），没有就空
     cards: list[dict] = field(default_factory=list)  # 回答后面跟着的结果卡片（视频分析：分镜、说的话、总结），聊天记录里也留着
     candidates: tuple[str, list[str]] = ("", [])  # 这件事里按用户的叫法对上的几个视频（叫法, 视频名）：挑了其中一个时说还有哪些
@@ -502,7 +505,7 @@ class Run:
             "told": self.told, "heard": self.heard, "talk": [dict(t) for t in self.talk],
             "sec": round(end - self.began), "result": self.result, "note": self.note, "flow_id": self.flow_id,
             "kept": self.kept, "error": self.error, "hint": self.hint, "cards": [dict(c) for c in self.cards],
-            "suggest": self.suggest,
+            "suggest": self.suggest, "hunch": self.hunch, "sticker": self.sticker,
             "options": [dict(o) for o in self.options], "choices": [dict(c) for c in self.choices],
             "steps": [{"name": s.name, "think": s.think, "action": s.action, "hit": s.hit, "failed": s.failed, "typed": s.typed,
                        "keys": list(s.keys),
@@ -512,12 +515,7 @@ class Run:
 
 
 # 一看就要动手的：不走闲聊的短路，直接按完整流程想
-_TASKY = re.compile(r"记一下|记下|记住|存|保存|提醒|设置|安装|截图|截屏|看看.{0,6}(?:消息|未读|群|邮件|文件|画面|屏幕)"
-                    r"|每天|每周|每隔|每[\d一二两三四五六七八九十半]{1,3}个?(?:分钟|小时)|定时"  # 定时任务
-                    r"|语气|口气|个性|性格|脾气|表情|话太多|话少点|音效|声音|主题|深色|浅色|调试模式|开发者|改名|重命名|以后叫|忘掉|忘了"
-                    r"|不理|别理|不喜欢"  # 改软件本身（人格、设置、记忆）
-                    r"|发给|告诉.{1,8}说|整理|复制|粘贴|新建|创建|流程|窗口|程序(?!员|猿)|软件|应用|电脑上|运行记录|审计"
-                    r"|分镜|网格图|哪一段|哪个片段|哪个镜头|时间点|几分几秒|拆.{0,4}视频|视频(?:里)?(?:讲|说)了(?:什么|啥)|(?i:\.(?:mp4|mov|mkv|webm|avi|m4v))\b|(?i:https?://)")
+_INPUT = re.compile(r"(?i:https?://)|(?i:\.(?:mp4|mov|mkv|webm|avi|m4v))\b")  # 链接、视频文件：格式上就看得出要动手
 
 
 # 接着上一件事说的：「再算21~50」「接着做」「然后发给张三」「那换成 B 口」
@@ -544,14 +542,23 @@ def _same_program(target: str, programs: set[str]) -> bool:
 
 
 def tasky(text: str, operations=()) -> bool:
-    """这句话一看就要动手（有动手的词、提到现成的流程或程序）。拿不准的不算：交给闲聊短路去判断，它拿不准会转回来。"""
-    if _HANDS.search(text):
-        return True
+    """格式上就看得出要动手：带链接、视频文件，或者点了现成流程的名字。别的（打开、算、记住、改设置……）
+    交给闲聊短路按意思判断，它判断要动手会转回来；关键词会误判（「几点开始」里有「点开」）。"""
     if wanted_length(text):  # 要写长文（「1500字的故事」）：内容里提到程序、软件也是写作，先走闲聊短路
         return False
-    if _TASKY.search(complete_links(text)):
+    if _INPUT.search(complete_links(text)):
         return True
     return any(op.name and op.name in text for op in operations)
+
+
+def with_sticker(answer: str, sticker: dict | None) -> str:
+    """最近的对话里记上发了哪张表情包（图上的字）、放在哪，模型下一句知道自己刚发过什么。"""
+    if not sticker or not sticker.get("src"):  # 没发图（只是问要不要下模型）
+        return without_mark(answer)
+    said = f"（发了表情包「{sticker.get('alt', '')}」）"
+    if STICKER_MARK in answer:
+        return answer.replace(STICKER_MARK, said).strip()
+    return f"{answer}{said}".strip()
 
 
 def past(snapshot: dict) -> dict:
@@ -1145,6 +1152,7 @@ class LiveRunner:
         self._video_queue: list[tuple[str, str]] = []  # 视频帮手忙时又来的视频活（文字, 说话方式）：先来先做
         self.queued_as, self.queued_place = "", 0  # 排队那句轮到时用的文字；排在第几个（视频的队，正在做的算第 1 个）
         self._prev: dict | None = None  # 接着做下一句时，上一句做完的样子
+        self.spoken_sticker: dict | None = None  # 那句配的表情包
         self.spoken = ""  # 总管自己回你的那句（say 返回 "answered" / "asked" 时）
         self.spoken_options: list[dict] = []  # 那句里让你挑的几种做法
         self._asked: tuple[str, list[dict]] = ("", [])  # 总管反问时你原来那句话和让你挑的做法：你挑了就连同原话一起处理
@@ -1395,10 +1403,10 @@ class LiveRunner:
             return self._spawn(text, persona, kind=picked.kind, short=picked.short, title=picked.title), "dispatched"
         if do == "answer":
             answer = self._chat(text, tuple(self._history), self._persona) if self._chat else None
-            if answer:
+            if answer and not isinstance(answer, Hunch):
                 return "", self._spoke(text, answer, "answered")
-            # 总管判断这句和哪个帮手的事都无关，短路又说要动手：是另一件事，另派帮手（塞给眼前的帮手会打断它）
-            return self._spawn(text, persona), "dispatched"
+            # 总管判断这句和哪个帮手的事都无关，短路又说要动手（或者拿不准要去查）：是另一件事，另派帮手（塞给眼前的帮手会打断它）
+            return self._spawn(text, persona, hunch=answer.text if isinstance(answer, Hunch) else ""), "dispatched"
         if do == "ask":
             return "", self._spoke(text, picked.text, "asked", list(picked.options))
         if do == "stop":
@@ -1471,13 +1479,15 @@ class LiveRunner:
         if not options:
             shown, options = choice.options_in(answer)
         self.spoken, self.spoken_options = shown, options
+        self.spoken_sticker = getattr(answer, "sticker", None)
         if kind == "asked" and options:
             self._asked = (text, options)
         with self._lock:
             history_text = answer if not options else shown + "\n" + "\n".join(
                 f"{i}. {o['title']}" for i, o in enumerate(options, 1))
-            self._history = [*self._history, (text, history_text)][-HISTORY:]
-        self._keep({"kind": "chat", "you": text, "text": shown, **({"options": options} if options else {})})
+            self._history = [*self._history, (text, with_sticker(history_text, self.spoken_sticker))][-HISTORY:]
+        self._keep({"kind": "chat", "you": text, "text": shown, **({"options": options} if options else {}),
+                    **({"sticker": self.spoken_sticker} if self.spoken_sticker else {})})
         return kind
 
     def _decide(self, text: str, busy: list[Worker], fallback: Worker | None = None):
@@ -1548,14 +1558,14 @@ class LiveRunner:
         return self._spawn(text, persona, flow)
 
     def _spawn(self, text: str, persona: str = "", flow: str = "", *, kind: str = "", short: str = "",
-               title: str = "") -> str:
+               title: str = "", hunch: str = "") -> str:
         """新的一件事：派一个新帮手（不管别的帮手在不在干）。"""
         if self._make is None or self._library is None:
             raise LiveError("这台电脑上助手还不能动手", "现在只支持 Mac，Windows 版之后会加上。")
         kind = kind if kind in self._icons else "desktop"
         with self._lock:
             self._persona = persona or self._persona  # 没带（定时任务、聊天软件、接口）：沿用上次的，最初是存着的人格
-            run = Run(uuid.uuid4().hex, text, flow=flow)
+            run = Run(uuid.uuid4().hex, text, flow=flow, hunch=hunch)
             self._worker_seq += 1
             worker = Worker(f"w{self._worker_seq}", kind=kind, short=(short or short_of(text))[:SHORT_MAX], title=title or text,
                             icon=self._icons.get(kind, ""), run=run, auto_short=not short)  # 光标重新游进来
@@ -1756,19 +1766,21 @@ class LiveRunner:
             self._close(held)
         self._close_ask(run)
         self._last_was_task = run.task
+        if ending.get("note"):  # 聊天气泡只显示纯文字：做完事的回答也去掉 **加粗** 这类标记
+            ending["note"] = plain(ending["note"])
         answer = ending.get("note") or ending.get("error") or ("（这件事中途被停下了）" if ending["status"] == "stopped" else "")
         if self._record and run.asks:
             with suppress(Exception):  # 记不上不影响这件事本身
                 self._record({"text": run.text, "status": ending["status"], "sec": round(time.monotonic() - run.began, 1),
                               "answer": answer, "asks": run.asks})
-        self._history = [*self._history, (run.text, answer)][-HISTORY:]
+        self._history = [*self._history, (run.text, with_sticker(answer, ending.get("sticker")))][-HISTORY:]
         if self._learn and ending["status"] == "done":
             self._background("live-learn", self._learn, run.said or [run.text])
         if self._lessons and ending["status"] in ("done", "failed") and worth_learning(run.trace):
             goal = "；".join(run.said or [run.text])
             self._background("live-lessons", self._lessons, goal, retro(run))
         stopped = ending["status"] == "stopped"
-        self._emit("end", run_id=run.id, task=run.task, status=ending["status"], title=run.text, text=answer,
+        self._emit("end", run_id=run.id, task=run.task, status=ending["status"], title=run.text, text=without_mark(answer),
                    seconds=round(time.monotonic() - run.began))
         if run.auto_show is not None:  # 找到很多处、模型没给用户看：自动放按出场分段的拼图
             with self._lock:
@@ -1841,12 +1853,19 @@ class LiveRunner:
         unshown = driver is not None and "display" in held and screen is not None
         self._warm(run, held)
         operations = tuple(self._library.operations())
-        if (self._chat is not None and not tasky(run.text, operations)
+        if (self._chat is not None and not run.hunch and not tasky(run.text, operations)
                 and not goes_on(run.text, self._last_was_task)):  # 看着像闲聊、提问：先走短路
             answer = self._chat(run.text, tuple(self._history), self._persona)
-            if answer:
+            if isinstance(answer, Hunch):  # 拿不准：先把印象说出来，再真去查
+                with self._lock:
+                    run.hunch = answer.text
+                    self.version += 1
+            elif answer:
                 done.append("直接回答（不用操作电脑）")
-                return {"note": answer}
+                sticker = getattr(answer, "sticker", None)
+                return {"note": str(answer), **({"sticker": sticker} if sticker else {})}
+        if run.hunch:
+            done.append(f"先凭印象回了用户：「{run.hunch}」（还没查）。查清楚再回答；和刚才说的不一样就直说刚才记错了")
         with self._lock:  # 走到这里就是要认真做的事（一看就要动手，或者闲聊短路交回来了）：告诉页面
             run.task = True
             self.version += 1
@@ -2837,13 +2856,15 @@ class LiveRunner:
         mb = f"{max(1, round(size / 1_000_000))} MB"
         uses = "；".join(m.purpose for m in lack)  # 说用来做什么，不重复模型名（名字常和要做的事一样，读着像说了两遍）
         options = [{"title": "下载", "detail": f"共约 {mb}，下完接着做，以后不用再下"},
-                   {"title": "先不用", "detail": without}]
+                   {"title": "先不用", "detail": f"{without}；以后可以在 设置 › 功能组件 里下"}]
         count = "一个" if len(lack) == 1 else f" {len(lack)} 个"
         question = f"要{uses}，得先下载{count}本机小模型（约 {mb}），现在下吗？"
         reply = self._wait_answer(run, question, options)
         at = choice.pick(reply or "", options)
         if at != 0:
             self._skip_models.update(m.key for m in lack)
+            self._begin(run, "先不下载功能组件", "以后想用，可以在 设置 › 功能组件 里下")  # 选项收起后也看得到去哪下
+            self._finish_step(run)
             return False
         step = self._begin(run, "下载本机模型", "下载" + "、".join(f"「{m.title}」" for m in lack))
         step.doing = "等待中"

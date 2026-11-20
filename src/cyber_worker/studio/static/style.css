@@ -1064,9 +1064,11 @@ code.path {
 .hk-msg.ok { color: var(--accent); }
 .hk-msg.unknown { color: var(--info); }
 .hk-msg.taken, .hk-msg.reserved, .hk-msg.duplicate, .hk-msg.invalid { color: var(--danger); }
-.key-list { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 8px 0 0; align-items: center; }
+.key-list { display: grid; grid-template-columns: 172px 1fr; gap: 8px 16px; margin: 8px 0 0; align-items: center; }
 .key-list dt, .key-list dd { margin: 0; }
 .key-list dd { color: var(--text-2); font-size: 13px; }
+.key-page { margin: 18px 0 2px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.set-group-head + .key-page { margin-top: 6px; }
 
 @media (max-width: 640px) {
   .set-shell { flex-direction: column; }
@@ -1755,8 +1757,32 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .assist-example { border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); border-radius: 999px; padding: 7px 13px; font: inherit; cursor: pointer; }
 .assist-example:hover { background: var(--hover); color: var(--text); }
 .assist-example:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.assist-you { align-self: flex-end; max-width: 86%; background: var(--accent-soft); padding: 8px 12px; border-radius: 12px 12px 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.assist-you { align-self: flex-end; max-width: 80%; background: var(--accent); color: var(--accent-fg); padding: 8px 13px; border-radius: 18px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* 同一个人连着发：气泡挨紧（间距 3px），相接的那一侧圆角收小，像一组 */
+.assist-you + .assist-you { margin-top: -7px; border-top-right-radius: 6px; }
+.assist-you:has(+ .assist-you) { border-bottom-right-radius: 6px; }
+.assist-result.bub + :is(.assist-result.bub, .assist-sticker):not([hidden]),
+.assist-sticker + :is(.assist-result.bub, .assist-sticker):not([hidden]) { margin-top: -7px; }
+.assist-result.bub + .assist-result.bub { border-top-left-radius: 6px; }
+.assist-result.bub:has(+ .assist-result.bub:not([hidden])) { border-bottom-left-radius: 6px; }
+/* 表情包：不套气泡，单独一条，最长边 120，动图照样动；点开看大图 */
+.assist-sticker { flex: none; align-self: flex-start; padding: 0; border: 0; background: none; line-height: 0; cursor: zoom-in; border-radius: 4px; }
+.assist-sticker img { display: block; max-width: 120px; max-height: 120px; border-radius: 4px; }
+.assist-sticker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stk-view { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: #000; }
+.stk-view img { max-width: min(92vw, 720px); max-height: 86vh; object-fit: contain; }
+.stk-view .icon-btn { position: absolute; top: 16px; right: 16px; color: #fff; }
+/* 引用（照 QQ）：气泡里上方「你 / 原话」，左边一条竖线，右上 ⤒；点了跳回原消息 */
+.assist-quote { display: block; position: relative; margin: -2px -4px 7px; padding: 6px 26px 6px 9px; border: 0; border-radius: 8px; width: calc(100% + 8px); box-sizing: border-box; text-align: left; font: inherit; font-size: 12px; line-height: 1.45; white-space: normal; background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text-2); cursor: pointer; }
+.assist-quote::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2px; border-radius: 1px; background: var(--text-3); }
+.assist-quote b { display: block; font-weight: 500; }
+.assist-quote span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.assist-quote i { position: absolute; right: 7px; top: 6px; font-style: normal; color: var(--text-3); }
+.assist-quote:hover { background: color-mix(in srgb, var(--text) 11%, transparent); }
+.assist-flash { animation: assist-flash 1.6s ease-out; }
+@keyframes assist-flash { 0%, 35% { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } 100% { box-shadow: 0 0 0 2px transparent, 0 0 0 6px transparent; } }
 .assist-card { flex: none; font-size: 13px; }
+.assist-card:empty { display: none; }  /* 只是聊了一句、还在想怎么回：不占地方 */
 .assist-title { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: var(--text-2); }
 .assist-title small, .assist-toggle small { margin-left: auto; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 思考链最下面的「思考中」：字带流光，并且一个接一个往上跳，后面三个小点接着跳。
@@ -1800,7 +1826,8 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .assist-node.stopped .mark { color: var(--text-3); font-size: 8px; }
 .assist-step small { margin-left: auto; flex: none; align-self: flex-start; white-space: nowrap; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }  /* 秒数不折行：步骤名长时自己折，秒数贴在第一行右边 */
 .assist-think { margin: 2px 0 0; color: var(--text-3); font-size: 12px; line-height: 17px; }
-.assist-result { flex: none; align-self: flex-start; max-width: 86%; box-sizing: border-box; display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 10px 12px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--border); overflow-wrap: anywhere; white-space: pre-wrap; }  /* 它说的：灰色、靠左、左下角收尖；你说的是绿色、靠右 */
+.assist-result { flex: none; align-self: flex-start; max-width: 86%; box-sizing: border-box; display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 10px 12px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--border); overflow-wrap: anywhere; white-space: pre-wrap; }
+.assist-result.bub { display: block; max-width: 80%; padding: 8px 13px; line-height: 1.55; border: 0; border-radius: 18px; background: color-mix(in srgb, var(--surface-2) 70%, var(--text) 9%); color: var(--text); }  /* 它说的：灰色、靠左、左下角收尖；你说的是绿色、靠右 */
 .assist-result.stopped { align-self: stretch; max-width: none; border-radius: 10px; background: none; border: 1px dashed var(--border-strong); color: var(--text-2); }  /* 出错、停下的说明：整行提示，不像一句聊天 */
 .assist-step .mark:has(.assist-pie) { width: 16px; height: 16px; left: 1px; top: 1px; }  /* 后台任务的进度饼图 */
 .assist-pie { display: block; width: 16px; height: 16px; transform: rotate(-90deg); }
@@ -2336,6 +2363,8 @@ button.pn-slot { cursor: pointer; }
 .assist-who small i { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--text-3); vertical-align: 1px; }
 .assist-who small.busy { color: var(--accent); }
 .assist-who small.busy i { background: var(--accent); }
+.assist-who small.typing { color: var(--accent); }  /* 在想怎么回你：「正在输入…」 */
+.assist-who small.typing i { display: none; }
 /* 形象不变，名字和境界标签跟着境界变，和舞台一个样 */
 .assist-head.me-l1 .assist-realm { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .assist-head.me-l2 .assist-realm, .assist-head.me-l3 .assist-realm, .assist-head.me-l4 .assist-realm { background: var(--gold-soft); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
@@ -3108,6 +3137,29 @@ tr:has(.armed) .when, .pn-ab-r:has(.armed) .when { display: none; }
 .dl-open.going .dl-arrow { animation: dl-fall 1.1s cubic-bezier(.5, 0, .7, 1) infinite; }
 @keyframes dl-fall { 0% { transform: translateY(-11px); opacity: 0; } 25% { opacity: 1; } 70% { transform: translateY(2px); opacity: 1; } 100% { transform: translateY(6px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .dl-open.going .dl-arrow { animation-duration: 2.4s; } }
+/* 设置 › 功能组件：一行一个功能，右边固定三列（大小 · 状态 · 删除 / 停下），上下对齐 */
+.ml-row { display: flex; align-items: center; gap: 14px; padding: 14px 4px; border-bottom: 1px solid var(--border); }
+.ml-row:hover { background: var(--hover); }
+.ml-ic { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); font-size: 18px; }
+.ml-main { flex: 1; min-width: 0; }
+.ml-main b { font-size: 13.5px; font-weight: 600; }
+.ml-main small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-3); }
+.ml-eta { display: block; margin-top: 6px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ml-eta.bad { color: var(--danger); }
+.ml-cols { flex: none; display: grid; grid-template-columns: 64px 104px 30px; align-items: center; column-gap: 12px; }
+.ml-size { text-align: right; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ml-st { height: 30px; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 12.5px;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.ml-st .icon { width: 14px; height: 14px; }
+.ml-dl.dl-open { height: 30px; min-width: 0; width: 100%; padding: 0 10px; border-radius: 99px; font-size: 12.5px; gap: 5px; }
+.ml-dl.dl-open .icon { width: 14px; height: 14px; }
+.ml-dl.dl-open.going:disabled { opacity: 1; cursor: default; }
+.ml-x { justify-self: center; width: 28px; height: 28px; }
+.ml-x .icon { width: 15px; height: 15px; }
+.ml-del, .ml-del:hover:not(:disabled) { color: var(--danger); }  /* 和站里别的删除一样：红色垃圾桶，一直显示，移上去浅红底 */
+.ml-del:hover:not(:disabled) { background: var(--danger-soft); }
+.ml-sum { margin-top: 12px; font-size: 12.5px; color: var(--text-3); }
+.ml-sum b { color: var(--text); font-weight: 600; }
 .dl-pop { position: absolute; right: 0; top: calc(100% + 10px); width: 460px; z-index: 30; border: 1px solid var(--border-strong);
   border-radius: 16px; background: var(--surface); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); }
 .dl-in { display: flex; align-items: center; gap: 8px; margin: 14px 14px 0; padding: 5px 5px 5px 12px; border: 1px solid var(--border);

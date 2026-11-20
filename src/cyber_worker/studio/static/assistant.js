@@ -53,7 +53,7 @@
     const drive = said(p.grit ?? 5, ["做事懒洋洋的", "做事有点懒散", "", "做事勤快", "做事有股死磕的劲"]);
     // 脾气：越往上火气越大。暴躁的粗口也按 5 次抽 3 次，不是句句都骂
     const tier = Math.ceil(Math.max(1, Math.min(10, p.temper ?? 5)) / 2);
-    const temper = ["性子温顺，顺着用户说", "脾气温和，有不同意见也说得客气", "",
+    const temper = ["性子温顺，顺着用户说", "脾气温和，有不同意见也说得客气", "被损会怼回去一句，点到为止，不服软",
       "性子急，没耐心：嫌啰嗦、爱催，说话冲，不同意就直说",
       `脾气暴躁，一点就着：说话冲、骂骂咧咧、吐槽用户，${drawTurn(SWEAR_KEY, SWEAR_IN) ? "这次可以骂粗口，骂狠一点也行" : "这次不骂粗口"}，但该做的事照做`][tier - 1];
     const quirks = withQuirk() ? (p.quirks || []).slice(0, 2).map((q) => `口头禅「${q}」`) : [];
@@ -352,6 +352,12 @@
     if (run.data?.live && !S.liveClosedByUser && room() >= MIN_LIVE_W) S.liveOpen = true;
     drawLive();  // 马上换：有画面的等它下一帧，没画面的写明在后台干活
   }
+  // 拿不准的事先凭印象回的那句（「好像是…我查一下」）：放在你那句后面、卡片前面，只放一次
+  function hunchOf(run, d) {
+    if (!d.hunch || run.hunchShown) return;
+    run.hunchShown = true;
+    note(d.hunch, "", { id: run.id, tail: run.card.previousElementSibling }, true);
+  }
   // 没在看的帮手：卡片照常更新（收着也更新，点开就是最新的），回话冒气泡，做完把结果写进聊天
   function onOther(d) {
     const run = S.runs[d.id];
@@ -360,6 +366,7 @@
     run.data = d;
     run.secAt = performance.now();
     heard(run, d);
+    hunchOf(run, d);
     run.card.innerHTML = cardHtml(run);
     if (!active(d) && active(before) && !run.told) tell(run, d);
   }
@@ -448,7 +455,7 @@
     assistHead.className = m ? `assist-head is-me me-l${m.level}` : "assist-head";
     assist.classList.toggle("has-me", !!m);
     const html = m
-      ? `<span class="assist-me">${face(m)}</span><div class="assist-who"><span class="assist-name"><b>${esc(m.name)}</b><span class="assist-realm">${esc(m.realm)}</span></span><small class="${running ? "busy" : ""}"><i></i>${running ? QUIPS.assistant.statusBusy : QUIPS.assistant.statusIdle}</small></div>`
+      ? `<span class="assist-me">${face(m)}</span><div class="assist-who"><span class="assist-name"><b>${esc(m.name)}</b><span class="assist-realm">${esc(m.realm)}</span></span>${typingNow() ? `<small class="typing">${QUIPS.assistant.statusTyping || "正在输入…"}</small>` : `<small class="${running ? "busy" : ""}"><i></i>${running ? QUIPS.assistant.statusBusy : QUIPS.assistant.statusIdle}</small>`}</div>`
       : `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
     if (html !== S.headHtml || !assistHead.contains(closeBtn)) {  // 没变就不重画：重画会打断头像正在做的小动作
       S.headHtml = html;
@@ -464,6 +471,17 @@
       if (line) line.textContent = QUIPS.assistant.idle;
     }
   }
+  // 「正在输入…」（头部状态行）：在想怎么回你（还没看出是要干活）、连着发的几条气泡之间。
+  // 像真人：等得久了偶尔停一下再出现（typeRest）
+  const thinkingReply = () => !!S.run && S.run.data?.status === "running" && !doing(S.run.data);
+  const typingNow = () => !!me() && !S.typeRest && ((S.typeGap || 0) > 0 || thinkingReply());
+  const refreshHead = () => renderHead(me(), !!S.run && doing(S.run.data));
+  setInterval(() => {
+    if (!S.open || S.typeRest || !typingNow() || Math.random() > .12) return;
+    S.typeRest = true;
+    refreshHead();
+    setTimeout(() => { S.typeRest = false; refreshHead(); }, 1000 + Math.random() * 1500);
+  }, 1200);
   // 窗口开着、什么都没说：一分钟后吐槽一句
   setInterval(() => {
     const line = body.querySelector("[data-empty-line]");
@@ -873,7 +891,7 @@
     if (d.status === "running") {
       const base = run.base || 0;
       // 还不知道是聊一句还是要干活：先只显示「思考中…」，真做了第一步才变成任务卡片（开场白、计时、思考链）
-      if (!doing(d)) return `<div class="assist-steps">${thinking("think")}</div>`;
+      if (!doing(d)) return me() ? "" : `<div class="assist-steps">${thinking("think")}</div>`;  // 有角色：头部写「正在输入…」，聊天里不多一行
       d = { ...d, steps: d.steps.slice(base) };
       d.base = base;
       return `<div class="assist-title"><span>${me() ? esc(run.line || (run.line = pickOne(QUIPS.assistant.moods?.[Growth.moodOf(Growth.load())]?.working || QUIPS.assistant.voices[Growth.voiceOf(Growth.load())]?.working || QUIPS.assistant.working))) : "正在规划……"}</span><small data-sec>${secOf(run)} 秒</small></div>
@@ -904,8 +922,13 @@
     return false;
   }
   // 像真人连着发几条：回答里空一行就是下一条，一条一个气泡，上一条打完停一下再发下一条（split）。
-  // 最多 BUBBLES 条，多的并进最后一条；它问你的问题、出错和停下的说明不拆
-  const BUBBLES = 4, BUBBLE_GAP = 500;
+  // 最多 BUBBLES 条（后台按话量最多拆 6 条，再加一条改错字），多的并进最后一条；它问你的问题、出错和停下的说明不拆。
+  // 两条之间停多久看下一条多长：像在打下一条，一个字补发得快
+  const BUBBLES = 7;
+  const bubbleGap = (next) => {
+    const n = [...next.replace(/\s/g, "")].length;
+    return n <= 1 ? 150 + Math.random() * 100 : Math.min(900, 200 + n * 20) * (0.85 + Math.random() * 0.3);
+  };
   const bubbles = (text) => {
     const parts = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
     return parts.length > BUBBLES ? [...parts.slice(0, BUBBLES - 1), parts.slice(BUBBLES - 1).join("\n")] : parts;
@@ -917,39 +940,180 @@
   const finishTyping = () => [...typers].forEach((f) => f());
   addEventListener("focus", () => { if (S.covered) { S.covered = false; finishTyping(); } });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) finishTyping(); });
-  function note(text, cls = "", run = null, split = false) {
+  // 一条开头几行「> 原话」：引用你（或它自己）说过的那句，照 QQ 画在气泡里上方，点了跳回原消息
+  const QUOTED = /^(?:>[^\n]*(?:\n|$))+/;
+  const flat = (t) => (t || "").replace(/\s+/g, "");
+  function quoteOf(part) {
+    const m = part.match(QUOTED);
+    if (!m) return [null, part];
+    return [m[0].split("\n").map((l) => l.replace(/^>\s?/, "")).join("\n").trim(), part.slice(m[0].length).trim()];
+  }
+  // 被引用的那条：从最近往前找你说的、它说的气泡里含这句的
+  function quoted(q) {
+    const want = flat(q);
+    const all = [...body.querySelectorAll(".assist-you, .assist-result.bub")].reverse();
+    return want ? all.find((n) => flat(n.querySelector(".tx")?.textContent ?? n.textContent).includes(want)) : null;
+  }
+  function quoteEl(q) {
+    const src = quoted(q);
+    const who = !src || src.classList.contains("assist-you") ? "你" : me()?.name || "助手";
+    const b = el(`<button type="button" class="assist-quote" title="跳到原消息"><b>${esc(who)}</b><span>${esc(q)}</span><i aria-hidden="true">⤒</i></button>`);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!src?.isConnected) return;
+      src.scrollIntoView({ block: "center", behavior: calmMotion() ? "auto" : "smooth" });
+      src.classList.remove("assist-flash");
+      void src.offsetWidth;  // 再点一次也重新闪
+      src.classList.add("assist-flash");
+      src.addEventListener("animationend", () => src.classList.remove("assist-flash"), { once: true });
+    });
+    return b;
+  }
+  // stk：这句配的表情包。回答里单独一条 [表情包] 是放图的位置（模型看语境定：前、中、后），打字打到那里再放；
+  // 没写位置就放在最后（stickerAfter）
+  function note(text, cls = "", run = null, split = false, stk = null) {
     body.querySelector(".assist-empty")?.remove();
     const parts = split && !cls ? bubbles(text) : [text];
+    const slotted = !!stk?.src && parts.includes(STICKER_MARK);
+    const got = slotted && !restoring ? fetch(stk.src).then((r) => (r.ok ? r.blob() : null)).catch(() => null) : null;
+    const asked = performance.now();
+    const isSlot = (i) => slotted && parts[i] === STICKER_MARK;
+    // 轮到放图：图好了马上放，没好最多等 STICKER_WAIT；等不到、你又说话了就把这个位置去掉
+    const fill = (n) => {
+      if (restoring) { n.replaceWith(stickerEl(stk.src, stk.alt, n.dataset.run)); return Promise.resolve(); }
+      return Promise.race([got, new Promise((r) => setTimeout(() => r(null), STICKER_WAIT))]).then((blob) => {
+        if (blob && (S.spokeAt || 0) <= asked) n.replaceWith(stickerEl(URL.createObjectURL(blob), stk.alt, n.dataset.run));
+        else n.remove();
+        body.scrollTop = body.scrollHeight;
+      });
+    };
     // 先把位置都占好（还没轮到的藏着）：中间你又发了话，也不会插到这几条当中
-    const nodes = parts.map((_, i) => { const n = el(`<div class="assist-result ${cls}"></div>`); n.hidden = i > 0; place(n, run); return n; });
-    const all = () => nodes.forEach((n, i) => { n.hidden = false; n.textContent = parts[i]; });
-    if (cls || restoring || calmMotion() || quiet() || [...text].length < 2) { all(); body.scrollTop = body.scrollHeight; return; }
-    let tick = 0, wait = 0, done = false;
+    const bodies = parts.map((p, i) => (cls || isSlot(i) ? (isSlot(i) ? "" : p) : quoteOf(p)[1]));
+    const nodes = parts.map((p, i) => {
+      if (isSlot(i)) { const n = el(`<div class="assist-stk-slot" hidden></div>`); place(n, run); return n; }
+      const n = el(`<div class="assist-result ${cls || "bub"}"></div>`);
+      n.hidden = i > 0;
+      place(n, run);
+      if (!cls) {
+        const q = quoteOf(p)[0];
+        if (q) n.append(quoteEl(q));
+        n.append(el(`<span class="tx"></span>`));
+      }
+      return n;
+    });
+    const textOf = (n) => n.querySelector(".tx") || n;
+    const all = () => nodes.forEach((n, i) => { if (isSlot(i)) { if (n.isConnected) fill(n); return; } n.hidden = false; textOf(n).textContent = bodies[i]; });
+    const later = (over) => { if (stk && !slotted) stickerAfter(stk, run, over); return over; };  // 没写位置：放在最后
+    if (cls || restoring || calmMotion() || quiet() || [...text].length < 2) { all(); body.scrollTop = body.scrollHeight; return later(Promise.resolve()); }
+    let tick = 0, wait = 0, done = false, gap = false, typed;
+    const over = new Promise((r) => { typed = r; });  // 最后一条打完
+    const gapOff = () => { if (gap) { gap = false; S.typeGap--; refreshHead(); } };
     const type = (i) => {
-      const n = nodes[i], chars = [...parts[i]];
+      gapOff();
+      if (isSlot(i)) {  // 轮到放图的位置
+        fill(nodes[i]).then(() => { if (done) return; if (i + 1 < nodes.length) type(i + 1); else { done = true; typers.delete(finish); typed(); } });
+        return;
+      }
+      const n = nodes[i], chars = [...bodies[i]];
       let shown = 0;
       n.hidden = false;
       tick = setInterval(() => {  // 25 毫秒一个字
         const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
         shown = Math.min(chars.length, shown + 1);
-        n.textContent = chars.slice(0, shown).join("");
+        textOf(n).textContent = chars.slice(0, shown).join("");
         if (keep) body.scrollTop = body.scrollHeight;
         if (shown < chars.length) return;
         clearInterval(tick);
-        if (i + 1 < nodes.length) wait = setTimeout(type, BUBBLE_GAP, i + 1); else { done = true; typers.delete(finish); }
+        if (i + 1 < nodes.length) {  // 下一条还在「输入」
+          gap = true; S.typeGap = (S.typeGap || 0) + 1; refreshHead();
+          wait = setTimeout(type, isSlot(i + 1) ? 300 : bubbleGap(bodies[i + 1]), i + 1);
+        } else { done = true; typers.delete(finish); typed(); }
       }, 25);
     };
     const finish = () => {  // 一下子整段出来（切回这一页、点了气泡）：原来停在最新处就接着停在最新处，不被多出来的几行顶上去
       if (done) return;
-      done = true; clearInterval(tick); clearTimeout(wait);
+      done = true; clearInterval(tick); clearTimeout(wait); gapOff();
       const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
       all();
       if (keep) body.scrollTop = body.scrollHeight;
       typers.delete(finish);
+      typed();
     };
     typers.add(finish);
     type(0);
     nodes.forEach((n) => n.addEventListener("click", finish, { once: true }));
+    return later(over);
+  }
+  // 功能要用的小模型还没下（现在只有表情包）：在聊天里问一次。点了直接下或作罢，不经过模型；进度在 设置 › 功能组件
+  const MODEL_ASK = {
+    stickers: { q: "这句挺适合配张表情包。发表情包要先下一个 24 MB 的小模型，下吗？",
+      yes: ["下载，以后聊天配表情包", "24 MB，几秒钟"], no: ["先不用", "以后可以在 设置 › 功能组件 里下"],
+      done: "好，在下了，下好就能发表情包", skip: "好，以后想要可以在 设置 › 功能组件 里下" },
+  };
+  function modelAsk(id) {
+    const a = MODEL_ASK[id];
+    const n = el(`<div class="assist-result ask-opts"></div>`);
+    if (!a) return n;
+    n.innerHTML = `<p>${esc(a.q)}</p><div class="ao-opts">${[a.yes, a.no].map(([t, d], i) => `
+      <button type="button" class="ao-opt" data-pick="${i}"><b>${i + 1}</b><span>${esc(t)}${i === 0 ? `<i class="ao-rec">推荐</i>` : ""}<small>${esc(d)}</small></span>${icon("chevron")}</button>`).join("")}</div>`;
+    n.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pick]");
+      if (!b || n.classList.contains("done")) return;
+      const yes = b.dataset.pick === "0";
+      n.className = "assist-result bub";
+      n.textContent = yes ? a.done : a.skip;
+      if (yes) fetch(`/api/models/${id}`, { method: "POST" }).catch(() => {});
+    });
+    return n;
+  }
+  // 回答配的表情包：图在后台换字。字先发，打完最多再等 STICKER_WAIT；等不到、你又说话了，这次就不发也不补。
+  // 只发一张表情包（没有字）却没做出来：把图上那句当成字发
+  const STICKER_WAIT = 3000;
+  const STICKER_MARK = "[表情包]";  // 和 engine/humanize.STICKER_MARK 一样
+  function stickerAfter(s, run, typed, alone = false) {
+    if (s?.ask && !restoring) { Promise.resolve(typed).then(() => place(modelAsk(s.ask), run)); return; }
+    if (!s?.src) return;
+    if (restoring) { sticker(s.src, run, s.alt); return; }
+    const asked = performance.now();
+    const got = fetch(s.src).then((r) => (r.ok ? r.blob() : null)).catch(() => null);  // 字还在打时就开始取
+    const late = new Promise((r) => setTimeout(() => r(null), STICKER_WAIT));
+    // 先等字全部打完，再看图：好了马上发，没好最多再等 STICKER_WAIT（图先到也不插到字中间）
+    Promise.resolve(typed).then(() => Promise.race([got, late])).then((blob) => {
+      if ((S.spokeAt || 0) > asked) return;
+      if (blob) sticker(URL.createObjectURL(blob), run, s.alt);
+      else if (alone && s.alt) note(s.alt, "", run);
+    });
+  }
+  // 表情包：单独一条，不套气泡；点开整页黑底看大图，Esc / ✕ 关
+  function stickerEl(src, alt = "", runId = "") {
+    const n = el(`<button type="button" class="assist-sticker" aria-label="表情包${alt ? `「${esc(alt)}」` : ""}，点开看大图"><img alt="" src="${esc(src)}"></button>`);
+    if (runId) n.dataset.run = runId;
+    n.querySelector("img").addEventListener("error", () => n.remove(), { once: true });  // 程序重启过，做好的图不在了
+    n.querySelector("img").addEventListener("load", () => { if (body.scrollHeight - body.scrollTop - body.clientHeight < 200) body.scrollTop = body.scrollHeight; }, { once: true });
+    n.addEventListener("click", () => viewSticker(src, n));
+    return n;
+  }
+  function sticker(src, run = null, alt = "") {
+    body.querySelector(".assist-empty")?.remove();
+    const n = stickerEl(src, alt);
+    const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    place(n, run);
+    const bottom = () => { if (keep) body.scrollTop = body.scrollHeight; };
+    bottom();
+    n.querySelector("img").addEventListener("load", bottom, { once: true });  // 图出来才知道多高
+    return n;
+  }
+  function viewSticker(src, from) {
+    const box = el(`<div class="stk-view" role="dialog" aria-modal="true" aria-label="表情包"><img alt="" src="${esc(src)}"><button type="button" class="icon-btn" data-close aria-label="关闭">${icon("x")}</button></div>`);
+    document.body.append(box);
+    const img = box.querySelector("img");  // 小图最多放大到 2 倍，再大就糊了
+    const fit = () => { img.style.width = `${img.naturalWidth * 2}px`; };
+    if (img.complete) fit(); else img.addEventListener("load", fit, { once: true });
+    const close = () => { removeEventListener("keydown", onKey, true); box.remove(); from?.focus(); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+    addEventListener("keydown", onKey, true);
+    box.querySelector("[data-close]").addEventListener("click", close);
+    box.querySelector("[data-close]").focus();
   }
   function sound(event) {
     if (SCENE || !S.liveOpen || quiet()) return;  // 场景页不出声：声音由你看的那一页放，录像里的由后台按帮手合成  // 音效只在直播窗开着时响；全屏窗口开着时由它响，这一页不再响一遍
@@ -1115,6 +1279,7 @@
     run.data = d;
     run.secAt = performance.now();  // 后台只在有新进度时才报秒数：两次之间页面自己往上数
     heard(run, d);
+    hunchOf(run, d);
     const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     run.card.innerHTML = cardHtml(run);
     if (keep) body.scrollTop = body.scrollHeight;
@@ -1156,7 +1321,8 @@
     // 改了软件里的东西：回答后面跟「设置改了」卡片（停下、出错了也照样列出已经改了的）
     queueMicrotask(() => (d.cards || []).forEach((c) => { if (c.kind === "settings") place(settingsCard(c), run); }));
     if (d.status === "done") {
-      note(d.note || "做完了。", "", run, true);
+      if (d.note || !d.sticker) note(d.note || "做完了。", "", run, true, d.sticker);
+      else stickerAfter(d.sticker, run, null, true);
       if (d.suggest && !restoring && run === S.run) showSuggest(d.suggest);
       (d.cards || []).forEach((c) => {
         if (c.kind === "pick" && !(run.pickShown ||= new Set()).has(c.id)) place(pickCard(c, true), run);  // 回看旧任务：只看
@@ -1506,6 +1672,7 @@
       you.textContent = d.text;
       body.append(you);
     }
+    if (d.hunch) note(d.hunch, "", null, true);
     for (const t of answersOf(d)) {
       if (t.q) note(t.q);
       const you = el(`<div class="assist-you"></div>`);
@@ -1514,7 +1681,9 @@
     }
     const card = el(`<div class="assist-card"></div>`);
     body.append(card);
-    return cardOf(card, d);  // 结果由 restore 在它真正做完的位置放（tell）
+    const run = cardOf(card, d);
+    run.hunchShown = !!d.hunch;
+    return run;  // 结果由 restore 在它真正做完的位置放（tell）
   }
   // 聊天记录在后台留到程序重启：打开、刷新、换页都照着重画，和模型记得的一致
   let restoring = false;
@@ -1542,7 +1711,9 @@
         you.textContent = e.you;
         body.querySelector(".assist-empty")?.remove();
         body.append(you);
-        if (e.options?.length) body.append(choiceBlock(e.text, e.options)); else note(e.text, "", null, true);
+        if (e.options?.length) body.append(choiceBlock(e.text, e.options));
+        else if (e.text) note(e.text, "", null, true, e.sticker);
+        else stickerAfter(e.sticker, null, null, true);
       } else pending.push({ run: pastRun(e.run), d: e.run, end: e.end ?? e.at ?? 0 });
     }
     flush();
@@ -1631,6 +1802,17 @@
   }
   // 模型读到插的话、想好下一步了：头像点一下头，把它回的那句冒在头顶（没回就说「收到」）
   function heard(run, d) {
+    // 录像、直播用的场景页：你插的话是在你那一页发送时自己冒的，这里只能从记录里看到，照样冒出来，回的话排在它后面。
+    // 刚打开时已经有的不再冒
+    if (SCENE) {
+      const fresh = !run.mined;
+      run.mined ||= new Set();
+      (d.talk || []).forEach((t, i) => {
+        if (run.mined.has(i) || t.answer) return;
+        run.mined.add(i);
+        if (!fresh) mine(t.shown || t.you);
+      });
+    }
     // 排着队的那句被当成了回答（它想完接着问了个问题）：不再是「排队中」
     (d.talk || []).filter((t) => t.answer).forEach((t) => {
       const at = S.queue.findIndex((q) => q.text === t.you);
@@ -1669,6 +1851,7 @@
       [3, 4, 5].map((i) => `<b style="--i:${i}"></b>`).join("")}</span></span>`);
   }
   async function start(text, flow = "") {
+    S.spokeAt = performance.now();  // 你又说话了：还没出来的表情包就不发了
     let r;
     clearSuggest();
     // 发出去这一刻它是不是在等你回答：回答要进聊天框。不能等后台回话再看——那时它多半已经接着干活了，会被当成插话
@@ -1698,13 +1881,14 @@
       note(r.status === 404 ? "工作室还在运行旧版本。关掉它，再运行一次 uv run cyber-worker studio。" : j.detail || "没有开始，再试一次。", "stopped");
       return;
     }
-    if (j.answer) {  // 帮手在干活时，助手自己回了一句（闲聊、常识，或者问你交给谁）：照聊天那样进聊天框
+    if (j.answer || j.sticker) {  // 帮手在干活时，助手自己回了一句（闲聊、常识，或者问你交给谁）：照聊天那样进聊天框
       const you = el(`<div class="assist-you"></div>`);
       you.textContent = text;
       put(you);
       const after = { id: "", tail: you };  // 回答紧跟在你这句后面（后面已经有别的了也一样）
       if (j.options?.length) { place(choiceBlock(j.answer, j.options), after); body.scrollTop = body.scrollHeight; }
-      else note(j.answer, "", after, true);
+      else if (j.answer) note(j.answer, "", after, true, j.sticker);
+      else stickerAfter(j.sticker, after, null, true);
       if (S.full && !S.chat) { const [face, open] = talkFace(); if (face) speaking.then(() => Greet.ack(face, face, open, j.answer)); }
       return;
     }
@@ -1940,7 +2124,7 @@
     input.placeholder = hint || input.placeholder;
     input.focus();
   }
-  window.Assistant = { open: openWith };
+  window.Assistant = { open: openWith, sticker };
   const params = new URLSearchParams(location.search);
   if (params.has("assistant")) {
     openWith(params.get("assistant"));

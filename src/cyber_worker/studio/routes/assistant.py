@@ -96,6 +96,7 @@ def run(body: RunRequest, request: Request):
         return {"id": run_id, "steered": steered, "queued": queued, "dispatched": kind == "dispatched",
                 "as": live.queued_as if queued else "", "place": live.queued_place if queued else 0,
                 "answer": live.spoken if said else "", "options": live.spoken_options if said else [],
+                "sticker": live.spoken_sticker if said else None,
                 "n": (live.state() or {}).get("told", 0) if steered else 0,
                 "shown": live.answered_as if kind is True else ""}  # 回答问题时聊天里写什么（回序号 → 选的那一项）
     except LiveBusy as e:

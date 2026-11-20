@@ -20,8 +20,9 @@ from cyber_worker.adapters.worker_store import WorkerStore
 from cyber_worker.bootstrap import App
 from cyber_worker.engine import choice, video_find, video_summary
 from cyber_worker.engine import grit as effort
-from cyber_worker.engine.chat import quick_chat, reach_out
+from cyber_worker.engine.chat import Hunch, Said, quick_chat, reach_out, wanted_length
 from cyber_worker.engine.coordinator import route
+from cyber_worker.engine.humanize import Voice, humanize, without_mark
 from cyber_worker.engine.lessons import LessonBook, shared
 from cyber_worker.engine.lessons import extract as extract_lessons
 from cyber_worker.engine.lessons import known as lesson_known
@@ -35,6 +36,7 @@ from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.review import Review
 from cyber_worker.engine.schedule import Scheduler
 from cyber_worker.engine.schedule import describe as describe_rule
+from cyber_worker.engine.stickers import StickerBook, offered
 from cyber_worker.engine.tone.generator import Edit as ReplyEdit
 from cyber_worker.engine.tone.generator import Persona as ReplyPersona
 from cyber_worker.engine.workflow.reply import ReplyDrafter
@@ -42,8 +44,10 @@ from cyber_worker.flow.live import LiveError, LiveRunner
 from cyber_worker.flow.media import headless, library, page_read, parse_service
 from cyber_worker.flow.runner import Cancelled
 from cyber_worker.flow.schema import Flow
+from cyber_worker.flow.vision import meme_caption
 from cyber_worker.infra import models
 from cyber_worker.infra.llm import providers
+from cyber_worker.infra.text.bge import Bge
 from cyber_worker.infra.vision import clip
 from cyber_worker.infra.web import HttpWebLookup
 from cyber_worker.studio.actions import PersonaBook, Registry
@@ -68,8 +72,12 @@ from cyber_worker.studio.routes import (
     run,
     schedule,
     settings,
+    stickers,
     stream,
     videos,
+)
+from cyber_worker.studio.routes import (
+    models as model_routes,
 )
 from cyber_worker.studio.routes import (
     persona as persona_routes,
@@ -347,14 +355,27 @@ def _planner(app, api_state: dict | None = None):
         except (LLMUnavailable, LLMError, LLMTooLong):
             return "unknown"  # 判不了不算没办成
 
+    stickers = _StickerKit(app)
+    if api_state is not None:
+        api_state["stickers"] = stickers
+
     def chat(text, history, persona):
         """闲聊的短路：连不上、读不懂都回到完整的规划，不当成没回答。"""
         if app.llm is None or not app.llm.model:
             return None
         try:
-            return quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else (),
-                              model=model_name(app.llm),
-                              videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)))
+            pool = stickers.pool(text, history)
+            answer = quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else (),
+                                model=model_name(app.llm),
+                                videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)),
+                                stickers=pool)
+            if isinstance(answer, Hunch):
+                return Hunch(humanize(answer.text, _voice(app)))
+            sticker = stickers.send(answer.sticker) if isinstance(answer, Said) and answer.sticker else None
+            if not sticker and not pool and answer and stickers.ask_first():  # 页面在这句后面问要不要下模型
+                sticker = {"ask": "stickers"}
+            words = humanize(answer, _voice(app)) if answer and not wanted_length(text) else answer  # 点名要的长文照原样
+            return Said(str(words or ""), sticker) if sticker else words
         except (LLMUnavailable, LLMError, LLMTooLong):
             return None
 
@@ -363,7 +384,11 @@ def _planner(app, api_state: dict | None = None):
         if app.llm is None or not app.llm.model:
             return None
         try:
-            return reach_out(app.llm, why, history, persona, book.lines() if app.config.assistant.remember else ())
+            said = reach_out(app.llm, why, history, persona, book.lines() if app.config.assistant.remember else (),
+                             before=_reached(app))
+            if said:
+                _reached(app, said)
+            return humanize(said, _voice(app)) if said else said
         except (LLMUnavailable, LLMError, LLMTooLong):
             return None
 
@@ -536,7 +561,7 @@ def _notifier(st, service):
 
     st.notify_errors = {}
     st.notifier = Notifier(say=lambda text: st.live.say(text),
-                           spoken=lambda: choice.as_text(st.live.spoken, st.live.spoken_options),
+                           spoken=lambda: choice.as_text(without_mark(st.live.spoken), st.live.spoken_options),
                            approve=approve if service else None,
                            reject=(lambda item_id: service.reject(item_id, "跳过")) if service else None,
                            on_error=lambda bot_id, msg: st.notify_errors.__setitem__(bot_id, msg))
@@ -552,6 +577,115 @@ def _stored_persona_line(app: App) -> str:
         return ""
     return f"你叫「{p['name']}」" + (f"，人格是「{p['typeName']}」" if p.get("typeName") else "") \
         + (f"，{p['gender']}生" if p.get("gender") else "")
+
+
+STICKERS = "stickers"  # 表情包库：user_data/stickers（图片 + index.json），做好的图在 .made 里
+
+
+class _StickerKit:
+    """表情包：库（按意思粗筛）+ 后台换字。库和按意思找的模型都在本机才发；缺了就只发字（模型要先问过用户再下）。"""
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self._book: StickerBook | None = None
+        self._jobs: meme_caption.CaptionJobs | None = None
+
+    @property
+    def root(self) -> Path:
+        return self.app.user_data / STICKERS
+
+    @property
+    def ocr(self):
+        return getattr(getattr(self.app, "runner", None), "ocr", None)
+
+    @property
+    def jobs(self) -> meme_caption.CaptionJobs:
+        if self._jobs is None:
+            self._jobs = meme_caption.CaptionJobs(self.root / ".made", self.ocr)
+        return self._jobs
+
+    def book(self) -> StickerBook | None:
+        if not (self.root / "index.json").is_file() or not models.ready(self.app.user_data / "models", "bge"):
+            return None
+        if self._book is None:
+            self._book = StickerBook(self.root, Bge(models.folder(self.app.user_data / "models", "bge")), meme_caption.size,
+                                     lambda path, boxes: meme_caption.editable(path, boxes, self.ocr))
+        return self._book
+
+    def wait(self, key: str, timeout: float) -> Path | None:
+        return self.jobs.wait(key, timeout) if self._jobs is not None else None
+
+    ASKED = "models_asked.json"  # 问过要不要下模型的功能：每个只在聊天里问一次
+
+    def ask_first(self) -> bool:
+        """有表情包库、这句本该带表情包，但按意思找的模型还没下：第一次在聊天里问一声（只问一次）。"""
+        if not (self.root / "index.json").is_file() or models.ready(self.app.user_data / "models", "bge"):
+            return False
+        path = self.app.user_data / self.ASKED
+        try:
+            asked = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            asked = {}
+        if asked.get("stickers") or not offered(_emoji(self.app)):
+            return False
+        with suppress(OSError):
+            path.write_text(json.dumps({**asked, "stickers": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+        return True
+
+    def pool(self, text: str, history) -> list[dict]:
+        """这句回话带不带表情包候选看「表情」一档；带的话按这句（加你上一句）的意思粗筛几张。
+        不带它自己的回答：里面常有题外话（聊过外卖，「拆穿老板的饼」就筛进了「把零食交出来」）。"""
+        book = self.book()
+        if book is None or not offered(_emoji(self.app)):
+            return []
+        before = next((said for said, _ in reversed(tuple(history)) if said), "")
+        return book.pool(f"{before} {text}".strip())
+
+    def send(self, pick: dict) -> dict:
+        """在后台换字，页面去 /api/stickers/made/<key> 取。"""
+        item = pick["item"]
+        if self._book is not None:
+            self._book.sent(item["file"])
+        key = self.jobs.make(self.root / item["file"], pick["text"], item.get("boxes") or [], item.get("text") or "")
+        return {"src": f"/api/stickers/made/{key}", "alt": pick["text"] or item.get("text") or "表情包"}
+
+
+def _emoji(app: App) -> int:
+    p = (app.persona_store.load() or [{}])[0] if app.persona_store is not None else {}
+    try:
+        return max(1, min(10, int(p.get("emoji") or 5)))
+    except (TypeError, ValueError):
+        return 5
+
+
+REACHED = "reach_said.json"  # 它主动说过的话（带日期）：同一件事只跟进一次
+REACHED_KEEP = 30
+
+
+def _reached(app: App, said: str = "") -> tuple[str, ...]:
+    """读它最近主动说过的话；给了 said 就记上一条。"""
+    path = app.user_data / REACHED
+    try:
+        got = [str(x) for x in json.loads(path.read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        got = []
+    if said:
+        got = [*got, f"{datetime.now():%Y-%m-%d}：{' '.join(said.split())}"][-REACHED_KEEP:]
+        with suppress(OSError):
+            path.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+    return tuple(got)
+
+
+def _voice(app: App) -> Voice:
+    """聊天的节奏和标点习惯跟着个性走：话量、活泼、勤奋三档（1–10）。"""
+    p = (app.persona_store.load() or [{}])[0] if app.persona_store is not None else {}
+
+    def tier(key: str) -> int:
+        try:
+            return max(1, min(10, int(p.get(key) or 5)))
+        except (TypeError, ValueError):
+            return 5
+    return Voice(talk=tier("talk"), lively=tier("lively"), grit=tier("grit"))
 
 
 def _reply_persona(app: App, live) -> ReplyPersona:
@@ -642,6 +776,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
     planner_state: dict = {}
     step, judge, learn, tidy, lessons, chat, reach = _planner(app, planner_state)
+    api.state.studio.sticker_jobs = planner_state["stickers"]  # 表情包换好字的图：routes/stickers 从这里取
     workers = WorkerStore()
     holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
     service = None
@@ -681,7 +816,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         lambda query, shots, grids, read, progress, stop, vectors=None, found=None, context="": video_find.find(
             app.llm, query, shots, grids, read, progress, stop, vectors, api.state.studio.live.embed, found, context))
     shelf = models.Shelf(app.config.paths.user_data / "models")  # 本机小模型：用到时先问用户，再下
-    api.state.studio.live.models = shelf
+    api.state.studio.live.models = api.state.studio.models = shelf  # 设置 › 功能组件也看这一个
     api.state.studio.live.make_embed = lambda: clip.Clip(models.folder(shelf.root, "clip"))
     if models.ready(shelf.root, "clip"):  # 画面搜索模型已经在本机：按画面找人找物先用它挑候选
         api.state.studio.live.embed = api.state.studio.live.make_embed()
@@ -729,7 +864,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
               schedule.router, persona_routes.router,
               memory.router, parse.router,
               settings.router, packs.router, monitors.router, llm.router, assistant.router, recordings.router, stream.router,
-              notify.router, videos.router):
+              notify.router, videos.router, stickers.router, model_routes.router):
         api.include_router(r)
 
     @api.websocket("/ws")

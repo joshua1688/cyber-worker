@@ -1,0 +1,142 @@
+import random
+import re
+
+import pytest
+
+from cyber_worker.engine import humanize as hz
+from cyber_worker.engine.humanize import MAX_BY_TALK, Voice, humanize
+
+CHAT = "可以，我记得那边周末人超多。我们早点出发吧，七点前到就行！你带水了吗？"
+
+
+def bare(text: str) -> str:
+    return re.sub(r"[\s，。！？,.!?；;]", "", text)
+
+
+@pytest.fixture
+def no_typos(monkeypatch):
+    monkeypatch.setattr(hz, "HARMLESS_P", 0)
+    monkeypatch.setattr(hz, "MISLEADING_P", 0)
+
+
+@pytest.mark.parametrize("text", [
+    "1. 打开设置\n2. 点通用",
+    "第一步先打开设置；\n然后点通用",
+    "要这么做：① 打开 ② 保存",
+    "这件事说来话长。" * 30,
+])
+def test_structured_and_long_text_stays_as_is(text):
+    assert humanize(text, Voice(10, 10), random.Random(0)) == text.strip()
+
+
+def test_only_punctuation_and_breaks_change(no_typos):
+    for seed in range(200):
+        assert bare(humanize(CHAT, Voice(9, 9), random.Random(seed))) == bare(CHAT)
+
+
+@pytest.mark.parametrize("talk", [1, 3, 5, 7, 10])
+def test_bubble_count_follows_talk(talk):
+    for seed in range(100):
+        got = humanize(CHAT, Voice(talk, 10), random.Random(seed)).split("\n\n")
+        assert len(got) <= MAX_BY_TALK[talk - 1] + 1  # +1：改错字补发的那个字
+
+
+def test_split_differs_between_sends(no_typos):
+    seen = {humanize(CHAT, Voice(7, 7), random.Random(seed)) for seed in range(30)}
+    assert len(seen) > 3
+
+
+def test_numbers_links_and_quotes_untouched(no_typos):
+    text = "明天下午3点，在「老地方，门口」见，带上1,000块。网址是 https://example.com/a?b=1，别忘了"
+    for seed in range(200):
+        got = humanize(text, Voice(10, 10), random.Random(seed)).replace("\n\n", "\n")
+        for must in ("3点", "「老地方，门口」", "1,000块", "https://example.com/a?b=1"):
+            assert must in got
+
+
+def test_misleading_typo_is_corrected_with_just_that_char(monkeypatch):
+    monkeypatch.setattr(hz, "MISLEADING_P", 1)
+    got = humanize("我打算明天去买菜做饭", Voice(5, 5), random.Random(0)).split("\n\n")
+    k = next(i for i, p in enumerate(got) if "卖" in p)
+    assert got[k + 1] == "买"
+
+
+def test_harmless_typo_is_left_alone(monkeypatch):
+    monkeypatch.setattr(hz, "HARMLESS_P", 1)
+    monkeypatch.setattr(hz, "MISLEADING_P", 0)
+    got = humanize("我们明天在公园见面", Voice(1, 5), random.Random(0)).split("\n\n")
+    assert "".join(got).count("再") == 1
+    assert all(len(bare(p)) > 1 for p in got)  # 没有补发
+
+
+def test_a_quote_stays_on_top_of_the_reply_it_belongs_to(no_typos):
+    text = "> 别太怂也别太冲\n先稳住，说周六上午能远程弄两小时。这样不怂也不冲"
+    for seed in range(50):
+        got = humanize(text, Voice(9, 9), random.Random(seed))
+        assert got.startswith("> 别太怂也别太冲\n先稳住") and got.count(">") == 1
+
+
+def test_no_typo_inside_common_words(monkeypatch):
+    monkeypatch.setattr(hz, "HARMLESS_P", 1)
+    monkeypatch.setattr(hz, "MISLEADING_P", 0)
+    for seed in range(100):
+        got = humanize("现在可以正在弄", Voice(1, 5), random.Random(seed))
+        assert "现再" not in got and "正再" not in got
+
+
+@pytest.mark.parametrize(("voice", "want"), [
+    (Voice(talk=2, grit=5), "好的 我马上去 你等一下"),      # 话少：省事
+    (Voice(talk=5, grit=2), "好的 我马上去 你等一下"),      # 不勤奋：省事
+    (Voice(talk=5, grit=5), "好的，我马上去。你等一下"),    # 中间：只是句尾不加句号
+    (Voice(talk=8, grit=8), "好的，我马上去。你等一下。"),  # 话多又勤奋：规整
+])
+def test_punctuation_is_a_fixed_habit(voice, want):
+    assert hz.casual("好的，我马上去。你等一下。", voice) == want
+    assert hz.casual("真的吗？太好了！", voice) == "真的吗？太好了！"  # 问号、感叹号照留
+
+
+def test_diligent_people_leave_no_typos(monkeypatch):
+    monkeypatch.setattr(hz, "HARMLESS_P", 1)
+    monkeypatch.setattr(hz, "MISLEADING_P", 1)
+    for seed in range(50):
+        got = humanize("我们明天在公园见面然后去买菜", Voice(talk=5, grit=8), random.Random(seed))
+        assert "再" not in got and "卖" not in got
+
+
+def test_sticker_mark_stays_where_the_model_put_it(no_typos):
+    text = "哈哈哈\n[表情包]\n这老板绝了，周末还想让你加班"
+    for seed in range(30):
+        got = humanize(hz.place_sticker(text, True), Voice(9, 9), random.Random(seed)).split("\n\n")
+        assert got.count("[表情包]") == 1 and got[0] == "哈哈哈" and got[1] == "[表情包]"
+    assert hz.place_sticker("好[表情包]的[表情包]", False) == "好\n\n的"  # 没发图：去掉
+    assert hz.place_sticker("[表情包] 先甩图", True) == "[表情包]\n\n先甩图"
+    assert hz.without_mark("好\n\n[表情包]\n\n的") == "好\n\n的"
+
+
+def test_markdown_is_stripped_for_chat_bubbles():
+    got = hz.plain("截至6月是 **12条**，`3号线`\n## 小结\n1. 第一条\n- 第二条 __重点__ 和 snake_case_name")
+    assert got == "截至6月是 12条，3号线\n小结\n1. 第一条\n- 第二条 重点 和 snake_case_name"
+
+
+def test_a_reply_that_repeats_the_last_one_is_asked_again(no_typos):
+    import json
+
+    from cyber_worker.engine.chat import quick_chat, repeated
+
+    class Seq:
+        model = "m"
+
+        def __init__(self, *answers):
+            self.answers, self.asked = list(answers), []
+
+        def chat(self, messages, **kw):
+            self.asked.append(messages)
+            return json.dumps({"route": "chat", "answer": self.answers.pop(0)}, ensure_ascii=False)
+
+    said = "菜？怼人这块我还没输过。你老板怼完没？脸绿没？"
+    history = (("你也太菜了吧", said),)
+    assert repeated("菜？怼人这块我还没输过，你老板怼完没？", history) == said
+    assert repeated("晚安", (("晚安", "晚安"),)) == ""  # 短句重复正常
+    llm = Seq("傻？怼人这块我还没输过。你老板怼完没？脸绿没？", "傻不傻你心里没数？")
+    assert "傻不傻你心里没数" in quick_chat(llm, "你是不是傻", history)
+    assert len(llm.asked) == 2 and "几乎一样" in llm.asked[1][-1].content

@@ -1590,7 +1590,8 @@ def test_small_talk_takes_the_short_road_and_work_does_not():
     r.say("你今天怎么样")
     st = wait_end(r)
     assert st["note"] == "开好了" and asked == ["你今天怎么样"] and st["task"]  # 短路拿不准：回到完整规划，算干活
-    assert tasky("打开计算器算一下 1+1") and tasky("帮我记一下明天买牛奶") and not tasky("你是谁")
+    assert not tasky("打开计算器算一下 1+1") and not tasky("西湖音乐喷泉晚上几点开始")  # 要不要动手由短路按意思判断
+    assert tasky("下载 https://example.com/v/1") and tasky("分析一下 a.mp4")  # 链接、视频文件：格式上看得出
 
 
 def test_reach_out_is_remembered_and_never_interrupts_work():
@@ -1851,7 +1852,7 @@ def test_words_that_go_on_with_the_last_task_skip_the_small_talk_road():
     assert not goes_on("你叫什么", True)
     chatted = []
     r, _, _, _ = agent_runner([D("finish", result="算好了"), D("finish", result="又算好了")])
-    r._chat = lambda text, history, persona: chatted.append(text) or "心算的答案"
+    r._chat = lambda text, history, persona: chatted.append(text) or ("心算的答案" if "再" in text else None)
     r.start("打开计算器算一下1+1")
     wait_end(r)
     r.start("再算21~50。")
@@ -2010,8 +2011,7 @@ def test_writing_a_long_story_about_a_programmer_is_not_a_task():
     from cyber_worker.flow.live import tasky
     assert not tasky("给我写一篇1500字的小故事，讲一只猫当程序员")   # 写作：先走闲聊短路
     assert not tasky("程序员是做什么的")
-    assert tasky("打开记事本写一篇1500字的文章")   # 明显要动手的照旧
-    assert tasky("这个程序怎么关掉窗口")
+    assert tasky("把 https://example.com/a 的内容写成1500字的文章") is False  # 要长文：短路先看
 
 
 def test_a_step_the_model_cant_decide_while_the_game_plays_just_keeps_waiting(tmp_path, monkeypatch):
@@ -2039,7 +2039,7 @@ def test_a_step_the_model_cant_decide_while_the_game_plays_just_keeps_waiting(tm
 
 def test_small_talk_while_workers_run_is_answered_without_a_worker():
     r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("answer"))
-    r._chat = lambda text, history, persona: "我叫小助手"
+    r._chat = lambda text, history, persona: "我叫小助手" if "叫" in text else None
     r.start("一直玩贪吃蛇")
     _until(lambda: "一直玩贪吃蛇" in asked)
     assert r.say("你叫什么") == ("", "answered") and r.spoken == "我叫小助手"
@@ -2101,7 +2101,7 @@ def test_an_idle_program_left_by_another_worker_is_handed_over():
 
 def test_the_transcript_follows_when_you_spoke_not_when_things_finished():
     r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("answer"))
-    r._chat = lambda text, history, persona: "我叫小助手"
+    r._chat = lambda text, history, persona: "我叫小助手" if "叫" in text else None
     r.start("一直玩贪吃蛇")
     _until(lambda: "一直玩贪吃蛇" in asked)
     r.say("你叫什么")
@@ -2818,3 +2818,48 @@ def test_a_number_from_an_analysed_video_summary_is_not_sent_back(tmp_path):
     r.start("讲短剧那个博主一共刷了多少个小时")
     st = wait_end(r)
     assert st["note"] == "一共刷了 640 个小时。" and len(asked) == 1   # 视频清单里的总结也算看过：不退回去重找
+
+
+def test_a_hunch_is_shown_first_and_the_planner_checks_it():
+    """拿不准的事：闲聊短路先说印象（页面放在你那句后面），再交给完整规划去查，规划知道刚才说了什么。"""
+    from cyber_worker.engine.chat import Hunch
+    asked = []
+
+    def plan(task, building, variables, done, *a, **k):
+        asked.append(tuple(done))
+        return D("finish", result="查到了 是七点 刚才记错了")
+
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None, agent=lambda: (display, FakeDriver()),
+                   plan=plan, chat=lambda text, history, persona: Hunch("好像是六点？我查一下"))
+    r.say("香山周末人多吗")
+    st = wait_end(r)
+    assert st["hunch"] == "好像是六点？我查一下" and st["status"] == "done"
+    assert any("先凭印象回了用户：「好像是六点？我查一下」" in x for x in asked[0])
+
+
+def test_a_chat_answer_carries_its_sticker():
+    from cyber_worker.engine.chat import Said
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None, agent=lambda: (display, FakeDriver()),
+                   plan=lambda *a, **k: D("finish", result="不该走到这里"),
+                   chat=lambda text, history, persona: Said("周末加班？", {"src": "/api/stickers/made/k", "alt": "想得美"}))
+    r.say("老板让我周末加班")
+    st = wait_end(r)
+    assert st["note"] == "周末加班？" and st["sticker"]["alt"] == "想得美"
+    assert "发了表情包「想得美」" in r._history[-1][1]
+
+
+def test_skipping_a_model_download_says_where_to_get_it_later():
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.live import Run
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None)
+    r.models = SimpleNamespace(missing=lambda keys: [SimpleNamespace(key=k, size=24_000_000, purpose="挑表情包") for k in keys])
+    asked = []
+    r._wait_answer = lambda run, question, options: asked.append(options) or "先不用"
+    run = Run("x", "随便聊聊")
+    assert r._need_models(run, ("bge",), "表情包", "这次不配表情包") is False
+    assert "设置 › 功能组件" in asked[0][1]["detail"]
+    assert run.steps[-1].name == "先不下载功能组件" and "设置 › 功能组件" in run.steps[-1].think

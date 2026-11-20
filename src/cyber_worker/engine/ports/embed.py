@@ -1,4 +1,5 @@
-"""图文向量接口（image-text embedding）：图片和一句话各变成一个向量，向量越接近意思越像（按文字找图、按图找图）。
+"""向量接口（embedding）。
+图文向量（image-text embedding）：图片和一句话各变成一个向量，向量越接近意思越像（按文字找图、按图找图）。
 不关心用的是哪个模型。实现：infra/vision/clip.py（OpenAI CLIP ViT-B/32 压缩版，本机 onnxruntime 跑）。
 它只负责把范围缩小（粗筛），是不是要找的那个由大模型核对；分数只看排名，不拿来当「是 / 不是」的门槛。
 """
@@ -19,3 +20,11 @@ class ImageTextEmbedder(Protocol):
 
     def text(self, words: str) -> np.ndarray:
         """一句话（英文最准）一个单位向量：形状 (维数,)。"""
+
+
+class TextEmbedder(Protocol):
+    """句子向量（text embedding）：意思越接近向量越近。实现：infra/text/bge.py（bge-small-zh 压缩版）。
+    同样只做粗筛（按意思从几千条里缩到几条），最后由大模型挑。"""
+
+    def texts(self, words: list[str], query: bool = False) -> np.ndarray:
+        """每句一个单位向量：形状 (句数, 维数)。query：拿来搜的那句（检索时问句和文档的说法不同）。"""
