@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import html
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,6 +24,11 @@ TIMEOUT = 10.0
 MAX_BYTES = 3_000_000  # 网页最多读这么多字节
 MIN_TEXT = 80  # 正文少于这么多字：多半是要靠脚本显示的网页
 DDG = "https://html.duckduckgo.com/html/?q={q}"
+BRAVE = "https://search.brave.com/search?q={q}"
+SO = "https://www.so.com/s?q={q}"
+BLOCK_COOLDOWN = 600.0  # 搜索引擎拿人机验证拦了我们：这么久之内先用下一个
+# 搜索引擎的人机验证页（搜得太勤被当成机器人）：不是「没有结果」，换下一个引擎；验证本身不去过
+_CHALLENGE = re.compile(r"bots use DuckDuckGo|complete the following challenge|anomaly-modal|captcha", re.I)
 _NOT_PAGE = "这不是网页"  # PDF、图片这类：换后台网页窗口也读不出字
 # 人机验证、拦截页：不是网页内容，也不去过验证（只读公开内容）
 _GATE = re.compile(r"安全验证|人机验证|验证码|滑块验证|访问异常|security verification|just a moment|attention required|"
@@ -126,6 +133,37 @@ def parse_ddg(html: str) -> list[SearchResult]:
     return _clean([{**r, "url": _ddg_target(r["url"])} for r in p.out])
 
 
+def parse_brave(html_text: str) -> list[SearchResult]:
+    """Brave Search 的结果页：每条在 data-type="web" 的块里，标题在 search-snippet-title 的 title 属性。"""
+    rows = []
+    for chunk in html_text.split('data-type="web"')[1:]:
+        url = re.search(r'<a href="(https?://[^"]+)"', chunk)
+        title = re.search(r'search-snippet-title[^"]*"[^>]*title="([^"]*)"', chunk)
+        snippet = re.search(r'class="content [^"]*"[^>]*>(.*?)</div>', chunk, re.S)
+        if url and title:
+            rows.append({"url": html.unescape(url.group(1)), "title": html.unescape(title.group(1)),
+                         "snippet": html.unescape(re.sub(r"<[^>]+>", "", snippet.group(1))) if snippet else ""})
+    return _clean(rows)
+
+
+def parse_so(html_text: str) -> list[SearchResult]:
+    """360 搜索的结果页：每条在 res-list 里，真网址在标题链接的 data-mdurl（href 是它的跳转链接）。"""
+    rows = []
+    for chunk in html_text.split('class="res-list"')[1:]:
+        a = re.search(r'<h3 class="res-title[^"]*"[^>]*>\s*<a([^>]*)>(.*?)</a>', chunk, re.S)
+        if not a:
+            continue
+        real = re.search(r'data-mdurl="([^"]+)"', a.group(1)) or re.search(r'href="([^"]+)"', a.group(1))
+        snippet = re.search(r'class="res-desc"[^>]*>(.*?)</p>', chunk, re.S)
+        rows.append({"url": html.unescape(real.group(1)) if real else "",
+                     "title": html.unescape(re.sub(r"<[^>]+>", "", a.group(2))),
+                     "snippet": html.unescape(re.sub(r"<[^>]+>", "", snippet.group(1))) if snippet else ""})
+    return _clean(rows)
+
+
+ENGINES = ((DDG, parse_ddg), (BRAVE, parse_brave), (SO, parse_so))  # 依次用：前一个拦了我们或连不上，用下一个
+
+
 def _squeeze(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
@@ -205,6 +243,7 @@ class HttpWebLookup:
     def __init__(self, get=_get, render=None) -> None:
         self._get = get
         self._render = render
+        self._blocked: dict[str, float] = {}  # 引擎 → 到什么时候之前先不用（monotonic）
 
     def search(self, query: str, count: int = 8, allowed: tuple[str, ...] = (),
                blocked: tuple[str, ...] = ()) -> list[SearchResult]:
@@ -212,12 +251,26 @@ class HttpWebLookup:
         if not query:
             raise WebUnavailable("没有要搜的内容")
         q = query + "".join(f" site:{d}" for d in allowed[:1])  # 只要某个网站：交给搜索引擎先筛，回来再按域名核对
-        try:
-            _, ctype, body = self._get(DDG.format(q=urllib.parse.quote(q)))
-        except WebUnavailable as e:
-            raise WebUnavailable(f"搜索引擎连不上（{e}）") from e
-        got = [r for r in parse_ddg(_decode(body, ctype)) if (not allowed or _on(r.url, allowed)) and not _on(r.url, blocked)]
-        return got[:count]
+        why = ""
+        for url, parse in ENGINES:
+            if self._blocked.get(url, 0) > time.monotonic():
+                continue
+            try:
+                _, ctype, body = self._get(url.format(q=urllib.parse.quote(q)))
+            except WebUnavailable as e:
+                why = str(e)
+                if re.search(r"429|403", why):  # 太频繁 / 不让程序搜：也先歇着
+                    self._blocked[url] = time.monotonic() + BLOCK_COOLDOWN
+                continue
+            page = _decode(body, ctype)
+            found = parse(page)
+            if not found and _CHALLENGE.search(page):  # 被当成机器人：这个引擎先歇一会儿，换下一个
+                self._blocked[url] = time.monotonic() + BLOCK_COOLDOWN
+                why = "搜索引擎要人机验证"
+                continue
+            got = [r for r in found if (not allowed or _on(r.url, allowed)) and not _on(r.url, blocked)]
+            return got[:count]
+        raise WebUnavailable(f"搜索引擎暂时用不了（{why or '都在歇着'}），过几分钟再试")
 
     def fetch(self, url: str, max_chars: int = 6000) -> WebPage:
         if not url.startswith(("http://", "https://")):

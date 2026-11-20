@@ -68,3 +68,40 @@ def test_a_verification_page_is_not_content():
                         render=lambda u: (u, "请进行安全验证(Security Verification)", "很抱歉，您访问的网站已开启安全防御" * 8))
     with pytest.raises(WebUnavailable, match="人机验证"):
         web.fetch(url)
+
+
+BRAVE_PAGE = """<div class="snippet" data-pos="0" data-type="web"><a href="https://baike.baidu.com/item/x" class="l1">
+<div class="site-name">Baidu Baike</div>
+<div class="title search-snippet-title line-clamp-1" title="西安地铁_百度百科">西安地铁_百度百科</div></a>
+<div class="generic-snippet"><div class="content desktop-default-regular">共有 <strong>12 条</strong> 线路</div></div></div>"""
+SO_PAGE = """<li class="res-list" data-result-type="normal"><h3 class="res-title mark-nowrap" >
+<a  href="https://www.so.com/link?m=abc" data-mdurl="https://www.xianrail.com/"><em>西安地铁</em>官网</a></h3>
+<p class="res-desc"><span>西安市轨道交通集团</span></p></li>"""
+
+
+def test_a_blocked_engine_hands_over_to_the_next_and_rests():
+    from cyber_worker.infra.web import lookup
+    asked = []
+
+    def get(url):
+        asked.append(url.split("/")[2])
+        if "duckduckgo" in url:
+            return url, "text/html", b"Unfortunately, bots use DuckDuckGo too. Please complete the following challenge"
+        if "brave" in url:
+            raise WebUnavailable("网站报错（429）")
+        return url, "text/html; charset=utf-8", SO_PAGE.encode()
+
+    web = HttpWebLookup(get=get)
+    got = web.search("西安地铁")
+    assert [r.url for r in got] == ["https://www.xianrail.com/"] and got[0].title == "西安地铁官网"
+    assert asked == ["html.duckduckgo.com", "search.brave.com", "www.so.com"]
+    web.search("西安地铁")
+    assert asked[3:] == ["www.so.com"]  # 拦过我们的先歇着，不再每次去碰
+    assert lookup.parse_brave(BRAVE_PAGE)[0].title == "西安地铁_百度百科"
+    assert "12 条" in lookup.parse_brave(BRAVE_PAGE)[0].snippet
+
+
+def test_an_engine_that_answers_with_no_results_is_believed():
+    asked = []
+    web = HttpWebLookup(get=lambda url: asked.append(url) or (url, "text/html", b"<html>No results</html>"))
+    assert web.search("没人搜过的词") == [] and len(asked) == 1
