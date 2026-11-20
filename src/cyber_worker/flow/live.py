@@ -1502,19 +1502,30 @@ class LiveRunner:
         if self._route is not None:
             with self._lock:
                 roster = [{"id": w.id, "title": w.title or w.run.text, "progress": self._card(w)["progress"],
-                           **({"asking": w.run.note} if w.run.status == "waiting" else {})} for w in busy]
+                           **({"asking": w.run.note} if w.run.status == "waiting" else {}),
+                           **({"unnamed": True} if w.auto_short else {})} for w in busy]
                 history = tuple(self._history)
             try:
                 got = self._route(text, roster, history)
             except Exception:  # noqa: BLE001 —— 总管出错不能吞掉这句话：照旧交给眼前的帮手
                 got = None
             if got is not None:
+                self._rename(busy, got.names)
                 if got.do in ("dispatch", "answer", "ask"):
                     return got.do, None, got
                 worker = next((w for w in busy if w.id == got.worker), None)
                 if worker is not None:
                     return got.do, worker, got
         return "steer", fallback or busy[0], None
+
+    def _rename(self, busy: list[Worker], names: dict) -> None:
+        """总管给简称是截原话的帮手起了名字（帮手栏出现时才用得上：两个以上帮手在干）：换上，以后不再改。"""
+        with self._lock:
+            for w in busy:
+                name = str(names.get(w.id) or "").strip()[:SHORT_MAX]
+                if w.auto_short and name:
+                    w.short, w.auto_short = name, False
+                    self.version += 1
 
     def _tell(self, worker: Worker, text: str) -> str:
         """交给这个帮手：干活时是插话，它问了问题时是回答。"""

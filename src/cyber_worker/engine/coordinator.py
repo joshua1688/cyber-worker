@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cyber_worker.engine import choice
@@ -29,13 +29,15 @@ class Route:
     title: str = ""
     options: tuple = ()  # ask：让用户挑的几种做法（{title, detail}，最可能的在前）
     all: bool = False  # stop：用户要全停（每个帮手、排着队的都不做了）
+    names: dict = field(default_factory=dict)  # 帮手编号 → 总管起的简称（名单里标着【没简称】的）
 
 
 def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple = ()) -> Route | None:
     """workers：[{"id", "title", "progress", "asking"?}]，正在干活的帮手；asking = 它在等你回答的问题。
     读不懂、选了不存在的帮手返回 None（调用方照旧交给眼前那个）。"""
     lines = "\n".join(f"- {w['id']}：{w['title']}" + (f"（{w['progress']}）" if w.get("progress") else "")
-                      + (f"【在等用户回答：{w['asking']}】" if w.get("asking") else "") for w in workers)
+                      + (f"【在等用户回答：{w['asking']}】" if w.get("asking") else "")
+                      + ("【没简称】" if w.get("unnamed") else "") for w in workers)
     waiting = [w for w in workers if w.get("asking")]
     asking = "".join(f"【{w['id']} 刚问用户】\n{w['asking']}\n\n" for w in waiting)  # 紧挨着用户这句：一眼看出是不是在回它
     recent = "\n".join(f"用户：{u}\n助手：{a}" for u, a in history[-3:] if u)
@@ -45,6 +47,14 @@ def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple 
                    max_seconds=WAITING_SECONDS if waiting else MAX_SECONDS)
     if not got:
         return None
+    ids = {w["id"] for w in workers}
+    raw = got.get("names") if isinstance(got.get("names"), dict) else {}
+    names = {k: str(v).strip()[:SHORT_MAX] for k, v in raw.items() if k in ids and str(v).strip()}
+    picked = _pick(got, workers, words)
+    return replace(picked, names=names) if picked is not None else None
+
+
+def _pick(got: dict, workers: list[dict], words: str) -> Route | None:
     do = str(got.get("do") or "")
     ids = {w["id"] for w in workers}
     if do in ("steer", "stop"):

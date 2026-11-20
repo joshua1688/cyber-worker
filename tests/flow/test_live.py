@@ -2874,3 +2874,20 @@ def test_a_video_named_with_other_brackets_is_still_found(tmp_path):
     r = LiveRunner(lambda: (FakeDisplay(), FakeTarget()), FakeLibrary(), sleep=lambda s: None)
     r.video_dir = tmp_path
     assert r._brief_folder("【小白】新Mac mini Mac Studio实测！主观选购指南！") == folder
+
+
+def test_the_coordinator_names_a_helper_whose_name_was_cut_from_the_words():
+    seen = []
+
+    def route(words, roster, Route):
+        seen.append(roster)
+        return Route("answer", names={"w1": "玩蛇"})
+
+    r, gate, asked = _parallel_runner(route)
+    r._chat = lambda text, history, persona: "我叫小助手" if "叫" in text else None
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r._workers["w1"].short == "一直玩贪"  # 自己开工的：先截原话
+    r.say("你叫什么")
+    assert seen[0][0]["unnamed"] and r._workers["w1"].short == "玩蛇" and not r._workers["w1"].auto_short
+    gate.set()

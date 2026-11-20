@@ -57,3 +57,12 @@ def test_a_waiting_helper_shows_its_question():
 def test_stop_all_is_marked():
     assert route(FakeLLM('{"do": "stop", "worker": "all"}'), "全都别做了", ROSTER, "") == \
         Route("stop", "w1", all=True)
+
+
+def test_helpers_without_a_name_get_one_from_the_coordinator():
+    roster = [{"id": "w1", "title": "查一下北京、上海地铁各有几条线", "progress": "", "unnamed": True}]
+    llm = FakeLLM('{"do": "dispatch", "kind": "video", "short": "下视频", "title": "下载视频", '
+                  '"names": {"w1": "查地铁线路", "w9": "不存在"}}')
+    got = route(llm, "https://example.com/v", roster, "")
+    assert got.do == "dispatch" and got.names == {"w1": "查地铁线"}  # 最多 4 个字；没有的帮手不算
+    assert "【没简称】" in llm.seen[0][1].content
