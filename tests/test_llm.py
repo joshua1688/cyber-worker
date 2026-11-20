@@ -29,3 +29,38 @@ def test_a_reply_stuck_repeating_one_bit_is_spotted():
     normal = "".join(f"第 {i} 段：周末去徒步，带水和面包。\n" for i in range(40))
     assert not looping(normal)                                      # 正常的长回答
     assert not looping(" " * 500)                                   # 空白不算
+
+
+def test_a_request_is_hung_up_as_soon_as_it_is_cancelled():
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import pytest
+
+    from cyber_worker.engine.ports.llm import LLMCancelled, Message, cancel_on
+    from cyber_worker.infra.llm.client import OpenAICompatLLM
+
+    class Slow(BaseHTTPRequestHandler):  # 像 llama.cpp：响应头马上回，读提示词读了很久，一个字都还没出来
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.flush()
+            time.sleep(5)
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        llm = OpenAICompatLLM(f"http://127.0.0.1:{server.server_port}/v1", "m", timeout=30)
+        stop = threading.Event()
+        threading.Timer(0.3, stop.set).start()
+        began = time.monotonic()
+        with cancel_on(stop), pytest.raises(LLMCancelled):
+            llm.chat([Message("user", "你好")])
+        assert time.monotonic() - began < 1.5  # 不等那 5 秒
+    finally:
+        server.shutdown()

@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -34,6 +37,29 @@ class LLMError(RuntimeError):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+class LLMCancelled(LLMError):
+    """叫停了（停下按钮）：正在等的回答不要了，连接已经断开。"""
+
+
+_abort = threading.local()
+
+
+@contextmanager
+def cancel_on(event: threading.Event) -> Iterator[None]:
+    """这条线程上的模型请求，event 一置位就中断（抛 LLMCancelled）：停下时不用等模型把这一步想完（规划常要二三十秒）。"""
+    before = getattr(_abort, "event", None)
+    _abort.event = event
+    try:
+        yield
+    finally:
+        _abort.event = before
+
+
+def cancel_event() -> threading.Event | None:
+    """这条线程挂着的停止信号（没有就是 None）。"""
+    return getattr(_abort, "event", None)
 
 
 class LLM(Protocol):

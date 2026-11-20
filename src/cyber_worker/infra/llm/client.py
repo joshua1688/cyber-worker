@@ -10,11 +10,14 @@ import http.client
 import json
 import os
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 
-from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message
+from cyber_worker.engine.ports.llm import LLMCancelled, LLMError, LLMTooLong, LLMUnavailable, Message, cancel_event
 from cyber_worker.infra.llm.gate import MIN_OUT, gate_for, pinned, probe
 from cyber_worker.infra.llm.gate import small as small_ask
 
@@ -294,8 +297,10 @@ class OpenAICompatLLM:
         first: float | None = None
         thought, checked = "", 0
         self.stats = {}
+        hang_up: threading.Event | None = None
         try:
             with _opener.open(req, timeout=self.timeout) as resp:
+                hang_up = _hang_up_on_cancel(resp)  # 叫停了：连接马上断开，不等模型把这一步想完
                 if "event-stream" not in resp.headers.get("Content-Type", ""):
                     return _whole_answer(resp.read(), calls)
                 for line in resp:
@@ -327,11 +332,20 @@ class OpenAICompatLLM:
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
             raise LLMError(f"模型服务报错（{e.code}）：{detail}", e.code) from e
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, AttributeError) as e:
+            if (stop := cancel_event()) is not None and stop.is_set():
+                raise LLMCancelled("叫停了") from e
+            if isinstance(e, (ValueError, AttributeError)):
+                raise
             reason = getattr(e, "reason", e)
             if isinstance(reason, TimeoutError):  # socket.timeout 也是它
                 raise LLMUnavailable(f"模型 {self.timeout:.0f} 秒没有动静（{self.base_url}）") from e
             raise LLMUnavailable(f"连不上模型（{self.base_url}）：{reason}") from e
+        finally:
+            if hang_up is not None:
+                hang_up.set()
+        if (stop := cancel_event()) is not None and stop.is_set():
+            raise LLMCancelled("叫停了")
         self.stats.update({"first": round(first or 0.0, 2), "all": round(time.monotonic() - began, 2)})
         return "".join(parts)
 
@@ -342,6 +356,28 @@ class OpenAICompatLLM:
             return [m["id"] for m in data["data"]]
         except (KeyError, TypeError) as e:
             raise LLMError(f"模型列表读不懂：{str(data)[:200]}") from e
+
+
+def _hang_up_on_cancel(resp) -> threading.Event | None:
+    """这条线程挂着停止信号时，起一个小线程盯着：一叫停就关掉连接（读提示词那几十秒一个字都不来，读的地方停不下来）。
+    返回「这次读完了」的信号，读完置位，小线程就走。"""
+    stop = cancel_event()
+    if stop is None:
+        return None
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.is_set():
+            if stop.wait(0.2):
+                sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+                with suppress(Exception):
+                    sock.shutdown(socket.SHUT_RDWR)  # 只关文件对象叫不醒另一个线程里卡着的读
+                with suppress(Exception):
+                    resp.close()
+                return
+
+    threading.Thread(target=watch, daemon=True, name="llm-hang-up").start()
+    return done
 
 
 def api_key(env_file: str | os.PathLike = ".env") -> str | None:

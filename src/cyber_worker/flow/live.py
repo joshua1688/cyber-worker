@@ -37,6 +37,7 @@ from cyber_worker.engine.chat import Hunch, wanted_length
 from cyber_worker.engine.humanize import STICKER_MARK, plain, without_mark
 from cyber_worker.engine.lessons import worth_learning
 from cyber_worker.engine.links import complete_links, find_links
+from cyber_worker.engine.ports.llm import cancel_on
 from cyber_worker.engine.video_find import Hit
 from cyber_worker.flow import glide, kit
 from cyber_worker.flow import walk as walking
@@ -1738,6 +1739,8 @@ class LiveRunner:
         self._w.driver = held.get("target")
         stop_frames = held.setdefault("stop", threading.Event())
         ending: dict = {"status": "done"}
+        hang_up = cancel_on(self._cancel)  # 叫停了：正在等的模型回答马上断开，不等它把这一步想完
+        hang_up.__enter__()
         try:
             parts = parse_sum(run.text)
             if run.flow and self._agent_tools is not None:  # 点名的流程：照存好的步骤做，不经过模型
@@ -1760,11 +1763,16 @@ class LiveRunner:
             did = "、".join(s.name for s in run.steps[-5:] if not s.failed)
             ending = {"status": "stopped", "note": f"已停下。停之前做了：{did}" if did else "已停下，还没做什么。"}
         except LiveError as e:
-            ending = {"status": "failed", "error": str(e), "hint": e.hint}
+            if self._cancel.is_set():  # 叫停时断开了模型请求：这是停下，不是出错
+                did = "、".join(s.name for s in run.steps[-5:] if not s.failed)
+                ending = {"status": "stopped", "note": f"已停下。停之前做了：{did}" if did else "已停下，还没做什么。"}
+            else:
+                ending = {"status": "failed", "error": str(e), "hint": e.hint}
         except Exception:  # noqa: BLE001 —— 后台线程，任何错误都要让页面知道，不能一直转圈
             traceback.print_exc()  # 意外的错：完整的报错打到运行 studio 的终端里，好查是哪一行
             ending = {"status": "failed", "error": "程序出了点意外，这件事没做完",  # 原始报错只在终端里，聊天框说人话
                       "hint": "再试一次；还不行就告诉开发者，详细的出错信息在运行工作室的终端窗口里。"}
+        hang_up.__exit__(None, None, None)
         self._stop_jobs()  # 这件事结束：后台任务一律停掉，不留孤儿进程
         if run.capture is not None:  # 这件事的录像写完
             with suppress(Exception):
