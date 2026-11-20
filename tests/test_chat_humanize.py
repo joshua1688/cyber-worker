@@ -140,3 +140,9 @@ def test_a_reply_that_repeats_the_last_one_is_asked_again(no_typos):
     llm = Seq("傻？怼人这块我还没输过。你老板怼完没？脸绿没？", "傻不傻你心里没数？")
     assert "傻不傻你心里没数" in quick_chat(llm, "你是不是傻", history)
     assert len(llm.asked) == 2 and "几乎一样" in llm.asked[1][-1].content
+
+
+def test_a_single_message_is_not_quoted_back(no_typos):
+    from cyber_worker.engine.chat import no_lone_quote
+    assert no_lone_quote("> 你可真是个天才\n少来", "你可真是个天才") == "少来"
+    assert no_lone_quote("> 第一句\n回你第一句", "第一句\n第二句") == "> 第一句\n回你第一句"  # 连发几句：引用留着
