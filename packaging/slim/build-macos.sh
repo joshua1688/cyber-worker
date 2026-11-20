@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 精简版 OpenCV 和 PyAV（macOS，当前机器的芯片架构）：只编项目用到的部分，打成 wheel 放到 packaging/slim/dist/。
-#   OpenCV 5.0.0：core / imgproc / imgcodecs（PNG、JPEG、WebP）/ video / highgui（Cocoa），不带视频读写和 FFmpeg
+#   OpenCV 4.13.0（4.14 和 5.0 的缩放在某些尺寸会把进程搞崩）：core / imgproc / imgcodecs（PNG、JPEG、WebP）/ video / highgui（Cocoa），不带视频读写和 FFmpeg
 #   FFmpeg 8.0：全部原生解码器、格式、滤镜；外部库只有 dav1d（AV1 解码）和系统自带的 VideoToolbox / AudioToolbox /
 #               SecureTransport（rtmps）；不带 x264 / x265 / AV1、VP9 编码库（H.264 编码用 VideoToolbox）
 #   PyAV 18.1.0：链接上面的 FFmpeg，用 delocate 把库收进 wheel
@@ -8,7 +8,7 @@
 # 用法：packaging/slim/build-macos.sh [工作目录，默认 ~/cyber-worker-data/slim-build]
 set -euo pipefail
 
-OPENCV=5.0.0
+OPENCV=4.13.0
 FFMPEG=8.0
 DAV1D=1.5.1
 PYAV=18.1.0
@@ -40,8 +40,10 @@ for f in ffmpeg-$FFMPEG.tar.xz dav1d-$DAV1D.tar.xz; do tar xJf $f; done
 # ---- OpenCV ----
 rm -rf build-cv && mkdir build-cv
 (cd build-cv && cmake ../opencv-$OPENCV -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-  -DBUILD_LIST=core,imgproc,imgcodecs,video,highgui,python3 -DBUILD_opencv_python3=ON -DPYTHON3_LIMITED_API=ON \
+  -DBUILD_LIST=core,imgproc,imgcodecs,video,highgui,python3,python_bindings_generator -DBUILD_opencv_python3=ON -DPYTHON3_LIMITED_API=ON \
   -DPYTHON3_EXECUTABLE=$PY -DPYTHON3_NUMPY_INCLUDE_DIRS="$($PY -c 'import numpy;print(numpy.get_include())')" \
+  -DPYTHON3_INCLUDE_DIR="$($PY -c 'import sysconfig;print(sysconfig.get_paths()["include"])')" \
+  -DPYTHON3_LIBRARY="$($PY -c 'import os,sysconfig as s;print(os.path.join(s.get_config_var("LIBDIR"),s.get_config_var("LDLIBRARY")))')" \
   -DWITH_FFMPEG=OFF -DWITH_GSTREAMER=OFF -DWITH_AVFOUNDATION=OFF -DWITH_TIFF=OFF -DWITH_OPENEXR=OFF -DWITH_OPENJPEG=OFF \
   -DWITH_JASPER=OFF -DWITH_IMGCODEC_HDR=OFF -DWITH_IMGCODEC_SUNRASTER=OFF -DWITH_IMGCODEC_PXM=OFF -DWITH_IMGCODEC_PFM=OFF \
   -DWITH_AVIF=OFF -DWITH_JPEGXL=OFF -DWITH_GDCM=OFF -DWITH_TESSERACT=OFF -DWITH_OPENCL=OFF -DWITH_PROTOBUF=OFF \
