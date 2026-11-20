@@ -15,6 +15,7 @@ const Settings = (() => {
     ["media", "video", "录像与直播"],
     ["parse", "link", "解析服务"],
     ["model", "brain", "模型服务"],
+    ["models", "download", "功能组件"],
     ["push", "plug", "推送"],
     ["about", "info", "关于"],
   ];
@@ -29,6 +30,7 @@ const Settings = (() => {
   const strm = { data: null, open: false };  // 直播推流设置（GET /api/stream）
   // 解析服务：list = 地址列表（GET /api/parse）；checks[地址] = 检测结果；adding = 最下面多一行空框在填
   const prs = { list: null, checks: {}, adding: false };
+  const mdl = { list: null, used: 0, timer: 0, was: {}, hold: {} };  // 功能组件：was = 上次的状态，hold = 刚下完满格停一下
   // 推送（通知渠道）：list 列表 / bot 管理一个 / add 添加
   const push = { data: null, view: "list", bot: null, plat: "feishu", busy: false };
 
@@ -122,6 +124,7 @@ const Settings = (() => {
     render();
     if (sec === "model") loadLlm();
     if (sec === "parse") loadParse();
+    if (sec === "models") loadModels();
     if (sec === "media") loadStream();
     if (sec === "push") loadPush();
     if (!dlg.open) dlg.showModal();
@@ -139,6 +142,7 @@ const Settings = (() => {
     render();
     if (sec === "model") loadLlm();
     if (sec === "parse") loadParse();
+    if (sec === "models") loadModels();
     if (sec === "media") loadStream();
     if (sec === "push") { push.view = "list"; loadPush(); }
   }
@@ -170,7 +174,7 @@ const Settings = (() => {
   function render() {
     dlg.querySelectorAll("[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === section));
     dlg.querySelector("#set-title").textContent = SECTIONS.find((x) => x[0] === section)[2];
-    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, media, parse: parseView, model, push: pushView, about }[section]();
+    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, media, parse: parseView, model, models: modelsView, push: pushView, about }[section]();
   }
 
   const row = (title, desc, control, cls = "") => `
@@ -226,18 +230,36 @@ const Settings = (() => {
     if (r) hk.items = r.items;
   }
 
+  // 页面内快捷键按页面分块：每块一个小标题
   const LOCAL_KEYS = [
-    ["Ctrl / ⌘ + K", "打开流程选择器"],
-    ["Ctrl / ⌘ + Enter 按两次", "执行（会真的发送，所以要按两次）"],
-    ["Ctrl / ⌘ + S", "立刻保存（平时改完会自动保存）"],
-    ["Ctrl / ⌘ + Z", "撤销"],
-    ["Ctrl / ⌘ + Shift + Z", "重做"],
-    ["Delete", "删除勾选（或选中）的步骤"],
-    ["↑ / ↓", "流程设计页：上下切换步骤"],
-    ["Esc", "退出框选 / 取消选中"],
-    ["↑ / ↓", "审计页：上下切换运行"],
-    ["← / →", "审计页：切换这次运行的步骤"],
-    ["1 / 2", "审计页：看过了 / 有问题，要修（再按一次撤销）"],
+    ["流程设计页", [
+      ["Ctrl / ⌘ + K", "打开流程选择器"],
+      ["Ctrl / ⌘ + Enter 按两次", "执行（会真的发送，所以要按两次）"],
+      ["Ctrl / ⌘ + S", "立刻保存（平时改完会自动保存）"],
+      ["Ctrl / ⌘ + Z", "撤销"],
+      ["Ctrl / ⌘ + Shift + Z", "重做"],
+      ["Delete", "删除勾选（或选中）的步骤"],
+      ["↑ / ↓", "上下切换步骤"],
+      ["Esc", "退出框选 / 取消选中"],
+    ]],
+    ["审计页", [
+      ["↑ / ↓", "上下切换运行"],
+      ["← / →", "切换这次运行的步骤"],
+      ["1 / 2", "看过了 / 有问题，要修（再按一次撤销）"],
+    ]],
+    ["视频播放", [
+      ["空格", "播放 / 暂停"],
+      ["F", "全屏（双击画面也行）"],
+      ["← / →", "后退 / 快进 5 秒"],
+      ["< / >", "调慢 / 调快播放速度"],
+      ["↑ / ↓", "音量调大 / 调小"],
+      ["M", "静音 / 取消静音"],
+    ]],
+    ["助手", [
+      ["Tab", "输入框里填入灰色的建议"],
+      ["← / →", "看分镜：上一个 / 下一个镜头"],
+      ["Esc", "关掉看分镜、看大图；直播窗退出全屏"],
+    ]],
   ];
 
   function hotkeys() {
@@ -267,7 +289,8 @@ const Settings = (() => {
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>页面内快捷键</b></div>
-        <dl class="key-list">${LOCAL_KEYS.map(([k, what]) => `<dt><kbd>${escapeHtml(k)}</kbd></dt><dd>${what}</dd>`).join("")}</dl>
+        ${LOCAL_KEYS.map(([page, keys]) => `<h4 class="key-page">${page}</h4>
+          <dl class="key-list">${keys.map(([k, what]) => `<dt><kbd>${escapeHtml(k)}</kbd></dt><dd>${what}</dd>`).join("")}</dl>`).join("")}
       </div>`;
   }
 
@@ -382,6 +405,61 @@ const Settings = (() => {
 
   // ---------------- 解析服务 ----------------
   // 公开视频直接下不了时，下载会把链接交给这些地址一起解析，先挑最清楚的、再挑最快的。
+  // ---------------- 功能组件 ----------------
+  // 一行一个功能（不写模型名字）：图标 · 名字和一句话 · 大小 · 状态 · 删除 / 停下。
+  // 下载中不另起一行写进度（会把这一行撑高，开头几秒估的时间也不准）：按钮自己在涨，百分比在鼠标提示里
+  // 下载按钮和视频页「下载视频」一样：下载时按钮本身从左往右涨满，箭头一直往下掉，下好满格停一下再变「已下好」
+  const DONE_HOLD = 1200;
+  const mbOf = (n) => `${Math.max(1, Math.round(n / 1e6))} MB`;
+  const dlFace = (label) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="dl-arrow" d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg><span>${label}</span>`;
+
+  function modelsView() {
+    if (!mdl.list) return `<p class="muted">正在读取…</p>`;
+    const rows = mdl.list.map((f) => {
+      const held = mdl.hold[f.id], going = f.state === "go" || held;
+      const p = held ? 100 : f.state === "go" && f.total ? (100 * f.got) / f.total : 0;
+      const pct = Math.floor(p);
+      const sub = f.state === "bad" ? `<span class="ml-eta bad" title="${escapeHtml(f.error)}">下不下来，看看网络再试一次</span>` : "";
+      const cell = f.state === "ok" && !held ? `<span class="ml-st">${icon("check")}已下好</span>`
+        : `<button type="button" class="btn primary dl-open ml-dl ${going ? "going" : ""}" data-model-dl="${f.id}" style="--p:${p.toFixed(1)}%"
+            ${going ? "disabled" : ""} title="${going ? `正在下载 ${pct}%` : ""}" aria-label="${going ? `正在下载 ${pct}%` : `下载${f.title}`}">${dlFace(going ? "下载中" : f.state === "bad" ? "重试" : "下载")}<span class="dl-fill" aria-hidden="true">${dlFace("下载中")}</span></button>`;
+      const end = f.state === "go" ? `<button type="button" class="icon-btn ml-x" data-model-cancel="${f.id}" title="停下">${icon("x")}</button>`
+        : f.state === "ok" && !held ? `<button type="button" class="icon-btn ml-x ml-del" data-model-del="${f.id}" title="删除">${icon("trash")}</button>` : `<span></span>`;
+      return `<div class="ml-row"><span class="ml-ic" aria-hidden="true">${f.icon}</span>
+        <div class="ml-main"><b>${escapeHtml(f.title)}</b><small>${escapeHtml(f.text)}</small>${sub}</div>
+        <div class="ml-cols"><span class="ml-size">${mbOf(f.size)}</span>${cell}${end}</div></div>`;
+    }).join("");
+    return `<div class="set-group ml">
+        <p class="muted px-lead">有的功能要在这台电脑上跑一个小模型。第一次用到时会问你要不要下；也可以在这里先下好，或者删掉腾地方。</p>
+        ${rows}
+        ${mdl.used ? `<div class="ml-sum">占用空间 <b>${mbOf(mdl.used)}</b></div>` : ""}
+      </div>`;
+  }
+
+  async function loadModels() {
+    clearTimeout(mdl.timer);
+    const r = await api("GET", "/api/models").catch(() => null);
+    if (!r) return toast(OLD_SERVER, true);
+    for (const f of r.features) {  // 刚下完：按钮满格停一下
+      if (mdl.was[f.id] === "go" && f.state === "ok") {
+        mdl.hold[f.id] = true;
+        setTimeout(() => { delete mdl.hold[f.id]; if (section === "models" && dlg?.open) render(); }, DONE_HOLD);
+      }
+      mdl.was[f.id] = f.state;
+    }
+    mdl.list = r.features;
+    mdl.used = r.used;
+    if (section === "models" && dlg?.open) {
+      render();
+      if (r.features.some((f) => f.state === "go")) mdl.timer = setTimeout(loadModels, 700);  // 下载中：一直刷新进度
+    }
+  }
+
+  async function modelCall(method, url) {
+    await api(method, url).catch((e) => toast(e.message || "没做成，再试一次", true));
+    loadModels();
+  }
+
   // 一行一个：状态圆点 · 地址（点一下就能改，回车或点别处保存并检测）· 连接时间 · 上次解出的清晰度 · 删除
 
   async function loadParse() {
@@ -739,6 +817,12 @@ const Settings = (() => {
   // ---------------- 交互 ----------------
 
   function onBodyClick(e) {
+    const md = e.target.closest("[data-model-dl]");
+    if (md) { mdl.was[md.dataset.modelDl] = "go"; return modelCall("POST", `/api/models/${md.dataset.modelDl}`); }
+    const mc = e.target.closest("[data-model-cancel]");
+    if (mc) return modelCall("POST", `/api/models/${mc.dataset.modelCancel}/cancel`);
+    const mx = e.target.closest("[data-model-del]");
+    if (mx) return modelCall("DELETE", `/api/models/${mx.dataset.modelDel}`);  // 删了随时能再下回来：不用确认
     if (e.target.closest("[data-parse-add]")) {
       prs.adding = true;
       render();

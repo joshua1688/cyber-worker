@@ -28,6 +28,10 @@ SAVE_EVERY = 1.0           # 下完的块最多每秒记一次
 TICK = 0.2                 # 主线程报进度的间隔
 
 
+class Stopped(Exception):
+    """调用方叫停（stop() 为真）：下好的块已经记下，下次接着下。不是这个地址的错，别换地址重试。"""
+
+
 class Unsupported(Exception):
     """服务器说支持按范围下，真下的时候却整个给：调用方改用单连接从头下。"""
 
@@ -74,7 +78,8 @@ def _load(part: Path, total: int, piece: int) -> set[int]:
 
 
 def download(url: str, part: Path, headers: dict, opener, progress=None, timeout: float = 30,
-             connections: int | None = None, piece: int | None = None, split_min: int | None = None) -> bool:
+             connections: int | None = None, piece: int | None = None, split_min: int | None = None,
+             stop=None) -> bool:
     """分段下到 part（下完返回 True）；服务器不支持或文件太小返回 False，part 原样不动。
     opener 只用来问大小（调用方把 401 / 403 / 404 换成自己的说法）；各块出的 HTTPError 原样抛给调用方。"""
     connections, piece = connections or CONNECTIONS, piece or PIECE
@@ -109,6 +114,8 @@ def download(url: str, part: Path, headers: dict, opener, progress=None, timeout
                     raise Unsupported("服务器没有按范围给")
                 f.seek(start)
                 while wrote < end - start + 1 and (chunk := r.read1(min(READ, end - start + 1 - wrote))):
+                    if stop is not None and stop():  # 每拉一小块看一眼：叫停了一两秒内就停
+                        raise Stopped
                     f.write(chunk)
                     wrote += len(chunk)
                     with lock:

@@ -136,3 +136,23 @@ def test_a_busy_server_gets_fewer_connections(tmp_path, ranged):
 def test_progress_never_counts_a_broken_piece(tmp_path, ranged):
     seen = _get(f"{ranged}/flaky", tmp_path / "v.mp4")
     assert all(got <= total for got, total in seen) and seen[-1][0] == len(DATA)
+
+
+def test_stop_halts_mid_download_and_keeps_finished_pieces(tmp_path, ranged):
+    part = tmp_path / "v.part"
+    calls = [0]
+
+    def stop():  # 拉了几小块以后叫停
+        calls[0] += 1
+        return calls[0] > 3
+    with pytest.raises(segmented.Stopped):
+        segmented.download(f"{ranged}/file", part, {}, segmented.urllib.request.urlopen, stop=stop, connections=1)
+    assert (tmp_path / "v.part.json").exists()  # 下好的块记下了
+    assert segmented.download(f"{ranged}/file", part, {}, segmented.urllib.request.urlopen)  # 接着下完
+    assert part.read_bytes() == DATA
+
+
+def test_model_mirrors_are_tried_fastest_first(ranged):
+    from cyber_worker.infra import models
+    dead = "http://127.0.0.1:9/nothing"  # 连不上的地址排到后面，照样留着
+    assert models.fastest([dead, f"{ranged}/file"]) == [f"{ranged}/file", dead]
