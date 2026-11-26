@@ -74,3 +74,20 @@ def apply(rgb: np.ndarray, opacity: float = OPACITY) -> np.ndarray:
     roi = roi * (1 - a) + mark[..., :3].astype(np.float32) * a
     out[y0:y0 + mh, x0:x0 + mw] = roi.astype(np.uint8)
     return out
+
+
+def placement(width: int, height: int) -> tuple[int, int]:
+    """水印图（render(height)）左上角贴在画面的哪里：和 apply 一样（直播窗照这个画，和录像一模一样）。"""
+    mark = render(height)
+    pad = _pad(max(12, round(height * SIZE)))
+    return width - mark.shape[1] - round(width * RIGHT) + pad, round(height * TOP) - pad
+
+
+def png(height: int) -> bytes:
+    """水印图（带透明的 PNG）：直播窗用同一张图。"""
+    import io
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(render(height)).save(buf, "PNG")
+    return buf.getvalue()

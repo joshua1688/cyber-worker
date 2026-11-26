@@ -137,9 +137,11 @@ class RoundRecorder:
         for s in (".mp4", ".json", ".jpg"):
             self.path.with_suffix(s).unlink(missing_ok=True)
 
-    def end(self, score=None, reason: str | None = None) -> Path | None:
+    def end(self, score=None, reason: str | None = None, title: str = "") -> Path | None:
         if not self.writer:
             return None
+        if title:  # 做完才知道的名字（模型定的任务目标）换掉开始时的
+            self.meta["title"] = title
         frames = self.writer.frames
         self._pad_audio()
         self.writer.close()

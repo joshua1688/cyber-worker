@@ -270,3 +270,37 @@ def test_renaming_a_video_moves_its_folder_file_and_analysis_paths(env):
     assert brief["video"] == str(root / "周末徒步-2" / "周末徒步-2.mp4")
     assert brief["shots"][0]["image"] == str(root / "周末徒步-2" / "shots" / "shot01.jpg")
     assert client.patch("/api/videos/周末徒步-2/周末徒步-2.mp4", json={"title": "  "}).status_code == 400
+
+
+def test_image_viewer_menu_actions(env, monkeypatch):
+    """图片查看器 ⋯：设为封面（盖过自动挑的分镜图、列表顺序不变）、存到下载文件夹（重名加 -2）、选中文件 / 默认程序打开。"""
+    from PIL import Image
+
+    from cyber_worker.studio.routes import videos as routes
+    client, _app, tmp_path = env
+    root = tmp_path / "user_data" / "videos"
+    (root / "徒步" / "shots").mkdir(parents=True)
+    (root / "徒步" / "徒步.mp4").write_bytes(b"x")
+    (root / "徒步" / "info.json").write_text(json.dumps({"title": "徒步"}))
+    Image.new("RGB", (32, 18), (200, 60, 60)).save(root / "徒步" / "shots" / "shot02.jpg")
+    before = (root / "徒步" / "info.json").stat().st_mtime_ns
+    assert client.post("/api/videos/cover", json={"file": "徒步/shots/shot02.jpg"}).status_code == 200
+    assert json.loads((root / "徒步" / "info.json").read_text())["cover_picked"] is True
+    assert (root / "徒步" / "info.json").stat().st_mtime_ns == before
+    assert client.get("/api/videos").json()["items"][0]["cover_at"] > 0
+    assert client.get("/api/videos/thumb/徒步/徒步.mp4").content == (root / "徒步" / "cover.jpg").read_bytes()
+
+    downloads = tmp_path / "Downloads"
+    monkeypatch.setattr(routes, "downloads_dir", lambda: downloads)
+    body = {"items": [{"file": "徒步/shots/shot02.jpg", "name": "徒步 分镜2"}]}
+    assert client.post("/api/videos/save-copy", json=body).json() == {"saved": ["徒步 分镜2.jpg"]}
+    assert client.post("/api/videos/save-copy", json=body).json() == {"saved": ["徒步 分镜2-2.jpg"]}
+
+    shown, opened = [], []
+    monkeypatch.setattr(routes, "reveal", shown.append)
+    monkeypatch.setattr(routes, "open_default", opened.append)
+    assert client.post("/api/videos/reveal", json={"file": "徒步/shots/shot02.jpg"}).status_code == 200
+    assert client.post("/api/videos/open-file", json={"file": "徒步/shots/shot02.jpg"}).status_code == 200
+    assert shown == opened == [(root / "徒步" / "shots" / "shot02.jpg").resolve()]
+    assert client.post("/api/videos/open-file", json={"file": "徒步/徒步.mp4"}).status_code == 404   # 只认图片
+    assert client.post("/api/videos/save-copy", json={"items": [{"file": "../../x.jpg", "name": "x"}]}).status_code == 404

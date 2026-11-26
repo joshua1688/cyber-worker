@@ -86,14 +86,13 @@ def _video(day_dir, name, size, mtime):
     return v
 
 
-def test_prune_by_days_then_by_total_size(tmp_path):
-    today = dt.date(2026, 11, 15)
-    old = _video(tmp_path / "2026-11-01", "old", 10, 1)
+def test_prune_only_by_total_size_oldest_first(tmp_path):
+    old = _video(tmp_path / "2026-01-01", "old", 10, 1)    # 再旧，没超容量就留着
     a = _video(tmp_path / "2026-11-14", "a", 600, 2)
     b = _video(tmp_path / "2026-11-15", "b", 600, 3)
     (tmp_path / "notes").mkdir()                             # 不是日期目录：不动
-    removed = prune(tmp_path, keep_days=7, max_bytes=1000, today=today)
-    assert old.parent in removed and not old.parent.exists()
+    prune(tmp_path, max_bytes=1000)
+    assert not old.exists()  # 超了从最旧的删起：old 先删，还超再删 a
     assert not a.exists() and not a.with_suffix(".json").exists() and not a.parent.exists()
     assert b.exists() and (tmp_path / "notes").exists()
 
@@ -389,7 +388,7 @@ def test_prune_drops_stale_fragments_but_keeps_one_being_written(tmp_path):
     stale = _t.time() - 3600
     os.utime(old, (stale, stale))
     os.utime(done, (stale, stale))
-    prune(tmp_path, 7, 1 << 30)
+    prune(tmp_path, 1 << 30)
     assert not old.exists() and live.exists() and done.exists()
 
 
@@ -502,24 +501,26 @@ def test_cursor_track_replays_glides_clicks_and_typing_like_the_page():
     from cyber_worker.flow.live import Step
 
     old = Step("打开计算器", "", action="click", hit=True, at=(0.1, 0.1))
-    steps = [old]
-    track = CursorTrack(lambda: steps, rng=random.Random(0))
+    steps, ops = [old], [{"n": 1, "kind": "click"}]
+    track = CursorTrack(lambda: steps, rng=random.Random(0), ops=lambda: ops)
     state, sounds = track.tick(10.0)
-    assert sounds == [] and state["label"]["text"] == "打开计算器"   # 中途开始录：已经按过的不再响一遍
+    assert sounds == [] and (state is None or "label" not in state)   # 中途开始录：已经按过的不再响一遍；不画底部步骤名
     click = Step("点「=」", "", action="click", at=(0.5, 0.5), glide=[(0.1, 0.1, 0.0), (0.5, 0.5, 0.4)])
     steps.append(click)
     state, _ = track.tick(11.0)
     mid, _ = track.tick(11.2)
     assert state["dart"]["x"] == 0.1 and 0.25 < mid["dart"]["x"] < 0.35   # 照路线游过去
-    assert mid["label"]["text"] == "点「=」"                              # 底部步骤名换成这一步
+    assert "label" not in mid                                             # 录像里不画底部步骤名
     click.hit = True
+    ops.append({"n": 2, "kind": "click"})  # 声音按真实操作出：按下去的那一下
     state, sounds = track.tick(11.5)
     assert state["dart"]["x"] == 0.5 and len(state["ripples"]) == 1 and len(sounds) == 1   # 到了、按下：波纹 + 点击声
     assert sounds[0][1].dtype == np.int16 and sounds[0][1].shape[1] == 2
     steps.append(Step("输入 88*77", "", typed="88"))
+    ops += [{"n": 3, "kind": "type", "text": "8"}, {"n": 4, "kind": "type", "text": "8"}]
     state, sounds = track.tick(11.6)
     assert [round(t - 11.6, 2) for t, _ in sounds] == [0.0, 0.04]          # 一个字一声，隔开一点
-    assert state["typed"]["text"] == "输入  88" and "label" not in state   # 打字时是光标旁的「输入 …」，底部标签让开
+    assert state["typed"]["text"] == "输入  88"                           # 打字时是光标旁的「输入 …」
     frame = np.zeros((360, 640, 3), np.uint8)
     out = draw(frame.copy(), state)
     assert out[150:210, 290:350].any() and not out[:40, :40].any()   # 光标、波纹附近画上了，远处不动
@@ -553,26 +554,25 @@ def test_streak_marks_merge_per_chain_and_round_keeps_top():
 
 def test_stream_sounds_follow_the_focused_helper_without_replaying_on_switch():
     from cyber_worker.flow.broadcast.cursor import FocusSounds
-    from cyber_worker.flow.live import Step
 
-    a = [Step("点「=」", "", action="click", at=(0.5, 0.5))]
-    b = [Step("点「开始」", "", action="click", at=(0.2, 0.2))]
+    a, b = [], []  # 两个帮手做过的操作（live.Run.ops）
     focus = {"id": "w1"}
     heard = []
-    fs = FocusSounds(lambda: (focus["id"], {"w1": a, "w2": b}), lambda: True, lambda at, pcm: heard.append(at))
+    fs = FocusSounds(lambda: (focus["id"], {"w1": ([], a), "w2": ([], b)}), lambda: True, lambda at, pcm: heard.append(at))
     fs.tick(1.0)                                   # 第一次只记下已有的
-    a[0].hit = b[0].hit = True
+    a.append({"n": 1, "kind": "click"})
+    b.append({"n": 1, "kind": "click"})
     fs.tick(1.1)
     assert heard == [1.1]                          # 只有正在直播的 w1 出声
     focus["id"] = "w2"
     fs.tick(1.2)
     assert heard == [1.1]                          # 换到 w2：它刚才那一下不补响
-    b.append(Step("点「暂停」", "", action="click", at=(0.3, 0.3), hit=True))
+    b.append({"n": 2, "kind": "click"})
     fs.tick(1.3)
     assert heard == [1.1, 1.3]
-    quiet = FocusSounds(lambda: ("w1", {"w1": a}), lambda: False, lambda at, pcm: heard.append(at))
+    quiet = FocusSounds(lambda: ("w1", {"w1": ([], a)}), lambda: False, lambda at, pcm: heard.append(at))
     quiet.tick(2.0)
-    a.append(Step("点「AC」", "", action="click", at=(0.1, 0.1), hit=True))
+    a.append({"n": 2, "kind": "click"})
     quiet.tick(2.1)
     assert heard == [1.1, 1.3]                     # 「操作音效」关着：直播里也没有
 
@@ -596,3 +596,95 @@ def test_going_live_hears_the_audio_bus_and_stopping_lets_go():
     assert got == [1.0, 2.0]
     _mute(st)
     assert not live.audio.active and st.stream_sounds is None   # 停播：不再收，也不再去抓游戏声音
+
+
+def test_cursor_track_plays_one_sound_per_operation_at_its_moment():
+    import random
+
+    from cyber_worker.flow.broadcast.cursor import CursorTrack
+
+    ops = []
+    track = CursorTrack(lambda: [], rng=random.Random(0), ops=lambda: ops)
+    track.tick(10.0)
+    ops.append({"n": 1, "kind": "scroll", "dy": 3, "t": 10.2})
+    _, one = track.tick(10.5)
+    ops += [{"n": 2, "kind": "scroll", "dy": 3, "t": 10.6}, {"n": 3, "kind": "scroll", "dy": 3, "t": 10.7}]
+    _, two = track.tick(10.8)
+    assert one and len(two) == 2 * len(one)  # 划一下一阵滚轮声（几格咔哒），两下两阵
+    assert min(t for t, _ in two) == 10.6  # 按真正发生的时刻放
+    assert track.tick(11.0)[1] == []  # 没有新操作就不响
+
+
+def test_recording_draws_the_same_operation_effects_as_the_live_window():
+    """场景页起来之前录像自己画：和直播窗一样，每个真实操作一个特效
+    （波纹按键颜色、双击两圈、长按 / 拖动、悬停、滚动、按键标签）。"""
+    import numpy as np
+
+    from cyber_worker.flow.broadcast.cursor import CursorTrack, draw
+    from cyber_worker.flow.live import Step
+    st = Step("点", "", "click")
+    st.at = (0.5, 0.5)
+    ops: list[dict] = []
+    track = CursorTrack(lambda: [st], ops=lambda: list(ops))
+    track.tick(0.0)  # 第一次只记下已有的
+    t = 1.0
+    for kind, extra in (("click", {"button": "left"}), ("double", {"button": "left"}), ("click", {"button": "right"}),
+                        ("hover", {}), ("scroll", {"dy": 3}), ("scroll", {"dy": 2}), ("key", {"label": "ctrl+v"}),
+                        ("press", {"button": "left"})):
+        ops.append({"n": len(ops) + 1, "kind": kind, "t": t, **extra})
+    state, _ = track.tick(t)
+    assert {tuple(r[3]) for r in state["ripples"]} == {(33, 196, 94), (245, 158, 10)} and any(r[4] for r in state["ripples"])
+    texts = {g["text"] for g in state["tags"]}
+    assert "滚动  ↓ 5" in texts and "按键  Ctrl + V" in texts
+    assert state["hovers"] and state["presses"] and not state["presses"][0]["dragged"]  # 刚按下：还是原地
+    track.cur = {"x": 0.7, "y": 0.5, "fx": 0.7, "fy": 0.5, "t": t, "born": 0.0}  # 光标挪开了
+    track.tick(t + 0.1)
+    ops.append({"n": len(ops) + 1, "kind": "release", "t": t + 0.2, "button": "left"})
+    state, _ = track.tick(t + 0.2)
+    assert state["presses"][-1]["dragged"] and "拖动" in {g["text"] for g in state["tags"]}
+    frame = np.zeros((540, 960, 3), np.uint8)
+    assert draw(frame, state).any()
+
+
+def test_moves_while_held_turn_the_hold_into_a_drag_and_the_cursor_follows():
+    """按住以后按着挪（move 操作，不出声）：光标跟着真实位置走、不回到这一步的位置；挪开了长按就换成拖动。"""
+    from cyber_worker.flow.broadcast.cursor import CursorTrack
+    from cyber_worker.flow.live import Step
+    st = Step("拖", "", "drag")
+    st.at = (0.2, 0.5)
+    ops: list[dict] = []
+    track = CursorTrack(lambda: [st], ops=lambda: list(ops))
+    track.tick(0.0)
+    ops.append({"n": 1, "kind": "press", "t": 1.0, "button": "left"})
+    state, _ = track.tick(1.0)
+    assert not state["presses"][0]["dragged"]  # 还在原地：长按的圈
+    for i, x in enumerate((0.3, 0.4, 0.5), start=2):
+        ops.append({"n": i, "kind": "move", "t": 1.0 + i / 10, "x": x, "y": 0.5})
+        state, sounds = track.tick(1.0 + i / 10)
+        assert not sounds  # 按着挪不出声
+    state, _ = track.tick(2.0)
+    assert state["presses"][0]["dragged"]  # 挪开了：换成拖动
+    assert abs(track._pos(2.0)["x"] - 0.5) < 1e-6  # 光标停在真实位置，没回到这一步的 0.2
+
+
+def test_the_cursor_keeps_facing_its_way_when_the_hand_only_corrects_a_little_backwards():
+    """拖到最后往回补一两个像素：光标朝向不掉头；拖动那一步光标只跟真实的手，不照预定路线先游过去。"""
+    import math
+
+    from cyber_worker.flow.broadcast.cursor import CursorTrack
+    from cyber_worker.flow.live import Step
+    st = Step("拖", "", "drag")
+    st.at, st.drag = (0.9, 0.5), (0.2, 0.5)
+    ops: list[dict] = []
+    track = CursorTrack(lambda: [st], ops=lambda: list(ops))
+    track.tick(0.0)
+    ops.append({"n": 1, "kind": "press", "t": 1.0, "button": "left"})
+    t = 1.0
+    for i, x in enumerate([0.2 + 0.02 * j for j in range(1, 21)] + [0.598, 0.597], start=2):   # 往右一大段，最后往回补一点
+        t += 0.05
+        ops.append({"n": i, "kind": "move", "t": t, "x": x, "y": 0.5})
+        track.tick(t)
+        track.tick(t + 0.03)
+    assert abs(track.cur["dir"]) < 0.3                       # 还是朝右（0 弧度），没掉头朝左（π）
+    assert abs(track._pos(t + 0.1)["x"] - 0.597) < 1e-6       # 停在真实的手那里，没被预定的终点 0.9 拉过去
+    assert not math.isnan(track.cur["dir"])

@@ -1,12 +1,11 @@
-"""录像保留策略（retention）：按天数删日期目录，再按总容量从最旧的文件删起。
+"""录像保留策略（retention）：只按总容量，超了从最旧的录像删起。
 目录结构 <root>/<YYYY-MM-DD>/<名字>.{mp4,json,jpg}。"""
 from __future__ import annotations
 
 import datetime as dt
-import shutil
 from pathlib import Path
 
-SIDECARS = (".json", ".jpg")
+SIDECARS = (".json", ".jpg", ".trace.json", ".prompts.json.gz")  # 元数据、封面、过程记录（run_trace）
 STALE = 30 * 60  # 没有元数据、这么久没再写的录像：中途断掉的残片（录到一半工作室退出），清理时删掉
 
 
@@ -17,9 +16,8 @@ def _day(p: Path) -> dt.date | None:
         return None
 
 
-def prune(root: Path, keep_days: int, max_bytes: int, today: dt.date | None = None) -> list[Path]:
-    """返回删掉的路径。keep_days：今天算第 1 天，超过的日期目录整个删除。max_bytes：剩下的录像总大小上限。"""
-    today = today or dt.date.today()
+def prune(root: Path, max_bytes: int) -> list[Path]:
+    """返回删掉的路径。max_bytes：录像总大小上限，超了从最旧的删起。"""
     removed: list[Path] = []
     if not root.is_dir():
         return removed
@@ -30,11 +28,6 @@ def prune(root: Path, keep_days: int, max_bytes: int, today: dt.date | None = No
                 if f.exists():
                     f.unlink()
                     removed.append(f)
-    days = sorted((d for d in root.iterdir() if d.is_dir() and _day(d)), key=_day)
-    for d in days:
-        if (today - _day(d)).days >= keep_days:
-            shutil.rmtree(d, ignore_errors=True)
-            removed.append(d)
     videos = sorted((v for d in root.iterdir() if d.is_dir() and _day(d) for v in d.glob("*.mp4")),
                     key=lambda v: v.stat().st_mtime)
     total = sum(v.stat().st_size for v in videos)

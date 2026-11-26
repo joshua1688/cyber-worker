@@ -24,13 +24,20 @@ import numpy as np
 REF_WIDTH = 900           # 直播窗里看整块屏大概这么宽：页面上的尺寸按它换算到录像
 CLICK_SEC = 0.5           # CLICK_MS
 CURSOR_SEC = 0.22         # CURSOR_MS：没有路线时滑过去用多久
+HAND_SEC = 0.06           # HAND_MS：按着挪时光标从上一个位置走到新位置用多久
+TURN_MIN = 5.0            # TURN_MIN：光标挪了这么多（直播窗的点）才转朝向
 TYPE_GAP = 0.04
 KEY_GAP = 0.06
-LABEL_SEC, LABEL_FADE = 2.0, 0.2
 TYPED_SEC, TYPED_FADE, TYPED_MAX = 1.2, 0.3, 16
 TIP_REST = -math.pi / 2 - 0.36
 DART_COLOR = (47, 201, 142)
 CLICK_COLOR = (33, 196, 94)
+# 和页面 assistant.js 的 opFx 一样（照执行时屏幕上的 effects.EffectBoard）：左键绿、右键橙、中键蓝
+BUTTON_COLOR = {"left": CLICK_COLOR, "right": (245, 158, 10), "middle": (56, 189, 247)}
+BUTTON_TEXT = {"right": "右键", "middle": "中键"}
+HOVER_COLOR = BUTTON_COLOR["middle"]
+DOUBLE_SEC, PRESS_FADE, HOVER_SEC, KBD_SEC, WHEEL_SEC, TAG_FADE = 0.6, 0.6, 1.0, 1.2, 0.8, 0.3
+DRAG_SLOP = 8 / REF_WIDTH  # 按住挪开这么远（画面宽的比例）算拖动，不然是长按
 VOLUME = 1.0              # 和直播时听到的一样响
 FONTS = ("/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Light.ttc",
          "/System/Library/Fonts/STHeiti Medium.ttc", "C:/Windows/Fonts/msyh.ttc",
@@ -67,6 +74,16 @@ def _ease(p: float) -> float:
     return 4 * p * p * p if p < 0.5 else 1 - (-2 * p + 2) ** 3 / 2
 
 
+_KEY_NAMES = {"cmd": "⌘", "command": "⌘", "ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "option": "⌥", "shift": "Shift",
+              "enter": "Enter", "return": "Enter", "esc": "Esc", "escape": "Esc", "space": "空格", "tab": "Tab",
+              "backspace": "Backspace", "delete": "Delete"}
+
+
+def key_name(k: str) -> str:
+    """按键照执行时的写法（页面 keyName）：ctrl+v → Ctrl + V。"""
+    return " + ".join(p.upper() if len(p) == 1 else _KEY_NAMES.get(p.lower(), p) for p in k.split("+"))
+
+
 def typed_text(t: str) -> str:
     return ("输入  " + (t if len(t) <= TYPED_MAX else "…" + t[1 - TYPED_MAX:])).replace("\n", "⏎")
 
@@ -79,14 +96,24 @@ class CursorTrack:
     """steps：取这个帮手当前这件事的步骤（live.Step 列表）。motion / sound：「显示操作效果」「操作音效」开没开。"""
 
     def __init__(self, steps: Callable[[], list], motion: Callable[[], bool] = lambda: True,
-                 sound: Callable[[], bool] = lambda: True, rng: random.Random | None = None):
+                 sound: Callable[[], bool] = lambda: True, rng: random.Random | None = None,
+                 ops: Callable[[], list[dict]] | None = None):
         self.steps, self.motion, self.sound = steps, motion, sound
+        self.ops = ops  # 做过的每一个真实操作（live.Run.ops）：声音只按它出，一下一声
+        self._ops_seen: int | None = None
         self.rng = rng or random.Random()
         self.cur: dict | None = None        # 和页面 S.cursor 一样：有 keys 是照路线游，没有是滑过去
         self.ripples: list[tuple[float, float, float]] = []
-        self.label: dict | None = None      # 底部步骤名 {text, t}
         self.typed: dict | None = None      # 打字标签 {text, t, last, step}
-        self._seen: list[tuple[int, bool, int, int]] = []
+        self.press: dict | None = None      # 正按着的（长按、拖动）
+        self.presses: list[dict] = []       # 松开了、正在淡出的
+        self.hovers: list[tuple[float, float, float]] = []
+        self.tags: list[dict] = []          # 鼠标旁的小标签：{text, x, y, t, until, color, row}
+        self._wheel: dict | None = None
+        self._kbd: dict | None = None
+        self._seen: list[tuple[int, bool, int]] = []
+        self._step: tuple | None = None  # 现在跟的是哪一步（第几步、位置）
+        self._hand: tuple | None = None  # 按着挪时光标跟着真实位置走：这一步的光标不再照步骤的位置摆
         self._primed = False  # 第一次只记下已有的步骤：录像中途开始（新的一局）时，之前那些不当成刚发生的再响一遍
 
     # ---------- 跟着步骤走（页面 onState） ----------
@@ -99,31 +126,117 @@ class CursorTrack:
             steps = []
         sounds: list[tuple[float, np.ndarray]] = []
         last = steps[-1] if steps else None
-        if last is not None and last.at:
+        self._step = (len(steps), tuple(last.at) if last is not None and last.at else None)
+        if last is not None and last.at and self._hand != self._step and not getattr(last, "drag", None):  # 拖动只跟真实的手
             if last.glide:
                 self._glide(last.glide, (len(steps), tuple(last.glide[0]), tuple(last.glide[-1])), now)
             else:
                 self._move(float(last.at[0]), float(last.at[1]), now)
         for i, st in enumerate(steps if self._primed else []):
-            old = self._seen[i] if i < len(self._seen) and self._seen[i][0] == id(st) else (id(st), False, 0, 0)
-            if st.hit and not old[1]:
-                if st.at and st.action == "click":
-                    self.ripples.append((st.at[0], st.at[1], now))
-                if not st.keys:
-                    kind = "scroll" if st.action == "scroll" else "key" if st.action == "key" else "click"
-                    sounds += self._sound(kind, now, label=st.name.removeprefix("按 "), dy=5)
+            old = self._seen[i] if i < len(self._seen) and self._seen[i][0] == id(st) else (id(st), False, 0)
             if len(st.typed) > old[2]:
-                for n, ch in enumerate(st.typed[old[2]:]):
-                    sounds += self._sound("type", now + n * TYPE_GAP, text=ch)
                 keep = self.typed is not None and self.typed["step"] == i
                 self.typed = {"text": st.typed, "t": self.typed["t"] if keep else now, "last": now, "step": i}
-            for n, k in enumerate(st.keys[old[3]:]):
-                sounds += self._sound("key", now + n * KEY_GAP, label=k)
-        if last is not None and (self.label is None or last.name != self.label["text"]):
-            self.label = {"text": last.name, "t": now}
-        self._seen = [(id(st), bool(st.hit), len(st.typed), len(st.keys)) for st in steps]
+                self.tags, self._kbd = [g for g in self.tags if g["row"] != 1], None  # 键盘那一行换成打的字
+        self._seen = [(id(st), bool(st.hit), len(st.typed)) for st in steps]
         self._primed = True
+        sounds += self._op_sounds(now)
         return self._state(now), sounds
+
+    def _op_sounds(self, now: float) -> list[tuple[float, np.ndarray]]:
+        """新做的每一个操作一声（按它真正发生的时刻；第一次只记下已有的，中途开始录不补放）。"""
+        try:
+            ops = list(self.ops() or []) if self.ops is not None else []
+        except Exception:  # noqa: BLE001
+            ops = []
+        last = ops[-1]["n"] if ops else 0
+        if self._ops_seen is None:
+            self._ops_seen = last
+            return []
+        fresh = [o for o in ops if o["n"] > self._ops_seen]
+        self._ops_seen = max(self._ops_seen, last)
+        out: list[tuple[float, np.ndarray]] = []
+        for o in fresh:
+            self._fx(o, now)
+        fresh = [o for o in fresh if o.get("kind") != "move"]  # 按着挪不出声
+        for n, o in enumerate(fresh):
+            gap = TYPE_GAP if o.get("kind") == "type" else KEY_GAP
+            at = o.get("t") if isinstance(o.get("t"), float) and now - 1.0 <= o["t"] <= now else now + n * gap
+            out += self._sound(o.get("kind", "click"), at, label=o.get("label", ""), text=o.get("text", ""),
+                               dy=int(o.get("dy") or 0) or (0 if o.get("dx") else 3), dx=int(o.get("dx") or 0),
+                               button=o.get("button") or "left")
+        return out
+
+    def _tag(self, text: str, x: float, y: float, now: float, until: float, color, row: int = 0) -> dict:
+        self.tags = [g for g in self.tags if g["row"] != row]
+        g = {"text": text, "x": x, "y": y, "t": now, "until": until, "color": color, "row": row}
+        self.tags.append(g)
+        return g
+
+    def _fx(self, o: dict, now: float) -> None:
+        """一个真实操作的特效（页面 opFx）：画在光标此刻的位置。打字的标签跟着步骤里打出来的字走。"""
+        if o.get("kind") == "move":  # 按着挪：光标照真实位置走（按着的路线在 _state 里跟着光标记）
+            to = (float(o.get("x", 0.0)), float(o.get("y", 0.0)))
+            f = self._pos(now) if self.cur else {"x": to[0], "y": to[1]}
+            if not self.motion():  # 「显示操作效果」关着：系统箭头滑过去
+                born = self.cur["born"] if self.cur else now
+                self.cur = {"x": to[0], "y": to[1], "fx": f["x"], "fy": f["y"], "t": now, "born": born}
+                self._hand = self._step
+                return
+            self.cur = {"keys": [(f["x"], f["y"], 0.0), (*to, HAND_SEC)], "key": ("hand", o.get("n")), "t": now,
+                        "born": self.cur["born"] if self.cur else now, "dir": self.cur.get("dir") if self.cur else None,
+                        "last": self.cur.get("last") if self.cur else None,
+                        "turn_from": self.cur.get("turn_from") if self.cur else None}
+            self._hand = self._step
+            return
+        if self.cur is None or o.get("kind") == "type":
+            return
+        p = self._pos(now)
+        x, y = p["x"], p["y"]
+        kind, button = o.get("kind", "click"), o.get("button") or "left"
+        color = BUTTON_COLOR.get(button, CLICK_COLOR)
+        if kind in ("click", "double"):
+            self.ripples.append((x, y, now, color, kind == "double"))
+            text = f"{BUTTON_TEXT.get(button, '')}双击" if kind == "double" else BUTTON_TEXT.get(button)
+            if text:
+                self._tag(text, x, y, now, now + 0.6, color)
+        elif kind == "press":
+            self.press = {"x": x, "y": y, "t": now, "color": color, "path": [(x, y)], "released": None, "dragged": False}
+        elif kind == "release" and self.press is not None:
+            pr, self.press = self.press, None
+            pr["path"].append((x, y))
+            pr["released"] = now
+            pr["dragged"] = pr["dragged"] or self._dragged(pr)
+            self.presses.append(pr)
+            self._tag("拖动" if pr["dragged"] else f"长按 {now - pr['t']:.1f} 秒", x, y, now, now + 0.7, color)
+        elif kind == "scroll":
+            dy, dx = int(o.get("dy") or 0), int(o.get("dx") or 0)
+            w = self._wheel
+            if not (w and now < w["tag"]["until"] + 0.6 and w["dy"] * dy >= 0 and w["dx"] * dx >= 0):
+                w = self._wheel = {"dy": 0, "dx": 0, "tag": self._tag("", x, y, now, now + WHEEL_SEC, HOVER_COLOR)}
+            w["dy"] += dy
+            w["dx"] += dx
+            parts = [f"{'↓' if w['dy'] > 0 else '↑'} {abs(w['dy'])}" if w["dy"] else "",
+                     f"{'→' if w['dx'] > 0 else '←'} {abs(w['dx'])}" if w["dx"] else ""]
+            w["tag"].update(text="滚动  " + ("  ".join(q for q in parts if q) or "0"), x=x, y=y, until=now + WHEEL_SEC)
+            if w["tag"] not in self.tags:
+                self.tags.append(w["tag"])
+        elif kind == "key":
+            k = self._kbd if self._kbd and now < self._kbd["tag"]["until"] + 1.0 else \
+                {"items": [], "tag": self._tag("", x, y, now, now + KBD_SEC, (230, 230, 230), row=1)}
+            k["items"] = [*k["items"], key_name(str(o.get("label") or ""))][-3:]
+            k["tag"].update(text="按键  " + " → ".join(k["items"]), x=x, y=y, until=now + KBD_SEC)
+            if k["tag"] not in self.tags:
+                self.tags.append(k["tag"])
+            self._kbd, self.typed = k, None
+        elif kind == "hover":
+            self.hovers.append((x, y, now))
+            self._tag("悬停", x, y, now, now + HOVER_SEC, HOVER_COLOR)
+
+    @staticmethod
+    def _dragged(pr: dict) -> bool:
+        x0, y0 = pr["path"][0]
+        return any(math.hypot(x - x0, y - y0) > DRAG_SLOP for x, y in pr["path"])
 
     def _glide(self, keys, key, now: float) -> None:
         c = self.cur
@@ -162,8 +275,10 @@ class CursorTrack:
     # ---------- 这一帧画什么（页面 drawLive） ----------
 
     def _state(self, now: float) -> dict | None:
-        self.ripples = [r for r in self.ripples if now - r[2] < CLICK_SEC]
-        out: dict = {"ripples": [[round(x, 5), round(y, 5), round((now - t) / CLICK_SEC, 3)] for x, y, t in self.ripples]}
+        life = lambda r: DOUBLE_SEC if r[4] else CLICK_SEC  # noqa: E731
+        self.ripples = [r for r in self.ripples if now - r[2] < life(r)]
+        out: dict = {"ripples": [[round(r[0], 5), round(r[1], 5), round((now - r[2]) / life(r), 3), list(r[3]), r[4]]
+                                 for r in self.ripples]}
         pos = None
         if self.cur is not None:
             pos = self._pos(now)
@@ -172,16 +287,31 @@ class CursorTrack:
                 out["dart"] = self._dart(pos, now, alpha)
             elif "keys" not in self.cur:
                 out["arrow"] = {"x": round(pos["x"], 5), "y": round(pos["y"], 5), "a": alpha}
+        if self.press is not None and pos is not None:  # 按着的时候路线跟着光标走
+            last = self.press["path"][-1]
+            if math.hypot(pos["x"] - last[0], pos["y"] - last[1]) > 0.0005:
+                self.press["path"].append((pos["x"], pos["y"]))
+            self.press["dragged"] = self.press["dragged"] or self._dragged(self.press)
+        self.presses = [pr for pr in self.presses if now - pr["released"] < PRESS_FADE]
+        out["presses"] = [{"path": [[round(x, 5), round(y, 5)] for x, y in pr["path"]], "dragged": pr["dragged"],
+                           "held": round((pr["released"] or now) - pr["t"], 2), "color": list(pr["color"]),
+                           "a": round(1.0 if pr["released"] is None else 1 - (now - pr["released"]) / PRESS_FADE, 3)}
+                          for pr in [*self.presses, *([self.press] if self.press else [])]]
+        self.hovers = [h for h in self.hovers if now - h[2] < HOVER_SEC + 0.3]
+        out["hovers"] = [[round(x, 5), round(y, 5), round(now - t, 3), _fade(now, t, 0.15, 0, t + HOVER_SEC + 0.3, 0.3)]
+                         for x, y, t in self.hovers]
+        self.tags = [g for g in self.tags if now < g["until"] + TAG_FADE]
+        out["tags"] = [{"text": g["text"], "x": round(g["x"], 5), "y": round(g["y"], 5), "row": g["row"],
+                        "color": list(g["color"]), "a": _fade(now, g["t"], 0.1, 0.2, g["until"] + TAG_FADE, TAG_FADE)}
+                       for g in self.tags if g["text"]]
         typing = self.typed is not None and now - self.typed["last"] < TYPED_SEC + TYPED_FADE
-        if self.label is not None and now - self.label["t"] < LABEL_SEC + LABEL_FADE and not typing:
-            t = self.label["t"]
-            out["label"] = {"text": self.label["text"], "a": _fade(now, t, 0.18, 0.0, t + LABEL_SEC + LABEL_FADE, LABEL_FADE)}
         if typing:
             ty = self.typed
             out["typed"] = {"text": typed_text(ty["text"]), "x": round(pos["x"], 5) if pos else None,
                             "y": round(pos["y"], 5) if pos else None,
                             "a": _fade(now, ty["t"], 0.1, 0.2, ty["last"] + TYPED_SEC + TYPED_FADE, TYPED_FADE)}
-        if not out["ripples"] and not any(k in out for k in ("dart", "arrow", "label", "typed")):
+        busy = any(out[k] for k in ("ripples", "presses", "hovers", "tags"))
+        if not busy and not any(k in out for k in ("dart", "arrow", "typed")):
             return None
         return out
 
@@ -190,8 +320,11 @@ class CursorTrack:
         c = self.cur
         px, py = pos["x"] * REF_WIDTH, pos["y"] * REF_WIDTH   # 只用来算方向和快慢
         sp = math.hypot(px - c["last"][0], py - c["last"][1]) if c["last"] else 0.0
-        if pos["still"] < 0 and sp > 0.3:
-            c["dir"] = math.atan2(py - c["last"][1], px - c["last"][0])
+        turn_from = c.get("turn_from") or (px, py)  # 朝向只跟够大的挪动转：补的一两个像素不让它掉头
+        if pos["still"] < 0 and math.hypot(px - turn_from[0], py - turn_from[1]) > TURN_MIN:
+            c["dir"] = math.atan2(py - turn_from[1], px - turn_from[0])
+            turn_from = (px, py)
+        c["turn_from"] = turn_from
         c["last"] = (px, py)
         w = min(1.0, sp / 6)
         d = c["dir"] if c["dir"] is not None else TIP_REST
@@ -243,17 +376,34 @@ def draw(rgb: np.ndarray, state: dict | None) -> np.ndarray:
         return rgb
     h, w = rgb.shape[:2]
     s = w / REF_WIDTH
-    for x, y, t in state.get("ripples") or []:
+    for hx, hy, age, a in state.get("hovers") or []:
+        cx, cy = hx * w, hy * h
+        _patch(rgb, cx, cy, 30 * s, lambda put, ox, oy, cx=cx, cy=cy, age=age, a=a: _hover(put, cx - ox, cy - oy, age, a, s))
+    for r in state.get("ripples") or []:
+        x, y, t = r[:3]
+        color, double = (tuple(r[3]) if len(r) > 3 else CLICK_COLOR), (r[4] if len(r) > 4 else False)
         cx, cy = x * w, y * h
-        _patch(rgb, cx, cy, 60 * s, lambda put, ox, oy, cx=cx, cy=cy, t=t: _ripple(put, cx - ox, cy - oy, t, s))
+        _patch(rgb, cx, cy, 60 * s,
+               lambda put, ox, oy, cx=cx, cy=cy, t=t, c=color, d=double: _ripple(put, cx - ox, cy - oy, t, s, c, d))
+    for pr in state.get("presses") or []:
+        pts = [(x * w, y * h) for x, y in pr["path"]]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        mx, my = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        pad = max(max(xs) - min(xs), max(ys) - min(ys)) / 2 + 40 * s
+        _patch(rgb, mx, my, pad, lambda put, ox, oy, pts=pts, pr=pr: _press(put, [(x - ox, y - oy) for x, y in pts], pr, s))
     if d := state.get("dart"):
         cx, cy = d["x"] * w + d["ox"] * s, d["y"] * h + d["oy"] * s
         _patch(rgb, cx, cy, 50 * s, lambda put, ox, oy: _dart(put, cx - ox, cy - oy, d["rot"], s, d["a"]))
     if a := state.get("arrow"):
         ax, ay = a["x"] * w, a["y"] * h
         _patch(rgb, ax + 10 * s, ay + 12 * s, 30 * s, lambda put, ox, oy: _arrow(put, ax - ox, ay - oy, s, a["a"]))
-    if lb := state.get("label"):
-        _pill(rgb, lb["text"], w / 2, h - 24 * s, lb["a"], s)
+    for g in state.get("tags") or []:
+        font = _font(max(8, round(13 * s)))
+        half = (font.getlength(g["text"]) + 24 * s + 14 * s) / 2
+        gap = 6 * s
+        tx = min(max(g["x"] * w + 20 * s + half, half + gap), w - half - gap)
+        tyy = min(g["y"] * h + (14 + g["row"] * 30) * s, h - 19 * s)
+        _pill(rgb, g["text"], tx, tyy, g["a"], s, tuple(g["color"]))
     if ty := state.get("typed"):
         half = (_font(max(8, round(13 * s))).getlength(ty["text"]) + 24 * s) / 2
         gap = 6 * s
@@ -293,15 +443,46 @@ def _dot(x, y, r, color):
     return lambda g: g.ellipse((x - r, y - r, x + r, y + r), fill=color)
 
 
-def _ripple(put, x: float, y: float, t: float, s: float) -> None:
+def _ripple(put, x: float, y: float, t: float, s: float, color=CLICK_COLOR, double: bool = False) -> None:
     e = 1 - (1 - t) ** 3
     r = (8 + 24 * e) * s
     put(_ring(x, y, r, 5 * s, (255, 255, 255, int(255 * (1 - t) * 0.85))))
-    put(_ring(x, y, r, 3 * s, (*CLICK_COLOR, int(255 * (1 - t)))))
+    put(_ring(x, y, r, 3 * s, (*color, int(255 * (1 - t)))))
+    if double:  # 第二圈稍晚一点、小一点：两下点击
+        t2 = max(0.0, t - 0.25) / 0.75
+        if t2 > 0:
+            r2 = (6 + 16 * (1 - (1 - t2) ** 3)) * s
+            put(_ring(x, y, r2, 4.5 * s, (255, 255, 255, int(255 * (1 - t2) * 0.85))))
+            put(_ring(x, y, r2, 2.5 * s, (*color, int(255 * (1 - t2)))))
     d = max(0.0, 1 - 2 * t)
     if d:
         put(_dot(x, y, 6 * s, (255, 255, 255, int(255 * d * 0.85))))
-        put(_dot(x, y, 4.5 * s, (*CLICK_COLOR, int(255 * d))))
+        put(_dot(x, y, 4.5 * s, (*color, int(255 * d))))
+
+
+def _press(put, pts: list, pr: dict, s: float) -> None:
+    """按住：挪开了是拖动（起点一个点、沿路的线、末端一个圈），原地是长按（淡淡一圈 + 一秒一圈的进度弧 + 中心点）。"""
+    color, a = tuple(pr["color"]), max(0.0, float(pr["a"]))
+    (x0, y0), (x1, y1) = pts[0], pts[-1]
+    if pr["dragged"] and len(pts) > 1:
+        for c, wd, op in (((255, 255, 255), 7 * s, 0.7), (color, 4 * s, 0.9)):
+            put(lambda g, c=c, wd=wd, op=op: g.line(pts, fill=(*c, int(255 * op * a)), width=max(1, round(wd)), joint="curve"))
+        put(_dot(x0, y0, 5 * s, (*color, int(255 * a))))
+        put(_ring(x1, y1, 12 * s, 5 * s, (255, 255, 255, int(255 * 0.85 * a))))
+        put(_ring(x1, y1, 12 * s, 3 * s, (*color, int(255 * a))))
+        return
+    r = 16 * s
+    put(_ring(x0, y0, r, 2 * s, (*color, int(255 * 0.35 * a))))
+    turn = 360 * (pr["held"] % 1.0) if pr["held"] < 30 else 360
+    box = (x0 - r - 2 * s, y0 - r - 2 * s, x0 + r + 2 * s, y0 + r + 2 * s)
+    put(lambda g: g.arc(box, -90, -90 + max(2.0, turn), fill=(*color, int(255 * a)), width=max(1, round(4 * s))))
+    put(_dot(x0, y0, 5 * s, (*color, int(255 * a))))
+
+
+def _hover(put, x: float, y: float, age: float, a: float, s: float) -> None:
+    r = (13 + 4 * math.sin(age / 1.2 * math.pi * 2)) * s  # 呼吸
+    put(_ring(x, y, r, 2.5 * s, (*HOVER_COLOR, int(255 * 0.8 * a))))
+    put(_dot(x, y, 3.5 * s, (*HOVER_COLOR, int(255 * 0.8 * a))))
 
 
 def _dart(put, x: float, y: float, rot: float, s: float, alpha: float) -> None:
@@ -319,19 +500,23 @@ def _arrow(put, x: float, y: float, s: float, alpha: float) -> None:
     put(lambda g: g.polygon(pts, fill=(0, 0, 0, a), outline=(255, 255, 255, a), width=max(1, round(s))))
 
 
-def _pill(rgb: np.ndarray, text: str, cx: float, cy: float, alpha: float, s: float) -> None:
-    """页面的标签：深色半透明圆角条、细白边、白字。"""
+def _pill(rgb: np.ndarray, text: str, cx: float, cy: float, alpha: float, s: float, accent=None) -> None:
+    """页面的标签：深色半透明圆角条、细白边、白字；accent = 左边一个彩色小圆点。"""
     if alpha <= 0:
         return
     font = _font(max(8, round(13 * s)))
-    tw = font.getlength(text) + 24 * s
+    dot = 14 * s if accent else 0
+    tw = font.getlength(text) + 24 * s + dot
     hh = 13 * s
 
     def paint(put, ox, oy):
         box = (cx - tw / 2 - ox, cy - hh - oy, cx + tw / 2 - ox, cy + hh - oy)
         put(lambda g: g.rounded_rectangle(box, radius=hh, fill=(24, 24, 27, int(255 * 0.88 * alpha)),
                                           outline=(255, 255, 255, int(255 * 0.24 * alpha)), width=max(1, round(s))))
-        put(lambda g: g.text((cx - ox, cy - oy), text, font=font, fill=(255, 255, 255, int(255 * alpha)), anchor="mm"))
+        if accent:
+            put(_dot(cx - tw / 2 + 16 * s - ox, cy - oy, 4 * s, (*accent, int(255 * alpha))))
+        put(lambda g: g.text((cx + dot / 2 - ox, cy - oy), text, font=font, fill=(255, 255, 255, int(255 * alpha)),
+                             anchor="mm"))
 
     _patch(rgb, cx, cy, max(tw / 2, hh) + 4 * s, paint)
 
@@ -346,6 +531,7 @@ class FocusSounds:
         self.workers, self.sound, self.push, self.gap = workers, sound, push, 1 / fps
         self._tracks: dict[str, CursorTrack] = {}
         self._steps: dict[str, list] = {}
+        self._ops: dict[str, list] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -360,14 +546,17 @@ class FocusSounds:
         self._stop.set()
 
     def tick(self, now: float) -> None:
-        focus, self._steps = self.workers()
+        focus, got = self.workers()
+        self._steps = {w: v[0] if isinstance(v, tuple) else v for w, v in got.items()}
+        self._ops = {w: v[1] for w, v in got.items() if isinstance(v, tuple)}
         for wid in list(self._tracks):
             if wid not in self._steps:
                 del self._tracks[wid]
         for wid in self._steps:
             track = self._tracks.get(wid)
             if track is None:
-                track = self._tracks[wid] = CursorTrack(lambda w=wid: self._steps.get(w, []), lambda: False, self.sound)
+                track = self._tracks[wid] = CursorTrack(lambda w=wid: self._steps.get(w, []), lambda: False, self.sound,
+                                                        ops=lambda w=wid: self._ops.get(w, []))
             _, sounds = track.tick(now)
             if wid == focus:
                 for at, pcm in sounds:

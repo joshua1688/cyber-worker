@@ -27,14 +27,14 @@ SEND_FPS = 25             # 转发帧的上限（画面源本身约 25 帧，录
 
 class EpisodeCapture:
     def __init__(self, root: Path, frame: Callable[[], bytes | None], frame_at: Callable[[], float],
-                 keep_days: int = 3, max_bytes: int = 10 << 30, fps: int = RECORD_FPS, watermark: bool = True,
+                 max_bytes: int = 10 << 30, fps: int = RECORD_FPS, watermark: bool = True,
                  on_saved: Callable[[Path], None] | None = None,
                  cursor: Callable[[float], tuple[dict | None, list]] | None = None):
         self.root, self.frame, self.frame_at, self.on_saved, self.cursor = root, frame, frame_at, on_saved, cursor
         self._last: bytes | None = None
         self._state: dict | None = None
         self.cfg = {"root": str(root), "fps": fps, "height": RECORD_HEIGHT, "bitrate": RECORD_BITRATE,
-                    "keep_days": keep_days, "max_bytes": max_bytes, "watermark": watermark}
+                    "max_bytes": max_bytes, "watermark": watermark}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
@@ -117,10 +117,11 @@ class EpisodeCapture:
             if self._on:
                 self._send(b"M", json.dumps({"kind": kind, "text": text, "n": n}).encode())
 
-    def end(self, score=None, reason: str | None = None) -> None:
+    def end(self, score=None, reason: str | None = None, title: str = "") -> None:
+        """这一段录完。title：换一个录像名（空 = 用开始时的）。"""
         with self._lock:
             if self._on:
-                self._send(b"E", json.dumps({"score": score, "reason": reason}).encode())
+                self._send(b"E", json.dumps({"score": score, "reason": reason, "title": title}).encode())
             self._on = False
 
     def discard(self) -> None:
@@ -130,9 +131,9 @@ class EpisodeCapture:
                 self._send(b"D", b"")
             self._on = False
 
-    def close(self, reason: str | None = None, wait: float = 10) -> None:
+    def close(self, reason: str | None = None, wait: float = 10, title: str = "") -> None:
         """结束当前这一局并让子进程写完退出（最多等 wait 秒）。"""
-        self.end(reason=reason)
+        self.end(reason=reason, title=title)
         self._stop.set()
         proc = self._proc
         if proc is None:

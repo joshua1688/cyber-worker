@@ -2,7 +2,7 @@
 与父进程隔离 PyAV（studio 进程里有 OpenCV，两者自带的 FFmpeg 设备库在 macOS 上类名冲突）；这里不用 OpenCV。
 
 消息帧：1 字节类型 + 4 字节大端长度 + 载荷。
-  S  开始一局：JSON {root, game, round, title, fps, height, bitrate, keep_days, max_bytes, watermark}（round 为 null = 不分局）
+  S  开始一局：JSON {root, game, round, title, fps, height, bitrate, max_bytes, watermark}（round 为 null = 不分局）
   F  一帧：8 字节大端 double 时间戳（秒，单调时钟）+ JPEG / PNG 字节
   A  一段声音：8 字节大端 double 时间戳（这段第一个采样，单调时钟）+ int16 交错立体声 48 kHz
   C  光标：JSON（broadcast.cursor.CursorTrack.tick 的状态，null = 不画），之后的帧都照它画
@@ -89,9 +89,10 @@ def main() -> int:
                 rec.mark(m.get("kind", ""), m.get("text", ""), int(m.get("n") or 0))
             elif kind == b"E":
                 e = json.loads(body) if body else {}
-                if rec is not None and rec.recording and (p := rec.end(e.get("score"), e.get("reason"))) is not None:
+                title = str(e.get("title") or "")  # 做完才定的录像名
+                if rec is not None and rec.recording and (p := rec.end(e.get("score"), e.get("reason"), title)) is not None:
                     _say(saved=str(p))
-                    prune(Path(cfg["root"]), int(cfg.get("keep_days", 3)), int(cfg.get("max_bytes", 10 << 30)))
+                    prune(Path(cfg["root"]), int(cfg.get("max_bytes", 10 << 30)))
                 rec, cfg = None, {}
             elif kind == b"D":
                 if rec is not None:

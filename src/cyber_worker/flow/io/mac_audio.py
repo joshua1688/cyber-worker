@@ -16,6 +16,8 @@ import objc
 import ScreenCaptureKit as SC
 from Foundation import NSObject
 
+from cyber_worker.flow.io import sc_streams
+
 RATE = 48_000
 CHANNELS = 2
 NON_INTERLEAVED = 0x20  # kAudioFormatFlagIsNonInterleaved
@@ -116,6 +118,7 @@ class AppAudioTap:
             return False
         started = threading.Event()
         self._stream.startCaptureWithCompletionHandler_(lambda _e: started.set())
+        sc_streams.track(self)  # 退出前停掉
         started.wait(WAIT)
         return True
 
@@ -124,6 +127,7 @@ class AppAudioTap:
         return self._out.chunks if self._out is not None else 0
 
     def stop(self) -> None:
+        sc_streams.untrack(self)
         stream, self._stream = self._stream, None
         if stream is not None:
             done = threading.Event()
