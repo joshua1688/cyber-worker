@@ -20,6 +20,7 @@ from cyber_worker.flow.agent.common import (
     left,
     off_screen,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Job,
     Run,
@@ -234,3 +235,13 @@ class JobControl:
             job.stop.set()
             if job.thread is not None:
                 job.thread.join(5)
+
+
+@tool("wait_agent")
+def _do_wait_agent(rt, c: Turn) -> None:
+    c.done.append(rt._wait_agent(c.run, c.args.get("timeout_ms")))
+
+
+@tool("job_kill")
+def _do_job_kill(rt, c: Turn) -> None:
+    c.done.append(rt._job_kill(str(c.args.get("job", ""))))

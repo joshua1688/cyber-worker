@@ -17,7 +17,6 @@ import traceback
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +29,9 @@ from cyber_worker.engine.humanize import STICKER_MARK, plain, without_mark
 from cyber_worker.engine.lessons import worth_learning
 from cyber_worker.engine.links import complete_links
 from cyber_worker.engine.ports.llm import cancel_on, meter_on
-from cyber_worker.flow import kit, run_trace
+from cyber_worker.flow import run_trace
 from cyber_worker.flow import walk as walking
+from cyber_worker.flow.agent import registry
 from cyber_worker.flow.agent.background_io import (  # noqa: F401
     DOUBLE_SEC,
     MOVE_TIME,
@@ -61,17 +61,27 @@ from cyber_worker.flow.agent.capture import (  # noqa: F401
     record_title,
 )
 from cyber_worker.flow.agent.common import (  # noqa: F401
+    _SUBMIT_LIKE,
+    ATTACH_HINT,
     DRAG_HOLD,
     DRAG_STEPS,
+    FIND_INLINE,
+    FIND_SHOW,
     GRAB_CHECK,
+    HOLD_NOTE,
     NEW_TEXT_CHARS,
     NEW_TEXTS,
+    NOT_PLAIN,
     PRESS_GAP,
+    REPEAT_PROGRESS,
     SETTLE,
     VIEWED_MAX,
     _human_drag,
     _on_screen,
+    _plain_key,
     _shot,
+    _Sub,
+    _submits,
     new_texts,
     off_screen,
     remember_viewed,
@@ -115,6 +125,7 @@ from cyber_worker.flow.agent.recording import (  # noqa: F401
     LOOKALIKE,
     _Recording,
 )
+from cyber_worker.flow.agent.registry import Turn
 from cyber_worker.flow.agent.secrets import (  # noqa: F401
     CODED,
     SECRET_KINDS,
@@ -300,7 +311,6 @@ from cyber_worker.flow.agent.tools.read import (  # noqa: F401
 from cyber_worker.flow.agent.tools.screen import (  # noqa: F401
     _OPEN_VERB,
     _RESET,
-    _SUBMIT_LIKE,
     ACTIVE_MAX,
     ALREADY_CLEAR,
     BLIND,
@@ -392,11 +402,9 @@ WARM_WAIT = 15.0  # 要开程序时，先建的虚拟屏最多再等它多久
 # 一句话里有这些字，多半要动手：先把虚拟屏建上（问问题、聊天不建）
 _HANDS = re.compile(r"打开|启动|玩|点击|点开|点一下|按一下|发(?:给|送|一条|消息)|回复|搜|填|输入|算一下|计算"
                     r"|查一下|关掉|关闭|删掉|删除|改成|下载|上传|播放|登录|拼好|下棋|用.{1,8}(?:算|搜|发|打开|填|写)")
-NOT_PLAIN = {"enter", "return", "回车", "esc", "escape"}
 SINGLE_PRESSES = 4  # 连着单按这么多下（多是游戏），提醒一次可以一次规划几步
 BATCH_HINT = ("已经一下一下做了好几次。规则清楚、接下来几步都确定时（前面的路看得到、推出了好几个安全的格子），"
               "用 steps 一次连着做完，做到下一个要重新判断的地方为止；看不清才一步一步试")
-HOLD_NOTE = "要发出去之前，用户又说了话：这一步先没做。先看用户补充的话，按新的要求重新决定"
 _COUNTED = re.compile(r"一共读到 (\d+) 段")
 _TOTAL = re.compile(r"(?:一共|总共|共计|共有|全部|所有|共)\s*(\d+)\s*(?:条|个|篇|则|楼)")
 HISTORY = 6  # 记住最近几轮对话，「再来一个」才听得懂
@@ -430,9 +438,6 @@ def cv2_absdiff(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 MOVE_GAP = 0.04  # 按着挪的位置最多每这么多秒记一条（中间的只留最新的）
 
 
-REPEAT_PROGRESS = 5  # 一口气做这么多步以上，卡片上才写「第 i / n 步」
-
-
 # 一看就要动手的：不走闲聊的短路，直接按完整流程想
 _INPUT = re.compile(r"(?i:https?://)|(?i:\.(?:mp4|mov|mkv|webm|avi|m4v))\b")  # 链接、视频文件：格式上就看得出要动手
 
@@ -453,9 +458,6 @@ def goes_on(text: str, last_was_task: bool) -> bool:
     return last_was_task and bool(_GO_ON.search(text))
 
 
-FIND_INLINE = 5  # find 找到这么多处以上，就把每一处的字直接交给模型
-FIND_SHOW = 300  # find 一次最多交回多少处
-ATTACH_HINT = "要把这些原样给用户：finish 写 attach: \"found\"，result 只写一两句说明，程序把找到的全部原文附在后面，不用你抄"
 OFF_SCREEN = {"read_clipboard", "write_clipboard",
               "finish", "fail", "ask_user", "to_review", "app_query", "app_do", "calc", "wait_agent", "job_kill",
               "video_download", "video_brief", "video_edit", "video_find", "show", "web_search", "web_fetch", "web_list"}
@@ -612,37 +614,6 @@ def typed_unseen(one: dict, variables: dict, read: list[str]) -> list[str]:
     values = {**variables, **(args.get("inputs") if isinstance(args.get("inputs"), dict) else {})}
     text = re.sub(r"\{([^{}]+)\}", lambda m: str(values.get(m.group(1), m.group(0))), str(args.get("text", "")))
     return unseen_numbers(text, read)
-
-
-def _submits(one: dict, seen: dict) -> bool:
-    """这一步会把东西发出去 / 提交出去：点「发送」「发表」这类按钮，或按回车。"""
-    if not isinstance(one, dict):
-        return False
-    args = one.get("args") or {}
-    if one.get("tool") == "press_key":
-        return str(args.get("key", "")).strip().casefold() in NOT_PLAIN - {"esc", "escape"}
-    if one.get("tool") != "click":
-        return False
-    target = str(args.get("target", ""))
-    return bool(_SUBMIT_LIKE.search(seen.get(target, target)))
-
-
-def _plain_key(one: dict) -> bool:
-    """连按时可以不等画面的键：组合键可能是复制粘贴，回车可能发出去，都要看结果。"""
-    if not isinstance(one, dict) or one.get("tool") != "press_key":
-        return False
-    key = str((one.get("args") or {}).get("key", "")).strip().casefold()
-    return bool(key) and key not in NOT_PLAIN and ("+" not in key or key == "+")
-
-
-@dataclass
-class _Sub:
-    """一次多步里的一步。"""
-
-    tool: str
-    args: dict
-    think: str
-    quick: bool = False  # 连按里不是最后一下：只按，不等画面
 
 
 MISMATCH_NOTE = ("提醒：刚才这一下和预想的不一样。先别照原来的打算接着做、也别只改一点点再来一遍：先重新看一眼，"
@@ -1976,123 +1947,16 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
                 if "://" in target and ready and "失败" not in done[-1]:
                     acted = True  # 打开网址就是这次做的事：画面上的搜索结果不是上次留下的
                 continue
-            if d.tool in ("app_query", "app_do"):
-                done.append(self._app_tool(run, d.tool, a, said=" ".join([run.text, *steers])))
-                continue
-            if d.tool in ("web_search", "web_fetch", "web_list"):
-                done.append(self._web_tool(run, d.tool, a, d.think, stop))
-                continue
-            if d.tool in ("read_clipboard", "write_clipboard"):
-                done.append(self._clipboard(run, d))
-                continue
-            if d.tool == "download_file":
-                done.append(self._download_file(run, d, driver))
-                continue
-            if d.tool == "calc":
-                try:
-                    got = kit.calc(str(a.get("expr", "")), a.get("numbers"), str(a.get("op") or "sum"))
-                    done.append(f"算：{a.get('expr') or a.get('op')} = {got}")
-                except (ValueError, KeyError, SyntaxError, ZeroDivisionError, TypeError) as e:
-                    done.append(f"算 失败：{e}")
-                continue
-            if d.tool == "wait_agent":
-                done.append(self._wait_agent(run, a.get("timeout_ms")))
-                continue
-            if d.tool == "job_kill":
-                done.append(self._job_kill(str(a.get("job", ""))))
-                continue
-            if d.tool in ("video_brief", "video_edit", "video_download", "video_find"):  # 不用窗口：视频帮手在后台做
-                start = {"video_brief": self._start_video, "video_edit": self._start_edit, "video_download": self._start_fetch,
-                         "video_find": self._start_find}
-                done.append(start[d.tool](run, d))
-                acted = True
-                continue
-            if driver is None or not ready:  # 没打开成功就没有窗口可操作
+            handler = registry.get(d.tool)
+            needs_window = handler is None or handler.window
+            if needs_window and (driver is None or not ready):  # 没打开成功就没有窗口可操作
                 done.append(f"{d.tool} 失败：还没有打开任何程序。上一个打不开就换一个，或者用 fail 说明")
                 continue
-            if d.tool == "play_game":
-                done.append(self._start_game(run, d, driver, held.get("display")))
-                acted = True
-                continue
-            if d.tool in ("grid", "route", "read_all", "wait_for", "walk"):
-                done.append(self._kit(run, d, driver, viewed, rec if building else None))
-                acted = True  # 真读过、走过了：画面上的不是上次留下的
-                continue
-            if d.tool == "zoom":
-                done.append(self._zoom(run, d, driver))
-                continue
-            if d.tool in ("click_look", "drag_look") and rec is not None:
-                rec.unreplayable = True
-            if d.tool == "click_look":
-                looks = [str(x) for x in a.get("looks") or [] if str(x).strip()] or [str(a.get("look") or "")]
-                areas = {}  # 依次点几样：多半在同一块里，那一块只找一次
-                rest = {k: v for k, v in a.items() if k not in ("look", "looks")}
-                for i, look in enumerate(looks):
-                    if i and not self._inbox.empty():  # 点到一半你说话了：先听你的
-                        done.append(HOLD_NOTE)
-                        break
-                    done.append(self._click_look(run, _Sub("click_look", {**rest, "look": look}, d.think), driver, screen,
-                                                 areas if len(looks) > 1 else None))
-                    if "没找到这样的东西" in done[-1] or "失败" in done[-1]:
-                        break
-                continue
-            if d.tool == "drag_look":
-                done.append(self._drag_look(run, d, driver, screen))
-                continue
-            if d.tool == "find":
-                text, pattern = str(a.get("text", "")), str(a.get("pattern", ""))
-                extra = {k: a[k] for k in ("pattern", "role", "exact", "within") if a.get(k)}
-                what = text or pattern or f"所有 {a.get('role')}"
-                self._begin(run, f"找「{what}」", d.think)
-                try:
-                    found = driver.find(text, **extra) if extra else driver.find(text)
-                except (re.error, LiveError) as e:
-                    done.append(f"找「{what}」失败：{e}")
-                    continue
-                items = getattr(driver, "found_items", None)
-                pairs = items() if items is not None else [("", t) for t in getattr(driver, "found", lambda: [])()]
-                run.found = [t for _, t in pairs]
-                acted = True  # 读过整个窗口：画面上的是这次看到的，不是上次留下的
-                self._progress(run, card_progress(f"找「{what[:12]}」", side=f"找到 {found} 处"))
-                self._callouts(run, [{"ref": r, "n": i, "note": " ".join(t.split())[:24]}
-                                     for i, (r, t) in enumerate(pairs, 1) if r], driver, screen)
-                if found and (extra or found > FIND_INLINE):  # 一批：每一处带编号原样交给它（按页面顺序），不用再滚着读
-                    shown = [f"{r} {t}".strip() for r, t in pairs[:FIND_SHOW]]
-                    more = f"（只列了前 {FIND_SHOW} 处）" if len(pairs) > FIND_SHOW else ""
-                    done.append(f"找「{what}」：整页找到 {found} 处，按页面顺序{more}（前面是编号，可以直接点）：\n"
-                                + planner.as_data("\n".join(shown))
-                                + f"\n{ATTACH_HINT}")
-                else:
-                    done.append(f"找「{what}」：找到 {found} 项，排在当前画面最前面" if found
-                                else f"找「{what}」：整页都没有，可能不在这个窗口、或写法不一样")
-                continue
-            if d.tool == "extract":
-                done.append(self._extract(run, d, driver, screen))
-                acted = True
-                continue
-            if d.tool == "steps":  # 一次决定好几步，中间不再问模型：错了就停，把情况交回去
-                planned, areas = dict(seen), {}
-                batch = a.get("list") or []  # 不限步数：失败、点了没反应、用户插话、急停都会停下
-                for i, one in enumerate(batch):
-                    if _submits(one, planned) and not self._inbox.empty():
-                        done.append(HOLD_NOTE)
-                        break
-                    if made_up(one):
-                        break
-                    if len(batch) >= REPEAT_PROGRESS:
-                        self._progress(run, card_progress(f"第 {i + 1} / {len(batch)} 步", done=i, total=len(batch)))
-                    sub = _Sub(str(one.get("tool", "")), one.get("args") or {}, d.think,
-                               i + 1 < len(batch) and _plain_key(one) and _plain_key(batch[i + 1]))
-                    if sub.tool == "click_look":  # 按看到的点也能连着做（「依次点击：足球、甜甜圈、蝴蝶」）
-                        if rec is not None:
-                            rec.unreplayable = True
-                        done.append(self._click_look(run, sub, driver, screen, areas))
-                    else:
-                        self._act(run, sub, driver, screen, variables, done, planned, rec if building else None)
-                    if "没找到这样的东西" in done[-1]:
-                        break
-                    if (done[-1].endswith(("（画面没有变化）", f"（{BLIND}）")) and sub.tool == "click") or "失败" in done[-1]:
-                        break
+            if handler is not None:  # 注册表里的工具：交给它，结果写进 done
+                turn = Turn(run, d, driver, screen, done, held, stop, viewed, dict(seen), variables, rec, building,
+                            list(steers), typed_check=made_up)
+                handler.run(self, turn)
+                acted = acted or turn.acted
                 continue
             if made_up({"tool": d.tool, "args": a}):
                 continue

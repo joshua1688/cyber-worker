@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -101,3 +103,55 @@ def remember_viewed(viewed: dict[str, None], screen) -> None:
     for _, text in screen:
         if len(text.strip()) >= 2:
             viewed.setdefault(text.strip())
+
+
+NOT_PLAIN = {"enter", "return", "回车", "esc", "escape"}
+
+
+HOLD_NOTE = "要发出去之前，用户又说了话：这一步先没做。先看用户补充的话，按新的要求重新决定"
+
+
+REPEAT_PROGRESS = 5  # 一口气做这么多步以上，卡片上才写「第 i / n 步」
+
+
+FIND_INLINE = 5  # find 找到这么多处以上，就把每一处的字直接交给模型
+
+
+FIND_SHOW = 300  # find 一次最多交回多少处
+
+
+ATTACH_HINT = "要把这些原样给用户：finish 写 attach: \"found\"，result 只写一两句说明，程序把找到的全部原文附在后面，不用你抄"
+
+
+def _submits(one: dict, seen: dict) -> bool:
+    """这一步会把东西发出去 / 提交出去：点「发送」「发表」这类按钮，或按回车。"""
+    if not isinstance(one, dict):
+        return False
+    args = one.get("args") or {}
+    if one.get("tool") == "press_key":
+        return str(args.get("key", "")).strip().casefold() in NOT_PLAIN - {"esc", "escape"}
+    if one.get("tool") != "click":
+        return False
+    target = str(args.get("target", ""))
+    return bool(_SUBMIT_LIKE.search(seen.get(target, target)))
+
+
+def _plain_key(one: dict) -> bool:
+    """连按时可以不等画面的键：组合键可能是复制粘贴，回车可能发出去，都要看结果。"""
+    if not isinstance(one, dict) or one.get("tool") != "press_key":
+        return False
+    key = str((one.get("args") or {}).get("key", "")).strip().casefold()
+    return bool(key) and key not in NOT_PLAIN and ("+" not in key or key == "+")
+
+
+@dataclass
+class _Sub:
+    """一次多步里的一步。"""
+
+    tool: str
+    args: dict
+    think: str
+    quick: bool = False  # 连按里不是最后一下：只按，不等画面
+
+
+_SUBMIT_LIKE = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)

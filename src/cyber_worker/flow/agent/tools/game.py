@@ -20,6 +20,7 @@ from cyber_worker.flow.agent.base import (
 from cyber_worker.flow.agent.jobs import (
     GAME_EVENT,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Job,
     Run,
@@ -226,3 +227,9 @@ class GameTools:
         except Exception as e:  # noqa: BLE001 —— 声音是锦上添花，出错照样录画面、推流
             print(f"没抓到游戏声音：{type(e).__name__}: {e}", file=sys.stderr)
         return None
+
+
+@tool("play_game", window=True)
+def _do_play_game(rt, c: Turn) -> None:
+    c.done.append(rt._start_game(c.run, c.d, c.driver, c.held.get("display")))
+    c.acted = True

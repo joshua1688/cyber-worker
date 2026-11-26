@@ -21,9 +21,13 @@ from cyber_worker.flow.agent.base import (
     Rect,
 )
 from cyber_worker.flow.agent.common import (
+    ATTACH_HINT,
+    FIND_INLINE,
+    FIND_SHOW,
     left,
     remember_viewed,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
     Step,
@@ -678,3 +682,60 @@ class ReadTools:
                 return again
             shot = again
         return shot
+
+
+@tool("grid", "route", "read_all", "wait_for", "walk", window=True)
+def _do_kit(rt, c: Turn) -> None:
+    c.done.append(rt._kit(c.run, c.d, c.driver, c.viewed, c.recording))
+    c.acted = True  # 真读过、走过了：画面上的不是上次留下的
+
+
+@tool("extract", window=True)
+def _do_extract(rt, c: Turn) -> None:
+    c.done.append(rt._extract(c.run, c.d, c.driver, c.screen))
+    c.acted = True
+
+
+@tool("read_clipboard", "write_clipboard")
+def _do_clipboard(rt, c: Turn) -> None:
+    c.done.append(rt._clipboard(c.run, c.d))
+
+
+@tool("calc")
+def _do_calc(rt, c: Turn) -> None:
+    a = c.args
+    try:
+        got = kit.calc(str(a.get("expr", "")), a.get("numbers"), str(a.get("op") or "sum"))
+        c.done.append(f"算：{a.get('expr') or a.get('op')} = {got}")
+    except (ValueError, KeyError, SyntaxError, ZeroDivisionError, TypeError) as e:
+        c.done.append(f"算 失败：{e}")
+
+
+@tool("find", window=True)
+def _do_find(rt, c: Turn) -> None:
+    a, run, driver, done = c.args, c.run, c.driver, c.done
+    text, pattern = str(a.get("text", "")), str(a.get("pattern", ""))
+    extra = {k: a[k] for k in ("pattern", "role", "exact", "within") if a.get(k)}
+    what = text or pattern or f"所有 {a.get('role')}"
+    rt._begin(run, f"找「{what}」", c.d.think)
+    try:
+        found = driver.find(text, **extra) if extra else driver.find(text)
+    except (re.error, LiveError) as e:
+        done.append(f"找「{what}」失败：{e}")
+        return
+    items = getattr(driver, "found_items", None)
+    pairs = items() if items is not None else [("", t) for t in getattr(driver, "found", lambda: [])()]
+    run.found = [t for _, t in pairs]
+    c.acted = True  # 读过整个窗口：画面上的是这次看到的，不是上次留下的
+    rt._progress(run, card_progress(f"找「{what[:12]}」", side=f"找到 {found} 处"))
+    rt._callouts(run, [{"ref": r, "n": i, "note": " ".join(t.split())[:24]}
+                       for i, (r, t) in enumerate(pairs, 1) if r], driver, c.screen)
+    if found and (extra or found > FIND_INLINE):  # 一批：每一处带编号原样交给它（按页面顺序），不用再滚着读
+        shown = [f"{r} {t}".strip() for r, t in pairs[:FIND_SHOW]]
+        more = f"（只列了前 {FIND_SHOW} 处）" if len(pairs) > FIND_SHOW else ""
+        done.append(f"找「{what}」：整页找到 {found} 处，按页面顺序{more}（前面是编号，可以直接点）：\n"
+                    + planner.as_data("\n".join(shown))
+                    + f"\n{ATTACH_HINT}")
+    else:
+        done.append(f"找「{what}」：找到 {found} 项，排在当前画面最前面" if found
+                    else f"找「{what}」：整页都没有，可能不在这个窗口、或写法不一样")

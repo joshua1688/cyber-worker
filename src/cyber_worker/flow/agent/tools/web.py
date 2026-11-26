@@ -18,6 +18,7 @@ from cyber_worker.flow.agent.base import (
 from cyber_worker.flow.agent.common import (
     left,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Job,
     Run,
@@ -612,3 +613,13 @@ class WebTools:
         """下载卡片上抓取清单那一行现在的样子（文件挪走了就没了）。"""
         path = self._list_files.get(key)
         return list_row(key, Path(path)) if path and Path(path).exists() else None
+
+
+@tool("web_search", "web_fetch", "web_list")
+def _do_web(rt, c: Turn) -> None:
+    c.done.append(rt._web_tool(c.run, c.d.tool, c.args, c.d.think, c.stop))
+
+
+@tool("download_file")
+def _do_download_file(rt, c: Turn) -> None:
+    c.done.append(rt._download_file(c.run, c.d, c.driver))

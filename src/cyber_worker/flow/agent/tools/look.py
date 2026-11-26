@@ -16,16 +16,19 @@ from cyber_worker.flow.agent.base import (
 )
 from cyber_worker.flow.agent.common import (
     DRAG_HOLD,
+    HOLD_NOTE,
     PRESS_GAP,
     SETTLE,
     _human_drag,
     _on_screen,
     _shot,
+    _Sub,
     new_texts,
 )
 from cyber_worker.flow.agent.recording import (
     _Recording,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
 )
@@ -791,3 +794,33 @@ class LookTools:
             return dict(driver.elements()).get(ref, ref)
         except (LiveError, AttributeError):
             return ref
+
+
+@tool("zoom", window=True)
+def _do_zoom(rt, c: Turn) -> None:
+    c.done.append(rt._zoom(c.run, c.d, c.driver))
+
+
+@tool("click_look", window=True)
+def _do_click_look(rt, c: Turn) -> None:
+    if c.rec is not None:
+        c.rec.unreplayable = True  # 当场看画面定的位置：存成流程回放不了
+    a = c.args
+    looks = [str(x) for x in a.get("looks") or [] if str(x).strip()] or [str(a.get("look") or "")]
+    areas = {}  # 依次点几样：多半在同一块里，那一块只找一次
+    rest = {k: v for k, v in a.items() if k not in ("look", "looks")}
+    for i, look in enumerate(looks):
+        if i and not rt._inbox.empty():  # 点到一半你说话了：先听你的
+            c.done.append(HOLD_NOTE)
+            break
+        c.done.append(rt._click_look(c.run, _Sub("click_look", {**rest, "look": look}, c.d.think), c.driver, c.screen,
+                                     areas if len(looks) > 1 else None))
+        if "没找到这样的东西" in c.done[-1] or "失败" in c.done[-1]:
+            break
+
+
+@tool("drag_look", window=True)
+def _do_drag_look(rt, c: Turn) -> None:
+    if c.rec is not None:
+        c.rec.unreplayable = True
+    c.done.append(rt._drag_look(c.run, c.d, c.driver, c.screen))

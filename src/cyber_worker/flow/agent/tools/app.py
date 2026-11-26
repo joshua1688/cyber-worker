@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
 )
@@ -47,3 +48,8 @@ class AppTools:
                     run.cards.append(got["card"])
                 self.version += 1
         return f"改了：{got['say']}" if got["card"] else got["say"]
+
+
+@tool("app_query", "app_do")
+def _do_app(rt, c: Turn) -> None:
+    c.done.append(rt._app_tool(c.run, c.d.tool, c.args, said=" ".join([c.run.text, *c.steers])))

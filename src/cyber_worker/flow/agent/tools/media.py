@@ -19,6 +19,7 @@ from cyber_worker.engine.video_find import Hit
 from cyber_worker.flow.agent.jobs import (
     job_progress,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Job,
     Run,
@@ -843,3 +844,12 @@ class MediaTools:
         """分析过的视频的名字和总结（规划时给模型看的视频清单就来自这里）。"""
         root = Path(self.video_dir or VIDEO_OUT)
         return [f"{b.parent.name} {library.about(b.parent, 2000)}" for b in library.briefs(root)]
+
+
+@tool("video_brief", "video_edit", "video_download", "video_find")
+def _do_video(rt, c: Turn) -> None:
+    """不用窗口：视频帮手在后台做。"""
+    start = {"video_brief": rt._start_video, "video_edit": rt._start_edit, "video_download": rt._start_fetch,
+             "video_find": rt._start_find}
+    c.done.append(start[c.d.tool](c.run, c.d))
+    c.acted = True

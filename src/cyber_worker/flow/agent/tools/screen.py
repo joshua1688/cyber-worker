@@ -22,18 +22,25 @@ from cyber_worker.flow.agent.base import (
     Rect,
 )
 from cyber_worker.flow.agent.common import (
+    _SUBMIT_LIKE,
     DRAG_HOLD,
+    HOLD_NOTE,
     NEW_TEXT_CHARS,
     NEW_TEXTS,
     PRESS_GAP,
+    REPEAT_PROGRESS,
     SETTLE,
     _human_drag,
     _on_screen,
+    _plain_key,
+    _Sub,
+    _submits,
     new_texts,
 )
 from cyber_worker.flow.agent.recording import (
     _Recording,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.secrets import (
     SECRET_REF,
 )
@@ -45,6 +52,7 @@ from cyber_worker.flow.agent.tools.read import (
     END_MARK,
     KEY_GAP,
     SETTLE_POLL,
+    card_progress,
 )
 from cyber_worker.flow.agent.tools.web import (
     READ_MAX,
@@ -67,9 +75,6 @@ QUIT_NOTE = "做完程序就退出了，多半是这一下让它关的。画面�
 
 
 EDGE_LOADS = 20  # 一下滚到头时，最多等这么多批「加载更多」
-
-
-_SUBMIT_LIKE = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)
 
 
 EDGE_NAMES = {"down": "滚到底", "up": "滚到顶", "left": "滚到最左", "right": "滚到最右"}
@@ -660,3 +665,31 @@ class ScreenTools:
             step.glide = keys
             self.version += 1
         return wait
+
+
+@tool("steps", window=True)
+def _do_steps(rt, c: Turn) -> None:
+    """一次决定好几步，中间不再问模型：错了就停，把情况交回去。"""
+    run, done = c.run, c.done
+    planned, areas = dict(c.seen), {}
+    batch = c.args.get("list") or []  # 不限步数：失败、点了没反应、用户插话、急停都会停下
+    for i, one in enumerate(batch):
+        if _submits(one, planned) and not rt._inbox.empty():
+            done.append(HOLD_NOTE)
+            break
+        if c.typed_check(one):
+            break
+        if len(batch) >= REPEAT_PROGRESS:
+            rt._progress(run, card_progress(f"第 {i + 1} / {len(batch)} 步", done=i, total=len(batch)))
+        sub = _Sub(str(one.get("tool", "")), one.get("args") or {}, c.d.think,
+                   i + 1 < len(batch) and _plain_key(one) and _plain_key(batch[i + 1]))
+        if sub.tool == "click_look":  # 按看到的点也能连着做（「依次点击：足球、甜甜圈、蝴蝶」）
+            if c.rec is not None:
+                c.rec.unreplayable = True
+            done.append(rt._click_look(run, sub, c.driver, c.screen, areas))
+        else:
+            rt._act(run, sub, c.driver, c.screen, c.variables, done, planned, c.recording)
+        if "没找到这样的东西" in done[-1]:
+            break
+        if (done[-1].endswith(("（画面没有变化）", f"（{BLIND}）")) and sub.tool == "click") or "失败" in done[-1]:
+            break
