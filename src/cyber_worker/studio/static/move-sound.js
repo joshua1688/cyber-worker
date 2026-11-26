@@ -136,7 +136,7 @@ const MoveSound = (() => {
   ];
 
   function start(table, level, v) {
-    if (!allowed || !ready()) return;
+    if (!allowed || mediaPlaying() || !ready()) return;  // 在看视频：招式的声音不响
     stop();
     (table[level] || table[0])(ctx.currentTime + 0.01, v);
   }

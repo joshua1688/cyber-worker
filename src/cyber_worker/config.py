@@ -46,7 +46,6 @@ class AssistantConfig(BaseModel):
 
 class RecordingConfig(BaseModel):
     enabled: bool = True  # 玩游戏时每局自动录像
-    keep_days: int = 3  # 录像保留天数，更早的自动删掉
     max_gb: float = 10  # 录像总大小上限，超出先删最旧的
 
 

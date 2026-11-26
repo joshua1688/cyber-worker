@@ -71,6 +71,17 @@ def test_unsure_fact_says_its_hunch_then_goes_to_check():
     assert quick_chat(FakeLLM('{"route": "task"}'), "帮我打开微信") is None
 
 
+def test_chat_sees_what_is_on_hand_and_hands_work_over_with_what_it_understood():
+    """聊天和干活是同一个助手：聊天看得到手头的清单；要动手就切过去，读懂的意思一起交过去。"""
+    from cyber_worker.engine.chat import Hunch, quick_chat
+    hand = ("最近抓到的清单：", "清单 1「分类」（https://ex.com，2 条，20:42 抓的）：", "  1. 甲片", "  2. 乙片 三上")
+    llm = FakeLLM('{"route": "task", "intent": "下载清单 1 第 2 条：乙片 三上"}')
+    assert quick_chat(llm, "就这部吧", on_hand=hand) == Hunch("", "下载清单 1 第 2 条：乙片 三上")
+    assert "2. 乙片 三上" in llm.asked[0][1].content
+    told = FakeLLM('{"route": "task", "say": "我查一下", "intent": "查香山几点开门"}')
+    assert quick_chat(told, "香山几点开门") == Hunch("我查一下", "查香山几点开门")
+
+
 def test_say_keeps_a_leading_quote():
     from cyber_worker.engine.chat import say
     assert say("> 别太怂也别太冲\n先稳住  说周六\n上午\n\n好的   呀") == "> 别太怂也别太冲\n先稳住 说周六 上午\n\n好的 呀"
@@ -83,3 +94,13 @@ def test_invented_weather_is_checked_only_when_the_topic_is_live():
     assert check_live_facts(llm, "好冷啊今天", "杭州这周五开始冷了\n\n冷就多穿点") == "冷就多穿点"
     quiet = FakeLLM('{"answer": "不该问"}')
     assert check_live_facts(quiet, "今天心情不错", "那挺好") == "那挺好" and not quiet.asked  # 不像实时的事：不多问
+
+
+def test_quick_chat_can_guess_the_next_line_but_never_a_risky_one():
+    """闲聊快路也能猜你下一句（视频名字是自动起的 → 猜你要改名）；发消息、删东西这类不替你起头。"""
+    from cyber_worker.engine.chat import quick_chat
+    got = quick_chat(FakeLLM('{"route": "chat", "answer": "讲的是去理塘的一路", "suggest": "把 player-3 改名叫理塘之旅"}'),
+                     "player-3 讲的啥")
+    assert got == "讲的是去理塘的一路" and got.suggest == "把 player-3 改名叫理塘之旅"
+    risky = quick_chat(FakeLLM('{"route": "chat", "answer": "好", "suggest": "把它删了"}'), "嗯")
+    assert risky == "好" and not getattr(risky, "suggest", "")

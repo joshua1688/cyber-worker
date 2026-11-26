@@ -35,9 +35,12 @@ def _install_games() -> None:
 
 
 def _install_cover(user_data: Path) -> None:
-    from cyber_worker.studio.cover import install_all
+    from cyber_worker.studio.cover import BROWSER, app_path, install_all, ready
 
-    install_all(user_data)  # 全屏窗口、直播场景窗口
+    install_all(user_data)  # 全屏窗口、直播场景窗口、后台网页、助手的浏览器
+    if sys.platform == "darwin" and ready(user_data, BROWSER):  # 打开网页用助手自己的浏览器；没编好就还用 Safari
+        from cyber_worker.flow.io import mac_live
+        mac_live.use_browser(app_path(user_data, BROWSER))
 
 
 def cmd_studio(args) -> int:
@@ -52,13 +55,52 @@ def cmd_studio(args) -> int:
     api.state.studio.install_defaults()  # 项目自带的流程（给本项目点个赞）：没有就装上，删了补回来
     threading.Thread(target=_install_games, daemon=True).start()  # 自带的小游戏（贪吃蛇）：第一次要编译几十秒，不挡启动
     threading.Thread(target=_install_cover, args=(app.user_data.resolve(),), daemon=True).start()  # macOS 的全屏窗口
+    st = api.state.studio
+    st.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景页、助手浏览器的「交还给助手」都按它访问工作室
+    st.live.handback_url = f"{st.base_url}/api/assistant/handback"
     hk = app.hotkeys
     print(f"studio：http://127.0.0.1:{args.port}    录制开关：{hk.effective('record')}    "
           f"急停：{hk.effective('panic')}")
     for note in hk.notes.values():
         print(f"注意：{note}")
-    uvicorn.run(api, host="127.0.0.1", port=args.port, log_level="warning")
+    _dump_on_signal()
+    # 优雅关闭最多等 GRACEFUL 秒：页面上的长连接（WebSocket、直播画面）不会自己断，不设时限就一直等着，端口关了进程却不退
+    uvicorn.run(api, host="127.0.0.1", port=args.port, log_level="warning", timeout_graceful_shutdown=GRACEFUL)
+    _exit_watchdog(app.user_data)
     return 0
+
+
+GRACEFUL = 5      # Ctrl+C 后等连接自己断开最多几秒
+EXIT_WAIT = 5.0   # 服务停了以后还没退出（线程卡在模型请求、网络读取上）：等这么久就记下各线程卡在哪，强制退出
+
+
+def _dump_on_signal() -> None:
+    """kill -USR1 <pid>：把所有线程现在卡在哪打到终端（查卡住时用，不影响运行）。"""
+    import faulthandler
+    import signal
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
+
+
+def _exit_watchdog(user_data: Path) -> None:
+    """退出看门狗：服务停了以后 EXIT_WAIT 秒还没退出，把各线程的调用栈写进 user_data/logs/exit-hang.log，然后强制退出。"""
+    import faulthandler
+    import os
+    import time
+
+    def bark() -> None:
+        time.sleep(EXIT_WAIT)
+        try:
+            folder = user_data / "logs"
+            folder.mkdir(parents=True, exist_ok=True)
+            with open(folder / "exit-hang.log", "a", encoding="utf-8") as f:
+                f.write(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} 退出卡住，各线程：\n")
+                f.flush()
+                faulthandler.dump_traceback(file=f, all_threads=True)
+            print(f"退出卡住了 {EXIT_WAIT:.0f} 秒，已强制退出（卡在哪记在 {folder / 'exit-hang.log'}）", file=sys.stderr)
+        finally:
+            os._exit(0)
+    threading.Thread(target=bark, daemon=True, name="exit-watchdog").start()
 
 
 def cmd_record(args) -> int:

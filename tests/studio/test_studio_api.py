@@ -571,17 +571,16 @@ def test_settings_apply_immediately_and_persist(client, tmp_path):
 
 
 def test_recording_settings_reach_the_assistant_and_persist(client, tmp_path):
-    """设置 › 录像与直播：默认开着、保留 3 天、最多 10 GB；改了马上交给助手，写进 config.toml。"""
+    """设置 › 录像与直播：默认开着、最多 10 GB（只按大小删，没有保留天数）；改了马上交给助手，写进 config.toml。"""
     s = client.get("/api/settings").json()
-    assert (s["recording_enabled"], s["recording_keep_days"], s["recording_max_gb"]) == (True, 3, 10)
-    r = client.patch("/api/settings", json={"recording_keep_days": 5, "recording_enabled": False}).json()
-    assert r["recording_keep_days"] == 5 and r["recording_enabled"] is False
+    assert (s["recording_enabled"], s["recording_max_gb"]) == (True, 10) and "recording_keep_days" not in s
+    r = client.patch("/api/settings", json={"recording_max_gb": 5, "recording_enabled": False}).json()
+    assert r["recording_max_gb"] == 5 and r["recording_enabled"] is False
     live = client.app.state.studio.live
     if live is not None:
-        assert live.recording["keep_days"] == 5 and live.recording["enabled"] is False
+        assert live.recording["max_gb"] == 5 and live.recording["enabled"] is False
     from cyber_worker.config import Config
-    assert Config.load(tmp_path / "config.toml").recording.keep_days == 5
-    assert client.patch("/api/settings", json={"recording_keep_days": 0}).status_code == 422
+    assert Config.load(tmp_path / "config.toml").recording.max_gb == 5
 
 
 def test_run_countdown_restarts_when_user_moves(client):
@@ -1697,6 +1696,14 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
     assert client.get(f"/api/recordings/video/{it['id']}").headers["content-type"] == "video/mp4"
     assert client.get(f"/api/recordings/thumb/{it['id']}").status_code == 200
     assert client.get("/api/recordings/video/../../config.toml").status_code == 404
+    assert not it["trace"] and client.get(f"/api/recordings/trace/{it['id']}").status_code == 404  # 以前录的：没有过程记录
+    from cyber_worker.flow import run_trace
+    run_trace.write(video, {"text": "多查一下", "steps": [{"t": 3.0, "did": "点击「帖子」"}], "talk": []},
+                    [[{"messages": [{"role": "user", "content": "这件事：多查一下"}], "reply": "点进去看看"}]])
+    it = client.get("/api/recordings").json()["items"][0]
+    assert it["trace"] and client.get(f"/api/recordings/trace/{it['id']}").json()["steps"][0]["did"] == "点击「帖子」"
+    got = client.get(f"/api/recordings/prompts/{it['id']}?step=0").json()["exchanges"]
+    assert got[0]["reply"] == "点进去看看" and client.get(f"/api/recordings/prompts/{it['id']}?step=1").status_code == 404
 
     dl = tmp_path / "user_data" / "exports"  # 导出放项目自己的文件夹，不要系统「下载」文件夹的权限
     shown = []
@@ -1708,3 +1715,17 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
 
     assert client.delete(f"/api/recordings/{it['id']}").json()["ok"]
     assert client.get("/api/recordings").json()["items"] == [] and not video.with_suffix(".jpg").exists()
+    assert not video.with_suffix(".trace.json").exists() and not video.with_suffix(".prompts.json.gz").exists()
+
+
+def test_a_stuck_shutdown_step_is_skipped(monkeypatch):
+    import threading
+    import time
+
+    from cyber_worker.studio import server
+    monkeypatch.setattr(server, "SHUTDOWN_STEP", 0.2)
+    hold, began = threading.Event(), time.monotonic()
+    server._bounded("卡住的", hold.wait)          # 一直等的收尾：过时限就跳过
+    server._bounded("出错的", lambda: 1 / 0)      # 出错的：记一笔，接着做
+    assert time.monotonic() - began < 1.5
+    hold.set()

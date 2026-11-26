@@ -12,6 +12,7 @@ import threading
 from collections import deque
 from collections.abc import Callable
 
+from cyber_worker.engine.ports.llm import LLMUnavailable
 from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, Piece
 from cyber_worker.engine.tone import generator
 from cyber_worker.engine.tone.generator import Edit, Item, Persona
@@ -63,7 +64,10 @@ class ReplyDrafter:
                 item = Item(platform=spec.app, where=spec.name, who=p.who or "", said=p.text.strip(), before=before)
                 try:
                     d = self._draft(llm, persona, item, edits)
-                except Exception:  # 模型连不上、出错：这条当没结论，不回
+                except LLMUnavailable as e:  # 连不上：一句话，不打调用栈
+                    log.warning("拟回复：%s", e)
+                    continue
+                except Exception:  # 模型出错：这条当没结论，不回
                     log.exception("拟回复出错")
                     continue
                 if d is None or not d.reply or not d.text:

@@ -38,7 +38,11 @@ def put_persona(body: PersonaBody, request: Request):
 def undo(change_id: str, request: Request):
     """「设置改了」卡片上的「撤销」：改回去，卡片标成已撤销。"""
     st = studio(request)
-    if not st.actions.undo(change_id):
+    try:
+        undone = st.actions.undo(change_id)
+    except (OSError, ValueError) as e:  # 比如删掉的视频在废纸篓里已经没有了
+        raise HTTPException(409, str(e)) from e
+    if not undone:
         raise HTTPException(404, "这一次已经撤销过了，或者工作室重启过、撤销不了了")
     st.live.mark_card(change_id, undone=True)
     return {"ok": True}

@@ -17,12 +17,23 @@ import urllib.error
 import urllib.request
 from contextlib import suppress
 
-from cyber_worker.engine.ports.llm import LLMCancelled, LLMError, LLMTooLong, LLMUnavailable, Message, cancel_event
+from cyber_worker.engine.ports.llm import (
+    LLMCancelled,
+    LLMError,
+    LLMTooLong,
+    LLMUnavailable,
+    Message,
+    cancel_event,
+    exchange_sink,
+    token_meter,
+)
 from cyber_worker.infra.llm.gate import MIN_OUT, gate_for, pinned, probe
 from cyber_worker.infra.llm.gate import small as small_ask
 
 MAX_THINK = 150.0  # 一次回答从第一个字出来起最多写多久（50 token/秒 约 7500 个）：再久多半是想绕了
 MAX_QUICK = 40.0  # 不写思考时的回答只有几百字（实测 3 秒），从第一个字起写这么久多半是在原地打转，停下重问
+METER_EVERY = 0.5  # 出字速度隔这么多秒报一次（录像、直播左上角的数字）
+PREFILL_MIN = 64  # 读提示少于这么多个词元（几乎全命中缓存）：太快，算不出像样的速度，不报
 LOOP_SPAN, LOOP_UNIT = 400, 24  # 最后这么多字是同一小段（不超过这么长）一遍遍重复：复读卡住了（degenerate repetition）
 CONNECT_TIMEOUT = 5.0  # 连上服务最多等多久：机器关了时，连接要等满读超时（60 秒）才失败，还会再问一次
 
@@ -100,6 +111,78 @@ def _timings(payload: bytes) -> dict:
            (u.get("prompt_tokens_details") or {}).get("cached_tokens")),
            "prompt_ms": t.get("prompt_ms"), "out": t.get("predicted_n", u.get("completion_tokens"))}
     return {k: round(v) if isinstance(v, float) else v for k, v in out.items() if isinstance(v, int | float)}
+
+
+_PREFILL: dict[str, float] = {}  # 每个服务上一次实测的读提示速度（每秒词元数）：这次读的时候先拿它顶着
+
+
+def prefill_speed(stats: dict) -> float | None:
+    """一次请求读提示的速度：llama.cpp 的 timings 有读了几个词（不含缓存）、用了几毫秒；
+    别的服务用 usage 里的词数减缓存，除以等到第一段回来的秒数（含一点网络时间）。算不出返回 None。"""
+    prompt, cached = stats.get("prompt") or 0, stats.get("cached") or 0
+    if stats.get("prompt_ms"):
+        n, sec = prompt, stats["prompt_ms"] / 1000  # llama.cpp：prompt_n 本来就不含缓存命中的
+    else:
+        n, sec = prompt - cached, stats.get("first") or 0.0
+    return round(n / sec, 1) if n >= PREFILL_MIN and sec > 0.05 else None
+
+
+def _progress_speed(payload: bytes) -> float | None:
+    """llama.cpp 读提示时报的进度（return_progress）→ 到现在为止的读提示速度；不是进度、还算不出返回 None。"""
+    try:
+        p = json.loads(payload).get("prompt_progress") or {}
+    except ValueError:
+        return None
+    done, ms = (p.get("processed") or 0) - (p.get("cache") or 0), p.get("time_ms") or 0
+    return round(done / (ms / 1000), 1) if done >= PREFILL_MIN and ms >= 300 else None
+
+
+class Meter:
+    """一次请求的速度（每秒词元数），报给 meter_on 挂的回调：
+    读提示时报 read + 读提示速度（服务报进度就边读边报，不报就先报上一次实测的）；
+    出字时流式每段大约一个词元，边出边按段数估，隔 METER_EVERY 秒报一次；问完有服务给的词元数就用它算这次的平均。
+    没挂回调就什么都不做。"""
+
+    def __init__(self, report, guess: float | None = None):
+        self.report, self.n, self.first, self.sent = report, 0, 0.0, 0.0
+        if report is not None:
+            report("read", guess)
+
+    def prefill(self, tps: float) -> None:
+        if self.report is not None and not self.n:
+            self.report("read", tps)
+
+    def chunk(self) -> None:
+        if self.report is None:
+            return
+        now = time.monotonic()
+        if not self.n:
+            self.first = now
+        self.n += 1
+        if now - self.sent >= METER_EVERY and now - self.first > 0.2:
+            self.sent = now
+            self.report("out", round(self.n / (now - self.first), 1))
+
+    def done(self, out=None, pre: float | None = None) -> None:
+        if self.report is None:
+            return
+        if pre is not None:  # 这次读提示的实测速度（读完才算得准）
+            self.report("pre", pre)
+        spent = time.monotonic() - self.first if self.n else 0.0
+        tokens = out if isinstance(out, int) and out > 0 else self.n
+        self.report("idle", round(tokens / spent, 1) if spent > 0.2 and tokens else None)
+
+
+def _lean(messages: list) -> list:
+    """要记下的消息：图片换成占位（base64 太大，又看不出什么），文字原样。"""
+    out = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            content = [p if p.get("type") == "text" else {"type": p.get("type", "image"), "omitted": True}
+                       for p in content if isinstance(p, dict)]
+        out.append({**m, "content": content})
+    return out
 
 
 def looping(text: str) -> bool:
@@ -239,6 +322,18 @@ class OpenAICompatLLM:
             self.effort = ""
             return ask(body)
 
+    def warm(self, messages: list[Message], tools: list[dict]) -> bool:
+        """只为让服务把这段前缀读进缓存：和真问一样带工具、一样的想法设置，只要一个字，回答不要。"""
+        if not self.model:
+            return False
+        body: dict = {"model": self.model, "messages": [_wire(m) for m in messages], "tools": tools,
+                      "tool_choice": "required", "max_tokens": 1}
+        try:
+            self._thinking(body, {}, limit=MAX_THINK)
+        except (LLMError, LLMTooLong, OSError):
+            return False
+        return True
+
     def chat_tool(self, messages: list[Message], tools: list[dict], *, temperature: float | None = None,
                   think: bool = False) -> tuple[str, dict] | None:
         """原生 tool calling：tools 是 OpenAI 格式的工具定义，模型必须调一个。返回（工具名, 参数）；没调工具返回 None。
@@ -290,13 +385,16 @@ class OpenAICompatLLM:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        data = json.dumps({**body, "stream": True}, ensure_ascii=False).encode()
+        progress = gate_for(self.base_url).slots > 0  # llama.cpp：读提示时让它报进度，读的速度边读边显示
+        data = json.dumps({**body, "stream": True, **({"return_progress": True} if progress else {})},
+                          ensure_ascii=False).encode()
         req = urllib.request.Request(f"{self.base_url}/chat/completions", data=data, headers=headers, method="POST")
         began = time.monotonic()
         parts: list[str] = []
         first: float | None = None
         thought, checked = "", 0
         self.stats = {}
+        meter = Meter(token_meter(), _PREFILL.get(self.base_url))
         hang_up: threading.Event | None = None
         try:
             with _opener.open(req, timeout=self.timeout) as resp:
@@ -314,8 +412,13 @@ class OpenAICompatLLM:
                     payload = line[5:].strip()
                     if payload == b"[DONE]":
                         break
+                    if b'"prompt_progress"' in payload:  # 读提示的进度：不是回答，不算出了第一个字
+                        if (tps := _progress_speed(payload)) is not None:
+                            meter.prefill(tps)
+                        continue
                     if first is None:
                         first = time.monotonic() - began
+                    meter.chunk()
                     if b'"timings"' in payload or b'"usage"' in payload:
                         self.stats.update(_timings(payload))
                     parts.append(_delta(payload, calls))
@@ -344,9 +447,17 @@ class OpenAICompatLLM:
         finally:
             if hang_up is not None:
                 hang_up.set()
+            self.stats.update({"first": round(first or 0.0, 2), "all": round(time.monotonic() - began, 2)})
+            pre = prefill_speed(self.stats)
+            if pre is not None:
+                self.stats["prefill"] = _PREFILL[self.base_url] = pre
+            meter.done(self.stats.get("out"), pre)
         if (stop := cancel_event()) is not None and stop.is_set():
             raise LLMCancelled("叫停了")
-        self.stats.update({"first": round(first or 0.0, 2), "all": round(time.monotonic() - began, 2)})
+        if (sink := exchange_sink()) is not None:  # 调试模式：这一问发了什么、模型回了什么，原样记下（图片不存）
+            sink.append({"messages": _lean(body.get("messages") or []), "tools": len(body.get("tools") or []),
+                         "reply": "".join(parts), "calls": [dict(c) for c in (calls or {}).values()],
+                         "stats": dict(self.stats)})
         return "".join(parts)
 
     def models(self) -> list[str]:

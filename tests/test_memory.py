@@ -75,3 +75,23 @@ def test_an_unknown_program_uses_the_stored_category():
     assert store.unknown(("某某助手", "QQ", "练习贪吃蛇")) == ["某某助手"]
     layers = store.layers("帮我看看", ("某某助手",), {"某某助手": "social-chat"})
     assert [e.key for e in layers.entries] == ["social-chat"]
+
+
+def test_an_updated_fact_keeps_the_day_it_was_learned_and_notes_the_day_it_changed(tmp_path, monkeypatch):
+    import datetime as dt
+
+    from cyber_worker.engine import memory as memory_mod
+    book = MemoryBook(tmp_path / "m.json")
+
+    class Day(dt.date):
+        today_is = dt.date(2026, 11, 20)
+
+        @classmethod
+        def today(cls):
+            return cls.today_is
+    monkeypatch.setattr(memory_mod.datetime, "date", Day)
+    book.apply([_add("用户住北京", "住北京")], "住北京")
+    Day.today_is = dt.date(2026, 11, 25)
+    book.apply([{"op": "update", "target": "#1", "content": "用户住上海", "quote": "搬到上海"}], "搬到上海")
+    row = book.items()[0]
+    assert (row["at"], row["updated"]) == ("2026-11-20", "2026-11-25")

@@ -19,10 +19,31 @@ PUSH_GAP = 1 / 25  # 多久看一次有没有新东西
 
 
 class SoundEvent(BaseModel):
-    kind: Literal["click", "key", "type", "scroll"]
+    kind: Literal["click", "double", "press", "release", "key", "type", "scroll", "hover"]
     dy: int = 0
+    dx: int = 0
+    button: Literal["left", "right", "middle"] = "left"
     label: str = ""
     text: str = ""
+    run: str = ""  # 哪件事的第几下操作：同一下只放一次（全屏窗口和原页面、开着几个页面都在发）
+    n: int = 0
+
+
+PLAYED_KEEP = 200  # 记住最近放过的几下
+_played: dict[tuple[str, int], None] = {}
+
+
+def first_time(run: str, n: int) -> bool:
+    """这一下（某件事的第 n 下操作）还没放过：记下来返回 True；放过了 False。没带编号的一律放。"""
+    if not run or n <= 0:
+        return True
+    key = (run, n)
+    if key in _played:
+        return False
+    _played[key] = None
+    while len(_played) > PLAYED_KEEP:
+        _played.pop(next(iter(_played)))
+    return True
 
 
 class RunRequest(BaseModel):
@@ -51,9 +72,9 @@ def reach(body: ReachRequest, request: Request):
 def sound(ev: SoundEvent, request: Request):
     """放现有的操作音效，跟「操作音效」设置走；只放声音，不画真实屏幕上的特效。"""
     effects = studio(request).app.effects
-    if effects is None or not effects.sound_enabled:
+    if effects is None or not effects.sound_enabled or not first_time(ev.run, ev.n):
         return {"played": False}
-    effects.sound.play(ev.kind, label=ev.label, text=ev.text, button="left", dy=ev.dy)
+    effects.sound.play(ev.kind, label=ev.label, text=ev.text, button=ev.button, dy=ev.dy, dx=ev.dx)
     return {"played": True}
 
 
@@ -69,6 +90,19 @@ def cursor():
         raise HTTPException(404)
     png, hx, hy = got
     return Response(png, media_type="image/png", headers={"X-Hotspot": f"{hx},{hy}"})
+
+
+@router.get("/watermark")
+def watermark(w: int = 1920, h: int = 1080):
+    """录像右上角的水印，给直播窗照样画：同一张图、同一个位置、同样的透明度（画面 w × h 里的点）。"""
+    import base64
+
+    from cyber_worker.flow.broadcast import watermark as mark
+
+    w, h = max(160, min(7680, w)), max(90, min(4320, h))
+    x, y = mark.placement(w, h)
+    return {"src": "data:image/png;base64," + base64.b64encode(mark.png(h)).decode(), "x": x, "y": y,
+            "opacity": mark.OPACITY}
 
 
 @router.get("/state")
@@ -96,13 +130,20 @@ def run(body: RunRequest, request: Request):
         return {"id": run_id, "steered": steered, "queued": queued, "dispatched": kind == "dispatched",
                 "as": live.queued_as if queued else "", "place": live.queued_place if queued else 0,
                 "answer": live.spoken if said else "", "options": live.spoken_options if said else [],
-                "sticker": live.spoken_sticker if said else None,
+                "sticker": live.spoken_sticker if said else None, "suggest": live.spoken_suggest if said else "",
                 "n": (live.state() or {}).get("told", 0) if steered else 0,
                 "shown": live.answered_as if kind is True else ""}  # 回答问题时聊天里写什么（回序号 → 选的那一项）
     except LiveBusy as e:
         raise HTTPException(409, "上一个任务还在做，先等它做完或点「停下」") from e
     except LiveError as e:
         raise HTTPException(400, f"{e}。{e.hint}" if e.hint else str(e)) from e
+
+
+@router.get("/cover")
+def cover_state(request: Request):
+    """全屏窗口还在不在：页面以为自己被盖着时隔一会儿问一次（全屏窗口被关掉、工作室重启都不一定通知得到页面）。"""
+    from cyber_worker.studio.cover import cover_open
+    return {"open": cover_open(studio(request).user_data)}
 
 
 @router.post("/cover")
@@ -154,6 +195,42 @@ class FocusRequest(BaseModel):
 @router.post("/stop")
 def stop(request: Request, body: StopRequest | None = None):
     return {"stopped": studio(request).live.cancel(body.worker if body else "")}
+
+
+@router.post("/takeover")
+def take_over(request: Request, body: StopRequest | None = None):
+    """你来操作：帮手正在用的窗口挪到你的屏幕上，它停下来等你交还（worker 空 = 正看着的那个）。"""
+    try:
+        name = studio(request).live.take_over(body.worker if body else "")
+    except LiveError as e:
+        raise HTTPException(409, str(e)) from e
+    return {"ok": True, "program": name}
+
+
+@router.post("/handback")
+def hand_back(request: Request, worker: str = "", body: StopRequest | None = None):
+    """你操作完了，交还给助手（直播窗的按钮、助手浏览器工具栏上的按钮都调这里；worker 空 = 接管着的那个）。"""
+    return {"ok": studio(request).live.hand_back(worker or (body.worker if body else ""))}
+
+
+class SecretsRequest(BaseModel):
+    worker: str = ""
+    values: dict[str, str]  # 账号 / 密码 / 验证码 → 内容
+
+    def __repr__(self) -> str:  # 出错日志里也不带真值
+        return f"SecretsRequest(worker={self.worker!r}, values=<{len(self.values)} 项>)"
+
+    __str__ = __repr__
+
+
+@router.post("/secrets")
+def give_secrets(body: SecretsRequest, request: Request):
+    """选项里填了账号、密码：真值只放进那个帮手这件事的内存，不走对话、不写日志；回代号。"""
+    try:
+        names = studio(request).live.give_secrets(body.worker, body.values)
+    except LiveError as e:
+        raise HTTPException(409, str(e)) from e
+    return {"ok": True, "names": names}
 
 
 @router.post("/focus")

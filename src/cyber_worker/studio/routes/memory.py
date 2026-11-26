@@ -233,7 +233,7 @@ def reword_fact(i: int, body: Fact, request: Request):
     text = body.content.strip()[:200]
     if not text:
         raise HTTPException(400, "写点什么再保存")
-    items[i] = {**items[i], "content": text}
+    items[i] = {**items[i], "content": text, "updated": date.today().isoformat()}
     memory.save(items)
     return everything(request)
 
@@ -262,7 +262,7 @@ def reword(program: str, i: int, body: Lesson, request: Request):
     situation, action = body.situation.strip()[:200], body.action.strip()[:200]
     if not situation or not action:
         raise HTTPException(400, "「遇到什么」和「怎么做」都要写")
-    items[i] = {**items[i], "situation": situation, "action": action}
+    items[i] = {**items[i], "situation": situation, "action": action, "updated": date.today().isoformat()}
     lessons.save(items, program)
     return everything(request)
 

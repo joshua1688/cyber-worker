@@ -224,8 +224,17 @@ class MonitorLoop:
             return
         self._stop.clear()
 
+        wake = getattr(self.watch, "wake", None)  # 关心的那块一变就叫醒（按区域订阅），不用等满一轮
+
         def loop() -> None:
-            while not self._stop.wait(interval):
+            while not self._stop.is_set():
+                if wake is not None:
+                    wake.wait(interval)
+                    wake.clear()
+                elif self._stop.wait(interval):
+                    break
+                if self._stop.is_set():
+                    break
                 self.tick()
 
         self._thread = threading.Thread(target=loop, name="monitor-loop", daemon=True)
@@ -233,3 +242,6 @@ class MonitorLoop:
 
     def stop(self) -> None:
         self._stop.set()
+        wake = getattr(self.watch, "wake", None)
+        if wake is not None:
+            wake.set()

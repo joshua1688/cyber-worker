@@ -356,6 +356,7 @@ const QUIPS = {
     statusIdle: "摸鱼中",
     statusBusy: "上班中",
     statusTyping: "正在输入…",
+    statusThinking: "思考中…",
     tryMove: "按住我，给你开开眼",
     // 进应用页时冒的那句：提醒「我在这儿」。{name} 角色名，{realm} 境界。title 一个字一个字蹦出来，尽量短
     greet: {

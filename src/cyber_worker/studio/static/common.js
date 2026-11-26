@@ -21,6 +21,8 @@ document.addEventListener("scroll", (e) => {
 const ICON_PATHS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-4.2 4.2-6 8-6s6.800 1.800 8 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   pointer: '<path d="M5 3l6.5 17 2.4-7.1L21 10.5z"/>',
@@ -58,6 +60,13 @@ const ICON_PATHS = {
   volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>',
   "volume-low": '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
   "volume-off": '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  // 播放器底栏用的实心图标（视频网站的底栏都是实心的：线条的放在画面下面显得单薄）
+  "play-solid": '<path fill="currentColor" stroke="none" d="M7.5 4.6c0-.9 1-1.5 1.8-1l10.3 6.6c.7.4.7 1.4 0 1.8L9.3 18.6c-.8.5-1.8-.1-1.8-1z"/>',
+  "pause-solid": '<rect fill="currentColor" stroke="none" x="6" y="4.5" width="4" height="15" rx="1.2"/><rect fill="currentColor" stroke="none" x="14" y="4.5" width="4" height="15" rx="1.2"/>',
+  "next-solid": '<path fill="currentColor" stroke="none" d="M5 6.2c0-.8.9-1.3 1.6-.9l8.5 5.8c.6.4.6 1.3 0 1.7l-8.5 5.8c-.7.5-1.6 0-1.6-.8z"/><rect fill="currentColor" stroke="none" x="16.5" y="5" width="2.6" height="14" rx="1.2"/>',
+  "volume-solid": '<path fill="currentColor" stroke="none" d="M4 9.5h3.2L12 5.3c.6-.5 1.5-.1 1.5.7v12c0 .8-.9 1.2-1.5.7L7.2 14.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/><path d="M16.2 8.7a4.6 4.6 0 0 1 0 6.6M18.8 6.2a8.2 8.2 0 0 1 0 11.6"/>',
+  "volume-low-solid": '<path fill="currentColor" stroke="none" d="M4 9.5h3.2L12 5.3c.6-.5 1.5-.1 1.5.7v12c0 .8-.9 1.2-1.5.7L7.2 14.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/><path d="M16.2 8.7a4.6 4.6 0 0 1 0 6.6"/>',
+  "volume-off-solid": '<path fill="currentColor" stroke="none" d="M4 9.5h3.2L12 5.3c.6-.5 1.5-.1 1.5.7v12c0 .8-.9 1.2-1.5.7L7.2 14.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/><path d="m22 9.5-5 5M17 9.5l5 5"/>',
   read: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   auto: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 3v4.5h4.5"/><path d="M12 8v4l3 2"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -76,6 +85,7 @@ const ICON_PATHS = {
   send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
   page: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
+  mask: '<path d="M5 4.5c4.3 1.6 9.7 1.6 14 0V11a7 7 0 0 1-14 0z"/><path d="M8.3 10.2c.8-.6 1.6-.6 2.4 0M13.3 10.2c.8-.6 1.6-.6 2.4 0M9.5 14.2c1.5 1.3 3.5 1.3 5 0"/>',
   spark: '<path fill="currentColor" stroke="none" d="M12 2c.8 5.6 3.4 9.2 10 10-6.6.8-9.2 4.4-10 10-.8-5.6-3.4-9.2-10-10 6.6-.8 9.2-4.4 10-10z"/>',
   brain: '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/>',
   flow: '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M9 6h4a3 3 0 0 1 3 3v6"/>',
@@ -97,8 +107,18 @@ const ICON_PATHS = {
   replay: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',  // 照存好的流程再做一遍
 };
 
+// 音频焦点：这一页有视频正在出声地放着（视频页的播放器、核对剪辑），后台的操作音、提示音先不响；视频停了、关了照常
+function mediaPlaying() {
+  return [...document.querySelectorAll("video, audio")].some((m) => !m.paused && !m.ended && !m.muted && m.volume > 0);
+}
+
 function icon(name, cls = "") {
   return `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+}
+
+// 空图占位：哪里缺画面都用它。不定大小，铺满外面的盒子；图标和字跟着盒子的短边缩放，太小只留图标（style.css .empty-pic）
+function emptyPic(label = "没有画面") {
+  return `<span class="empty-pic" role="img" aria-label="${escapeHtml(label)}"><span>${icon("image")}<small>${escapeHtml(label)}</small></span></span>`;
 }
 
 // 静态 HTML 里写 <i data-icon="xxx"></i>，页面加载时替换成 SVG
@@ -161,8 +181,13 @@ function toastBox() {
     box = document.createElement("div");
     box.className = "toasts";
     box.setAttribute("role", "status");
+    box.popover = "manual";
     document.body.append(box);
   }
+  try {  // 每次都挪到最顶层的最上面：之后打开的对话框、全屏也盖不住它
+    if (box.matches(":popover-open")) box.hidePopover();
+    box.showPopover();
+  } catch {}
   return box;
 }
 
@@ -533,10 +558,20 @@ function platMenu(list, current, attr) {
 
 // 网页里找到好几个视频时让你挑（视频页下载弹窗、助手聊天里同一个样子）：一个视频一行，勾选框、缩略图（右下角时长）、
 // 第几个、清晰度 · 时长 · 大小；底下「全选」和「下载选中的 N 个」。sel：勾上的序号（Set）；done：挑过了（只看不能改）
+// 清晰度几 p：按短边（竖屏也一样），太扁的宽屏按长边的 16:9 折算，取最近的标准档位（和 library.res_label 一样）
+const RES_TIERS = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
+function resLabel(w = 0, h = 0) {
+  w = w || 0; h = h || 0;
+  const line = Math.max(Math.min(w || h, h || w), Math.max(w, h) * 9 / 16);
+  if (!line) return "";
+  return `${RES_TIERS.reduce((best, t) => (Math.abs(t - line) < Math.abs(best - line) ? t : best))}p`;
+}
+
 const PickList = {
   label(c) {
-    const p = Math.min(c.width || 0, c.height || 0), mb = Math.round((c.bytes || 0) / 1048576);
-    return [p ? `${p}p` : "", clockText(c.seconds || 0), mb ? `${mb} MB` : ""].filter(Boolean).join(" · ");
+    const b = c.bytes || 0;  // 满 1 GB 按 GB（同视频页）
+    const size = b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : b ? `${Math.max(1, Math.round(b / 1048576))} MB` : "";
+    return [resLabel(c.width, c.height), clockText(c.seconds || 0), size].filter(Boolean).join(" · ");
   },
   html(c, sel, done = false) {
     const items = c.items || [];
@@ -545,8 +580,8 @@ const PickList = {
         <span class="pk-thumb">${v.thumb ? `<img src="/api/videos/sniff/${encodeURIComponent(v.thumb)}" alt="" loading="lazy">` : ""}<em>${clockText(v.seconds || 0)}</em></span>
         <span class="pk-n"><b>视频 ${k + 1}</b><small>${escapeHtml(PickList.label(v))}</small></span></button>`).join("");
     const host = (() => { try { return new URL(c.page).hostname; } catch { return ""; } })();
-    const foot = done ? `<div class="pk-foot"><span class="pk-done">已经挑过了</span></div>`
-      : `<div class="pk-foot"><button type="button" class="linkish" data-pk-all>${sel.size === items.length ? "全不选" : "全选"}</button><span class="grow"></span>
+    const foot = done ? "" : `<div class="pk-foot"><button type="button" class="pk-all ${sel.size === items.length ? "on" : sel.size ? "some" : ""}" data-pk-all role="checkbox"
+            aria-checked="${sel.size === items.length ? "true" : sel.size ? "mixed" : "false"}"><span class="pk-box">${sel.size === items.length ? icon("check") : ""}</span>全选</button><span class="grow"></span>
           <button type="button" class="btn primary" data-pk-go ${sel.size ? "" : "disabled"}>${icon("download")}下载选中的 ${sel.size} 个</button></div>`;
     return `<div class="pk"><div class="pk-h"><span>${c.title ? `在「${escapeHtml(c.title)}」里` : "在这个网页里"}找到 ${items.length} 个视频</span><small>${escapeHtml(host)}</small></div>${rows}${foot}</div>`;
   },
@@ -558,8 +593,22 @@ const PickList = {
     if (e.target.closest("[data-pk-go]")) return "go";
     return null;
   },
+  all: (c) => new Set((c.items || []).map((_, k) => k)),  // 默认全选：网页里挑出来的一般都要
+  // 挑好以后聊天里留下的一问一答
+  asked: (c) => `${c.title ? `在「${c.title}」里` : "在这个网页里"}找到 ${(c.items || []).length} 个视频，要下哪几个？`,
+  answer: (c, sel) => sel.size === (c.items || []).length ? `${sel.size > 1 ? "全部" : ""}下载`
+    : `下载${[...sel].sort((a, b) => a - b).map((k) => `视频 ${k + 1}`).join("、")}`,
   send: (id, c, sel) => api("POST", "/api/videos/pick", { id, urls: [...sel].sort((a, b) => a - b).map((k) => c.items[k].url) }),
 };
+
+// 一段时间照实写：「N 小时 N 分 N 秒」，是 0 的那一截不写；没有秒时分写成「分钟」（6 分钟、1 小时 2 分钟、6 分 25 秒）
+function spanText(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const parts = [[Math.floor(sec / 3600), "小时"], [Math.floor(sec / 60) % 60, "分"], [sec % 60, "秒"]].filter(([n]) => n);
+  if (!parts.length) return "0 秒";
+  if (parts.at(-1)[1] === "分") parts.at(-1)[1] = "分钟";
+  return parts.map(([n, u]) => `${n} ${u}`).join(" ");
+}
 
 // 时长 / 播放位置（同视频平台）：不到一小时 m:ss，一小时以上 h:mm:ss
 function clockText(sec) {

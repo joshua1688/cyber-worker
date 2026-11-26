@@ -644,8 +644,7 @@ const Settings = (() => {
       <div class="set-group">
         <div class="set-group-head"><b>录像</b></div>
         ${row("自动录像", "玩游戏时每一局自动录一个视频，存在本机。录下来的就是直播窗口里看到的样子，右上角带「赛博打工人」水印", sw("recording_enabled"))}
-        ${row("保留几天", "超过这么多天的录像自动删掉", days("recording_keep_days", 1, 365))}
-        ${row("最多占用", "录像加起来超过这么大，先删最旧的", gb)}
+        ${row("最多占用", "录像加起来超过这么大，从最旧的删起", gb)}
         ${row("存放位置", `<span title="${escapeHtml(`${data.user_data}/recordings`)}">${escapeHtml(`${String(data.user_data).split(/[\\/]/).pop()}/recordings`)}</span>`,
           `<button type="button" class="btn sm" data-open-recordings>打开文件夹</button>`)}
       </div>

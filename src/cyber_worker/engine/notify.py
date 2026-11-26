@@ -108,9 +108,11 @@ class Notifier:
                 self.publish(Notice(status, title, text.strip()), skip=origin[0] if origin else "")
             return
         if kind == ASK:
-            options = list(payload.get("options") or [])
+            options, questions = list(payload.get("options") or []), list(payload.get("questions") or [])
+            body = (choice.questions_text("", questions) if questions else
+                    choice.as_text("", options).strip() if options else "")
             notice = Notice(ASK, f"助手问你：{payload.get('text', '')}",
-                            (choice.as_text("", options).strip() + "\n" if options else "")
+                            (body + "\n" if body else "")
                             + f"在做：{payload.get('title', '')}\n直接回复这条消息就是回答")
             if origin is not None:
                 self._reply(origin[0], origin[1], f"{notice.title}\n{notice.text}")

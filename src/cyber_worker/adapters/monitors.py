@@ -24,6 +24,7 @@ from cyber_worker.flow.screenshot.storage import read_image, write_image
 from cyber_worker.flow.vision.detect import changed_pixels
 from cyber_worker.flow.vision.ocr import Ocr
 from cyber_worker.flow.vision.read import separators
+from cyber_worker.flow.vision.window_watch import WindowWatch
 
 # 信号那一块变了多少个像素（缩到一半以后）才算变了：一两个字、一个未读数红点都过得去，光标闪一下（十来个）不算。
 # 按个数不按比例：框得大的时候，多一行字只占一点点，按比例就看不出来了
@@ -81,7 +82,8 @@ class ScreenWatch:
     """WatchPort 的实现。io 只用来截图（找窗口、不切前台）；读交给 run（执行器排队）。"""
 
     def __init__(self, platforms_dir: Path, io: ScreenIO, run: RunFlow, signal_dir: Path,
-                 idle_remaining: Callable[[], float] = lambda: 0.0, ocr: Ocr | None = None) -> None:
+                 idle_remaining: Callable[[], float] = lambda: 0.0, ocr: Ocr | None = None,
+                 window_watch: WindowWatch | None = None) -> None:
         self.platforms_dir = platforms_dir
         self.ocr = ocr  # 跟着名字找那一行、看标题是不是它；没有就只比监控区域
         self._frames: dict[str, np.ndarray] = {}  # 上一次看到的整个窗口：没变就不用认字
@@ -89,9 +91,46 @@ class ScreenWatch:
         self.run = run
         self.signal_dir = signal_dir
         self.idle_remaining = idle_remaining  # 还要等你停手几秒（执行器按设置里的「空闲多久后继续」算）
+        # 按区域订阅画面变化：关心的那块没变就不用截图比；变了（或者盯不了）照旧截图比
+        self.window_watch = window_watch
+        self.wake = window_watch.wake if window_watch is not None else None
 
     def monitors(self) -> list[MonitorSpec]:
-        return all_specs(self.platforms_dir)
+        specs = all_specs(self.platforms_dir)
+        if self.window_watch is not None:  # 删了、暂停了、不是「画面变化」的：那一路画面关掉
+            self.window_watch.keep_only({m.key for m in specs if m.signal and not m.paused})
+        return specs
+
+    def _watched(self, key: str) -> bool | None:
+        """按订阅看关心的那块变过没有：没变 False、变了 True、盯不了 None。第一次开始盯时返回 None（先截图比一次）。"""
+        ww = self.window_watch
+        if ww is None:
+            return None
+        got = ww.state(key)
+        if got is not None:
+            return got
+        target = self._target(key)
+        if target is not None:
+            ww.ensure(key, *target)  # 开始盯：开流之前变过的看不到，这一次照旧截图比
+        return None
+
+    def _target(self, key: str):
+        """要盯的窗口和那一块（窗口里的点）：固定提示位置 → 那块；跟着名字找的 → 整个窗口（名字那行会上下挪）；否则监控区域。"""
+        _, flow = self._flow(key)
+        read = next((s for s in flow.steps if isinstance(s, Read)), None) if flow else None
+        if flow is None or flow.auto is None or read is None:
+            return None
+        auto = flow.auto
+        win = auto.signal_win if auto.signal else read.win
+        try:
+            geo = self.io.locate_window(flow.window_for(win), avoid=flow.other_titles(win))
+        except (CalibrationError, ValueError):
+            return None
+        if auto.signal:
+            r = auto.signal
+            return geo, (r.x, r.y, r.w, r.h)
+        named = parse_key(key)[2] or (read.find if read.find and "{" not in read.find else None)
+        return geo, (None if named else (read.x, read.y, read.w, read.h))
 
     def _flow(self, key: str) -> tuple[str, Flow | None]:
         app, stem, _ = parse_key(key)
@@ -157,6 +196,8 @@ class ScreenWatch:
     def signal_changed(self, m: MonitorSpec) -> bool:
         if not list(self.signal_dir.glob(f"{glob.escape(m.key)}.*.png")):
             return True  # 还没记过样子（第一次、记录被清掉了）：先去看一次
+        if self._watched(m.key) is False:
+            return False  # 关心的那块从上次读完到现在一下都没变过：不用截图
         for kind, now in self._looks(m.key).items():
             base = self._baseline(m.key, kind)
             if not base.exists():
@@ -169,6 +210,8 @@ class ScreenWatch:
         return False
 
     def settle(self, m: MonitorSpec) -> None:
+        if self.window_watch is not None:
+            self.window_watch.settle(m.key)
         for kind, now in self._looks(m.key, all_kinds=True).items():
             write_image(self._baseline(m.key, kind), now)
 

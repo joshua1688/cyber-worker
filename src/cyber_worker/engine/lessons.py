@@ -91,11 +91,12 @@ class LessonBook:
                 same = next((x for x in items if _alike(x["situation"], case)), None)
                 field = str(new.get("field", "")).strip()
                 if same:
-                    same.update(action=how, confirmed=int(same.get("confirmed", 1)) + 1, last_seen=day)
+                    same.update(action=how, confirmed=int(same.get("confirmed", 1)) + 1, last_seen=day, updated=day)
                     if same.pop("off", None):  # 停用过的又学到一遍：做法换了，重新试用
                         same.update(trial=True, runs=[])
                 else:
-                    items.append({"situation": case, "action": how, "confirmed": 1, "last_seen": day, "trial": True,
+                    items.append({"situation": case, "action": how, "confirmed": 1, "last_seen": day, "created": day,
+                                  "trial": True,
                                   **({"field": field} if field else {})})
             kept: list[dict] = []
             for x in items:  # 以前存下的几乎一样的几条并成一条
@@ -141,6 +142,19 @@ class LessonBook:
             self.store.save(items, program.strip())
 
 
+    def disable(self, program: str, situations: set[str] | list[str]) -> None:
+        """复盘看出来这几条把它带错了（照着做，紧接着就失败了）：直接停用。以后又学到同样的情况会换了做法重新试用。"""
+        if not situations:
+            return
+        with self._lock:
+            items = self.items(program)
+            for x in items:
+                if x["situation"] in situations:
+                    x["off"] = True
+                    x.pop("trial", None)
+            self.store.save(items, program.strip())
+
+
 SHARED = 3  # 同一类里几个程序都学到了同一条，就提议升级到这一类的技能
 
 
@@ -161,8 +175,15 @@ def shared(book: LessonBook, programs: list[str]) -> list[dict]:
 
 def extract(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tuple[str, ...] = (),
             programs: tuple[str, ...] = ()) -> list[dict]:
-    """fields：这一类软件要记的几项（技能的 lesson-fields）：模型照着找，每条经验标上属于哪一项。
-    programs：这次用了好几个程序时，每条标上发生在哪个程序（经验只记在那个程序下）。"""
+    return reflect(llm, goal, trace, fields, programs)[0]
+
+
+def reflect(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tuple[str, ...] = (),
+            programs: tuple[str, ...] = (), given: list[tuple[str, str]] | tuple = ()) -> tuple[list[dict], list[int]]:
+    """复盘：(新学到的经验, 事先给它的经验里把它带错了的那几条的序号 · 从 0 数)。
+    fields：这一类软件要记的几项（技能的 lesson-fields）：模型照着找，每条经验标上属于哪一项。
+    programs：这次用了好几个程序时，每条标上发生在哪个程序（经验只记在那个程序下）。
+    given：这次事先给它的经验 (情况, 做法)：照着做却紧接着失败的，按序号交回来停用。"""
     prompt = PROMPT.read_text(encoding="utf-8")
     if len(programs) > 1:
         prompt += (f"\n\n这次用了好几个程序：{'、'.join(programs)}。每条加一个 \"program\" 写这件事发生在哪个程序里"
@@ -170,6 +191,21 @@ def extract(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tup
     if fields:
         prompt += f"\n\n这类软件的经验按这几项记，每条加一个 \"field\" 写它属于哪一项：{'、'.join(fields)}。"
     material = f"<request>\n{goal}\n</request>\n\n<log>\n" + "\n".join(trace) + "\n</log>"
+    if given:
+        prompt += GIVEN_RULE
+        material += "\n\n<given>\n" + "\n".join(f"{i + 1}. {case} → {how}" for i, (case, how) in enumerate(given)) \
+            + "\n</given>"
     raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0, think=True)
     got = (raw or {}).get("lessons")
-    return [x for x in got if isinstance(x, dict)][:3] if isinstance(got, list) else []
+    lessons = [x for x in got if isinstance(x, dict)][:3] if isinstance(got, list) else []
+    misled = (raw or {}).get("misled")
+    bad = sorted({int(n) - 1 for n in misled if isinstance(n, int | float) and 1 <= int(n) <= len(given)}) \
+        if isinstance(misled, list) else []
+    return lessons, bad
+
+
+GIVEN_RULE = (
+    "\n\n还会收到 <given>：这次事先告诉它的经验（带序号）。复盘时也看这些：它照着哪一条做了，结果紧接着就错了"
+    "（被页面打回、失败、白做一遍），说明那条经验本身是错的或者说反了，把序号写进 \"misled\"。"
+    "只是没用上、或者错在别的地方的不写；整件事最后办成了也照样要查，办成不代表每条经验都对。"
+    "回答加一项：\"misled\": [序号]，没有就 []。")

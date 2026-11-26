@@ -486,3 +486,61 @@ def test_hint_follows_the_name_up_and_down(tmp_path):
     assert not watch.signal_changed(m)
     draw(0, badge=True)  # 它自己冒出了红点
     assert watch.signal_changed(m)
+
+
+def test_signal_by_subscription_skips_screenshots_until_the_region_changes(tmp_path):
+    """按区域订阅：关心的那块没变就不截图比（窗口别处变了也不算）；变了才截图确认，并叫醒监控循环。"""
+    from cyber_worker.flow.vision.window_watch import WindowWatch
+    frames = {"img": screen_with(None)}
+    streams = []
+
+    class Frames:
+        def __init__(self, on_frame):
+            self.on_frame = on_frame
+            streams.append(self)
+
+        def stop(self):
+            pass
+
+    ww = WindowWatch(lambda geo, on_frame: Frames(on_frame))
+    watch, m, _ = watch_on(tmp_path, RunResult("r", RunStatus.OK, 1), signal=Region(x=10, y=10, w=60, h=30),
+                           screen=lambda: frames["img"])
+    watch.window_watch, watch.wake = ww, ww.wake
+    assert watch.signal_changed(m)  # 还没记过样子：先去读
+    watch.settle(m)
+    assert not watch.signal_changed(m) and len(streams) == 1  # 开始盯：这一次还是截图比
+    feed = lambda img: streams[0].on_frame(img, 0.0)  # noqa: E731
+    feed(frames["img"])
+    shots = []
+    watch.io.capture = lambda geo: shots.append(1) or frames["img"]
+    assert not watch.signal_changed(m) and shots == []  # 那块没变：不截图
+    far = frames["img"].copy()
+    far[150:190, 150:190] = 255  # 窗口别处变了
+    feed(far)
+    assert not watch.signal_changed(m) and shots == [] and not ww.wake.is_set()
+    img = far.copy()
+    img[20:30, 50:65] = np.array([60, 60, 220], np.uint8)  # 未读数红点出来了
+    frames["img"] = img
+    feed(img)
+    assert ww.wake.is_set() and watch.signal_changed(m) and shots  # 变了：截图确认
+    watch.settle(m)
+    assert not watch.signal_changed(m)
+
+
+def test_a_change_in_a_watched_region_wakes_the_loop_before_the_next_round():
+    import threading
+    import time as _time
+    watch = FakeWatch(spec())
+    watch.wake = threading.Event()
+    loop = MonitorLoop(watch, SqliteMonitorStore(connect(":memory:")), now=Clock())
+    ticks = []
+    loop.tick = lambda: ticks.append(1) or []
+    loop.start(interval=30)
+    try:
+        watch.wake.set()
+        end = _time.monotonic() + 2
+        while not ticks and _time.monotonic() < end:
+            _time.sleep(0.01)
+        assert ticks  # 没等满 30 秒
+    finally:
+        loop.stop()

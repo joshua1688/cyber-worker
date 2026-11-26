@@ -21,6 +21,9 @@ import Quartz
 
 FOCUS_SETTLE = 0.05  # 发完焦点记录，等程序处理完再发鼠标
 PRIMER_GAP = 0.1  # 屏幕外那一下之后，等一下再发真的按下
+# 按住拖、长按要等更久：屏幕外那一下在网页里会晚约 0.45 秒冒出一个 (-1, -1) 的移动（实测），
+# 插进拖动中间，网页就把拖到的位置算成 -1、指针也丢了（滑块拖了不动）。等它先到再按下；单点一下早做完了，不受影响
+HOLD_PRIMER_GAP = 0.6
 OFF_SCREEN = (-1.0, -1.0)
 
 # 鼠标事件的整数字段（CGEventField 编号）
@@ -142,13 +145,31 @@ class Gesture:
         s.set_location(ptr, _Point(*stamp_location(point, self.origin, self.local)))
         s.post(self.pid, ptr)
 
-    def prime(self, point: tuple[float, float]) -> None:
-        """手势开始前：起点发一次移动，再在屏幕外按一下。"""
+    def prime(self, point: tuple[float, float], settle: float = PRIMER_GAP) -> None:
+        """手势开始前：起点发一次移动，再在屏幕外按一下，等 settle 秒再发真的按下。"""
         self.send(Quartz.kCGEventMouseMoved, point, phase=PHASE_MOVE, subtype=SUBTYPE_TOUCH, state=0)
         time.sleep(0.015)
         self.send(Quartz.kCGEventLeftMouseDown, OFF_SCREEN, phase=PHASE_PRIMER_DOWN, subtype=SUBTYPE_TOUCH)
         self.send(Quartz.kCGEventLeftMouseUp, OFF_SCREEN, phase=PHASE_PRIMER_UP, subtype=SUBTYPE_TOUCH)
-        time.sleep(PRIMER_GAP)
+        time.sleep(settle)
 
     def move(self, point: tuple[float, float]) -> None:
         self.send(Quartz.kCGEventMouseMoved, point, phase=PHASE_MOVE, subtype=SUBTYPE_TOUCH, state=0)
+
+    def wheel(self, point: tuple[float, float], dy: int, dx: int = 0) -> None:
+        """在这一点滚滚轮（按行）：先在那里发一次移动（网页按指针下面是哪一块决定滚谁，网页里的小滚动框也滚得到），
+        再发滚轮，和按下、拖动一样写明窗口号、进程号、窗口里的位置。"""
+        self.move(point)
+        time.sleep(0.015)
+        event = Quartz.CGEventCreateScrollWheelEvent(self.source, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
+        s = sky()
+        if s is None:  # 退回公开接口
+            Quartz.CGEventSetLocation(event, point)
+            Quartz.CGEventPostToPid(self.pid, event)
+            return
+        ptr = objc.pyobjc_id(event)
+        for field, value in {F_PID: self.pid, F_WINDOW: self.window, F_UNDER: self.window,
+                             F_UNDER_CAN_HANDLE: self.window}.items():
+            s.set_field(ptr, field, value)
+        s.set_location(ptr, _Point(*stamp_location(point, self.origin, self.local)))
+        s.post(self.pid, ptr)

@@ -916,6 +916,9 @@ def test_play_game_rounds_follow_what_the_user_said():
     s2 = Situation(task="贪吃蛇连续玩3局", building="玩贪吃蛇", allowed_tools=frozenset({"play_game"}),
                    done=("play_game：玩了 1 局，每局得分：40",))
     assert check(raw, s2).args["rounds"] == 2
+    s3 = Situation(task="贪吃蛇连续玩3局", building="玩贪吃蛇", allowed_tools=frozenset({"play_game"}),
+                   steers=("改成只玩2局吧", "算了还是先别说"))
+    assert check(raw, s3).args["rounds"] == 2  # 中途改了：以最后说的局数为准
 
 
 LINK = "https://www.example.com/video/abc?from=share&t=1"
@@ -991,6 +994,9 @@ def test_delete_confirmation_and_option_changes():
     ask = {"question": "确认删除「手冲咖啡」？", "confirm": "视频和分镜一起删"}
     got = check({"tool": "ask_user", "think": "删之前问", "args": ask}, s)
     assert [o["title"] for o in got.args["options"]] == ["删除", "算了"] and got.args["options"][0]["danger"] is True
+    which = {"question": "有两个 wsyzym3u8 的视频，删哪个？", "confirm": "挪进废纸篓"}
+    with pytest.raises(Rejected, match="不带 confirm"):   # 还没定下哪个：先列候选让用户挑
+        check({"tool": "ask_user", "think": "问删哪个", "args": which}, s)
     options = [{"title": "温和一点", "detail": "不冲你", "changes": ["脾气 −2"]},
                {"title": "活泼一点", "changes": ["活泼 +2", "表情 +1"]}]
     tone = check({"tool": "ask_user", "think": "问往哪边", "args": {"question": "换成哪种语气？", "options": options}}, s)
@@ -1093,3 +1099,260 @@ def test_a_clear_app_change_can_carry_its_answer():
     assert d.args["answer"] == "音效关了。" and d.args["action"] == "setting.set"
     with pytest.raises(Rejected, match="最后回答"):
         check({"tool": "app_do", "think": "", "args": {"action": "setting.set", "args": {}, "answer": "正在改"}}, s)
+
+
+def test_saying_it_was_deleted_without_doing_anything_is_refused():
+    s = Situation(task="【華語成人AI-短劇】唐羽茉莉花的桃色直播間系列 [結束]删除了")
+    with pytest.raises(Rejected, match="没做过的不能说做了"):
+        check({"tool": "finish", "think": "用户说删了", "args": {"result": "收到，那个视频已经删了。"}}, s)
+    s = Situation(task=s.task, done=("改了：视频「唐羽茉莉花」挪进了废纸篓",))
+    assert check({"tool": "finish", "think": "删好了", "args": {"result": "删了。"}}, s).tool == "finish"
+
+
+def test_several_app_changes_go_in_one_answer():
+    s = Situation(task="把前三个视频都删了", actions=(("video.delete", "删视频", "delete"),),
+                  done=("问了用户「确认删这三个？」，用户回答：删除",))
+    got = check({"tool": "app_do", "think": "一起删", "args": {
+        "action": "video.delete", "args": {"name": "a"},
+        "more": [{"action": "video.delete", "args": {"name": "b"}}, {"action": "video.delete", "args": {"name": "c"}}]}}, s)
+    assert [x["args"]["name"] for x in got.args["more"]] == ["b", "c"]
+    with pytest.raises(Rejected):   # 里面每一项照样查
+        check({"tool": "app_do", "think": "", "args": {"action": "video.delete", "args": {"name": "a"},
+                                                       "more": [{"action": "nope"}]}}, s)
+
+
+def test_a_delete_confirm_needs_a_full_lookup_first():
+    acts = (("video.delete", "删视频", "delete"),)
+    ask = {"question": "确认删这两个？", "confirm": "挪进废纸篓"}
+    with pytest.raises(Rejected, match="app_query"):   # 提示里只列了分析过的视频：先查全
+        check({"tool": "ask_user", "think": "", "args": ask}, Situation(task="把茉莉花的视频都删了", actions=acts))
+    looked = Situation(task="把茉莉花的视频都删了", actions=acts, done=("查 videos：\n- a\n- b",))
+    assert check({"tool": "ask_user", "think": "", "args": ask}, looked).tool == "ask_user"
+
+
+def test_finishing_right_after_a_red_message_is_refused():
+    s = Situation(task="搜海贼王", done=("点击 e100（提交验证）（一闪就没了：「请求失败，请重试」（红字））",))
+    with pytest.raises(Rejected, match="红字"):
+        check({"tool": "finish", "think": "", "args": {"result": "填好了"}}, s)
+
+
+def test_literal_newlines_in_answer_become_breaks():
+    from cyber_worker.engine.chat import say
+    d = check({"tool": "finish", "args": {"result": "四集翻完了\\n\\n第1集：0:00–0:35\\n第2集：没有"}}, Situation(task="翻四集"))
+    assert "\\n" not in d.args["result"] and "\n\n" in d.args["result"]
+    assert say("第一条\\n\\n第二条") == "第一条\n\n第二条"
+
+
+def test_finish_promising_more_later_is_underway():
+    from cyber_worker.engine.planner import _UNDERWAY
+    assert _UNDERWAY.search("第1集的图在上面，第3、4集的图我马上补上 ⏳")
+    assert _UNDERWAY.search("剩下的稍后再发给你")
+    assert not _UNDERWAY.search("四集都找完了，图在一起了")
+
+
+def test_ask_user_takeover_puts_hand_it_to_me_first():
+    s = Situation(task="帮我在示例网站上导出收藏夹")
+    d = check({"tool": "ask_user", "args": {"question": "这个网站要先登录，你来？", "takeover": True,
+                                            "options": [{"title": "我自己来登录"}, {"title": "换个办法"}]}}, s)
+    titles = [o["title"] for o in d.args["options"]]
+    assert titles == ["我来操作", "换个办法"]                      # 模型自己写的「我自己来」不重复
+    assert d.args["options"][0]["takeover"] is True and d.args["options"][0]["recommend"] is True
+
+
+def test_ask_user_secrets_adds_tell_me_and_type_takes_only_given_codes():
+    s = Situation(task="帮我登录示例网站")
+    d = check({"tool": "ask_user", "args": {"question": "要先登录", "takeover": True, "secrets": ["密码", "账号", "别的"],
+                                            "options": [{"title": "告诉你账号密码"}, {"title": "换个办法"}]}}, s)
+    opts = d.args["options"]
+    assert [o["title"] for o in opts] == ["我来操作", "告诉你账号、密码，你来填", "换个办法"]
+    assert opts[1]["secrets"] == ["账号", "密码"] and "recommend" not in opts[1] and "secrets" not in d.args
+    alone = check({"tool": "ask_user", "args": {"question": "要先登录", "secrets": ["验证码"]}}, s).args["options"]
+    assert alone[0]["secrets"] == ["验证码"] and alone[0]["recommend"] is True
+    given = replace(s, secrets=(("密码1", "密码，只能在 example.com 上填"),), screen=(("e1", "输入框 密码"),), done=("打开 https://example.com/login",))
+    assert check({"tool": "type", "args": {"text": "{密码1}"}}, given).args["text"] == "{密码1}"
+    with pytest.raises(Rejected, match="密码2"):
+        check({"tool": "type", "args": {"text": "{密码2}"}}, given)
+    assert "{密码1}" in describe(given) and "不要说出" in describe(given)
+
+
+
+
+def test_zoom_needs_something_on_screen():
+    s = Situation(task="看看这个图标是什么", screen=(("e3", "[图片]"), ("e4", "图片验证码")))
+    assert check({"tool": "zoom", "args": {"target": "e3", "ask": "这个图标是什么"}}, s).tool == "zoom"
+    assert check({"tool": "zoom", "args": {"ask": "中间那张图上印的字"}}, s).tool == "zoom"   # 没编号：程序看截图找
+    for bad in ({"target": "e9", "ask": "看看"}, {"target": "e3"}):
+        with pytest.raises(Rejected):
+            check({"tool": "zoom", "args": bad}, s)
+
+
+def test_scroll_to_must_be_between_0_and_1():
+    from cyber_worker.engine import planner as p
+    assert p.fraction(0.45) == 0.45 and p.fraction("1") == 1.0
+    assert p.fraction(1.5) is None and p.fraction("一半") is None
+
+
+def test_wait_for_needs_text_unless_waiting_for_the_load():
+    from cyber_worker.engine import planner as p
+    s = p.Situation(task="打开网页", screen=[("e1", "加载中")], building=True)
+    with pytest.raises(p.Rejected, match="text"):
+        p.check({"tool": "wait_for", "args": {}}, s)
+    assert p.check({"tool": "wait_for", "args": {"state": "load"}}, s).tool == "wait_for"
+    assert p.check({"tool": "wait_for", "args": {"text": "加载中", "state": "hidden"}}, s).tool == "wait_for"
+
+
+def test_goal_is_cut_short_and_only_counts_when_it_changes():
+    raw = {"think": "先打开", "tool": "finish", "args": {"result": "好"},
+           "goal": "「挑出 HN 这个帖子里所有说 AI 泡沫破裂的评论，每条写清楚是谁说的」", "parts": ["读评论"]}
+    d = check(raw, Situation(task="挑评论"))
+    assert d.goal.startswith("挑出 HN") and d.goal.endswith("…") and len(d.goal) == planner.GOAL_MAX
+    assert d.parts == ()  # 只有一件不算清单
+    assert "卡片上还没有目标" in describe(Situation(task="挑评论"))
+    same = check({**raw, "goal": "挑评论"}, Situation(task="挑评论", goal="挑评论"))
+    assert same.goal == ""  # 没变就当没给：不播「目标更新」
+    assert "卡片上的目标：挑评论" in describe(Situation(task="挑评论", goal="挑评论"))
+
+
+def test_parts_only_on_the_first_goal_and_part_done_must_be_a_number():
+    raw = {"think": "x", "tool": "finish", "args": {"result": "好"}, "goal": "买菜做饭",
+           "parts": ["买菜", "做饭", "洗碗", "拖地", "倒垃圾"], "part_done": 2}
+    d = check(raw, Situation(task="先买菜再做饭，然后洗碗、拖地、倒垃圾"))
+    assert d.parts == ("买菜", "做饭", "洗碗", "拖地") and d.part_done == 2
+    own = check({**raw, "parts": ["打开贪吃蛇", "后台玩3局"]}, Situation(task="玩3局贪吃蛇"))
+    assert own.parts == ()  # 模型自己拆的步骤不算清单
+    later = check({**raw, "part_done": "1"}, Situation(task="先买菜再做饭", goal="买菜做饭"))
+    assert later.parts == () and later.part_done is None
+
+
+def test_tool_names_in_the_shown_thought_are_dropped():
+    assert planner.plain_think("883条评论里要挑出认为AI泡沫破裂的，用extract按意思从整页里挑") \
+        == "883条评论里要挑出认为AI泡沫破裂的，按意思从整页里挑"
+    assert planner.plain_think("先 read_all 读完") == "先 读完"
+    assert planner.plain_think("这是一个 open source 项目") == "这是一个 open source 项目"  # 普通英文不动
+    assert planner.plain_think("用 `find` 找第7集") == "找第7集"
+    assert planner.plain_think("872条评论都在这个页面里，让模型一次性挑出认为AI泡沫破裂的评论") \
+        == "872条评论都在这个页面里，我一次性挑出认为AI泡沫破裂的评论"
+
+
+def test_new_words_ask_the_model_to_recheck_the_card_goal_and_the_checklist_is_numbered():
+    s = Situation(task="打开第 2 条", goal="打开第 2 条", parts=("1. 列出标题（已做完）", "2. 打开选中的那条"),
+                  new_words=("改成第 3 条",))
+    text = describe(s)
+    assert "先对一下卡片上的目标还对不对" in text
+    assert "1. 列出标题（已做完）；2. 打开选中的那条" in text
+    assert "先对一下" not in describe(Situation(task="打开第 2 条", goal="打开第 2 条"))  # 没补充话不提醒
+
+
+def test_click_look_takes_several_things_to_click_in_order():
+    """点选验证（按顺序点足球、甜甜圈、蝴蝶）一次写全；发送、删除这类不按看到的点。"""
+    s = Situation(task="完成点选验证")
+    d = check({"tool": "click_look", "args": {"looks": ["足球", "甜甜圈", "蝴蝶"]}}, s)
+    assert d.args["looks"] == ["足球", "甜甜圈", "蝴蝶"]
+    with pytest.raises(Rejected):
+        check({"tool": "click_look", "args": {"looks": ["足球", "删除按钮"]}}, s)
+    with pytest.raises(Rejected):
+        check({"tool": "click_look", "args": {}}, s)
+
+
+def test_warm_up_sends_the_same_prefix_every_step_starts_with():
+    """预热送的是每一步都一样的开头：同一份工具定义、同一段通用提示词；不支持预热的服务什么都不做。"""
+    from cyber_worker.engine.planner import system_prompt, tool_specs, warm
+    sent = []
+
+    class Server:
+        def warm(self, messages, tools):
+            sent.append((messages, tools))
+            return True
+    s = Situation(task="", catalog=(("video", "视频", "下载、分析视频", ()),))
+    assert warm(Server(), s) and warm(object(), s) is False
+    messages, tools = sent[0]
+    assert tools == tool_specs(Situation(task="打开微信", catalog=s.catalog))
+    stable = messages[0].content.split("## 做事的劲头")[0]  # 通用提示词 + 技能目录：人格之前的都一样
+    real = system_prompt(Situation(task="打开微信", catalog=s.catalog, persona="说话简短"))
+    assert "技能目录" in stable and real.startswith(stable)
+
+
+def test_thoughts_say_i_noticed_instead_of_who_reminded_me():
+    """屏幕上的想法是它自己在想：「系统提醒我在打转」说成「我发现我在打转」。"""
+    assert planner.plain_think("系统提醒我在打转，先看清楚格子里还有没有苹果图") == "我发现我在打转，先看清楚格子里还有没有苹果图"
+    assert planner.plain_think("程序刚才提示我题目变了，重新看题") == "我发现题目变了，重新看题"
+
+
+def test_a_question_the_user_already_answered_is_not_asked_again_in_other_words():
+    """问过、用户也答了：换个说法再问会被退回，叫它照答案做；别的问题照问。"""
+    asked = ("问了用户「右上角有两个图标：一个是放大镜（搜索），另一个看不清是什么。你说的是齿轮那个，是哪一个？」，"
+             "用户回答：放大镜旁边那个")
+    s = Situation(task="点右上角的齿轮", done=(asked,))
+    for again in ("右上角有两个图标：一个是放大镜，另一个是放大镜旁边那个看不清的。你要点哪个？",
+                  "右上角有两个图标，再确认一下你要点哪个？"):
+        with pytest.raises(Rejected, match="放大镜旁边那个"):
+            check({"tool": "ask_user", "args": {"question": again}}, s)
+    assert check({"tool": "ask_user", "args": {"question": "点完以后要不要顺便把声音关掉？"}}, s).tool == "ask_user"
+
+
+def test_same_named_people_need_asking_but_unlabelled_icons_do_not():
+    """好几个同名的人要问是哪个，问过后用户的回答算数；截图上找到的没字图标靠放大分辨，不逼着问。"""
+    people = (("e1", "张伟（同事）"), ("e2", "张伟（大学同学）"))
+    s = Situation(task="给张伟发消息：明天开会", building="发消息", screen=people)
+    with pytest.raises(Rejected, match="ask_user"):
+        check({"tool": "click", "args": {"target": "e1"}}, s)
+    answered = replace(s, done=("问了用户「有两个张伟，是同事还是大学同学？」，用户回答：同事",))
+    assert check({"tool": "click", "args": {"target": "e1"}}, answered).tool == "click"
+    icons = (("e6", "图标（右上方，从右数第 2 个）"), ("e7", "图标（右上方，从右数第 1 个）"))
+    s2 = Situation(task="点右上角的齿轮", building="点齿轮", screen=icons)
+    assert check({"tool": "click", "args": {"target": "e7"}}, s2).tool == "click"
+
+
+def test_the_step_message_lists_strategies_tried():
+    from cyber_worker.engine.planner import Situation, describe, strategy
+    text = describe(Situation(task="过验证", tried=("拖滑块（滑到一半弹回）", "点刷新换一张")))
+    assert "现在用的策略：点刷新换一张" in text and "拖滑块（滑到一半弹回）" in text
+    assert "还没定策略" in describe(Situation(task="过验证"))
+    assert strategy({"strategy": "「拖 滑块」"}) == "拖 滑块" and len(strategy({"strategy": "很" * 30})) == 12
+
+
+def test_this_time_persona_switches_go_last_not_in_the_system_prompt():
+    """每次都一样的说话方式在系统提示词里；这一次抽到的开关（口头禅、追问、粗口）放到消息最后，前缀缓存才接得上。"""
+    from cyber_worker.engine.planner import Situation, describe, system_prompt
+    p = "你叫「小张」，话很多\n这次：口头禅「绝了」，这次答完可以顺口追问一句"
+    s = Situation(task="打开计算器", persona=p)
+    sys_text, msg = system_prompt(s), describe(s)
+    assert "话很多" in sys_text and "绝了" not in sys_text
+    assert msg.splitlines()[-2] == "这次说话：口头禅「绝了」，这次答完可以顺口追问一句"
+    assert system_prompt(Situation(task="打开计算器", persona="你叫「小张」，话很多")) == sys_text  # 开关变了，系统提示词不变
+
+
+def test_web_list_takes_known_addresses_and_caps_the_pages():
+    s = Situation(task="https://example.com/cat/videos 把这个分类的视频都抓下来")
+    got = check({"tool": "web_list", "args": {"url": "https://example.com/cat/videos", "pages": 99}}, s)
+    assert got.tool == "web_list" and got.args["pages"] == 99  # 多的转成后台任务
+    every = check({"tool": "web_list", "args": {"url": "https://example.com/cat/videos", "pages": -1}}, s)
+    assert every.args["pages"] == planner.LIST_ALL
+    with pytest.raises(Rejected, match="web_list"):  # 没人给过的网址：不抓
+        check({"tool": "web_list", "args": {"url": "https://other.example.com/"}}, s)
+    deeper = Situation(task=s.task, done=("抓列表 https://example.com/cat/videos「分类」第 1 页：\n1. 某视频 — https://example.com/v/1",))
+    assert check({"tool": "web_list", "args": {"url": "https://example.com/v/1"}}, deeper).tool == "web_list"  # 抓到的接着抓
+    many = Situation(task=s.task, done=tuple(f"抓列表 https://example.com/cat/videos/page/{i}" for i in range(planner.LIST_MAX)))
+    with pytest.raises(Rejected, match="已经抓了"):
+        check({"tool": "web_list", "args": {"url": "https://example.com/cat/videos"}}, many)
+
+
+def test_a_link_written_differently_or_with_a_typo_becomes_the_one_seen():
+    url = "https://avbebe.com/archives/category/%e9%a6%ac%e8%b3%bd%e5%85%8b%e7%a0%b4%e8%a7%a3"
+    s = Situation(task=f"把这个分类第一页的视频列出来 {url}")
+    typo = url.replace("%e5%85%8b", "%e5%85%8c")  # 编码抄错一个字
+    assert check({"tool": "web_list", "args": {"url": typo}}, s).args["url"] == url
+    assert check({"tool": "web_list", "args": {"url": "https://avbebe.com/archives/category/馬賽克破解"}}, s).args["url"] == url
+    upper = url.replace("%e9%a6%ac", "%E9%A6%AC")  # 编码大小写不同
+    assert check({"tool": "web_list", "args": {"url": upper}}, s).args["url"] == url
+    paged = Situation(task="https://ex.com/c/page/2")
+    with pytest.raises(Rejected):  # 数字不一样是另一页，不当成抄错
+        check({"tool": "web_list", "args": {"url": "https://ex.com/c/page/5"}}, paged)
+    later = Situation(task="那就下他的", history=((f"把这个分类的视频都抓下来 {url}", "抓到了 36 条"),))
+    assert check({"tool": "open", "args": {"target": typo}}, later).args["target"] == url
+    listed = Situation(task="下第 2 个", lists=("清单 1「分类」（https://ex.com/c，2 条）：", "  1. 甲 — https://ex.com/v/1",
+                                              "  2. 乙 — https://ex.com/v/2"))
+    assert check({"tool": "web_fetch", "args": {"url": "https://ex.com/v/2"}}, listed).tool == "web_fetch"  # 清单里的算见过
+    assert "最近抓到的清单" in planner.describe(listed) and "乙 — https://ex.com/v/2" in planner.describe(listed)
+
+

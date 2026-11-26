@@ -7,7 +7,7 @@ from cyber_worker.engine import choice
 from cyber_worker.engine.memory import MemoryBook
 from cyber_worker.engine.planner import Rejected, Situation, check
 
-OPTIONS = [{"title": "视频分析", "detail": "分镜 + 每个分镜里说的话"}, {"title": "打开网页看看", "detail": ""}]
+OPTIONS = [{"title": "视频分析", "detail": "分镜 + 每个分镜里说的话", "recommend": True}, {"title": "打开网页看看", "detail": ""}]
 
 
 class Store:
@@ -48,14 +48,16 @@ def test_clean_options_keeps_order_drops_empty_and_duplicates():
     assert [o["title"] for o in got][:2] == ["视频分析", "打开网页看看"] and len(got) == choice.MAX_OPTIONS
 
 
-def test_same_choice_twice_in_a_row_becomes_a_habit_and_can_change():
+def test_same_choice_three_times_in_a_row_becomes_a_habit_and_can_change():
     habits = choice.Habits(Store())
     link = choice.situation_of("https://www.example.com/video/abc")
     assert link == choice.SITUATIONS["link"] and not habits.prefer(link)
     assert habits.vote(link, "视频分析") is False
+    assert habits.vote(link, "视频分析") is False and habits.prefer(link) == ""   # 两次还不算
     assert habits.vote(link, "视频分析") is True and habits.prefer(link) == "视频分析"
     assert habits.vote(link, "视频分析") is False  # 已经是偏好：不再说一遍
     assert habits.vote(link, "打开网页看看") is False and habits.prefer(link) == ""
+    assert habits.vote(link, "打开网页看看") is False
     assert habits.vote(link, "打开网页看看") is True and habits.prefer(link) == "打开网页看看"
 
 
@@ -109,7 +111,7 @@ def test_a_known_situation_is_keyed_by_the_program_not_the_models_words():
     r = LiveRunner(None)
     habits = choice.Habits(Store())
     r.chose = lambda about, title, said: habits.vote(about, title) and learned.append(about)
-    for about in ("只发了一个视频链接", "视频链接，没说要干什么"):
+    for about in ("只发了一个视频链接", "视频链接，没说要干什么", "一个链接"):
         run = Run("r", LINK)
         r._picked(run, "要哪种？", OPTIONS, "1", choice.situation_of(run.text) or about)
         r._end(run, "done")
@@ -126,13 +128,15 @@ def test_a_habit_the_user_overrules_is_dropped_and_asked_again():
     habits.vote(link, "只下载")
     habits.vote(link, "视频分析")
     habits.vote(link, "视频分析")
+    habits.vote(link, "视频分析")
     assert habits.prefer(link) == "视频分析"
     assert habits.overrule(link, "只下载") == "视频分析" and habits.prefer(link) == ""
+    habits.vote(link, "只下载")
     habits.vote(link, "只下载")
     assert habits.prefer(link) == "只下载"  # 改的那次算选了「只下载」
     assert habits.overrule(link, "停") == "只下载" and habits.prefer(link) == ""
     habits.vote(link, "视频分析")
-    assert habits.prefer(link) == ""  # 「改过」不算哪一项：要重新连着选两次
+    assert habits.prefer(link) == ""  # 「改过」不算哪一项：要重新连着选三次
 
     changes = []
     book = MemoryBook(InMemoryStore(), on_change=changes.extend)
@@ -157,8 +161,8 @@ def test_words_while_a_habit_runs_reach_the_overrule_hook():
 
 def test_a_habit_whose_memory_line_was_deleted_no_longer_counts():
     habits, link = choice.Habits(Store()), choice.SITUATIONS["link"]
-    habits.vote(link, "视频分析")
-    habits.vote(link, "视频分析")
+    for _ in range(choice.LEARN_AFTER):
+        habits.vote(link, "视频分析")
     line = choice.habit_line(link, "视频分析")
     assert habits.held(link, [line]) == "视频分析"
     assert habits.held(link, ["别的记忆"]) == ""          # 记忆里那句删了：不算偏好，还要问
@@ -168,5 +172,73 @@ def test_a_habit_whose_memory_line_was_deleted_no_longer_counts():
 
 def test_a_delete_confirm_recommends_neither_side():
     confirm = [{"title": "删除", "detail": "", "danger": True}, {"title": "算了", "detail": ""}]
-    assert choice.recommends(OPTIONS) and not choice.recommends(confirm)
+    assert choice.recommends(confirm) is None
+    sure = choice.clean_options([{"title": "视频分析"}, {"title": "只下载", "recommend": True}])
+    assert choice.recommends(sure) == 1 and "只下载（推荐）" in choice.as_text("要哪种？", sure)
+    even = choice.clean_options([{"title": "前一个"}, {"title": "后一个"}])
+    assert choice.recommends(even) is None and "推荐" not in choice.as_text("要哪个？", even)   # 一半一半：不推荐
     assert "（推荐）" not in choice.as_text("删掉吗？", confirm)
+
+
+def test_an_option_can_carry_a_layout_sketch():
+    from cyber_worker.engine.choice import clean_options
+    got = clean_options([{"title": "一行一个", "preview": "rows"}, {"title": "瀑布流", "preview": "masonry"}])
+    assert got[0]["preview"] == "rows" and "preview" not in got[1]   # 只认页面画得出来的几种
+
+
+def test_typed_words_never_count_as_pressing_delete():
+    confirm = [{"title": "删除", "detail": "", "danger": True}, {"title": "算了", "detail": ""}]
+    assert choice.pick("只删除第二个。", confirm) is None      # 说了别的：交给模型，不当成点了「删除」
+    assert choice.pick("删除", confirm) == 0 and choice.pick("2", confirm) == 1
+    assert choice.by_number("第二个") and not choice.by_number("只删除第二个")
+
+
+QUESTIONS = [
+    {"header": "怎么处理", "question": "这个链接要怎么处理？",
+     "options": [{"title": "下载视频", "recommend": True}, {"title": "打开网页看看"}]},
+    {"header": "下完以后", "question": "下好以后要分析吗？", "show_if": {"question": 1, "answer": "下载视频"},
+     "options": [{"title": "只下载"}, {"title": "下载并分析"}]},
+]
+
+
+def test_questions_follow_earlier_answers():
+    qs = choice.clean_questions(QUESTIONS)
+    assert qs[1]["show_if"] == {"question": 0, "answer": "下载视频"}
+    assert choice.pick_many("下载视频 · 下载并分析", qs) == [0, 1]
+    assert choice.answer_text(qs, [0, 1]) == "怎么处理：下载视频；下完以后：下载并分析"
+    assert choice.pick_many("打开网页看看", qs) == [1, None]  # 第 2 题用不着
+    assert choice.answers_all("打开网页看看", qs) and choice.answers_all("1 2", qs)
+    assert not choice.answers_all("下载视频", qs)  # 第 2 题还要答
+    assert choice.answer_text(qs, [1, None]) == "怎么处理：打开网页看看"
+    assert "第 1 题选了「下载视频」才答" in choice.questions_text("", qs)
+
+
+def test_bad_questions_say_what_is_wrong():
+    with pytest.raises(choice.QuestionError, match=r"show_if\.answer"):
+        choice.clean_questions([QUESTIONS[0], {**QUESTIONS[1], "show_if": {"question": 1, "answer": "看直播"}}])
+    with pytest.raises(choice.QuestionError, match="前面某一题"):
+        choice.clean_questions([QUESTIONS[1]])
+    with pytest.raises(choice.QuestionError, match="至少两项"):
+        choice.clean_questions([{"header": "a", "question": "问？", "options": [{"title": "一"}]}])
+
+
+def test_ask_user_with_questions():
+    args = {"question": "", "about": "只发来链接", "questions": QUESTIONS}
+    d = check({"tool": "ask_user", "args": args}, Situation(task="https://example.com/v/1"))
+    assert len(d.args["questions"]) == 2 and "options" not in d.args and d.args["question"]
+    one = check({"tool": "ask_user", "args": {"question": "", "questions": QUESTIONS[:1]}}, Situation(task="https://example.com/v/1"))
+    assert one.args["options"][0]["title"] == "下载视频" and "questions" not in one.args  # 只一道：平常的选择题
+    with pytest.raises(Rejected, match="show_if"):
+        check({"tool": "ask_user", "args": {"question": "", "questions": [QUESTIONS[1]]}}, Situation(task="x"))
+
+
+def test_habits_per_question():
+    habits = choice.Habits(Store())
+    link = choice.SITUATIONS["link"]
+    for _ in range(choice.LEARN_AFTER):
+        habits.vote(choice.question_key(link, "怎么处理"), "下载视频")
+    key = choice.question_key(link, "怎么处理")
+    memory = [choice.habit_line(key, "下载视频")]
+    assert habits.keys(link) == [key]
+    assert habits.held_all(link, memory) == "问「怎么处理」：下载视频"
+    assert habits.held_all(link, []) == ""  # 记忆里那句删了：作废

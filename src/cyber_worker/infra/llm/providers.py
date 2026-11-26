@@ -46,6 +46,21 @@ PROVIDERS: list[Provider] = [
 BY_ID = {p.id: p for p in PROVIDERS}
 
 
+# 模型名里看得出是哪家的：用那家的图标（本地服务上跑千问，图标是千问，不是 llama.cpp）
+FAMILIES = (("qwen", "qwen"), ("deepseek", "deepseek"), ("kimi", "kimi"), ("moonshot", "kimi"), ("claude", "claude"),
+            ("gemini", "gemini"), ("gpt", "openai"), ("o1", "openai"), ("o3", "openai"), ("o4", "openai"))
+ICONS = {"qwen", "deepseek", "kimi", "claude", "gemini", "openai", "ollama", "llamacpp", "vllm"}  # static/providers 里有的
+
+
+def icon_of(model: str, provider_id: str) -> str:
+    """模型的图标名（static/providers/<名>.svg）：先看模型名是哪家的，认不出用服务本身的；都没有返回空。"""
+    name = model.lower()
+    for key, icon in FAMILIES:
+        if name.startswith(key) or f"/{key}" in name or f"-{key}" in name:
+            return icon
+    return provider_id if provider_id in ICONS else ""
+
+
 def get(provider_id: str) -> Provider:
     """不认识的（老配置里的 local 等）算「自定义」。"""
     return BY_ID.get(provider_id, BY_ID["custom"])

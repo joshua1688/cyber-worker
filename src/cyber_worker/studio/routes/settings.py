@@ -31,7 +31,6 @@ FIELDS = {
     "keep_virtual_display": ("assistant", "keep_virtual_display"),
     "debug_mode": ("studio", "debug_mode"),
     "recording_enabled": ("recording", "enabled"),
-    "recording_keep_days": ("recording", "keep_days"),
     "recording_max_gb": ("recording", "max_gb"),
 }
 
@@ -53,7 +52,6 @@ class SettingsPatch(BaseModel):
     keep_virtual_display: bool | None = None
     debug_mode: bool | None = None
     recording_enabled: bool | None = None
-    recording_keep_days: int | None = Field(None, ge=1, le=365)
     recording_max_gb: float | None = Field(None, ge=1, le=2000)
 
 

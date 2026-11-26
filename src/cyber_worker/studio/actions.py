@@ -39,7 +39,7 @@ SETTINGS = {
     "play_sounds": ("操作音效", None), "assistant_sounds": ("助手音效", None), "show_effects": ("显示操作效果", None),
     "record_chime": ("录制提示音", None), "run_chime": ("执行提示音", None),
     "keep_virtual_display": ("任务结束后保留虚拟显示器", None), "debug_mode": ("调试模式", None),
-    "recording_enabled": ("自动录像", None), "recording_keep_days": ("录像保留天数", None),
+    "recording_enabled": ("自动录像", None),
     "recording_max_gb": ("录像最多占用（GB）", None), "audit_keep_days": ("审计记录保留天数", None),
     "pause_on_user_input": ("你动鼠标键盘时暂停", None), "record_append": ("重新录制时接在后面", None),
     "record_delays": ("录制延迟", None),
@@ -91,6 +91,29 @@ class PersonaBook:
         self._publish({"type": "persona", "origin": origin})
 
 
+# 改完以后聊天里那张卡片的标题：按改的是什么（动作名的前半）和是不是删除
+_CARD_WHAT = {"persona": "人格", "setting": "设置", "memory": "记忆", "schedule": "定时任务", "review": "审核",
+              "video": "视频", "monitor": "监控", "flow": "流程", "app": "应用", "audit": "运行记录"}
+
+
+# 卡片图标和导航栏、设置里的一致：人格是面具（个性），记忆是模型服务那个脑子；删除的一律垃圾桶
+_CARD_ICON = {"persona": "mask", "setting": "gear", "memory": "brain", "schedule": "clock", "review": "check",
+              "video": "video", "monitor": "eye", "flow": "flow", "app": "layers", "audit": "audit"}
+
+
+def card_icon(name: str, risk: str) -> str:
+    return "trash" if risk == "delete" else _CARD_ICON.get(name.split(".")[0], "gear")
+
+
+def card_title(name: str, risk: str) -> str:
+    what = _CARD_WHAT.get(name.split(".")[0], "设置")
+    if name == "audit.clear":
+        return "运行记录清了"
+    if risk == "delete":
+        return f"{what}删了"
+    return f"{what}改名了" if name.endswith(".rename") else f"{what}改了"
+
+
 @dataclass
 class Registry:
     """st：工作室（设置、定时、记忆、人格都从它拿）。changes：撤销编号 → 撤销。"""
@@ -132,6 +155,9 @@ class Registry:
                    "如 [1, 3]；都要写 \"all\"）", "change", self._video_pick),
             Action("video.rename", "给下载的视频改名：name（现在的视频名，先查 videos）、title（新名字）", "change",
                    self._video_rename),
+            Action("video.series", "整理剧集：把几个下载的视频放进一部剧的文件夹（视频页上叠成一张卡片，点开是各集）："
+                   "names（视频名的列表，先查 videos）、series（剧名，不带「第几集」；写空 = 拿出来单放）。"
+                   "集数顺序要改就再用 video.rename 改成「剧名 第01集」这样", "change", self._video_series),
             Action("video.delete", "删掉一个下载的视频（连同分镜、文字稿）：name（视频名，先查 videos）。"
                    + ("删了是挪进废纸篓，删错了能从废纸篓找回来，确认时照这样说" if library.to_trash()
                       else "删了就找不回来，确认时照这样说"), "delete", self._video_delete),
@@ -193,6 +219,7 @@ class Registry:
                      + ("，还没有总结：问讲了什么就用 video_brief，它只补写总结（十几秒），不重新分析"
                         if (v.parent / "brief.json").exists() and not (v.parent / "summary.json").exists() else "")
                      + ("，名字是下载时自动起的、不是真标题（知道讲什么就可以提议改名）" if library.auto_named(v.stem) else "")
+                     + (f"，在剧集「{library.series_title(s)}」里" if (s := library.series_of(v)) else "")
                      + f"）文件：{v}" + _summary_of(v.parent) for v in self._videos()]
             return "\n".join(lines) or "还没有下载的视频"
         if what == "monitors":
@@ -224,7 +251,8 @@ class Registry:
             cid = uuid.uuid4().hex[:12]
             if done.undo is not None:
                 self.changes[cid] = done.undo
-            card = {"kind": "settings", "id": cid, "rows": done.rows, "undo": done.undo is not None, "undone": False}
+            card = {"kind": "settings", "id": cid, "rows": done.rows, "undo": done.undo is not None, "undone": False,
+                    "title": card_title(name, action.risk), "icon": card_icon(name, action.risk)}
         return {"say": done.say, "card": card}
 
     def merge(self, first: str, then: str) -> None:
@@ -555,13 +583,40 @@ class Registry:
             self.st.hub.publish({"type": "video_queue"})
         return Done([{"label": "视频名", "before": old, "after": title}], f"视频「{old}」改名叫「{title}」了", undo)
 
+    def _video_series(self, a: dict) -> Done:
+        root = self.st.user_data / "videos"
+        names = a.get("names") if isinstance(a.get("names"), list) else [a.get("names") or a.get("name")]
+        videos = list(dict.fromkeys(self._video_named({"name": n}) for n in names if str(n or "").strip()))
+        if not videos:
+            raise ValueError("names 写要整理的视频名（先查 videos）")
+        title = library.series_name(" ".join(str(a.get("series") or "").split())[:60])
+        target = library.make_series(root, library.safe_name(title), title) if title else root
+        before = [(v, v.parent.parent, library.series_title(v.parent.parent) if library.series_of(v) else "") for v in videos]
+        moved = [library.move_to(v, target) for v in videos]
+        self.st.hub.publish({"type": "video_queue"})
+
+        def undo() -> None:  # 挪回原来的地方（原来的剧集文件夹挪空删了就再建）
+            for new, (_, parent, old_title) in zip(moved, before, strict=True):
+                home = library.make_series(root, parent.name, old_title) if old_title else root
+                library.move_to(new, home)
+            self.st.hub.publish({"type": "video_queue"})
+        where = f"放进了剧集「{title}」" if title else "拿出来单放了"
+        return Done([{"label": "剧集", "before": "", "after": f"{v.stem} → {title or '单放'}"} for v in videos],
+                    f"{len(videos)} 个视频{where}", undo)
+
     def _video_delete(self, a: dict) -> Done:
         from cyber_worker.studio.routes.videos import remove_video
-        hits = [self._video_named(a)]
-        remove_video(hits[0])
+        video = self._video_named(a)
+        folder = video.parent
+        binned = remove_video(video)
         self.st.hub.publish({"type": "video_queue"})  # 视频页跟着少一张
-        where = "挪进了废纸篓（删错了能从废纸篓找回来）" if library.to_trash() else "删掉了"
-        return Done([{"label": "删掉视频", "before": hits[0].stem, "after": ""}], f"视频「{hits[0].stem}」{where}")
+
+        def undo() -> None:  # 从废纸篓挪回视频库
+            library.untrash(binned, folder)
+            self.st.hub.publish({"type": "video_queue"})
+        where = "挪进了废纸篓（卡片上能撤销）" if binned else "删掉了"
+        return Done([{"label": "删掉视频", "before": video.stem, "after": ""}], f"视频「{video.stem}」{where}",
+                    undo if binned else None)
 
     # ---------- 监控 ----------
     def _monitors(self) -> list[tuple[str, bool, object]]:

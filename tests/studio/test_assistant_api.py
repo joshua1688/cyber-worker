@@ -183,3 +183,13 @@ def test_words_about_an_analysed_video_bring_the_video_helper_along(tmp_path):
     assert _about_videos(app, "爬山那个博主几点看的日出")           # 词对得上那个视频的总结
     assert not _about_videos(app, "帮我打开计算器算一下")
     assert not _about_videos(app, "明天北京天气怎么样")
+
+
+def test_the_same_operation_sounds_once_even_when_two_pages_ask(env):
+    """全屏窗口和原页面都在看：同一件事的同一下操作只放一次；下一下照常放。"""
+    c, _, sound = env
+    one = {"kind": "click", "run": "r-dup", "n": 7}
+    assert c.post("/api/assistant/sound", json=one).json() == {"played": True}
+    assert c.post("/api/assistant/sound", json=one).json() == {"played": False}
+    assert c.post("/api/assistant/sound", json={**one, "n": 8}).json() == {"played": True}
+    assert len(sound.played) == 2

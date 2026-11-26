@@ -79,6 +79,7 @@ def test_assistant_changes_persona_and_undo_puts_back_only_that(client):
     reg = client.app.state.studio.actions
     got = reg.run("persona.stat", {"field": "temper", "delta": -6})
     assert got["card"]["rows"] == [{"label": "脾气", "before": "暴躁", "after": "温和"}]
+    assert got["card"]["title"] == "人格改了" and got["card"]["icon"] == "mask"   # 标题、图标说的是改了什么
     reg.run("persona.add", {"field": "noPeople", "value": "张三"})
     p = client.get("/api/persona").json()["persona"]
     assert p["temper"] == 3 and p["noPeople"] == ["张三"] and p["log"][0]["what"] == "你说加上不理的人「张三」"
@@ -113,6 +114,7 @@ def test_assistant_changes_settings_memory_and_schedule(client):
     reg.run("schedule.pause", {"id": job.id})
     assert client.app.state.studio.scheduler.store.get(job.id).on is False
     gone = reg.run("schedule.delete", {"id": job.id})
+    assert gone["card"]["title"] == "定时任务删了" and gone["card"]["icon"] == "trash"
     assert client.app.state.studio.scheduler.store.all() == []
     reg.undo(gone["card"]["id"])                                   # 删掉的定时任务也能撤销回来
     assert [j.name for j in client.app.state.studio.scheduler.store.all()] == ["看评论"]
@@ -156,9 +158,14 @@ def test_delete_a_video_and_switch_a_monitor(client, tmp_path):
     with pytest.raises(ValueError, match="没有叫"):
         reg.run("video.delete", {"name": "不存在的"})
     from unittest import mock
-    with mock.patch("cyber_worker.flow.media.library.trash", side_effect=lambda p: __import__("shutil").rmtree(p)):
-        reg.run("video.delete", {"name": "手冲咖啡"})          # 测试里不真往废纸篓里放
-    assert [p.name for p in videos.iterdir()] == ["海边日落"]
+    bin_ = client.data / "bin"
+    bin_.mkdir()
+    with mock.patch("cyber_worker.flow.media.library.trash",   # 测试里不真往废纸篓里放：挪进一个假的废纸篓
+                    side_effect=lambda p: __import__("shutil").move(str(p), str(bin_ / p.name)) and bin_ / p.name):
+        gone = reg.run("video.delete", {"name": "手冲咖啡"})
+    assert [p.name for p in videos.iterdir()] == ["海边日落"] and gone["card"]["undo"]
+    reg.undo(gone["card"]["id"])                                     # 撤销：从废纸篓挪回来
+    assert sorted(p.name for p in videos.iterdir()) == ["手冲咖啡入门", "海边日落"]
     import yaml
     flows = client.data / "platforms" / "qq" / "flows"
     flows.mkdir(parents=True)
@@ -186,6 +193,21 @@ def test_assistant_renames_a_video_and_can_undo_it(client):
     assert reg.undo(card["id"])
     assert [p.name for p in videos.iterdir()] == ["index"] and (videos / "index" / "index.mp4").exists()
     assert json.loads((videos / "index" / "info.json").read_text())["title"] == "index"
+
+
+def test_assistant_groups_videos_into_a_series_and_can_undo_it(client):
+    import json
+    reg = client.app.state.studio.actions
+    videos = client.data / "videos"
+    for name in ("山野厨房 第1集", "山野厨房 第2集", "周末徒步"):
+        (videos / name).mkdir(parents=True)
+        (videos / name / f"{name}.mp4").write_text("x")
+        (videos / name / "info.json").write_text(json.dumps({"title": name}, ensure_ascii=False))
+    card = reg.run("video.series", {"names": ["山野厨房 第1集", "山野厨房 第2集"], "series": "山野厨房"})["card"]
+    assert sorted(p.name for p in (videos / "山野厨房").iterdir()) == ["series.json", "山野厨房 第1集", "山野厨房 第2集"]
+    assert "在剧集「山野厨房」里" in reg.query("videos")
+    assert reg.undo(card["id"])                                        # 挪回原处，挪空的剧集文件夹删掉
+    assert sorted(p.name for p in videos.iterdir()) == ["周末徒步", "山野厨房 第1集", "山野厨房 第2集"]
 
 
 def _two_flows(client):

@@ -44,6 +44,7 @@ class Worker:
     scene: Any = None  # 它自己的直播场景（录像用；broadcast 的场景源）：录像时才开，这件事结束就关
     scene_starting: bool = False
     driver: Any = None  # 它用的程序操作（MacApp）：别的帮手要用它留着没在用的程序时，叫它关掉
+    secrets: dict = field(default_factory=dict)  # 用户给的保密内容：代号 → {value, kind, bundle, host}；只在这件事里、只在内存
 
 
 _POLITE = ("麻烦你", "麻烦", "帮我", "帮忙", "给我", "请你", "请", "你去", "你")

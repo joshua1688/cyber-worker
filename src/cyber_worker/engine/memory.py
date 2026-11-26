@@ -113,7 +113,8 @@ class MemoryBook:
                     changed += 1
                     changes.append({"op": "add", "content": content[:200]})
                 elif kind == "update" and index is not None and before[index] in items:
-                    items[items.index(before[index])] = {**before[index], "content": content[:200], "quote": quote}
+                    items[items.index(before[index])] = {**before[index], "content": content[:200], "quote": quote,
+                                                         "updated": datetime.date.today().isoformat()}  # at 留着：记下那天
                     changed += 1
                     changes.append({"op": "update", "content": content[:200], "before": before[index]["content"]})
             if changed:
@@ -142,8 +143,8 @@ class MemoryBook:
             if old is not None and old.get("content") == content:
                 return None
             row = {"kind": "preference", "content": content[:200], "quote": quote[:200], "at": datetime.date.today().isoformat()}
-            if old is not None:
-                items[items.index(old)] = row
+            if old is not None:  # 改的是原来那条：记下那天留着，记一笔改过的日子
+                items[items.index(old)] = {**row, "at": old.get("at", row["at"]), "updated": row["at"]}
                 change = {"op": "update", "content": row["content"], "before": old["content"]}
             else:
                 items.append(row)

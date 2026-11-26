@@ -74,8 +74,25 @@ STYLE_RULE = (
 MEMES = Path(__file__).parent / "prompts" / "memes.md"
 
 
+NOW_SEP = "\n这次："  # 页面送来的说话方式里，从这里起是这一次才抽到的开关（口头禅、追问、粗口），每次可能不一样
+
+
+def persona_parts(persona: str) -> tuple[str, str]:
+    """说话方式拆成两截：每次都一样的（放进系统提示词，模型服务的前缀缓存才接得上）和这一次的开关（放到消息最后）。"""
+    stable, _, now = persona.partition(NOW_SEP)
+    return stable.strip("，"), now.strip("，")
+
+
+def now_line(persona: str) -> str:
+    """这一次的说话开关，放在这一步消息的最后；没有就是空的。"""
+    now = persona_parts(persona)[1]
+    return f"这次说话：{now}" if now else ""
+
+
 def style_block(persona: str) -> str:
-    """个性那一节：规则 + 用户设定的个性。幽默高、写着爱玩流行梗的，再附上常用梗的意思，免得用错。"""
+    """个性那一节：规则 + 用户设定的个性（只放每次都一样的那截，这次的开关见 now_line）。
+    幽默高、写着爱玩流行梗的，再附上常用梗的意思，免得用错。"""
+    persona = persona_parts(persona)[0]
     block = "## 个性（用户设定）\n" + STYLE_RULE + "\n" + persona
     if "流行梗" in persona:
         block += "\n\n" + MEMES.read_text(encoding="utf-8").strip()
@@ -87,15 +104,34 @@ def model_block(model: str) -> str:
     return f"## 你现在用的模型\n用户在 设置 › 模型服务 里接的是：{model}。用户问你用的、接的、选的是什么模型时，就说这个。"
 
 
+_ITEM = re.compile(r"(?:[-•·*]\s|\d{1,2}[.、)）]\s?|[（(]\d{1,2}[)）])")  # 清单的一条：「- 」「• 」「1.」「2、」「(3)」
+
+
+_ESCAPED_BREAK = re.compile(r"(?:\\r)?\\n")
+
+
+def unescape_breaks(text: str) -> str:
+    """模型偶尔在参数里多转义一层，把换行写成字面的「\\n」：还原成真换行。"""
+    return _ESCAPED_BREAK.sub("\n", text)
+
+
 def say(text: str) -> str:
     """回答里空一行 = 分开发的下一条消息（页面一条一个气泡）：这个留着，其余的空白压成一个空格。
     一条开头的「> 原话」是引用，那几行原样留着（页面画成气泡里上方的引用）。"""
     def one(part: str) -> str:
         lines = [ln.strip() for ln in part.strip().split("\n")]
         n = next((i for i, ln in enumerate(lines) if not ln.startswith(">")), len(lines))  # 开头连着的引用行
-        rest = " ".join(" ".join(lines[n:]).split())
+        kept: list[str] = []  # 清单的每一条（「- 」「1.」开头）另起一行，别的折行接成一句
+        for ln in lines[n:]:
+            if not ln:
+                continue
+            if not kept or _ITEM.match(ln):
+                kept.append(ln)
+            else:
+                kept[-1] += " " + ln
+        rest = "\n".join(" ".join(k.split()) for k in kept)
         return "\n".join([*lines[:n], rest]) if n and rest else rest
-    return "\n\n".join(p for p in (one(part) for part in re.split(r"\n\s*\n", plain(text))) if p)
+    return "\n\n".join(p for p in (one(part) for part in re.split(r"\n\s*\n", plain(unescape_breaks(text)))) if p)
 
 
 class Said(str):
@@ -104,13 +140,40 @@ class Said(str):
 
     sticker: dict | None = None
 
-    def __new__(cls, text: str, sticker: dict | None = None) -> Said:
+    suggest: str = ""  # 猜你接下来多半会说的一句（输入框里灰着显示，Tab 填上）
+
+    def __new__(cls, text: str, sticker: dict | None = None, suggest: str = "") -> Said:
         made = super().__new__(cls, text)
-        made.sticker = sticker
+        made.sticker, made.suggest = sticker, suggest
         return made
 
     def __bool__(self) -> bool:
         return bool(self.sticker) or len(self) > 0
+
+
+SUGGEST_MAX = 40  # 猜的下一句最多几个字
+_SUGGEST_RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账|发送|发布|发表|发给|send", re.I)  # 这些事不替用户起头
+
+
+SUGGEST_ECHO = 0.5  # 跟用户最近说过的哪句像到这个程度（difflib 相似度）算把他的话又猜了一遍
+SUGGEST_BACK = 3  # 往前比几轮对话
+# 助手自己的口吻，不是用户会打的字
+_SUGGEST_OUR_VOICE = re.compile(r"^(确实|你说得对|说得对|好的|好嘞|收到|明白|没问题|行[，,。 ]|嗯)")
+
+
+def echoes(tip: str, said) -> bool:
+    """猜的下一句不像用户自己会打的字：助手口吻开头，或者跟用户这次 / 最近几句说过的话差不多（他已经说过了）。"""
+    words = re.sub(r"\s+", "", tip)
+    if not words or _SUGGEST_OUR_VOICE.match(words):
+        return True
+    return any(x and difflib.SequenceMatcher(None, words, re.sub(r"\s+", "", x)).ratio() >= SUGGEST_ECHO
+               for x in said)
+
+
+def safe_suggest(tip: object) -> str:
+    """猜的下一句只是顺带的：太长、会发消息 / 付钱 / 删东西的不提，返回空。"""
+    tip = " ".join(str(tip or "").split())
+    return tip if tip and len(tip) <= SUGGEST_MAX and not _SUGGEST_RISKY.search(tip) else ""
 
 
 STICKER_RULE = (
@@ -131,17 +194,22 @@ STICKER_RULE = (
 STICKER_TEXT_MAX = 14
 
 
+INTENT_MAX = 200  # 聊天读懂的要做什么，最多几个字
+
+
 @dataclass(frozen=True)
 class Hunch:
     """拿不准的事：先凭印象说的一句（「我记得好像是…我查一下」），接着交给完整流程真去查。"""
 
     text: str
+    intent: str = ""  # 聊天时读懂的要做什么（对哪一样、做什么）：切去干活时一起交过去，那边不用再猜
 
 
 def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
                model: str = "", videos: tuple[str, ...] = (),
-               stickers: Callable[[str], list[dict]] | None = None) -> str | Hunch | None:
-    """返回给用户的回答；要动手、模型答不上来返回 None；拿不准但有个印象，返回先说的那句（Hunch），再去查。"""
+               stickers: Callable[[str], list[dict]] | None = None, on_hand: tuple[str, ...] = ()) -> str | Hunch | None:
+    """返回给用户的回答；要动手时返回 Hunch（text = 先说的那句，可空；intent = 读懂的要做什么），答不上来返回 None。
+    on_hand：手头的东西（最近抓到的清单、刚给用户看的卡片、在跑的后台任务），和干活那一路是同一份。"""
     asked_persona = persona
     if stickers:
         persona = for_stickers(persona)
@@ -154,7 +222,7 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
     if memory:
         parts.append("## 关于用户（用户自己说过的）\n" + "\n".join(f"- {m}" for m in memory))
     if videos:
-        parts.append("## 用户下载、分析过的视频（问到这些视频里的人和事，回 task 去视频里查，不凭记忆答）\n"
+        parts.append("## 用户下载、分析过的视频（问到里面的人和事、要列出或整理这些视频，都回 task，不凭记忆答）\n"
                      + "\n".join(f"- {v}" for v in videos))
     if stickers:  # 这句可以配表情包：模型说要什么表情、写什么字，程序去库里找
         parts.append(STICKER_RULE + (STICKER_EAGER if any(f in asked_persona for f in MANY_EMOJI) else ""))
@@ -162,9 +230,14 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
     if history:
         lines.append("之前的对话：")
         lines += history_lines(history)
+    if on_hand:
+        lines.append("手头的东西：")
+        lines += on_hand
     now = datetime.datetime.now()
     lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
     lines.append(f"用户这句：{text}")
+    if now_line(asked_persona):
+        lines.append(now_line(asked_persona))
     want = wanted_length(text)  # 要长文：照样不想直接写，只是放宽长度、多等一会儿
     if want:
         lines.append(f"用户要的是长文，写够大约 {want} 字，不要拆成几条")
@@ -177,8 +250,12 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
                                                "别重复自己，也别硬扯前面聊过的事。")],
                          temperature=0.7, think=False, **long)
         raw = again if again and again.get("route") == "chat" else raw
-    if raw and raw.get("route") == "task" and (guess := say(str(raw.get("say") or ""))):
-        return Hunch(guess) if len(guess) <= REACH_MAX else None
+    if raw and raw.get("route") == "task":
+        intent = " ".join(str(raw.get("intent") or "").split())[:INTENT_MAX]
+        guess = say(str(raw.get("say") or ""))
+        if guess and len(guess) <= REACH_MAX:
+            return Hunch(guess, intent)
+        return Hunch("", intent) if intent else None
     if not raw or raw.get("route") != "chat":
         return None
     sticker = _sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
@@ -196,12 +273,13 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         answer = check_memes(llm, text, answer)
     if answer:
         answer = check_live_facts(llm, text, answer)
+    tip = safe_suggest(raw.get("suggest")) if answer else ""
     if sticker:
-        return Said(no_emoji(answer), sticker)
+        return Said(no_emoji(answer), sticker, tip)
     if NO_EMOJI in asked_persona or (stickers and any(f in asked_persona for f in FEW_EMOJI)):
         # 「不用」档一律去掉（只写在提示词里模型照样带 😏，实测）；「很少用」档带了候选时模型看不到那段了，也照原来的档去掉
-        return no_emoji(answer)
-    return answer
+        answer = no_emoji(answer)
+    return Said(answer, None, tip) if tip else answer
 
 
 # emoji（含肤色、变体选择符、零宽连接的组合）：发了表情包，字里就不再带
@@ -338,6 +416,8 @@ def reach_out(llm: LLM, why: str, history: tuple = (), persona: str = "", memory
     lines = ["之前的对话：", *history_lines(history)] if history else []
     now = datetime.datetime.now()
     lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
+    if now_line(persona):
+        lines.append(now_line(persona))
     lines.append(f"这次：{why}")
     raw = ask_json(llm, [Message("system", "\n\n".join(parts)), Message("user", "\n".join(lines))],
                    temperature=0.7, think=False)

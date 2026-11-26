@@ -62,6 +62,46 @@ def cancel_event() -> threading.Event | None:
     return getattr(_abort, "event", None)
 
 
+_meter = threading.local()
+
+
+@contextmanager
+def meter_on(report) -> Iterator[None]:
+    """这条线程上的模型请求报速度（录像、直播左上角的卡片用）：report(state, tps)，tps 是每秒词元数，
+    state = read（在读提示，tps 是读的速度：边读边报，或者上一次实测的，不知道是 None）/ out（在出字，边出边报出字速度）/
+    pre（读完了，这次读提示的实测速度）/ idle（这次问完，tps 是这次出字的平均）。"""
+    before = getattr(_meter, "report", None)
+    _meter.report = report
+    try:
+        yield
+    finally:
+        _meter.report = before
+
+
+_record = threading.local()
+
+
+@contextmanager
+def record_on(sink: list) -> Iterator[None]:
+    """这条线程上的模型请求，每次问完把发出去的消息和模型回的原文记进 sink（调试模式录像旁的完整提示词用）。"""
+    before = getattr(_record, "sink", None)
+    _record.sink = sink
+    try:
+        yield
+    finally:
+        _record.sink = before
+
+
+def exchange_sink() -> list | None:
+    """这条线程挂着的提示词记录（没有就是 None）。"""
+    return getattr(_record, "sink", None)
+
+
+def token_meter():
+    """这条线程挂着的速度回报（没有就是 None）。"""
+    return getattr(_meter, "report", None)
+
+
 class LLM(Protocol):
     def chat(self, messages: list[Message], *, max_tokens: int | None = None,
              temperature: float | None = None, max_seconds: float | None = None) -> str:

@@ -610,6 +610,12 @@ function memDay(s) {  // 2026-11-07 → 11月7日
   const d = String(s || "").match(/^\d{4}-(\d{2})-(\d{2})/);
   return d ? `${+d[1]}月${+d[2]}日` : "";
 }
+// 行尾的日期：只显示最近改过的那天（没改过就是记下那天），鼠标停上去写全「记下 · 改过」
+function memWhen(made, changed) {
+  const a = memDay(made), b = memDay(changed);
+  const shown = b || a, tip = a && b && a !== b ? `记下：${a} · 改过：${b}` : a ? `记下：${a}` : "";
+  return `<span class="when"${tip ? ` title="${tip}"` : ""}>${shown}</span>`;
+}
 function memHit(text) {  // 搜索时把搜到的字标出来
   const q = (S.memQ || "").trim();
   const t = esc(text);
@@ -657,14 +663,14 @@ function lessonRows(sel) {  // 表格内容（搜索时只换这一块，不重�
     const rows = groups[f].slice().sort(memOrder).map((l) => {
       const key = `${store}|${l.i}`, n = l.confirmed || 1;
       return `<tr data-mem-row="${esc(key)}">${memCell(key, "situation", l.situation, "s")}<td class="ar">→</td>${memCell(key, "action", l.action, "a")}
-        <td class="n${n >= 3 ? " many" : ""}">${n} 回</td><td class="d"><div class="pn-mt-end"><span class="when">${memDay(l.created || l.last_seen)}</span>${memDel(key)}</div></td></tr>`;
+        <td class="n${n >= 3 ? " many" : ""}">${n} 回</td><td class="d"><div class="pn-mt-end">${memWhen(l.created || l.last_seen, l.updated || l.last_seen)}${memDel(key)}</div></td></tr>`;
     }).join("");
     return head + rows;
   }).join("");
 }
 function memOrder(a, b) {  // 点栏头换排序：踩过（默认多的在前）或学会的日期
   const { by, dir } = S.memSort;
-  const v = (l) => (by === "day" ? String(l.created || l.last_seen || "") : l.confirmed || 1);
+  const v = (l) => (by === "day" ? String(l.updated || l.last_seen || l.created || "") : l.confirmed || 1);  // 按显示的那个日期（最近改过）排
   const x = v(a), y = v(b);
   return (x < y ? -1 : x > y ? 1 : 0) * dir;
 }
@@ -737,7 +743,7 @@ function thingRows(sel, program) {
       const n = x.touched || 0;
       let tr = `<tr class="pn-th-r${editing ? " editing" : ""}" data-mem-row="${esc(key2)}"><td class="s th${editing ? " editing" : ""}">${caret}${pics}${nameHtml}</td><td class="ar">→</td>
         <td class="a th"><div class="pn-th-a">${chip}<span class="pn-th-how" title="${esc(x.how || howOf(x.kind))}">${thingHow(x.how || howOf(x.kind))}</span></div></td>
-        <td class="n${n >= 3 ? " many" : ""}">${n ? `${n} 回` : "—"}</td><td class="d"><div class="pn-mt-end"><span class="when">${memDay(x.created || x.last_seen)}</span>${memDel(key2)}</div></td></tr>`;
+        <td class="n${n >= 3 ? " many" : ""}">${n ? `${n} 回` : "—"}</td><td class="d"><div class="pn-mt-end">${memWhen(x.created || x.last_seen, x.last_seen)}${memDel(key2)}</div></td></tr>`;
       if (open) {
         tr += `<tr class="pn-th-x"><td colspan="5"><div class="pn-th-tiles">${looks.map((lk, n) => `<button type="button" class="pn-th-tile" data-thing-view="${esc(`${program}|${x.id}|${n}`)}">${thingPic(lk, true)}<span>${lk.n || 0} 回</span></button>`).join("")}</div><p>点图看大图，某一种特殊可以在大图下面把它单独拿出来</p></td></tr>`;
       }
@@ -767,7 +773,7 @@ function aboutRows() {
     const key = `about|${a.i}`, text = a.content.replace(/^用户/, "");
     const editing = S.memEdit === `${key}#content`;
     const body = editing ? `<textarea class="pn-mt-ed" data-mem-field="content" rows="1">${esc(text)}</textarea>` : memHit(text);
-    return `<div class="pn-ab-r${editing ? " editing" : ""}" data-mem-row="${key}"><span class="t" data-mem-cell="content"${editing ? "" : ` title="${esc(text)}"`}>${body}</span><span class="d"><span class="when">${memDay(a.at)}</span>${memDel(key)}</span></div>`;
+    return `<div class="pn-ab-r${editing ? " editing" : ""}" data-mem-row="${key}"><span class="t" data-mem-cell="content"${editing ? "" : ` title="${esc(text)}"`}>${body}</span><span class="d">${memWhen(a.at, a.updated)}${memDel(key)}</span></div>`;
   }).join("")).join("") || (q ? `<p class="pn-ab-none">没有带「${esc(q)}」的事</p>` : "");
   const add = S.memAdding
     ? `<div class="pn-ab-r editing"><input id="mem-input" class="pn-mt-ed" maxlength="200" placeholder="比如：我家在徐汇"></div>`

@@ -36,7 +36,7 @@ class _Recorder:
     def focus(self):
         self.focused += 1
 
-    def prime(self, point):
+    def prime(self, point, settle=None):
         self.primed += 1
 
     def send(self, kind, point, **kw):

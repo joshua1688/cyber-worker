@@ -64,3 +64,55 @@ def test_a_request_is_hung_up_as_soon_as_it_is_cancelled():
         assert time.monotonic() - began < 1.5  # 不等那 5 秒
     finally:
         server.shutdown()
+
+
+def test_the_token_meter_reports_reading_then_speed():
+    from cyber_worker.engine.ports.llm import meter_on
+    from cyber_worker.infra.llm.client import Meter
+    got = []
+    with meter_on(lambda state, tps: got.append((state, tps))):
+        from cyber_worker.engine.ports.llm import token_meter
+        m = Meter(token_meter())
+    assert got == [("read", None)]
+    m.n, m.first = 10, m.first or 0.0                       # 出了 10 段
+    import time
+    m.first = time.monotonic() - 2
+    m.done(out=60)                                          # 服务说出了 60 个词元、用了 2 秒
+    assert got[-1][0] == "idle" and 29 <= got[-1][1] <= 31
+    assert Meter(None).report is None                       # 没挂回调：什么都不做
+
+
+def test_prefill_speed_comes_from_progress_or_the_finished_request():
+    from cyber_worker.infra.llm.client import Meter, _progress_speed, prefill_speed
+    assert _progress_speed(b'{"prompt_progress": {"total": 4422, "cache": 0, "processed": 2048, "time_ms": 1600}}') == 1280.0
+    assert _progress_speed(b'{"prompt_progress": {"total": 9000, "cache": 8000, "processed": 8010, "time_ms": 900}}') is None
+    assert prefill_speed({"prompt": 4422, "cached": 0, "prompt_ms": 3605}) == 1226.6         # llama.cpp：读用了多久
+    assert prefill_speed({"prompt": 3000, "cached": 1000, "first": 2.0}) == 1000.0           # 别的服务：等第一段的时间
+    assert prefill_speed({"prompt": 40, "first": 0.1}) is None                               # 太少：不算
+    got = []
+    m = Meter(lambda state, tps: got.append((state, tps)), guess=900.0)                      # 上一次实测的先顶着
+    m.prefill(1280.0)
+    m.done(out=None, pre=1226.6)
+    assert got[:3] == [("read", 900.0), ("read", 1280.0), ("pre", 1226.6)]
+
+
+def test_the_card_keeps_both_speeds_and_lights_the_one_in_progress():
+    from cyber_worker.flow.live import LiveRunner, Run
+    r, run = LiveRunner(None), Run("r1", "x")
+    r._speed(run, "read", None)
+    assert run.speed == {"state": "read"}                                                    # 还没有数
+    r._speed(run, "read", 1200.0)
+    r._speed(run, "out", 41.0)
+    r._speed(run, "pre", 1300.0)
+    r._speed(run, "idle", 38.0)
+    assert run.speed == {"state": "idle", "pre": 1300.0, "tps": 38.0}
+    r._speed(run, "read", None)                                                              # 下一步在读：两个数都留着
+    assert run.speed == {"state": "read", "pre": 1300.0, "tps": 38.0}
+
+
+def test_a_model_gets_its_family_icon():
+    from cyber_worker.infra.llm.providers import icon_of
+    assert icon_of("Qwen3.8", "llamacpp") == "qwen"
+    assert icon_of("deepseek-chat", "deepseek") == "deepseek"
+    assert icon_of("my-own-model", "ollama") == "ollama"
+    assert icon_of("my-own-model", "custom") == ""

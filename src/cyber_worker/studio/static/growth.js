@@ -270,6 +270,7 @@ const Growth = (() => {
     } },
   };
   async function sound(name) {
+    if (mediaPlaying()) return;  // 在看视频：不插进来响
     try {
       const ctx = new AudioContext();
       const out = ctx.createDynamicsCompressor();

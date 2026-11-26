@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 from collections.abc import Callable
@@ -30,6 +31,7 @@ from cyber_worker.flow.schema import Flow
 from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.flow.vision.ocr import Ocr
+from cyber_worker.flow.vision.window_watch import PolledFrames, WindowWatch
 from cyber_worker.infra.llm.client import from_config as llm_from_config
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
@@ -128,6 +130,24 @@ class App:
         return self.audit.delete_before(today - timedelta(days=keep))
 
 
+log = logging.getLogger(__name__)
+
+
+def _window_frames(io: ScreenIO):
+    """监控按区域订阅用的窗口画面：macOS 用系统推流（画面不动不发帧），开不起来或别的平台就定时截窗口自己的画面。"""
+    def open_frames(geo, on_frame):
+        if sys.platform == "darwin" and geo.handle:
+            try:
+                from cyber_worker.flow.io.mac_window_frames import WindowFrames
+                frames = WindowFrames(geo.handle, (geo.width, geo.height), geo.scale, on_frame)
+                if frames.start():
+                    return frames
+            except Exception:
+                log.warning("window stream failed, polling instead", exc_info=True)
+        return PolledFrames(lambda: io.capture(geo), on_frame)
+    return open_frames
+
+
 def _platform_io() -> ScreenIO:
     if sys.platform == "darwin":
         from cyber_worker.flow.io.macos import MacScreenIO
@@ -174,13 +194,27 @@ def _sweeper(user_data: Path):
     return None
 
 
-def _platform_agent(io):
+_DETECTORS: dict = {}
+
+
+def _detector(path: Path):
+    """检测模型只加载一次（每个帮手、每块虚拟屏共用）。"""
+    from cyber_worker.flow.vision.controls import ControlDetector
+    return _DETECTORS.setdefault(str(path), ControlDetector(path))
+
+
+def _platform_agent(io, ocr=None, models: Path | None = None):
     if sys.platform == "darwin":
         def make():
             from cyber_worker.flow.io.mac_live import MacApp, MacVirtualDisplay, capture_on
 
             display = MacVirtualDisplay()
-            return display, MacApp(capture_on(display, io.capture))
+            app = MacApp(capture_on(display, io.capture))
+            # 画面变化（像素那一路）来自这块虚拟屏的画面流；认字用来说「哪块变成了什么」
+            app.attach_changes(display.changes, display.crop, display.frame, ocr.read if ocr is not None else None)
+            if models is not None:  # 读不到控件的程序：在截图上找能点的东西（模型文件不在就不找）
+                app.use_detector(_detector(models / "controls" / "det.onnx"))
+            return display, app
 
         return make
     return None
@@ -246,14 +280,15 @@ def build(config_path: str | Path = "config.toml") -> App:
         effects=effects,
         llm=llm_from_config(config.llm, Path(config_path).parent / ".env"),
         live=_platform_live(io),
-        live_agent=_platform_agent(io),
+        live_agent=_platform_agent(io, ocr, data / "models"),
         sweep_leftovers=_sweeper(config.paths.user_data),
     )
     # 读的流程和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
     watch = ScreenWatch(app.platforms_dir, io,
                         lambda platform, flow, inputs, dry, idle, on_wait: app._run_for(platform)(
                             flow, inputs, dry, idle, on_wait),
-                        data / "monitor_signals", idle_remaining=app.executor.idle_remaining, ocr=ocr)
+                        data / "monitor_signals", idle_remaining=app.executor.idle_remaining, ocr=ocr,
+                        window_watch=WindowWatch(_window_frames(io)))
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
     app.review = SqliteReviewQueue(conn)
     app.schedule = SqliteScheduleStore(conn)

@@ -28,6 +28,7 @@ def test_same_lesson_is_merged_and_counted(tmp_path):
     book.add("练习朋友圈", [{"situation": "每条帖子下面的「评论」按钮都一样", "action": "看清作者再点"}], day)
     items = book.items("练习朋友圈")
     assert len(items) == 1 and items[0]["confirmed"] == 2 and items[0]["action"] == "看清作者再点"
+    assert items[0]["created"] == items[0]["updated"] == "2026-11-06"  # 记下那天留着，又学到一遍记一笔改过的日子
 
 
 def test_unsafe_lessons_are_not_kept(tmp_path):
@@ -113,3 +114,22 @@ def test_new_lessons_are_on_trial_then_kept_or_switched_off():
     book.add("记事本", [{"situation": "菜单栏找不到导出按钮", "action": "用快捷键导出"}])  # 又学到一遍：重新试用
     again = next(x for x in book.items("记事本") if "导出" in x["situation"])
     assert not again.get("off") and again["trial"] and again["runs"] == []
+
+
+def test_a_lesson_that_led_straight_into_a_failure_is_turned_off_even_when_the_run_succeeded():
+    """复盘时把事先给的经验一起交给模型：照着做、紧接着就被页面打回的那条按序号交回，停用；整件事最后办成也一样。"""
+    from cyber_worker.engine.lessons import reflect
+    book = LessonBook(InMemoryStore())
+    book.add("127.0.0.1:8765", [{"situation": "点过的图换成新图后画面回到以前的布局", "action": "说明都点完了，直接提交"},
+                                {"situation": "依次点击时一次点完画面没反应", "action": "一个一个点"}])
+    given = [(x["situation"], x["action"]) for x in book.items("127.0.0.1:8765")]
+    llm = Script({"lessons": [], "misled": [1, 9, "x"]})
+    got, misled = reflect(llm, "闯关", ["想：画面重复了，按经验都点完了", "点击 验证（新出现：没过，还剩 1 张）"], given=given)
+    assert got == [] and misled == [0]
+    assert "<given>" in llm.asked[0][1].content and "misled" in llm.asked[0][0].content
+    book.outcome("127.0.0.1:8765", {x for x, _ in given}, True)  # 整件事办成了
+    book.disable("127.0.0.1:8765", [given[0][0]])
+    off = {x["situation"]: bool(x.get("off")) for x in book.items("127.0.0.1:8765")}
+    assert off == {given[0][0]: True, given[1][0]: False}
+    assert len(book.pick("127.0.0.1:8765", "依次点击")) == 1
+    assert reflect(Script({"lessons": []}), "x", ["y"])[1] == []  # 没给经验：不问

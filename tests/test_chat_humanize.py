@@ -146,3 +146,10 @@ def test_a_single_message_is_not_quoted_back(no_typos):
     from cyber_worker.engine.chat import no_lone_quote
     assert no_lone_quote("> 你可真是个天才\n少来", "你可真是个天才") == "少来"
     assert no_lone_quote("> 第一句\n回你第一句", "第一句\n第二句") == "> 第一句\n回你第一句"  # 连发几句：引用留着
+
+
+def test_list_items_keep_their_own_lines():
+    from cyber_worker.engine.chat import say
+    got = say("最近下的这几个：\n- 健身房练臀的日常\n- 用强化学习训练AI玩游戏\n1. 第一个\n2、第二个\n\n挺杂的。")
+    assert got == "最近下的这几个：\n- 健身房练臀的日常\n- 用强化学习训练AI玩游戏\n1. 第一个\n2、第二个\n\n挺杂的。"
+    assert say("一句话写到一半\n接着写完") == "一句话写到一半 接着写完"   # 不是清单的折行照旧接起来
