@@ -1,4 +1,7 @@
-"""工具清单和参数说明（JSON Schema）：每一步给模型的工具都一样，前缀缓存才命中。"""
+"""工具清单和参数说明（JSON Schema）：每一步给模型的工具都一样，前缀缓存才命中。
+
+每组工具的硬规矩在同目录的 screen / look / read / media / web / app / flows / control / show.py，登记进 checks.FORM / RULES。
+"""
 
 from __future__ import annotations
 
