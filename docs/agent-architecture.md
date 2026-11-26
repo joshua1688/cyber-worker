@@ -1,6 +1,7 @@
 # 助手智能体的代码结构（拆分设计，2026-11-26 草案）
 
-> 状态：**设计稿，等用户确认后再动手。** 只搬位置、不改行为；每一步单独提交、全部测试通过。
+> 状态：**2026-11-26 第一轮做完**：后端（flow/agent、engine/planner、flow/io/mac、studio/wiring）、前端（css、editor、persona、assistant 改成 ES 模块）、测试、游戏包都拆到 1000 行以内，守门名单清空。
+> 工具组现在是 LiveRunner 的 mixin，主循环已按注册表分派；还没做：控制类工具（完成、提问、流程、打开）收进注册表，交差前核对收成守卫钩子，planner/checks.py 的 check 按工具组分，工具改用 ToolContext 不碰 LiveRunner 内部。
 > 不改的：`engine` / `flow` / `adapters` / `infra` / `studio` 五层和依赖方向，`bootstrap.py` 是唯一接线点。
 
 ## 为什么要拆

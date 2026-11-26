@@ -460,6 +460,7 @@ cyber-worker/
 │   ├── game/                       # 游戏智能体：实时游戏（贪吃蛇）自己看画面、自己按键、边玩边学；在子进程里跑
 │   │   ├── play.py                 #   子进程入口，助手的 play_game 启动它，「停下」就结束它
 │   │   ├── agent.py                #   主循环：认出「我」、开局问模型认东西、卡住时让模型看整个画面
+│   │   ├── agent_*.py              #   主循环的几部分：得分（reward）、规则（rules）、找自己（find）、画面上的东西（things）、世界模型（world）
 │   │   ├── entity_model.py         #   实体模型：画面 → 格子、我、身子、各种东西（读写「画面上的东西」表）
 │   │   ├── code_world_model.py     #   代码世界模型：模型写规则代码，用回放核对、修
 │   │   └── models/                 #   随项目带的价值网络、策略网络
@@ -523,9 +524,13 @@ cyber-worker/
 │           ├── tour.js             # 新手引导（高亮 + 分步说明，首次自动出现）
 │           ├── settings.js         # 设置中心（齿轮）：外观、快捷键（直接按键录入、实时冲突提示）、录制与执行、关于
 │           ├── canvas.js           # 截图 + 步骤标记 + 连线 + 锚点框 + 区域框选
-│           ├── editor.js           # 步骤列表（勾选、拖拽排序、撤销重做）、参数面板、录制、执行
+│           ├── editor/             # 流程编辑页（按加载顺序）：core、render、panel、monitor、record、boot
+│           ├── assistant.js        # 助手窗入口：按顺序加载 assistant/ 里的 ES 模块（/init 不加载）
+│           ├── assistant/          # 助手窗各部分：shell、window、goal、task、cards、show、follow（往后引用经 late.js）
+│           ├── persona/            # 人格页：setup、page、share、edit、boot
 │           ├── audit.js            # 审计列表、标记、快捷键
-│           └── style.css
+│           ├── style.css           # 样式入口：按顺序 @import css/ 里的各部分（顺序就是层叠顺序）
+│           └── css/                # base（设计变量）、editor、dialogs、audit、apps、assistant、review、persona、greet、memory、videos、push…
 │
 ├── ops/                            # 运维脚本
 │   ├── setup_macos.sh              # pmset 关休眠、关屏保、权限提示
