@@ -20,9 +20,10 @@ class Feature:
     keys: tuple[str, ...]  # 要哪几个模型（infra/models.MODELS）
 
 
-FEATURES = (
-    Feature("video", "🎬", "视频分析", "把视频切成镜头、把说的话转成文字", ("shots", "speech")),
-    Feature("look", "🔍", "按画面找", "在分析过的视频里按样子找人、找东西", ("clip",)),
+FEATURES = (  # 从上到下按重要程度排
+    Feature("video", "🎬", "视频分析", "把视频切成镜头、把说的话转成文字、分出谁在说话", ("shots", "speech", "speakers")),
+    Feature("see", "🖼️", "以图搜图", "看出两张图是不是同样的内容", ("dino",)),
+    Feature("look", "🔍", "文字搜图", "在分析过的视频里，用一句话描述找画面", ("clip",)),
     Feature("stickers", "😏", "聊天发表情包", "按聊天的意思挑表情包", ("bge",)),
 )
 

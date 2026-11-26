@@ -50,7 +50,7 @@ def wait(c, want, fid="stickers"):
 
 def test_features_are_listed_without_model_names(client):  # noqa: F811
     got = client.get("/api/models").json()
-    assert [f["title"] for f in got["features"]] == ["视频分析", "按画面找", "聊天发表情包"]
+    assert [f["title"] for f in got["features"]] == ["视频分析", "以图搜图", "文字搜图", "聊天发表情包"]
     assert all(f["state"] == "no" and f["size"] > 0 for f in got["features"])
 
 

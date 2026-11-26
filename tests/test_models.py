@@ -13,3 +13,14 @@ def test_a_model_is_ready_only_when_every_file_has_the_right_size(tmp_path):
         h.truncate(shots.files[0].size)
     assert models.ready(tmp_path, "shots") and models.missing(tmp_path, ["shots"]) == []
     assert models.mb(shots.size) == "31 MB"
+
+
+def test_the_dino_model_comes_from_modelscope_first_and_is_not_used_before_it_is_downloaded(tmp_path):
+    import pytest
+
+    from cyber_worker.engine.ports.embed import EmbedUnavailable
+    from cyber_worker.infra.vision.dino import Dino
+    m = models.MODELS["dino"]
+    assert all(f.urls[0].startswith("https://modelscope.cn/") and len(f.urls) == 3 for f in m.files)
+    with pytest.raises(EmbedUnavailable, match="还没下载"):
+        Dino(tmp_path / "dino").arrays([])

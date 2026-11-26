@@ -22,6 +22,17 @@ class ImageTextEmbedder(Protocol):
         """一句话（英文最准）一个单位向量：形状 (维数,)。"""
 
 
+class ImageEmbedder(Protocol):
+    """图片向量（image embedding）：只看图，内容越像向量越近（同一个东西换了大小、光照、背景也近）。
+    实现：infra/vision/dino.py（DINOv3 ViT-S/16）。用来比两块画面是不是同样的内容；不懂文字，小勾、数字的变化看不出。"""
+
+    def arrays(self, pictures: list[np.ndarray]) -> np.ndarray:
+        """每张图（BGR 数组，从截图里切出来的一块）一个单位向量：形状 (张数, 维数)。"""
+
+    def images(self, pictures: list[bytes]) -> np.ndarray:
+        """每张图（jpg / png 字节）一个单位向量。"""
+
+
 class TextEmbedder(Protocol):
     """句子向量（text embedding）：意思越接近向量越近。实现：infra/text/bge.py（bge-small-zh 压缩版）。
     同样只做粗筛（按意思从几千条里缩到几条），最后由大模型挑。"""

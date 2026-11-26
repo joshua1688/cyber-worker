@@ -48,18 +48,28 @@ def _hf(repo: str, name: str, *, path: str = "") -> tuple[str, ...]:
     return tuple(f"{h}/{repo}/resolve/main/{path or name}" for h in HOSTS)
 
 
+def _ms(repo: str, path: str) -> tuple[str, ...]:
+    """魔搭（ModelScope）也有的：先列魔搭（国内快，不用登录同意许可），再列两个 huggingface 地址。"""
+    return (f"https://modelscope.cn/models/{repo}/resolve/master/{path}", *_hf(repo, path))
+
+
 _SENSE = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 _CLIP = "Xenova/clip-vit-base-patch32"
 _BGE = "Xenova/bge-small-zh-v1.5"
+_VOICE = "csukuangfj/speaker-embedding-models"
+_DINO = "onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX"
 MODELS = {m.key: m for m in (
     Model("speech", "语音识别", "把视频里说的话转成文字", (
         File("model.int8.onnx", 239_233_841, _hf(_SENSE, "model.int8.onnx")),
         File("tokens.txt", 315_894, _hf(_SENSE, "tokens.txt")),
         File("silero_vad.onnx", 643_854, ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
                                           *_hf("csukuangfj/vad", "silero_vad.onnx"))))),
+    Model("speakers", "分出谁在说话", "听音色分出视频里谁在说话", (
+        File("campplus.onnx", 28_281_139,
+             _hf(_VOICE, "campplus.onnx", path="3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx")),)),
     Model("shots", "找分镜", "把视频按镜头切开", (
         File("transnetv2.onnx", 31_250_929, _hf("elya5/transnetv2", "transnetv2.onnx")),)),
-    Model("clip", "按画面找", "在视频里按画面找人、找东西", (
+    Model("clip", "文字搜图", "在视频里用一句话描述找人、找东西", (
         File("vocab.json", 862_328, _hf(_CLIP, "vocab.json")),
         File("merges.txt", 524_619, _hf(_CLIP, "merges.txt")),
         File("onnx/text_model_quantized.onnx", 64_504_507, _hf(_CLIP, "onnx/text_model_quantized.onnx")),
@@ -67,6 +77,9 @@ MODELS = {m.key: m for m in (
     Model("bge", "按意思找", "聊天时按意思挑表情包", (
         File("tokenizer.json", 439_125, _hf(_BGE, "tokenizer.json")),
         File("onnx/model_quantized.onnx", 24_010_842, _hf(_BGE, "onnx/model_quantized.onnx")))),
+    Model("dino", "以图搜图", "看出两张图是不是同样的内容", (
+        File("onnx/model.onnx", 137_969, _ms(_DINO, "onnx/model.onnx")),
+        File("onnx/model.onnx_data", 86_347_776, _ms(_DINO, "onnx/model.onnx_data")))),
 )}
 
 
