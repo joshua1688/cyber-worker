@@ -18,7 +18,8 @@ GENERIC_TLDS = ("com|net|org|edu|gov|biz|info|pro|name|shop|top|xyz|vip|site|app
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = rf"(?:{_LABEL}\.)+(?P<tld>[a-z]{{2,}})"
 _TAIL = r"(?P<tail>(?::\d{1,5})?(?:[/?#][^\s　-〿㐀-鿿＀-￯<>\"'`]*)?)"
-_LINK = re.compile(rf"(?<![A-Za-z0-9_@./-])(?P<scheme>https?://|//)?(?P<host>{_HOST}){_TAIL}", re.I)
+_LOCAL = r"(?<=//)(?:\d{1,3}(?:\.\d{1,3}){3}|localhost)"  # 写了协议头的 IP 地址、localhost 也是网址（本机测试页）
+_LINK = re.compile(rf"(?<![A-Za-z0-9_@./-])(?P<scheme>https?://|//)?(?P<host>{_HOST}|{_LOCAL}){_TAIL}", re.I)
 _GENERIC = set(GENERIC_TLDS.split("|"))
 _CLOSE = {")": "(", "]": "[", "}": "{"}
 
@@ -39,7 +40,7 @@ def find_links(text: str) -> list[tuple[int, int, str]]:
     for m in _LINK.finditer(text):
         scheme, host, tail = m.group("scheme") or "", m.group("host"), m.group("tail")
         if scheme.lower() not in ("http://", "https://"):
-            tld = m.group("tld").lower()
+            tld = (m.group("tld") or "").lower()
             if not (host.lower().startswith("www.") or tail or tld in _GENERIC):
                 continue  # 不像网址（文件名、缩写）
         raw = _trim(m.group(0))
@@ -57,3 +58,27 @@ def complete_links(text: str) -> str:
             parts.append(" ")
         at = end
     return "".join(parts) + text[at:]
+
+
+_SCHEME = re.compile(r"^https?://", re.I)
+
+
+def site_of(target: str) -> str:
+    """打开的东西按网站记（分类、学会的本事都按它存、按它取）：网址 → 网站（小写、去掉 www.，端口留着），
+    同一网站换个页面、换个搜索词还是同一个；不是网址的（程序名、本机文件）原样。"""
+    import urllib.parse
+    t = target.strip()
+    if not _SCHEME.match(t):
+        whole = find_links(t)
+        if not (len(whole) == 1 and whole[0][0] == 0 and whole[0][1] == len(t)):
+            return target
+        t = "https://" + t
+    try:
+        p = urllib.parse.urlsplit(t)
+        host, port = (p.hostname or "").lower(), p.port
+    except ValueError:
+        return target
+    if not host:
+        return target
+    host = host[4:] if host.startswith("www.") else host
+    return f"{host}:{port}" if port else host
