@@ -430,10 +430,19 @@ def _when(r: dict, quote: str) -> tuple[float, float]:
     return float(r.get("start") or 0), float(r.get("end") or 0)
 
 
+def _said_at(r: dict, start: float) -> str:
+    """这一段（从 start 开始）说的话：卡片上只放命中的那一段。合并了切回段落的全文只给检索和核对用，
+    放进卡片会把几分钟的台词全摊出来。"""
+    for at, _end, said in r.get("spans") or ():
+        if at == start:
+            return said
+    return (r.get("text") or "").strip()
+
+
 def _seen(n: int, r: dict, score: float) -> Hit:
     """候选网格里大模型确认过的镜头（没再单独核对，没写画面里发生了什么）。"""
-    return Hit(n, float(r.get("start") or 0), float(r.get("end") or 0), "", (r.get("text") or "").strip(),
-               str(r.get("image") or ""), score)
+    start = float(r.get("start") or 0)
+    return Hit(n, start, float(r.get("end") or 0), "", _said_at(r, start), str(r.get("image") or ""), score)
 
 
 def _verify(llm: LLM, system: Message, want: str, n: int, r: dict, guess: float,
@@ -460,7 +469,7 @@ def _verify(llm: LLM, system: Message, want: str, n: int, r: dict, guess: float,
     quote = str(raw.get("quote") or "").strip()[:200]  # 一镜到底的讲话：对得上的那句可能在几千字里，单独拎出来
     what = str(raw.get("what") or "")[:120] + (f"；对得上的话：{quote}" if quote and quote in said else "")
     start, end = _when(r, quote)  # 画面切回来时说的：给那一段真正的时间
-    return Hit(n, start, end, what, said, str(r.get("image") or ""), score)
+    return Hit(n, start, end, what, _said_at(r, start), str(r.get("image") or ""), score)
 
 
 def _describe(llm: LLM, system: Message, q: Query, out: Result, read: Callable[[str], bytes | None],

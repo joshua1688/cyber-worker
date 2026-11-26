@@ -2063,7 +2063,8 @@ a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮
 .va-hit .va-pic { width: 100%; aspect-ratio: 16 / 9; }
 .va-hit-t { margin-top: 6px; font-size: 13px; line-height: 1.5; }
 .va-hit-t b { font-variant-numeric: tabular-nums; }
-.va-hit-said { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.va-hit-said { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--text-2);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }  /* 只露三行：全文点图在查看器里看 */
 .assist-result.va-sum { display: block; white-space: normal; }  /* 视频总结：卡片后面单独一个气泡 */
 .va-sum h4 { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; }
 .va-sum p { margin: 0; font-size: 12.5px; line-height: 1.6; }

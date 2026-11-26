@@ -272,3 +272,13 @@ def test_words_said_after_the_picture_cuts_back_are_found_at_their_own_time():
             return super().chat(messages, **kw)
     got = video_find.find(Quote(text_hit=2), "多久不用的对话不能继续", shots, [], lambda p: b"jpg" if p else None)
     assert [(h.shot, h.start) for h in got.hits] == [(2, 29.6)]          # 给出那句话真正出现的时间
+
+
+def test_a_hit_card_carries_only_the_words_of_its_own_stretch():
+    shots = [{"index": 1, "start": 0.0, "end": 5.0, "text": "开头这段", "image": "a.jpg"},
+             {"index": 2, "start": 5.0, "end": 9.0, "text": "别的", "image": "b.jpg"},
+             {"index": 1, "start": 9.0, "end": 20.0, "text": "切回来以后说的很长很长的话", "image": "a.jpg", "repeat": True}]
+    rows = video_find.merge_cutbacks(shots)
+    assert "切回来以后" in rows[1]["text"]  # 检索时合在一起
+    assert video_find._seen(1, rows[1], 0.9).said == "开头这段"  # 卡片只放命中的那一段
+    assert video_find._said_at(rows[1], 9.0) == "切回来以后说的很长很长的话"
