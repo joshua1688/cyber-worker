@@ -78,3 +78,26 @@ def new_texts(before: dict, after: dict, flashes: dict | None = None) -> str:
     fresh = [tag(t) for t in list(dict.fromkeys(fresh))[:NEW_TEXTS]]
     gone = [f"「{t}」" + (f"（{i['color']}）" if i.get("color") else "") for t, i in flashes.items() if i.get("gone")][:NEW_TEXTS]
     return (f"（新出现：{'、'.join(fresh)}）" if fresh else "") + (f"（一闪就没了：{'、'.join(gone)}）" if gone else "")
+
+
+VIEWED_MAX = 12000  # 看过的内容最多留多少字给模型
+
+
+def off_screen(viewed: dict[str, None], screen) -> tuple[str, ...]:
+    """当前画面已经有的不用再说一遍；太多时留最新的，省得模型越读越慢。"""
+    now = {text.strip() for _, text in screen}
+    kept: list[str] = []
+    room = VIEWED_MAX
+    for text in reversed([t for t in viewed if t not in now]):
+        room -= len(text)
+        if room < 0:
+            break
+        kept.append(text)
+    return tuple(reversed(kept))
+
+
+def remember_viewed(viewed: dict[str, None], screen) -> None:
+    """记下这件事里看过的字（按看到的先后，重复的不记）。"""
+    for _, text in screen:
+        if len(text.strip()) >= 2:
+            viewed.setdefault(text.strip())

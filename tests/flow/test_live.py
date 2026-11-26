@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -978,7 +979,7 @@ def test_what_scrolled_away_is_still_remembered():
 
 
 def test_too_much_viewed_keeps_the_newest(monkeypatch):
-    monkeypatch.setattr(live_module, "VIEWED_MAX", 5)
+    monkeypatch.setattr(sys.modules[off_screen.__module__], "VIEWED_MAX", 5)
     viewed = dict.fromkeys(["旧的内容很长很长", "新的", "最新"])
     assert off_screen(viewed, ()) == ("新的", "最新")
 
@@ -1290,7 +1291,7 @@ def test_a_real_time_game_is_handed_to_the_game_agent_and_its_scores_come_back(t
                     "for i, s in ((1, 7), (2, 12)):\n"
                     "    print('@cw ' + json.dumps({'round': i, 'score': s}), flush=True)\n"
                     "print('@cw ' + json.dumps({'end': {}}), flush=True)\n")
-    monkeypatch.setattr(live_module, "GAME_CMD", [str(fake)])
+    monkeypatch.setattr(sys.modules[live_module.GameTools.__module__], "GAME_CMD", [str(fake)])
     driver = FakeDriver()
     driver.pid = lambda: 4242
     r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
@@ -1308,7 +1309,7 @@ def slow_game(tmp_path, monkeypatch, pause):
     fake.write_text("import json, sys, time\n"
                     f"for i, s in ((1, 7), (2, 12)):\n    time.sleep({pause})\n"
                     "    print('@cw ' + json.dumps({'round': i, 'score': s}), flush=True)\n")
-    monkeypatch.setattr(live_module, "GAME_CMD", [str(fake)])
+    monkeypatch.setattr(sys.modules[live_module.GameTools.__module__], "GAME_CMD", [str(fake)])
     driver = FakeDriver()
     driver.pid = lambda: 4242
     return driver
@@ -2161,7 +2162,6 @@ def test_replaying_a_flow_takes_over_a_program_left_open_by_another_worker():
 
 def test_a_finished_media_child_is_not_failed_by_macos_eperm(tmp_path, monkeypatch):
     """子进程报完结果正在退出时，对它的进程组发信号在 macOS 上会回 EPERM：结果照样交出去，不算失败。"""
-    import os
     import signal
 
     from cyber_worker.flow import live as live_mod
@@ -2174,7 +2174,7 @@ def test_a_finished_media_child_is_not_failed_by_macos_eperm(tmp_path, monkeypat
             raise PermissionError(1, "Operation not permitted")
         return real(pid, sig)
 
-    monkeypatch.setattr(live_mod.os, "killpg", refuse)
+    monkeypatch.setattr(os, "killpg", refuse)
     r = LiveRunner(None)
     job = live_mod.Job("video1", "分析视频", live_mod.Step("分析视频", ""))
     assert r._media_child(job, "video_brief", [str(child)], lambda done: f"做好了 {done['ok']}") == "做好了 1"
@@ -2523,7 +2523,6 @@ def test_an_old_analysis_without_a_summary_only_gets_the_summary_written(tmp_pat
 
 
 def test_a_question_without_a_video_name_means_the_video_we_were_just_on(tmp_path):
-    import os
     from types import SimpleNamespace
 
     from cyber_worker.flow.live import Run
@@ -2713,7 +2712,7 @@ def test_many_pages_crawl_in_the_background_into_a_table_and_the_list_is_kept(tm
                            counts=("共 12 页",))
 
     r = LiveRunner(None)
-    monkeypatch.setattr(live_mod, "CRAWL_GAP", 0)
+    monkeypatch.setattr(sys.modules[live_mod.WebTools.__module__], "CRAWL_GAP", 0)
     Web.each = 6
     r.web, r.inbox = Web(), SimpleNamespace(downloads=tmp_path)
     run = Run("r1", "都抓下来")
@@ -4412,7 +4411,7 @@ def test_a_cut_recording_takes_the_recording_name(tmp_path):
 
 def test_the_run_trace_is_saved_beside_the_recording_once_it_is_written(tmp_path, monkeypatch):
     from cyber_worker.flow import live as live_mod
-    monkeypatch.setattr(live_mod, "TAIL_MAX", 0.0)
+    monkeypatch.setattr(sys.modules[live_mod.CaptureMixin.__module__], "TAIL_MAX", 0.0)
     video = tmp_path / "查宿舍-231030.mp4"
 
     class Capture:

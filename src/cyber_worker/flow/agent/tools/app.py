@@ -1,0 +1,49 @@
+"""改软件自己：设置、人格、记忆、定时、审核"""
+
+from __future__ import annotations
+
+from cyber_worker.flow.agent.state import (
+    Run,
+)
+
+
+class AppTools:
+    """LiveRunner 的一部分（mixin）：改软件自己：设置、人格、记忆、定时、审核"""
+
+    def _app_tool(self, run: Run, tool: str, a: dict, said: str = "") -> str:
+        """查、改软件本身（studio/actions.Registry，工作室给）。改了的放一张「设置改了」卡片进这件事的结果。"""
+        reg = self.actions
+        if reg is None:
+            return f"{tool} 失败：这里没有接软件操作"
+        if tool == "app_query":
+            try:
+                return f"查 {a.get('what')}：\n{reg.query(str(a.get('what') or ''))}"
+            except (ValueError, KeyError, TypeError) as e:
+                return f"{tool} 失败：{e}"
+        told = []
+        for one in [a, *(a.get("more") or [])]:  # 好几项一次做完：卡片并成一张，做到出错的那一项就停
+            said_one = self._app_one(run, reg, one, said)
+            told.append(said_one)
+            if " 失败：" in said_one:
+                break
+        return "\n".join(told)
+
+    def _app_one(self, run: Run, reg, a: dict, said: str) -> str:
+        try:
+            got = reg.run(str(a.get("action") or ""), a.get("args") or {}, said=said)
+        except (ValueError, KeyError, TypeError) as e:
+            return f"app_do 失败：{e}"
+        if got["card"]:
+            with self._lock:
+                last = next((c for c in reversed(run.cards) if c.get("kind") == "settings" and not c.get("undone")), None)
+                if last is not None and run.cards[-1] is last:  # 同一次回答里接着改的：并进一张卡片，一起撤销
+                    reg.merge(last["id"], got["card"]["id"])
+                    last["rows"] = [*last["rows"], *got["card"]["rows"]]
+                    last["undo"] = last["undo"] or got["card"]["undo"]
+                    if last.get("title") != got["card"].get("title"):  # 一次改了几样不同的东西：标题说「改了这些」
+                        last["title"] = "改了这些"
+                        last["icon"] = last.get("icon") if last.get("icon") == got["card"].get("icon") else "gear"
+                else:
+                    run.cards.append(got["card"])
+                self.version += 1
+        return f"改了：{got['say']}" if got["card"] else got["say"]
