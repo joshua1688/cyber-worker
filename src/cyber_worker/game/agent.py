@@ -8,10 +8,9 @@
 
   python agent.py 练习实时贪吃蛇 [局数]
 """
-import ast
 import json
+import os
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -20,7 +19,7 @@ import numpy as np
 
 from cyber_worker.flow.vision.ocr import Ocr
 
-from . import entity_model, env, grid_sim, hud, llm_label, renderer, reward_spec, view
+from . import entity_model, env, grid_sim, llm_label, renderer
 from .behavior import HierarchicalAgent
 from .color_names import color_name
 from .entity_model import primary
@@ -28,30 +27,40 @@ from .grid_sim import DELTA
 from .state import from_grid
 from .world_model_specs import grid_move as wm
 
-DIRS = ["up", "down", "left", "right"]
-KEYSETS = [{"up": "up", "down": "down", "left": "left", "right": "right"}, {"up": "w", "down": "s", "left": "a", "right": "d"}]
-
-
-import os
-
 DEBUG = os.environ.get("RP_DEBUG")
-from .paths import STATE_DB as USER_DB
+from cyber_worker.game.agent_find import (  # noqa: F401
+    LOOK_MATCH,
+    FindMeMixin,
+    _moved_along,
+    cell_color,
+    grid_edges,
+)
+from cyber_worker.game.agent_reward import (  # noqa: F401
+    MEASURED,
+    RewardMixin,
+)
+from cyber_worker.game.agent_rules import (  # noqa: F401
+    DIRS,
+    KEYSETS,
+    RulesMixin,
+)
+from cyber_worker.game.agent_things import (  # noqa: F401
+    POSITIVE,
+    ThingsMixin,
+    label_from_experience,
+)
+from cyber_worker.game.agent_world import (  # noqa: F401  # noqa: F401
+    LEARN_EVERY,
+    SHIELD,
+    TRUST_WORLD_MODEL,
+    WorldModelMixin,
+    decide_shared,
+    use_world_model,
+)
+
 from .paths import TMP
 
 ROLE_CN = {"good": "奖励", "bad": "危险", "none": "空地"}
-
-
-def label_from_experience(k):
-    """亲身经历说它是什么：吃了加分 = 奖励；撞了就死 = 危险；走过去被挡住 = 障碍；没事 = 空地。"""
-    if k["good"] >= 1 and k["good"] >= k["bad"]:
-        return "奖励"
-    if k["bad"] >= 1:
-        return "敌人" if k.get("moves", 0) >= 2 else "障碍"     # 会动的来伤我 = 危险；不动的（墙）= 障碍，不进去就没事
-    if k.get("block", 0) >= 1:
-        return "障碍"
-    if k["none"] >= 1:
-        return "空地"
-    return None
 
 
 STUCK_PROMPT = """这是一个游戏的整个窗口截图。{context}
@@ -124,7 +133,6 @@ def decide(est, heading, rules_known, fallback):
 
 
 PREDICT = os.environ.get("RP_PREDICT") == "1"   # 从下一格出发规划：截图快了、延迟稳定以后再打开
-POSITIVE = {"奖励", "道具", "补给", "钥匙", "出口"}
 EXPLAIN_FOR = 150   # 自己解释得了的卡住，最多等这么多步；还没进展说明等也没用，照常上报
 NOT_YET = ("挡板接球", "滑动合并", "交换消除")   # 已经能认出、但还没有控制器的玩法
 ESCALATE = 3     # 同一种调整做了这么多次还是没进展：办法没用，停下告诉用户
@@ -358,86 +366,7 @@ def commit_if_stalled(est, m, dry, static):
 
 
 POLICY = os.environ.get("RP_POLICY", "shared")
-MEASURED = ("number", "text", "advance")   # measure_reward 真正喂了数据的奖励目标类型（count / bar 还没接）
 HIER = os.environ.get("RP_HIER", "1") == "1"   # 规则已知的自动移动网格游戏由分层智能体（behavior.HierarchicalAgent）决策；0 = 回退旧决策
-# shared：通用搜索 + 共用的手写价值函数（genre/）；value：往前推几步 + 学出来的价值网络（lookahead.py 的 value_net）+ 保命检查；
-# old：最早的专用写法
-_GRID = None
-TRUST_WORLD_MODEL = 0.95     # 学出来的世界模型在经历上一步预测准确率到这么高，才拿来换掉手写的前向模型
-LEARN_EVERY = 150           # 经历每多这么多条，局与局之间在后台学 / 修一次世界模型
-LOOK_MATCH = 0.1           # 按样子找「我」：差异（0 = 一模一样）小于这个才算找到
-
-
-def use_world_model(template):
-    """换前向模型（forward model）：手写的 GridMove，或拿经历核对过的 LearnedGridMove。"""
-    global _GRID
-    _GRID = template
-
-
-SHIELD = os.environ.get("RP_SHIELD", "0") == "1"   # 安全护盾（shielding）：自困动作作为硬约束排除；评测 A/B 未见收益，默认关
-
-
-def decide_shared(est, heading, fallback, late=False):
-    """通用搜索选方向（模板 grid_move + 共用价值函数）。前向模型是 _GRID：默认手写的，世界模型学准了就换成学出来的。
-    延迟补偿（latency compensation）按实际延迟来：late = 这一帧画面已经老到按键可能赶不上下一格，
-    才要求「晚到一格也不死」；来得及就照实际局面判断（不然冲向墙角吃东西永远算不安全）。"""
-    global _GRID
-    from . import lookahead
-    from .genre.search import best, scale_of
-    from .genre.templates.grid_move import GridMove
-    from .genre.value import value
-    if _GRID is None:
-        _GRID = GridMove()
-    T = _GRID
-    base = est.copy()
-    base.respawn_goals = False
-    ahead, _, ahead_dead = T.step(base, heading)
-
-    def ok(a):
-        _, _, dead = T.step(base, a)
-        if dead:
-            return False
-        if not late or ahead_dead or a == heading:   # 直行不用管按键早晚（结果一样）；只有转弯晚一拍才会先多走一格
-            return True
-        return not T.step(ahead, a)[2]                 # 按键晚到一格：先照原方向走一格，再转
-    scored = []
-    for a in T.actions(est):
-        if a == "stay":
-            continue
-        nxt, r, dead = T.step(est, a)
-        if dead:
-            continue
-        _, v_next = best(T, nxt, depth=1)
-        v = 0.5 * value(T.measure(nxt, r, dead), T.weights, scale_of(T)) + 0.5 * v_next
-        free = not (SHIELD and est.snake and len(est.body) > 3 and lookahead.trapped(est, a))
-        scored.append((ok(a), free, v, a))
-    if not scored:
-        return fallback
-    scored.sort(reverse=True)                          # 字典序：延迟安全 > 非自困（护盾）> 价值
-    return scored[0][-1]
-
-
-def cell_color(img, cx, cy, size, skip, bgs):
-    """单元格主色（dominant color）：以 (cx, cy) 为中心、边长一格的区域内，排除背景调色板和 skip 后出现最多的颜色。
-    与 entity_model.grid 的单元格外观编码一致；单像素采样会落在高光或背景上，导致自身识别失败。"""
-    h = max(1, size // 2)
-    tile = img[max(0, cy - h):cy + h, max(0, cx - h):cx + h].reshape(-1, 3)
-    if not len(tile):
-        return None
-    vals, n = np.unique(tile, axis=0, return_counts=True)
-    for i in np.argsort(-n):
-        v = tuple(int(t) for t in vals[i])
-        if v == skip or any(sum(abs(a - int(b)) for a, b in zip(v, bg)) < 30 for bg in bgs):
-            continue
-        return v
-    return None
-
-
-def _moved_along(a, b, ex, ey):
-    """两个点之间的位移是不是沿着按键方向、大约一格（8 像素以上，横向几乎不偏）。"""
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    along, side = (dy * ey, dx) if ey else (dx * ex, dy)
-    return along > 8 and abs(side) < 4
 
 
 def blocked_only_by_body(w, head):
@@ -473,20 +402,6 @@ def dump_failure_trace(trace, out):
             f.write(f"== {i}.png  {t - t0:+.2f}s  头{head} 朝{heading} 选{m}\n{txt}\n")
 
 
-def grid_edges(a0, a1, center, c, limit):
-    """一个方向上的格子线：经过 center 那一格的格子线里，离 a0、a1 最近的两条，不超出画面（0 到 limit）。"""
-    phase = (center - c / 2) % c                # 格子线的位置除以一格大小的余数
-    start = phase + round((a0 - phase) / c) * c
-    end = phase + round((a1 - phase) / c) * c
-    while start < 0:
-        start += c
-    while end > limit:
-        end -= c
-    if end - start < c:                         # 框太小：至少留一格
-        end = start + c
-    return int(round(start)), int(round(end))
-
-
 def body_chain(head, cells, prev=()):
     """身子按真实的连接顺序排：从头开始，一格挨一格往下连（上下左右相邻）；有岔路时，
     上一帧排在前面的那一格优先。连不上的格子按上一帧的顺序接在最后。头那格不算身子。"""
@@ -504,7 +419,7 @@ def body_chain(head, cells, prev=()):
     return chain + sorted(left, key=lambda c: rank.get(c, len(rank)))
 
 
-class GameAgent:
+class GameAgent(RewardMixin, RulesMixin, FindMeMixin, ThingsMixin, WorldModelMixin):
     def __init__(self, app):
         self.win = env.GameWindow(app)
         self.log = []
@@ -578,474 +493,6 @@ class GameAgent:
             return self.board(self.win.grab())
         b = self.fresh()
         return self.slow.latest()[0], b
-
-    # ---- 分数：HUD 解析（hud.py）在后台跟着整窗画面跑，只认变了的那一行，不挡控制器 ----
-    def start_hud(self):
-        self.hud = hud.HudReader(self.ocr, skip_box=self.box)
-        r = self.hud.locate(self.slow.latest()[0])
-        self.say(f"HUD 解析：找到 {len(self.hud.lines)} 行数字，{self.hud.values}")
-
-        def work():
-            seen = 0.0
-            changed = getattr(self.slow, "changed", None)            # 工作室分来的画面带「哪几块变了」：按区域订阅
-            mark = self.slow.change_mark() if changed else 0
-            while not getattr(self, "_hud_stop", False):
-                f, t = self.slow.newer(seen, timeout=0.5)
-                if t <= seen:
-                    continue
-                seen = t
-                if changed and self.hud.lines and not self.hud.need_locate:
-                    mark, hit = changed(mark, [(b[0], b[1], b[2] - b[0], b[3] - b[1]) for b in (ln.box for ln in self.hud.lines)])
-                    if not hit:                                    # 分数那几行没变：不用再认
-                        self.measure_reward(f)
-                        continue
-                r = self.hud.update(f)
-                sc = self.hud.get("score")
-                if sc is not None:
-                    self.score = sc
-                self.measure_reward(f)
-        threading.Thread(target=work, daemon=True).start()
-
-    def pick_view(self, rgb, info):
-        """游戏画面在哪：模型给大致的框和镜头类型，程序核对、收紧（view.py）。
-        固定镜头：原来按均匀背景找到的棋盘落在模型的框里就照旧用（贪吃蛇这类已经验证过）。"""
-        self.camera = view.camera_of(info)
-        self.llm_box = view.to_px((info.get("view") or {}).get("area"), rgb.shape)
-        note = "模型没给框"
-        if self.camera == "fixed":
-            if self.llm_box is not None:
-                big = view.grow(self.llm_box, rgb.shape, 0.08)
-                inside = self.box[0] >= big[0] and self.box[1] >= big[1] and self.box[2] <= big[2] and self.box[3] <= big[3]
-                if inside and view.area(self.box) >= 0.3 * view.area(self.llm_box):
-                    note = "按背景找到的棋盘就在模型的框里"
-                else:
-                    self.box, self.bg, note = view.refine_fixed(rgb, self.llm_box, env.play_area)
-        elif self.llm_box is not None:
-            self.box, note = self.llm_box, "卷轴类：先用模型的框，开始后再按画面在动的地方收紧"
-        self.say(f"  游戏画面：镜头 {self.camera}，区域 {self.box}（{note}）")
-
-    def measure_reward(self, rgb=None):
-        """HUD 读到的数和字 → 奖励规格量一次。累计的事件奖励就是这一局的「进展」，代替原来的得分往下传。"""
-        rw = getattr(self, "reward", None)
-        if rw is None:
-            return
-        nums = {}
-        texts = [ln.text for ln in self.hud.lines if getattr(ln, "text", None)]
-        for t in texts:
-            for label, kind, v in hud.parse(t):
-                nums[label] = v
-                if kind:
-                    nums.setdefault(kind, v)
-        nums.update(self.hud.values)
-        for g in rw.spec:                                  # 选的是「得分」，HUD 里叫 score：对上
-            k = hud.kind_of(g["what"]) if g["kind"] == "number" else None
-            if k and k in nums:
-                nums.setdefault(g["what"], nums[k])
-        travel = width = None
-        if rgb is not None and any(g["kind"] == "advance" for g in rw.spec):   # 选了「推进」才算里程（每帧一毫秒左右）
-            x0, y0, x1, y1 = self.box
-            if not hasattr(self, "odo"):
-                self.odo = reward_spec.Odometer()
-            travel, width = self.odo.update(rgb[y0:y1, x0:x1]), x1 - x0
-        _, _, end = rw.step(reward_spec.Observation(numbers=nums, texts=texts, t=time.time() - self.round_t0,
-                                                    travel=travel, width=width or 0))
-        if end:
-            self.reward_end = end
-
-    @property
-    def gain(self):
-        """这一局的进展：奖励规格算的累计事件奖励；规格里没有程序量得到的事件目标（只有 count 等没接数据的），
-        或者没有规格，就用 HUD 读到的得分——不然进展永远是 0，字幕和停滞判断都会错。"""
-        rw = getattr(self, "reward", None)
-        if rw is None or not any(g["kind"] in MEASURED for g in rw.spec):
-            return self.score
-        return rw.progress
-
-    def review_reward(self):
-        """每局结束：经历和「什么算好」对不上，就带着证据再问模型一次。"""
-        rw = getattr(self, "reward", None)
-        why = rw.review() if rw is not None else None
-        if not why or getattr(self, "reward_asked", 0) >= 2:
-            return
-        self.reward_asked = getattr(self, "reward_asked", 0) + 1
-        self.say(f"什么算好对不上：{why}。再问模型")
-        self.thinking("reward", True, stop=True)
-        try:
-            rgb = self.win.grab()
-            info, _ = env.observe(rgb, extra=f"上次你选的「什么算好」是：{reward_spec.describe(rw.spec)}。"
-                                             f"可是玩下来：{why}。请重新选 good。")
-        except Exception as e:
-            self.say(f"  再问没成：{e}")
-            return
-        finally:
-            self.thinking("reward", False)
-        if getattr(self, "info", None) and info.get("good"):
-            self.info = dict(self.info, good=info["good"])
-            self.keep_rules(rgb, self.info)          # 改过的「什么算好」也记下：下次开局就按改过的
-        self.reward = reward_spec.RewardSpec(info.get("good"))
-        self.reward.spec = reward_spec.with_scrolling(self.reward.spec, info)
-        self.say(f"  改成：{reward_spec.describe(self.reward.spec)}")
-
-    # ---- 开局：模型观察 ----
-    def open(self):
-        rgb = self.win.grab()
-        self.box, self.bg = env.play_area(rgb)
-        self.say(f"游戏区域 {self.box}")
-        info = self.known_rules(rgb)
-        if info:
-            goal = info.get("goal")  # 存下的开局观察可能没写目标：不写「目标：None」
-            self.say(f"记得这个游戏怎么玩：{info.get('genre')}，目标：{goal}" if goal else "记得这个游戏怎么玩")
-        else:
-            self.say("开局：请模型看懂玩法")
-            self.thinking("open", True, stop=True)
-            try:
-                info, sec = env.observe(rgb)
-            finally:
-                self.thinking("open", False)
-            self.say(f"模型观察（{sec:.1f} 秒）：{info.get('type')}，玩法={info.get('genre')}，实时={info.get('realtime')}，目标：{info.get('goal')}")
-            self.keep_rules(rgb, info)
-        self.info = info
-        self.reward = reward_spec.RewardSpec(info.get("good"))
-        self.reward.spec = reward_spec.with_scrolling(self.reward.spec, info)
-        self.round_t0 = time.time()
-        self.pick_view(rgb, info)
-        self.say(f"  什么算好：{reward_spec.describe(self.reward.spec)}")
-        mk = info.get("move_keys") or {}
-        self.say(f"  它说移动键：{mk}，其他键：{info.get('other_keys')}")
-        self.restart_key = ((info.get("other_keys") or {}).get("重来") or "r").lower()
-        cands = ([mk] if all(mk.get(d) for d in DIRS) else []) + KEYSETS
-        return cands
-
-    # ---- 开局看懂的玩法（类型、键、目标、什么算得分）：存进这个游戏的记忆，下次不用再等模型 ----
-    def rules_file(self):
-        from .paths import KNOW
-        return KNOW / f"{self.win.app}.observe.json"   # 以游戏名开头：记忆窗口「删除」时一起进回收站
-
-    def known_rules(self, rgb):
-        """上次看懂的玩法；窗口大小变了（区域、格子跟着变）或读不出来就当没有。"""
-        try:
-            got = json.loads(self.rules_file().read_text())
-        except (OSError, ValueError):
-            return None
-        info = got.get("info") or {}
-        if got.get("size") != list(rgb.shape[:2]) or not info.get("genre"):
-            return None
-        return got["info"]
-
-    def keep_rules(self, rgb, info):
-        if not info.get("genre"):
-            return                                   # 模型没答出来：不存，下次再问
-        f = self.rules_file()
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"size": list(rgb.shape[:2]), "info": info}, ensure_ascii=False, indent=1))
-
-    # 这个游戏的纪录（最高分、一局最久、最多连拿、玩过几局）：和玩法存在一起，记忆窗口里那个游戏的「纪录」一组，一样一行
-    def kept_best(self):
-        """以前存下的最高分（画面上没有「最高」时用）。"""
-        try:
-            return (json.loads(self.rules_file().read_text()).get("records") or {}).get("best", {}).get("v")
-        except (OSError, ValueError, AttributeError):
-            return None
-
-    def keep_records(self, **new):
-        """new：纪录名 → 这局的值。rounds 是累加，别的取大；破了才换日期。"""
-        f = self.rules_file()
-        try:
-            got = json.loads(f.read_text())
-        except (OSError, ValueError):
-            return
-        recs = got.get("records") or {}
-        today = time.strftime("%Y-%m-%d")
-        for name, v in new.items():
-            old = recs.get(name) or {}
-            if name == "rounds":
-                recs[name] = {"v": (old.get("v") or 0) + v, "at": today}
-            elif v and v > (old.get("v") or 0):
-                recs[name] = {"v": v, "at": today}
-        f.write_text(json.dumps(got | {"records": recs}, ensure_ascii=False, indent=1))
-
-    def round_highlights(self, score):
-        """一局打完的高光时刻：差一点破纪录、连着输。然后把这局算进最高分。"""
-        b = self.best_so_far
-        if b and 0.8 * b <= score < b:
-            self.say(f"高光：差一点破纪录 {score:g}（最高 {b:g}）")
-        poor = score <= (0.3 * b if b else 0)
-        self.poor_rounds = self.poor_rounds + 1 if poor else 0
-        if self.poor_rounds >= 2:
-            self.say(f"高光：连着输了 {self.poor_rounds} 局")
-        self.best_so_far = max(b or 0, score) or None
-
-    def fix_move_keys(self):
-        """按键试出来真正管用的那套键，和记下的玩法不一样（模型看说明看错了，比如说成 WASD，其实只认方向键）：
-        记下的改成试出来的，下次开局先试对的，不再白白浪费一局。"""
-        keys = dict(getattr(self, "keys", None) or {})
-        if not keys or (self.info.get("move_keys") or {}) == keys:
-            return
-        self.say(f"  移动键其实是 {keys}，记下来，下次先试这套")
-        self.info["move_keys"] = keys
-        f = self.rules_file()
-        try:
-            got = json.loads(f.read_text())
-        except (OSError, ValueError):
-            return
-        got.setdefault("info", {})["move_keys"] = keys
-        f.write_text(json.dumps(got, ensure_ascii=False, indent=1))
-
-    def forget_rules(self):
-        """照存的玩法连自己都认不出：多半记错了，删掉，下次重新看。"""
-        self.rules_file().unlink(missing_ok=True)
-
-    def new_front(self, prev, nb):
-        """这一帧新占上的那一块（上一帧是背景、这一帧不是）：中心和主色。没有就 None。"""
-        pal = getattr(self, "bgs", None) or [self.bg]
-        fg = lambda img: np.all([np.abs(img.astype(int) - np.array(b)).sum(2) > 30 for b in pal], axis=0)
-        new = (fg(nb) & ~fg(prev)).astype(np.uint8)
-        k, lab, st, cen = cv2.connectedComponentsWithStats(new)
-        if k <= 1:
-            return None
-        j = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
-        if st[j, cv2.CC_STAT_AREA] < 40:
-            return None
-        vals, n = np.unique(nb[lab == j], axis=0, return_counts=True)
-        return (float(cen[j][0]), float(cen[j][1])), tuple(int(v) for v in vals[n.argmax()])
-
-    def snap_box(self):
-        """知道一格多大以后，把游戏区域对齐成整数个格子（右下角为准：左上可能有一条网格线被当成了外面）。"""
-        x0, y0, x1, y1 = self.box
-        c = self.cell
-        at = getattr(self, "me_at", None)
-        if at is not None:                          # 按键时亲眼看到的蛇头正好占一格：格子线以它为准，不靠框的边碰巧对上
-            h, w = self.slow.latest()[0].shape[:2]
-            (bx0, bx1), (by0, by1) = grid_edges(x0, x1, at[0], c, w), grid_edges(y0, y1, at[1], c, h)
-            self.box = (bx0, by0, bx1, by1)
-            self.say(f"格子对齐：按蛇头（{at[0]:.0f}, {at[1]:.0f}）对齐，区域 {self.box}，一格 {c} 像素")
-        else:                                       # 没认出蛇头在哪：照旧从框的右下角往回数
-            nx, ny = round((x1 - x0) / c), round((y1 - y0) / c)
-            nx -= x1 - nx * c < 0                   # 多算的那一格会伸出画面外（左边成了负数）：少算一格
-            ny -= y1 - ny * c < 0
-            self.box = (x1 - nx * c, y1 - ny * c, x1, y1)
-        self.trim_box()
-        self.save_grid_picture()
-        self.fast.stop()
-        self.fast = (env.CroppedFrames(self.slow, self.box) if isinstance(self.slow, env.PolledFrames)
-                     else env.stream(self.win, rect=self.box, fps=60))
-        self._used_t = 0.0
-
-    def trim_box(self):
-        """对齐到网格线时可能往外多算一行 / 一列（框的边离外面那条线更近），把棋盘外的说明文字、分数栏也算成了格子，
-        里面的字被当成东西去认、去碰。最外面一圈几乎看不到棋盘底色的，就是在棋盘外：去掉，每边最多两格。
-        棋盘中间本身底色就不多的（背景是图）不动。"""
-        rgb = self.slow.latest()[0]
-        c, bg = self.cell, np.array(self.bg, dtype=int)
-        x0, y0, x1, y1 = self.box
-        share = lambda a: float((np.abs(a.astype(int) - bg).sum(-1) < 12).mean()) if a.size else 0.0   # 要卡得紧：棋盘外的深灰和深紫底色只差一点
-        if share(rgb[y0 + c:y1 - c, x0 + c:x1 - c]) < 0.5:
-            return
-        cut = []
-        for side in ("top", "bottom", "left", "right"):
-            for _ in range(2):
-                if (y1 - y0) < 3 * c or (x1 - x0) < 3 * c:
-                    break
-                strip = {"top": rgb[y0:y0 + c, x0:x1], "bottom": rgb[y1 - c:y1, x0:x1],
-                         "left": rgb[y0:y1, x0:x0 + c], "right": rgb[y0:y1, x1 - c:x1]}[side]
-                if share(strip) >= 0.2:
-                    break
-                if side == "top":
-                    y0 += c
-                elif side == "bottom":
-                    y1 -= c
-                elif side == "left":
-                    x0 += c
-                else:
-                    x1 -= c
-                cut.append(side)
-        if cut:
-            self.box = (x0, y0, x1, y1)
-            self.say(f"格子去掉棋盘外的 {len(cut)} 格（{'、'.join(cut)}），区域 {self.box}")
-
-    def save_grid_picture(self):
-        """把这时的整窗画面连同划出来的格子线存成图（和这一次的日志同名，-grid.png）：格子对没对准一眼看得出。"""
-        stem = getattr(self, "debug_stem", None)
-        if stem is None:
-            return
-        try:
-            img = self.slow.latest()[0][:, :, ::-1].copy()
-            x0, y0, x1, y1 = self.box
-            for x in range(x0, x1 + 1, self.cell):
-                cv2.line(img, (x, y0), (x, y1), (0, 255, 255), 1)
-            for y in range(y0, y1 + 1, self.cell):
-                cv2.line(img, (x0, y), (x1, y), (0, 255, 255), 1)
-            if getattr(self, "me_at", None):
-                cv2.circle(img, (int(self.me_at[0]), int(self.me_at[1])), 4, (0, 0, 255), -1)
-            cv2.imwrite(f"{stem}-grid.png", img)
-        except Exception as e:
-            self.say(f"存格子图失败：{e}")
-
-    def remember_look(self, img, at):
-        """按键确认「我」的那一帧：以它为中心截一格大小的图，当成「我长什么样」。之后靠样子跟，不靠某一个颜色。"""
-        c = max(8, int(getattr(self, "cell", 0) or 0))
-        x, y = int(round(at[0])), int(round(at[1]))
-        x0, y0 = max(0, x - c // 2), max(0, y - c // 2)
-        patch = img[y0:y0 + c, x0:x0 + c]
-        self.me_look = patch.copy() if patch.shape[:2] == (c, c) else None
-
-    def locate_me(self, per, b, near=None):
-        """用「我长什么样」在画面上找我：有上一帧的位置就只在附近两格里找，四个朝向都试（转弯时样子会转）。
-        找到返回所在的格子，样子对不上返回 None。"""
-        look = getattr(self, "me_look", None)
-        c = per.cell
-        if look is None or look.shape[0] != c:
-            return None
-        x0 = y0 = 0
-        area = b
-        if near is not None:
-            x0, y0 = max(0, (near[0] - 2) * c), max(0, (near[1] - 2) * c)
-            area = b[y0:(near[1] + 3) * c, x0:(near[0] + 3) * c]
-        if area.shape[0] < c or area.shape[1] < c:
-            return None
-        best, at = 1.0, None
-        for k in range(4):
-            t = np.ascontiguousarray(np.rot90(look, k))
-            r = cv2.matchTemplate(area, t, cv2.TM_SQDIFF_NORMED)
-            v, _, loc, _ = cv2.minMaxLoc(r)
-            if v < best:
-                best, at = v, loc
-        if best > LOOK_MATCH:
-            return None
-        cx, cy = x0 + at[0] + c / 2, y0 + at[1] + c / 2
-        return int(cx // c), int(cy // c)
-
-    def me_cells(self, per, g, b):
-        """「我」占着的格子：格子里「我」这个颜色的像素够多就算。「我」常常是头上那块高光，
-        它不是格子的主色（主色和身子一样），所以不能只看每格主色。"""
-        out = {c for c, v in g.items() if primary(v) == self.me}
-        c = per.cell
-        H, W = b.shape[0] // c, b.shape[1] // c
-        m = np.all(b[:H * c, :W * c] == np.array(self.me, b.dtype), axis=2)
-        n = m.reshape(H, c, W, c).sum(axis=(1, 3))
-        out |= {(int(x), int(y)) for y, x in zip(*np.nonzero(n >= max(4, 0.02 * c * c)))}
-        return out
-
-    def new_look(self, per):
-        """新的一局：背景调色板重新认（开局我还短，到处都有的颜色就是背景）；看不到上一局「我」的颜色就重新按键确认。"""
-        _, b = self.board()
-        self.bgs = per.bgs = env.bg_palette(b)
-        self.bg = per.bg = self.bgs[0]
-        g, _, _ = per.grid(b)
-        # 和认「我」时（blobs）同一个标准：画面上这个颜色的像素够多就是同一套样子。
-        # 只看每格主色不行：「我」常常是头上那块高光，主色却是和身子一样的颜色
-        if self.locate_me(per, b) is not None or self.me_cells(per, g, b):
-            return False
-        if os.environ.get("RP_DEBUG"):
-            from collections import Counter
-            self.say(f"  [调试] 我={self.me} cell={per.cell} 格子里的主色={Counter(primary(v) for v in g.values()).most_common(6)}")
-        self.say("这一局换了样子：重新按键确认哪个是我")
-        if self.find_agent([self.keys] + [k for k in self.cands if k != self.keys], restart=False):
-            per.me = self.me
-            per.mine = {tuple(self.body_col)} if getattr(self, "body_col", None) else set()
-            per.bgs, per.bg = self.bgs, self.bg     # 就在这一局确认的：背景就是刚才认的
-            self.say(f"  认出新的「我」：{color_name(self.me)}" + (f"，身子是{color_name(self.body_col)}" if getattr(self, "body_col", None) else ""))
-        return True
-
-    def blobs(self, img):
-        """每种颜色（不是底色）只有一块的：位置。"""
-        out = {}
-        vals, n = np.unique(img.reshape(-1, 3), axis=0, return_counts=True)
-        for v, k in zip(vals, n):
-            if k < 40 or min(np.abs(v.astype(int) - np.array(b)).sum() for b in (getattr(self, "bgs", None) or [self.bg])) < 30:
-                continue
-            m = np.all(img == v, axis=2).astype(np.uint8)
-            c, _, st, cen = cv2.connectedComponentsWithStats(m)
-            if c == 2:
-                out[tuple(int(x) for x in v)] = cen[1]
-        return out
-
-    def wait_change(self, prev, timeout=1.0):
-        t = time.time()
-        while time.time() - t < timeout:
-            _, b = self.board()
-            if b.shape == prev.shape and (b != prev).any():
-                return b
-            time.sleep(0.01)
-        return None
-
-    # ---- 控制器验证按键：按一下，看谁跟着拐 ----
-    def find_agent(self, cands, restart=True):
-        """按键确认哪个是我。restart=False：不按重开（重开会换皮），就在正在进行的这一局里试。"""
-        for keys in (cands + cands if restart else cands):   # 每套键试两遍：重来的那一下有时没跟上
-            if restart:
-                _, before = self.board()
-                self.win.key(self.restart_key)
-                self.wait_change(before, 1.0)        # 等画面真换成新的一局再试键：重开没生效就试，会误判「没反应」
-            time.sleep(0.15)
-            _, fresh = self.board()                # 重开可能换了一套皮：先按新画面认背景，再测按键
-            self.bgs = env.bg_palette(fresh)
-            self.bg = self.bgs[0]
-            for d in ["up", "down", "left", "right"]:
-                _, b0 = self.board()
-                b1 = self.wait_change(b0, 0.3)
-                if b1 is None:
-                    b1 = b0                          # 开局停着、等按键才动：直接按键看谁走
-                p0, p1 = self.blobs(b0), self.blobs(b1)
-                ex, ey = DELTA[d]
-                if any(_moved_along(p0[c], p1[c], ex, ey) for c in p1 if c in p0):
-                    self.say(f"  [试键] {d}：本来就往这边走，跳过")
-                    continue                         # 本来就在往这个方向动：按了也看不出是不是按键起的作用（主动性检测只认「改变了运动」）
-                b2 = self.wait_change(b1, 0.3)
-                pre1, pre2 = self.new_front(b0, b1), (self.new_front(b1, b2) if b2 is not None else None)
-                if pre1 and pre2 and _moved_along(pre1[0], pre2[0], ex, ey):
-                    self.say(f"  [试键] {d}：新占的格子本来就往这边走，跳过")
-                    continue                         # 同色蛇头的情况：新占上的格子本来就在往这边走
-                if b2 is not None:
-                    b1, p1 = b2, self.blobs(b2)
-                self.win.key(keys[d])
-                prev, pprev = b1, p1
-                fronts = []
-                for _ in range(4):                  # 按键以后看接下来几步，有一步朝按的方向走就算
-                    nb = self.wait_change(prev)
-                    if nb is None:
-                        break
-                    pn = self.blobs(nb)
-                    for col in pn:
-                        if col in pprev and col in p0:
-                            dx, dy = pn[col][0] - pprev[col][0], pn[col][1] - pprev[col][1]
-                            along, side = (dy * ey, dx) if ey else (dx * ex, dy)
-                            if along > 8 and abs(side) < 3:
-                                step0 = np.hypot(*(p1[col] - p0[col]))
-                                self.keys, self.me = keys, col
-                                ox, oy = int(pprev[col][0]), int(pprev[col][1])     # 蛇头刚离开的那一格
-                                self.body_col = cell_color(nb, ox, oy, int(round(along)), tuple(col),
-                                                           getattr(self, "bgs", None) or [self.bg])
-                                self.cell = int(round(along))
-                                self.me_at = (self.box[0] + float(pn[col][0]), self.box[1] + float(pn[col][1]))  # 蛇头中心（窗口坐标）：对齐格子用
-                                self.remember_look(nb, pn[col])
-                                if restart:                         # 第一次才测「不按会不会自己跑」；局中重新确认时已经知道了，不能停下来等
-                                    time.sleep(0.2)
-                                    _, q0 = self.board()
-                                    q1 = self.wait_change(q0, 0.8)          # 不按键，看它自己会不会接着跑
-                                    self.auto = step0 > 1 or (q1 is not None and col in self.blobs(q1)
-                                                              and np.hypot(*(self.blobs(q1)[col] - self.blobs(q0).get(col, self.blobs(q1)[col]))) > 8)
-                                self.say(f"控制器验证：按 {keys[d]} 有反应，认出「我」，一格约 {self.cell} 像素，"
-                                         f"{'不按也一直往前跑' if self.auto else '不按就不动'}")
-                                return True
-                    front = self.new_front(prev, nb)
-                    if front and fronts and _moved_along(fronts[-1][0], front[0], ex, ey):
-                        col = front[1]                       # 按键以后「新占上的那一块」一直朝按的方向走：那就是我的头（同色的蛇头也认得出）
-                        self.keys, self.me = keys, col
-                        self.body_col = col
-                        self.cell = int(round(abs(front[0][0] - fronts[-1][0][0]) + abs(front[0][1] - fronts[-1][0][1])))
-                        self.me_at = (self.box[0] + float(front[0][0]), self.box[1] + float(front[0][1]))
-                        self.remember_look(nb, front[0])
-                        self.auto = True
-                        self.say(f"控制器验证：按 {keys[d]} 有反应，按「新占上的格子往哪走」认出「我」（头和身子同色），一格约 {self.cell} 像素")
-                        return True
-                    if front:
-                        fronts.append(front)
-                    prev, pprev = nb, pn
-                self.say(f"  [试键] {d}：按 {keys[d]} 以后没看到往这边走（色块 {len(p0)}→{len(pprev)}，"
-                         f"新占格子 {[f[0] for f in fronts]}）")
-            self.say(f"  按 {keys} 没反应，换一套试")
-        return False
 
     def run(self, rounds=3):
         cands = self.cands = self.open()
@@ -1482,257 +929,6 @@ class GameAgent:
             return self.win.grab()
         return self.slow.newer(time.monotonic(), timeout=0.3)[0]
 
-    # ---- 下落摆放类：外层循环一样（试键、确认、核对、卡住上报、存知识），控制器换成 falling_controller ----
-    def run_falling(self, rounds):
-        from . import code_world_model as cwm
-        from . import falling_controller as fc
-        from . import imagination
-        app = self.win.app
-        self.slow = env.stream(self.win, fps=30)
-        self.fast = self.slow
-        self.start_hud()
-        rgb = self.slow.latest()[0]
-        know = {} if os.environ.get("RP_FRESH") else fc.load_know(app)
-        i = self.info
-        mk, pk = i.get("move_keys") or {}, i.get("piece_keys") or {}
-        if not know.get("genre"):
-            know = {"genre": i.get("genre"), "rules": fc.clean_rules(i.get("rules")), "score": i.get("score"),
-                    "keys": {"左": mk.get("left"), "右": mk.get("right"), "转": pk.get("转") or mk.get("up"),
-                             "直接落下": pk.get("直接落下"), "下": pk.get("下") or mk.get("down"), "重来": self.restart_key}}
-        know["words"] = " ".join(b.text for b in self.ocr.read(rgb))[:400]     # 画面上的说明文字：修规则时给模型看
-        fc.save_know(app, know)
-        self.say(f"键：{know['keys']}；规则（先验）：{know['rules']}；得分看「{know.get('score')}」")
-        results, low = [], 0
-        for r in range(rounds):
-            self.win.key(self.restart_key)
-            time.sleep(0.6)
-            self.hud.new_episode()
-            self.score = 0
-            placed = fc.play_round(app, self.win, self.fresh_frame, know["keys"], fc.clean_rules(know.get("rules")),
-                                   know, seconds=float(os.environ.get("RP_SECONDS", 600)),
-                                   score_now=lambda: self.hud.get("score"), say=self.say)
-            time.sleep(0.8)
-            results.append({"score": self.score, "placed": placed})
-            know.setdefault("games", []).append({"at": time.strftime("%m-%d %H:%M"), "score": self.score, "placed": placed})
-            fc.save_know(app, know)
-            self.say(f"第 {r + 1} 局：得分 {self.score}，放了 {placed} 块。这个游戏每局：" +
-                     "  ".join(f"{g['score']}" for g in know["games"]))
-            # 局与局之间：世界模型拿新经历核对、修；再在想象里练打分权重
-            code, acc = cwm.learn(app, log=self.say)
-            low = low + 1 if acc < 0.8 else 0
-            if low >= 3:                       # 修了三局还是推不准：办法没用，停下告诉用户
-                self.told_user = f"这个游戏的规则我学不会：世界模型修了 {low} 局，一步预测还是只对 {acc:.0%}"
-                self.say(f"停下不玩了，告诉用户：{self.told_user}")
-                break
-            if acc < 0.8:
-                self.say(f"世界模型只推对 {acc:.0%}：下一局先按规则说法玩，接着修")
-            imagination.learn(app, log=self.say)
-            know = fc.load_know(app) | {"words": know.get("words")}
-        self._hud_stop = True
-        self.stop_capture()
-        self.say("学习曲线（每局得分）：" + " → ".join(str(x["score"]) for x in results))
-        return results
-
-    # ---- 记忆：存在项目的 state.db（记忆窗口「学会的本事 › 画面上的东西」），你改的说了算 ----
-    def book(self):
-        if not hasattr(self, "_book"):
-            from cyber_worker.engine.things import ThingBook
-            from cyber_worker.infra.sqlite.db import connect
-            from cyber_worker.infra.sqlite.memory_store import SqliteRecordStore
-            self._book = ThingBook(SqliteRecordStore(connect(USER_DB), "thing"))
-            self.user_set = set()
-        return self._book
-
-    def fill_verbs(self, per):
-        """记忆里早就认识、没配动词的东西（以前认的）：后台问一句文字，字幕就能说「吃到苹果」「掉进黑洞」。
-        问到的下一次存记忆时一起存，以后不再问；问不到就一直用「碰到」。"""
-        missing = {}
-        for s, name in per.whats.items():
-            if name and s not in per.verbs and not any(w in name for w in ("背景", "文字", "空地")):
-                missing.setdefault(name, []).append(s)
-        if not missing or os.environ.get("RP_NOMEM"):
-            return
-
-        def ask():
-            try:
-                got = llm_label.verbs_for(self.win.app, list(missing))
-            except Exception as e:  # 问不到就用「碰到」，不影响玩
-                self.say(f"  配动词没成：{e}")
-                return
-            for name, verb in got.items():
-                for s in missing.get(name, ()):
-                    per.verbs[s] = verb
-            self.say(f"  配好了动词：{got}")
-        threading.Thread(target=ask, daemon=True).start()
-
-    def _apply(self, per, s, r):
-        """一种东西照记忆里的类别：good 去拿；wall / bad / enemy 别进；none 当没有。"""
-        role = {"good": "good", "none": "none"}.get(r["role"], "bad")
-        per.labels[s] = {x: (0.95 if x == role else 0.025) for x in ("good", "bad", "none")}
-        per.kinds[s], per.whats[s] = r["detail"] or r["kind"], r["name"]
-        if r.get("verb"):
-            per.verbs[s] = r["verb"]
-        if r["by"] in ("user", "seen"):                  # 人工标注、亲身观测过的是定论，不再问
-            per.asked.add(s)
-            per.settled.add(s)
-        else:                                            # 模型先验：先照着用，这一局见到时再问一次确认
-            per.asked.discard(s)
-            per.settled.discard(s)
-        if r["by"] == "user":
-            self.user_set.add(s)
-        if r["by"] in ("user", "seen") and r["role"] != "enemy":
-            per.fixed[s] = r["role"]                     # 确认过的角色直接决定怎么对待；敌人还要看它怎么动
-        else:
-            per.fixed.pop(s, None)
-
-    # ---- 代码世界模型（走格子类）：记经历、局与局之间在子进程里学 / 修，学准了换掉手写的前向模型 ----
-    def start_world_model(self, rgb):
-        from . import code_world_model as cwm
-        from .replay_buffer import ReplayBuffer
-        app = self.win.app
-        self.replay = None if os.environ.get("RP_NOREPLAY") else ReplayBuffer(app, "grid_move")
-        self.wm_proc, self.wm_seen = None, len(self.replay) if self.replay is not None else 0
-        if self.replay is None:   # 注意：ReplayBuffer 有长度，空的时候是「假」，只能用 is None 判断
-            return
-        words = " ".join(b.text for b in self.ocr.read(rgb))[:400] if getattr(self, "ocr", None) else ""
-        i = self.info or {}
-        ctx = {"words": words, "rules": f"类型 {i.get('type')}，目标：{i.get('goal')}；" +
-               "".join(f"「{t.get('looks')}」猜是{t.get('guess')}；" for t in (i.get('things') or []))}
-        (cwm.KNOW / f"{app}.grid_move.context.json").write_text(json.dumps(ctx, ensure_ascii=False))
-        f = cwm.spec_of("grid_move").code_path(app)
-        if f.exists():
-            trans = self.replay.load()
-            acc, _ = cwm.check(f.read_text(), trans, "grid_move") if trans else (0.0, [])
-            self.adopt_world_model(f.read_text(), acc, len(trans))
-        else:
-            self.say(f"世界模型：还没学，先用手写的前向模型；已有 {self.wm_seen} 条经历")
-
-    def adopt_world_model(self, code, acc, n):
-        from . import code_world_model as cwm
-        from .genre.templates.grid_move import GridMove, LearnedGridMove
-        if code and acc >= TRUST_WORLD_MODEL:
-            use_world_model(LearnedGridMove(cwm.compile_step(code, "grid_move"), acc))
-            self.say(f"世界模型：用学出来的代码（{n} 条经历里一步预测准确率 {acc:.0%}）")
-        else:
-            use_world_model(GridMove())
-            self.say(f"世界模型：学出来的只推对 {acc:.0%}（要 {TRUST_WORLD_MODEL:.0%}），先用手写的前向模型")
-
-    def record(self, s, a, s2, r=None, done=False):
-        if getattr(self, "replay", None) is not None and s is not None and a:
-            self.replay.add(s, {"key": a}, s2, r, done)
-
-    def maybe_learn_world_model(self):
-        """经历多了 LEARN_EVERY 条就在子进程里学 / 修（模型写代码要几分钟，控制器照常玩）；学完下一局换上。"""
-        import subprocess
-        if getattr(self, "replay", None) is None:
-            return
-        if self.wm_proc is not None:
-            if self.wm_proc.poll() is None:
-                return
-            self.wm_proc = None
-            out = (TMP / "world_model_learn.log").read_text().strip().splitlines()
-            self.say(f"世界模型学完：{out[-1] if out else '（没有输出）'}")
-            from . import code_world_model as cwm
-            f = cwm.spec_of("grid_move").code_path(self.win.app)
-            if f.exists():
-                trans = self.replay.load()
-                self.adopt_world_model(f.read_text(), cwm.check(f.read_text(), trans, "grid_move")[0], len(trans))
-        n = len(self.replay)
-        if n - self.wm_seen < LEARN_EVERY:
-            return
-        self.wm_seen = n
-        log = open(TMP / "world_model_learn.log", "w")
-        self.wm_proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.game.code_world_model", self.win.program, "grid_move"],
-                                        stdout=log, stderr=subprocess.STDOUT)
-        self.say(f"世界模型：{n} 条经历，后台开始学 / 修")
-
-    def load(self, per):
-        if os.environ.get("RP_NOMEM"):                # 随机换皮测试：每局都是新样子，不读也不写记忆（不然记忆被测试塞满）
-            self._seen_roles = {}
-            self.say("随机换皮测试：不用记忆")
-            return
-        roles = self.book().roles(self.win.app)
-        self._seen_roles = {}
-        if not roles:
-            self.say("这个游戏第一次玩，记忆里没有")
-            return
-        for key, r in roles.items():
-            try:
-                s = ast.literal_eval(key)
-            except (ValueError, SyntaxError):
-                continue
-            if primary(s) in per.mine or primary(s) == per.me:
-                continue                              # 我自己的身子：程序已经知道，不用记忆里的
-            if r["memo"]:
-                per.cls[s] = dict(r["memo"], seen=0, native=True, _base=dict(r["memo"]))
-            self._apply(per, s, r)
-            self._seen_roles[key] = (r["kind"], r["by"])
-            who = {"user": "你定的", "seen": "亲身碰过", "model": "模型猜的"}[r["by"]]
-            self.say(f"记忆里有：{r['name'] or r['kind']} → {r['kind']}（{who}）")
-
-    def sync(self, per):
-        """玩的时候你在记忆窗口里改了：马上按新的来（每秒看一次）。"""
-        if time.time() - getattr(self, "_synced", 0) < 1.0:
-            return
-        self._synced = time.time()
-        for key, r in self.book().roles(self.win.app).items():
-            if r["by"] != "user" or self._seen_roles.get(key) == (r["kind"], r["by"]):
-                continue
-            try:
-                s = ast.literal_eval(key)
-            except (ValueError, SyntaxError):
-                continue
-            self._apply(per, s, r)
-            self._seen_roles[key] = (r["kind"], r["by"])
-            self.say(f"你在记忆里改了：{r['name'] or '这种东西'} → {r['kind']}，马上按新的来")
-
-    def snap(self, per, g, b):
-        """新见到的东西截一张小图（一格大小），存记忆时一起存。"""
-        import base64
-        pics = self.__dict__.setdefault("pics", {})
-        c = self.cell
-        for (x, y), s in g.items():
-            if s in pics or primary(s) == per.me or primary(s) in per.mine:
-                continue
-            tile = b[y * c:(y + 1) * c, x * c:(x + 1) * c]
-            if tile.shape[0] != c or tile.shape[1] != c:
-                continue
-            ok, png = cv2.imencode(".png", cv2.cvtColor(cv2.resize(tile, (36, 36), interpolation=cv2.INTER_NEAREST), cv2.COLOR_RGB2BGR))
-            if ok:
-                pics[s] = "data:image/png;base64," + base64.b64encode(png.tobytes()).decode()
-
-    def save(self, per, quiet=False):
-        if os.environ.get("RP_NOMEM"):
-            return
-        book, n = self.book(), 0
-        pics = getattr(self, "pics", {})
-        for s, k in per.cls.items():
-            if primary(s) in per.mine or primary(s) == per.me:
-                continue
-            kind = label_from_experience(k)
-            said = per.kinds.get(s)
-            if kind == "空地" and said in POSITIVE:
-                kind = None                               # 碰了当下没事只说明不危险，不说明没用（道具的好处常常是延后的）
-            name = per.whats.get(s, "")
-            memo = {x: y for x, y in k.items() if x not in ("look", "seen", "native", "_base")}
-            new = {x: y - (k.get("_base", {}).get(x, 0)) for x, y in memo.items() if isinstance(y, (int, float))}
-            touched = int(round(new.get("good", 0) + new.get("bad", 0) + new.get("none", 0)))
-            if kind is not None:
-                if s in self.user_set and llm_label.ROLE.get(kind) != llm_label.ROLE.get(said):
-                    self.say(f"「{name or said}」你定的是{said}，这次碰的结果像{kind}：按你定的，记一笔对不上")
-                elif said and s not in self.user_set and llm_label.ROLE.get(said) != llm_label.ROLE.get(kind):
-                    self.say(f"模型说「{name}」是{said}，亲身碰过是{kind}：按亲身的记")
-                book.learn(self.win.app, repr(s), by="seen", kind=kind, name=name, pic=pics.get(s, ""), touched=touched,
-                           score=new.get("rew", 0), deaths=int(new.get("kill", 0)), memo=memo, verb=per.verbs.get(s, ""))
-                k["_base"] = {x: y for x, y in memo.items() if isinstance(y, (int, float))}  # 每局都存：下次只加这之后碰的
-                n += 1
-            elif said and repr(s) not in getattr(self, "_seen_roles", {}):   # 没碰过、记忆里也没有：先记下模型猜的
-                book.learn(self.win.app, repr(s), by="model", kind=said, name=name, pic=pics.get(s, ""), memo=memo,
-                           verb=per.verbs.get(s, ""))
-                self._seen_roles = getattr(self, "_seen_roles", {}) | {repr(s): (said, "model")}  # 下一局不再重记
-                n += 1
-        if not quiet:
-            self.say(f"记下 {n} 种东西 → 记忆「{self.win.app}」")
 
 if __name__ == "__main__":
     GameAgent(sys.argv[1] if len(sys.argv) > 1 else "练习实时贪吃蛇").run(int(sys.argv[2]) if len(sys.argv) > 2 else 3)

@@ -10,11 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_LINES = 1000
 SUFFIXES = {".py", ".js", ".css", ".swift"}
 
-LEGACY = {
-    "src/cyber_worker/game/agent.py": 1738,
-    "src/cyber_worker/game/runner_controller.py": 1374,
-    "src/cyber_worker/game/entity_model.py": 1049,
-}
+LEGACY: dict[str, int] = {}  # 2026-11-26 全部拆完；以后不该再有
 
 
 def _lines(path: Path) -> int:
