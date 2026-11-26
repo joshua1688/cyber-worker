@@ -9,7 +9,7 @@ import time
 import traceback
 from contextlib import suppress
 
-from cyber_worker.engine import choice, cite, planner
+from cyber_worker.engine import choice, planner
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import Hunch, wanted_length
 from cyber_worker.engine.humanize import STICKER_MARK, plain, without_mark
@@ -23,7 +23,6 @@ from cyber_worker.flow.agent.base import (
     Display,
     LiveCancelled,
     LiveError,
-    Recorded,
     Rect,
 )
 from cyber_worker.flow.agent.capture import (
@@ -34,13 +33,7 @@ from cyber_worker.flow.agent.common import (
     _submits,
     remember_viewed,
 )
-from cyber_worker.flow.agent.guards.finish import (
-    _DONE_CLAIM,
-    drop_pointers,
-    gives_nothing,
-    left_on_screen,
-    unseen_numbers,
-)
+from cyber_worker.flow.agent.context import TaskState, Turn
 from cyber_worker.flow.agent.guards.progress import (
     MISMATCH_GAP,
     MISMATCH_NOTE,
@@ -64,16 +57,18 @@ from cyber_worker.flow.agent.jobs import (
 from cyber_worker.flow.agent.recording import (
     _Recording,
 )
-from cyber_worker.flow.agent.registry import Turn
 from cyber_worker.flow.agent.state import (
     Run,
     retro,
 )
-from cyber_worker.flow.agent.tools.flows import (
+from cyber_worker.flow.agent.tools import control as _control  # noqa: F401  登记交差、提问、交给审核这几个工具
+from cyber_worker.flow.agent.tools.flows import (  # noqa: F401
+    _MOVE_KEYS,
     FLOW_NAME,
-)
-from cyber_worker.flow.agent.tools.screen import (
-    place,
+    MOVES_ONLY,
+    _uses,
+    just_moves,
+    replay_note,
 )
 from cyber_worker.flow.cycle_guard import CycleGuard
 
@@ -95,12 +90,6 @@ BATCH_HINT = ("已经一下一下做了好几次。规则清楚、接下来几�
               "用 steps 一次连着做完，做到下一个要重新判断的地方为止；看不清才一步一步试")
 
 
-_COUNTED = re.compile(r"一共读到 (\d+) 段")
-
-
-_TOTAL = re.compile(r"(?:一共|总共|共计|共有|全部|所有|共)\s*(\d+)\s*(?:条|个|篇|则|楼)")
-
-
 HISTORY = 6  # 记住最近几轮对话，「再来一个」才听得懂
 
 
@@ -116,19 +105,7 @@ PROGRESS_WITHIN = 10  # 最近这么多次里看到过新东西（新的字、�
 ANSWER_WAIT = 600.0  # 问了用户，最多等多久
 
 
-NO_ANSWER_NOTE = "等了一阵没等到你回答，这件事先停在这儿；想接着做再跟我说"
-
-
-MAX_QUESTIONS = 3  # 一件事最多问用户几次
-
-
 _EXPR = re.compile(r"(\d+(?:\.\d+)?)\s*([+\-*/×÷xX])\s*(\d+(?:\.\d+)?)")
-
-
-def replay_note(name: str, inputs: dict) -> str:
-    """记一次回放，写明这次填了什么：模型靠它分清这次做没做，同样的内容不做第二遍。"""
-    filled = "，".join(f"{k}={v}" for k, v in inputs.items())
-    return f"回放流程「{name}」（{filled}）"
 
 
 # 一看就要动手的：不走闲聊的短路，直接按完整流程想
@@ -200,20 +177,6 @@ def parse_sum(text: str) -> tuple[str, str, str] | None:
     """从一句话里认出算式：（第一个数, 运算符, 第二个数）。认不出返回 None。"""
     m = _EXPR.search(text)
     return (m.group(1), m.group(2), m.group(3)) if m else None
-
-
-_MOVE_KEYS = {"up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d", "space"}
-
-
-MOVES_ONLY = 8  # 这么多步以上全是方向键：是这一局的走法，下次地图一变就不对，不存流程，也省下整理和判断的时间
-
-
-def just_moves(steps: list[Recorded]) -> bool:
-    return len(steps) >= MOVES_ONLY and all(s.key.casefold() in _MOVE_KEYS and not s.box for s in steps)
-
-
-def _uses(steps: list[Recorded], variable: str) -> bool:
-    return any(f"{{{variable}}}" in s.text for s in steps)
 
 
 class AgentLoop:
@@ -434,12 +397,12 @@ class AgentLoop:
     def _agent(self, run: Run, held: dict, stop: threading.Event) -> dict:
         """模型一步一步决定，这里照做并把结果（含失败）告诉它：走一步看一步，错了它换办法。
         步数和重复次数的上限在这里，不靠模型自觉。"""
-        done: list[str] = run.trace  # 同一份：收尾时整理经验
-        viewed: dict[str, None] = {}  # 这件事里看过的字：翻走的也还记得
+        st = TaskState(held, stop, run.trace)  # 这件事的状态：主循环和工具都改它
+        done, viewed = st.done, st.viewed  # 同一份：收尾时整理经验；看过的字翻走了也还记得
         before: set[str] = set()  # 上一步画面上的编号：这一步新出现的要标出来
-        building, variables, driver, screen = None, {}, held.get("target"), held.get("screen")
+        st.driver, st.screen = held.get("target"), held.get("screen")
         # 留着的屏：等第一次真要在屏上动手时才打开直播窗、开始录像（下载、视频分析这类后台活从头到尾不开，免得窗口闪一下）
-        unshown = driver is not None and "display" in held and screen is not None
+        st.unshown = st.driver is not None and "display" in held and st.screen is not None
         self._warm(run, held)
         operations = tuple(self._library.operations())
         if (self._chat is not None and not run.hunch and not run.intent and not tasky(run.text, operations)
@@ -463,37 +426,29 @@ class AgentLoop:
             run.task = True
             self.version += 1
         looked = False  # 「查流程」这一步：真要动手才显示，打个招呼不用
-        rec = _Recording()  # 这次新建走过的每一步：存下来就是用户在应用页看到的流程
+        st.rec = _Recording()  # 这次新建走过的每一步：存下来就是用户在应用页看到的流程
         stuck = _Stuck(effort.tries(self.grit))
         attempts = _Attempts()
         reread = _Reread()
         revisits = _Revisits()
         stale = _StaleNotes()
         cycles, last_way = CycleGuard(), ""  # 一步步做的动作也看打转：同一个动作做完画面来回变、又回到老样子
-        steers: list[str] = []
-        saved_flow, used_flow, checked, ready, description = "", "", False, driver is not None, ""  # 留着的程序：开着就能接着做
-        acted = False  # 提醒过「还没操作过」
-        files_waited = False  # 交差前等过在下的文件
-        asked: list[str] = []
-        totaled = False  # 核对过总数
-        unfinished = False  # 核对过「画面上还写着没做完」
-        nothing_done = False  # 核对过「动手的步骤一步都没成，画面上的结果可能是上次留下的」
-        pointed = False  # 核对过「说在下面，却什么都没给」
-        sourced = False  # 核对过出处
+        steers = st.steers
+        st.ready = st.driver is not None  # 留着的程序：开着就能接着做
         doubted: set[str] = set()  # 提醒过「这个数没读到」的：再坚持就照做
         singles = 0  # 连着几次「问一次、做一下」
         thoughts: list[str] = []  # 前几步模型自己想的
         self._map = walking.Map()  # 只看得到眼前的画面时，程序替模型记地图
 
         def made_up(one: dict) -> bool:
-            old = typed_stale(one, variables, run.text, steers)
+            old = typed_stale(one, st.variables, run.text, steers)
             if old and old not in doubted:
                 doubted.add(old)
                 done.append(f"用户后来说了「{steers[-1]}」，要输入的「{old}」还是改之前的内容，这一步先没做。"
                             "按用户新说的输入；用了变量就在 type 里带 inputs 把它改掉")
                 return True
             read = [run.text, *steers, *done, *viewed, *(x for p in self._history for x in p)]
-            new = [n for n in typed_unseen(one, variables, read) if n not in doubted]
+            new = [n for n in typed_unseen(one, st.variables, read) if n not in doubted]
             if new:
                 doubted.update(new)
                 done.append(f"要输入的 {'、'.join(new)} 在这次读到的内容里没有，这一步先没做。"
@@ -520,12 +475,12 @@ class AgentLoop:
             self._close_ask(run)
             looking = time.monotonic()
             # 后台任务在跑（游戏）：画面归它，模型这时只等、回话、叫停，不给它看画面上的字（窗口里的局数、分数常是旧的）
-            self._wire(run, driver)
-            seen = tuple(driver.elements()) if driver and ready and not self._running_jobs() else ()
-            if driver is not None and screen is not None and not unshown:
-                self._window_box(run, driver, screen)
+            self._wire(run, st.driver)
+            seen = tuple(st.driver.elements()) if st.driver and st.ready and not self._running_jobs() else ()
+            if st.driver is not None and st.screen is not None and not st.unshown:
+                self._window_box(run, st.driver, st.screen)
             remember_viewed(viewed, seen)
-            self._note_downloads(run, done, seen, driver)
+            self._note_downloads(run, done, seen, st.driver)
             if done and not done[-1].endswith("（画面没有变化）"):  # 画面没变是另一回事，_Stuck 管
                 where = (self._map.pos, self._map.head) if self._map.on else None  # 迷宫：同样的走廊到处都是，要按位置分
                 if back := revisits.after([t for _, t in seen], where):
@@ -550,8 +505,8 @@ class AgentLoop:
                 # 后台的视频搜索已经把你问的答出来了：直接交差（卡片照常放），省一问（十几到几十秒）
                 d, run.final = planner.Decision("", "finish", {"result": run.final}), ""
             else:
-                d = self._plan_or_wait(run, building, variables, done, stale.mark(seen), operations, steers, driver, viewed,
-                                       fresh, thoughts, new_words, jobs)
+                d = self._plan_or_wait(run, st.building, st.variables, done, stale.mark(seen), operations, steers, st.driver,
+                                       viewed, fresh, thoughts, new_words, jobs)
             decided = time.monotonic()
             run.asks.append({"at": round(decided - run.began, 1), "read": round(thinking - looking, 1),
                              "think": round(decided - thinking, 1), "gear": getattr(self._plan, "gear", ""),
@@ -603,231 +558,29 @@ class AgentLoop:
                 raise LiveError("试了很多次还是没有进展", "打开这个程序看看卡在哪，或者换个说法。")
             if advice:
                 done.append(advice)
-            if unshown and d.tool not in OFF_SCREEN:  # 第一次要在屏上动手：接着用留着的屏，重新问位置、开始录像
-                unshown = False
-                screen = self._show(run, held, stop, held["display"], driver)
+            if st.unshown and d.tool not in OFF_SCREEN:  # 第一次要在屏上动手：接着用留着的屏，重新问位置、开始录像
+                st.unshown = False
+                st.screen = self._show(run, held, stop, held["display"], st.driver)
             if not looked and d.tool in ("reuse_flow", "create_flow"):
                 looked = True
                 self._begin(run, f"找到能用的流程「{a.get('flow')}」" if d.tool == "reuse_flow" else "没有能用的流程，要新建",
                             "先看现有的流程，有能用的就不用重新操作")
-            if d.tool == "show":  # 把找到的东西给用户看：拼图 / 列表 / 表格 / 大图，卡片接在回答后面（也算一步）
-                self._begin(run, f"整理成{planner.SHOW_NAMES.get(str(a.get('kind')), '卡片')}", d.think)
-                said = self._show_card(run, a)
-                failed = "失败" in said
-                if failed and run.steps:
-                    run.steps[-1].failed = True
-                done.append(said)
-                answer = str(a.get("answer") or "").strip()
-                if failed or not answer:
-                    continue
-                # 带了回答：给完就交差，不再单独问一次 finish
-                d = planner.Decision(d.think, "finish", {"result": answer, "suggest": a.get("suggest") or ""})
-                a = d.args
-            if d.tool == "app_do" and str(a.get("answer") or "").strip():  # 改软件、顺手写好了回答：改成了就交差，省一问
-                said = self._app_tool(run, d.tool, a, said=" ".join([run.text, *steers]))
-                done.append(said)
-                if " 失败：" in said or said.startswith("app_do 失败"):
-                    continue
-                d = planner.Decision(d.think, "finish", {"result": str(a["answer"]).strip(), "suggest": a.get("suggest") or ""})
-                a = d.args
-            if d.tool == "finish":
-                if not files_waited and run.files is not None:  # 还有在下的：等下完再交差，结果有变就让它照新的说
-                    files_waited = True
-                    if changed := self._await_files(run):
-                        done.append(changed)
-                        continue
-                marked = str(a.get("result", ""))  # 带出处编号的原样：核对出处、配引用原文用
-                answer = cite.strip(marked)
-                if building and ready and not rec.steps and not acted:  # 程序可能还留着上次的内容（计算器留着上次的结果）
-                    acted = True
-                    done.append("这次还没有操作过，画面上的内容可能是上次留下的，不算这次的结果。"
-                                "用户要算、要查的要真的操作；只是让你打开程序就再 finish 一次")
-                    continue
-                tried = any(x.failed for x in run.steps) or any(x.startswith("回放流程") and "失败" in x for x in done)
-                if run.task and tried and not any(x.hit for x in run.steps) and not nothing_done:
-                    nothing_done = True  # 动手的每一步都没成，却要交差：画面上的结果多半是上次留下的
-                    done.append("提醒：这件事里动手的每一步都没成功，你还什么都没做成。画面上看到的结果可能是上一次留下的，"
-                                "不能当成这次的：自己动手做一遍，看到这次做出来的结果再交差；做不了就用 fail 照实说")
-                    continue
-                read = [run.text, *steers, *done, *(t for _, t in seen), *viewed, *(x for p in self._history for x in p)]
-                left = left_on_screen(answer, [t for _, t in seen])
-                if left and not unfinished:  # 要交差了，画面上还写着没做完：退回一次
-                    unfinished = True
-                    claimed = "你说做完了，可" if _DONE_CLAIM.search(answer) else ""
-                    done.append(f"{claimed}画面上还写着「{left}」，说明还没做完。"
-                                "用户要你做完就接着做，做不完就用 fail 照实说做到哪了；用户只是让你看一看，就照实回答再 finish")
-                    continue
-                attached = a.get("attach") == "found" and run.found  # 找到的原文由程序接在回答后面
-                if not pointed and not run.cards and not attached and gives_nothing(answer):  # 说「都在下面」，可什么都没给
-                    pointed = True
-                    done.append("回答里说东西在上面 / 下面，可这件事里还没给用户看任何东西（用户只看得到你的回答和卡片，"
-                                "看不到工具交给你的内容）。一条条的、分组的、东西多的用 show 给他看"
-                                "（抓到的清单用 list + links），只有几句话就直接写进回答")
-                    continue
-                unseen = unseen_numbers(answer, read)
-                if unseen:  # 分析过的视频的名字和总结也给模型看过（视频清单）：从那里答的数不算编的
-                    unseen = unseen_numbers(answer, [*read, *self._video_facts()])
-                if unseen and not checked:  # 交出之前核对一次：数字要是真读到的
-                    checked = True
-                    done.append(f"回答里的 {'、'.join(unseen)} 在这次读到的内容里没有。再看一眼；还确认不了就照实说确认不了")
-                    continue
-                why = cite.problem(marked, run.sources)
-                if why and not sourced:  # 查过网的回答：说法要标出处，标的来源里要真有（退回一次）
-                    sourced = True
-                    done.append(why)
-                    continue
-                counted = [int(m) for x in done for m in _COUNTED.findall(x)]
-                said = [int(m) for m in _TOTAL.findall(answer)]
-                if counted and said and not totaled and any(abs(n - max(counted)) > max(3, max(counted) // 5) for n in said):
-                    totaled = True  # 总数要照读到的数：差得多就再核对一次
-                    done.append(f"回答里说一共 {'、'.join(map(str, said))}，读全部时一共读到 {max(counted)} 段。"
-                                "总数要照真读到的数；数不准就别说总数，只说找到的那几条")
-                    continue
-                if a.get("attach") == "found" and run.found:  # 找到的原文由程序附上：不让模型一个字一个字抄（又慢又可能抄错）
-                    answer = f"{answer.rstrip()}\n\n" + "\n".join(run.found)
-                goal = "；".join([run.text, *steers])  # 用户中途改了主意，按改过的算
-                building_done = building and rec.steps and not rec.mixed and not rec.unreplayable and not just_moves(rec.steps)
-                outcome = self._judge(goal, answer) if self._judge and (building_done or saved_flow) else "done"
-                if outcome not in ("done", "unknown"):  # 只从办成的里学
-                    if saved_flow:
-                        self._library.discard(saved_flow)
-                    saved_flow, building_done = "", False
-                if building_done:  # 省一次问模型：做完了直接存
-                    kept = self._worth_keeping(run, rec, variables, goal, done)
-                    try:
-                        if kept:
-                            saved_flow = self._library.save_built(
-                                building, rec.app, rec.geo, rec.reference, rec.anchor(driver), kept,
-                                variables=tuple(v for v in variables if _uses(kept, v)), description=description)
-                    except (LiveError, ValueError, OSError):
-                        saved_flow = ""  # 没存上不影响回答
-                if run.cards:
-                    answer = drop_pointers(answer)
-                self._suggest(run, str(a.get("suggest") or ""))
-                with self._lock:
-                    run.cites = cite.cites(marked, run.sources)
-                return {"result": answer, "note": answer or "做完了。", "flow_id": saved_flow or used_flow}
-            if d.tool == "fail":
-                raise LiveError(str(a.get("reason", "做不了")))
-            if d.tool == "ask_user":
-                question = str(a.get("question", "")) or "需要你说清楚一点。"
-                options = list(a.get("options") or [])
-                questions = list(a.get("questions") or [])
-                if not options and not questions:  # 选项写在一句话里（「1）……2）……」）：拆开，页面一项一行
-                    question, options = choice.options_in(question)
-                if question in asked or len(asked) >= MAX_QUESTIONS:  # 问过了还问：不再追着问，这件事到这里
-                    return {"note": f"这件事先放下了，还差：{question}"}
-                asked.append(question)
-                reply = self._wait_answer(run, question, options, questions)
-                if reply is None:  # 等太久没等到：问题已经在聊天里了，收尾不再照抄一遍
-                    return {"note": NO_ANSWER_NOTE}
-                if questions:
-                    reply = self._picked_many(run, question, questions, reply,
-                                              choice.situation_of(run.text) or str(a.get("about") or ""))
-                elif options:  # 程序认得出的情况（只发来链接 / 文件）用程序的固定名字记，模型每次的说法都不一样
-                    reply = self._picked(run, question, options, reply,
-                                         choice.situation_of(run.text) or str(a.get("about") or ""))
-                steers.append(reply)
-                done.append(f"问了用户「{question}」，用户回答：{reply}")
-                continue
-            if d.tool == "to_review":
-                to, text = str(a.get("to", "")), str(a.get("text", ""))
-                if not self._review:
-                    return {"note": f"拟好了，发给 {to}：{text}（这里没有审核，这次不会发）"}
-                opened = [x[3:] for x in done if x.startswith("打开 ") and "失败" not in x]
-                item_id = self._review(app=opened[-1] if opened else "", to=to, draft=text,
-                                       said=str(a.get("said", "")), why=str(a.get("why", "")), flow=str(a.get("flow", "")))
-                return {"note": f"拟好了，放进了审核（第 {item_id} 条）：发给 {to}「{text}」。你在审核页点了才会发"}
-            if d.tool == "reuse_flow":
-                name, inputs = str(a.get("flow", "")), a.get("inputs") or {}
-                filled = "，".join(f"{k}={v}" for k, v in inputs.items())
-                step = self._begin(run, f"用现有流程「{name}」" + (f"（{filled}）" if filled else ""), d.think)
-                backstage = self._library.backstage(name)
-                if backstage:  # 助手自己建的：在虚拟屏里回放，不动你的鼠标键盘
-                    flow_used, app = backstage
-                    if driver is None:
-                        display, driver = self._tools(held)
-                        screen = self._show(run, held, stop, display, driver)
-                    try:
-                        self._claim(app, driver)
-                        driver.open(self._fill(app, inputs))  # 网页流程的起始网址可以带变量（搜索结果页 ?wd={关键词}）
-                        place(driver, screen)
-                        ready = True
-                        with self._lock:
-                            self._w.programs.add(app)
-                        status, detail = self._replay_backstage(run, screen, driver, flow_used, app, inputs, name)
-                    except LiveError as e:
-                        status, detail = "failed", str(e)
-                    self._library.note_replay(flow_used, status in ("ok", "held", "ended"))
-                    used_flow = flow_used if status in ("ok", "held") else used_flow
-                else:
-                    status, detail = self._library.run_flow(name, inputs, self._cancel)
-                if status == "cancelled":
-                    raise LiveCancelled
-                if status == "held":
-                    done.append(f"回放流程「{name}」走到发送前停下了，还没发。先看当前画面：发给的对象、要发的内容都是用户说的，"
-                                "再自己按发送；对象不对就别发，从当前画面改到对的地方再发")
-                    continue
-                if status != "ok":
-                    step.failed, step.think = True, detail
-                    self._touch()
-                    done.append(f"回放流程「{name}」到一半失败：{detail}。程序还开着，看当前画面接着做")
-                    continue
-                done.append(f"{replay_note(name, inputs)}：做完了" + (f"，读到：\n{planner.as_data(detail)}" if detail else ""))
-                continue
-            if d.tool == "create_flow":
-                building, variables = str(a.get("name", "")), {k: str(v) for k, v in (a.get("inputs") or {}).items()}
-                description = str(a.get("description", ""))
-                self._begin(run, f"新建流程「{building}」", d.think)
-                done.append(f"新建流程「{building}」")
-                app = str(a.get("app", ""))
-                if app and "://" not in app and driver is None:  # 省一次问模型：要操作哪个程序已经说了
-                    driver, screen, ready = self._open_program(run, app, f"先打开{app}", done, held, stop, driver, screen, ready)
-                continue
-            if d.tool == "save_flow":
-                step = self._begin(run, f"保存流程「{building}」", d.think)
-                if not rec.steps or rec.mixed or rec.unreplayable:  # 只是打开一下、跨了程序、要当场看画面：没有能存的，不算失败
-                    step.name = ("这次操作了不止一个程序，不存流程" if rec.mixed else
-                                 "这次有回放不了的动作（当场看画面、描线），不存流程" if rec.unreplayable
-                                 else "这次只打开了程序，不用存流程")
-                    self._touch()
-                    done.append("没有存流程（不要说已保存）")
-                    building = None
-                    continue
-                kept = self._worth_keeping(run, rec, variables, "；".join([run.text, *steers]), done)
-                if not kept:
-                    done.append("这次的步骤下次用不上，没有存流程（不要说已保存）")
-                    building = None
-                    continue
-                try:
-                    saved_flow = self._library.save_built(
-                        building, rec.app, rec.geo, rec.reference, rec.anchor(driver), kept,
-                        variables=tuple(v for v in variables if _uses(kept, v)), description=description)
-                    done.append(f"保存流程「{building}」：存好了，用户在应用页能看到")
-                except (LiveError, ValueError, OSError) as e:
-                    step.failed, step.think = True, str(e)
-                    self._touch()
-                    done.append(f"保存流程「{building}」失败：{e}")
-                building = None
-                continue
-            if d.tool == "open":
-                target = str(a.get("target", ""))
-                if "://" in target:  # 网址里写了 {搜索词} 这样的变量：填上这次的内容再开，不然搜的是这几个字本身
-                    target = self._fill(target, variables)
-                driver, screen, ready = self._open_program(run, target, d.think, done, held, stop, driver, screen, ready)
-                if "://" in target and ready and "失败" not in done[-1]:
-                    acted = True  # 打开网址就是这次做的事：画面上的搜索结果不是上次留下的
-                continue
             handler = registry.get(d.tool)
             needs_window = handler is None or handler.window
-            if needs_window and (driver is None or not ready):  # 没打开成功就没有窗口可操作
+            if needs_window and (st.driver is None or not st.ready):  # 没打开成功就没有窗口可操作
                 done.append(f"{d.tool} 失败：还没有打开任何程序。上一个打不开就换一个，或者用 fail 说明")
                 continue
-            if handler is not None:  # 注册表里的工具：交给它，结果写进 done
-                turn = Turn(run, d, driver, screen, done, held, stop, viewed, dict(seen), variables, rec, building,
-                            list(steers), typed_check=made_up)
+            if handler is not None:  # 注册表里的工具：交给它，结果写进 done；要收尾的设 result
+                turn = Turn(run, d, st, seen, typed_check=made_up)
                 handler.run(self, turn)
-                acted = acted or turn.acted
+                if turn.redo is not None:  # 给看卡片、改软件时顺手写好了回答：当成交差再走一遍
+                    d = turn.redo
+                    turn = Turn(run, d, st, seen, typed_check=made_up)
+                    if (again := registry.get(d.tool)) is None:
+                        raise LiveError(f"换成的工具 {d.tool} 没登记", "这是程序的问题，换个说法再试一次。")
+                    again.run(self, turn)
+                if turn.result is not None:
+                    return turn.result
                 continue
             if made_up({"tool": d.tool, "args": a}):
                 continue
@@ -839,7 +592,7 @@ class AgentLoop:
             if _submits({"tool": d.tool, "args": a}, dict(seen)) and not self._inbox.empty():
                 done.append(HOLD_NOTE)  # 发出去之前用户又说话了：先听他说，可能是要改内容
                 continue
-            self._act(run, d, driver, screen, variables, done, dict(seen), rec if building else None)
+            self._act(run, d, st.driver, st.screen, st.variables, done, dict(seen), st.rec if st.building else None)
         raise LiveError(f"走了 {asked_times} 步还没做完", "这件事可能太复杂，拆小一点再试。")
 
     def _take_steers(self) -> list[str]:

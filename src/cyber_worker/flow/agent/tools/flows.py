@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from decimal import Decimal, DivisionByZero, InvalidOperation
 
+from cyber_worker.engine import planner
 from cyber_worker.flow.agent.background_io import (
     BackgroundIO,
     _Gate,
@@ -25,6 +26,7 @@ from cyber_worker.flow.agent.common import (
 from cyber_worker.flow.agent.recording import (
     _Recording,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
     Step,
@@ -241,3 +243,123 @@ class FlowTools:
         shown = self._verify(run, screen, target, parts)
         return {"result": shown, "flow_id": flow_id,
                 "note": f"算出来是 {shown}。复用了流程「{FLOW_NAME}」，只填了算式，没有用模型。"}
+
+
+def replay_note(name: str, inputs: dict) -> str:
+    """记一次回放，写明这次填了什么：模型靠它分清这次做没做，同样的内容不做第二遍。"""
+    filled = "，".join(f"{k}={v}" for k, v in inputs.items())
+    return f"回放流程「{name}」（{filled}）"
+
+
+_MOVE_KEYS = {"up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d", "space"}
+
+
+MOVES_ONLY = 8  # 这么多步以上全是方向键：是这一局的走法，下次地图一变就不对，不存流程，也省下整理和判断的时间
+
+
+def just_moves(steps: list[Recorded]) -> bool:
+    return len(steps) >= MOVES_ONLY and all(s.key.casefold() in _MOVE_KEYS and not s.box for s in steps)
+
+
+def _uses(steps: list[Recorded], variable: str) -> bool:
+    return any(f"{{{variable}}}" in s.text for s in steps)
+
+
+@tool("reuse_flow")
+def _do_reuse_flow(rt, c: Turn) -> None:
+    """复用现成的流程：助手自己建的在虚拟屏里回放，别的交给流程库跑。"""
+    run, d, a, st = c.run, c.d, c.args, c.task
+    done, held, stop = st.done, st.held, st.stop
+    name, inputs = str(a.get("flow", "")), a.get("inputs") or {}
+    filled = "，".join(f"{k}={v}" for k, v in inputs.items())
+    step = rt._begin(run, f"用现有流程「{name}」" + (f"（{filled}）" if filled else ""), d.think)
+    backstage = rt._library.backstage(name)
+    if backstage:  # 助手自己建的：在虚拟屏里回放，不动你的鼠标键盘
+        flow_used, app = backstage
+        if st.driver is None:
+            display, st.driver = rt._tools(held)
+            st.screen = rt._show(run, held, stop, display, st.driver)
+        try:
+            rt._claim(app, st.driver)
+            st.driver.open(rt._fill(app, inputs))  # 网页流程的起始网址可以带变量（搜索结果页 ?wd={关键词}）
+            place(st.driver, st.screen)
+            st.ready = True
+            with rt._lock:
+                rt._w.programs.add(app)
+            status, detail = rt._replay_backstage(run, st.screen, st.driver, flow_used, app, inputs, name)
+        except LiveError as e:
+            status, detail = "failed", str(e)
+        rt._library.note_replay(flow_used, status in ("ok", "held", "ended"))
+        st.used_flow = flow_used if status in ("ok", "held") else st.used_flow
+    else:
+        status, detail = rt._library.run_flow(name, inputs, rt._cancel)
+    if status == "cancelled":
+        raise LiveCancelled
+    if status == "held":
+        done.append(f"回放流程「{name}」走到发送前停下了，还没发。先看当前画面：发给的对象、要发的内容都是用户说的，"
+                    "再自己按发送；对象不对就别发，从当前画面改到对的地方再发")
+        return
+    if status != "ok":
+        step.failed, step.think = True, detail
+        rt._touch()
+        done.append(f"回放流程「{name}」到一半失败：{detail}。程序还开着，看当前画面接着做")
+        return
+    done.append(f"{replay_note(name, inputs)}：做完了" + (f"，读到：\n{planner.as_data(detail)}" if detail else ""))
+
+
+@tool("create_flow")
+def _do_create_flow(rt, c: Turn) -> None:
+    """开始新建流程：记下名字、变量和说明；说了要操作哪个程序就顺手打开。"""
+    run, d, a, st = c.run, c.d, c.args, c.task
+    st.building, st.variables = str(a.get("name", "")), {k: str(v) for k, v in (a.get("inputs") or {}).items()}
+    st.description = str(a.get("description", ""))
+    rt._begin(run, f"新建流程「{st.building}」", d.think)
+    st.done.append(f"新建流程「{st.building}」")
+    app = str(a.get("app", ""))
+    if app and "://" not in app and st.driver is None:  # 省一次问模型：要操作哪个程序已经说了
+        st.driver, st.screen, st.ready = rt._open_program(run, app, f"先打开{app}", st.done, st.held, st.stop,
+                                                          st.driver, st.screen, st.ready)
+
+
+@tool("save_flow")
+def _do_save_flow(rt, c: Turn) -> None:
+    """存下新建的流程：只存值得下次用的固定步骤；跨程序、要当场看画面的不存。"""
+    run, d, st = c.run, c.d, c.task
+    done, rec = st.done, st.rec
+    step = rt._begin(run, f"保存流程「{st.building}」", d.think)
+    if not rec.steps or rec.mixed or rec.unreplayable:  # 只是打开一下、跨了程序、要当场看画面：没有能存的，不算失败
+        step.name = ("这次操作了不止一个程序，不存流程" if rec.mixed else
+                     "这次有回放不了的动作（当场看画面、描线），不存流程" if rec.unreplayable
+                     else "这次只打开了程序，不用存流程")
+        rt._touch()
+        done.append("没有存流程（不要说已保存）")
+        st.building = None
+        return
+    kept = rt._worth_keeping(run, rec, st.variables, "；".join([run.text, *st.steers]), done)
+    if not kept:
+        done.append("这次的步骤下次用不上，没有存流程（不要说已保存）")
+        st.building = None
+        return
+    try:
+        st.saved_flow = rt._library.save_built(
+            st.building, rec.app, rec.geo, rec.reference, rec.anchor(st.driver), kept,
+            variables=tuple(v for v in st.variables if _uses(kept, v)), description=st.description)
+        done.append(f"保存流程「{st.building}」：存好了，用户在应用页能看到")
+    except (LiveError, ValueError, OSError) as e:
+        step.failed, step.think = True, str(e)
+        rt._touch()
+        done.append(f"保存流程「{st.building}」失败：{e}")
+    st.building = None
+
+
+@tool("open")
+def _do_open(rt, c: Turn) -> None:
+    """打开程序或网址（网址里的 {变量} 先填上）。"""
+    run, d, a, st = c.run, c.d, c.args, c.task
+    target = str(a.get("target", ""))
+    if "://" in target:  # 网址里写了 {搜索词} 这样的变量：填上这次的内容再开，不然搜的是这几个字本身
+        target = rt._fill(target, st.variables)
+    st.driver, st.screen, st.ready = rt._open_program(run, target, d.think, st.done, st.held, st.stop,
+                                                      st.driver, st.screen, st.ready)
+    if "://" in target and st.ready and "失败" not in st.done[-1]:
+        st.acted = True  # 打开网址就是这次做的事：画面上的搜索结果不是上次留下的

@@ -13,6 +13,7 @@ from cyber_worker.flow.agent.base import (
     LiveError,
     Rect,
 )
+from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
 )
@@ -308,3 +309,20 @@ class ShowTools:
     def _recent_said(self) -> list[str]:
         """用户最近几轮说的话（助手主动说的那几轮没有）。"""
         return [said for said, _ in self._history[-SUGGEST_BACK:] if said]
+
+
+@tool("show")
+def _do_show(rt, c: Turn) -> None:
+    """把找到的东西给用户看：拼图 / 列表 / 表格 / 大图，卡片接在回答后面（也算一步）。带了回答就交差。"""
+    run, d, a = c.run, c.d, c.args
+    rt._begin(run, f"整理成{planner.SHOW_NAMES.get(str(a.get('kind')), '卡片')}", d.think)
+    said = rt._show_card(run, a)
+    failed = "失败" in said
+    if failed and run.steps:
+        run.steps[-1].failed = True
+    c.task.done.append(said)
+    answer = str(a.get("answer") or "").strip()
+    if failed or not answer:
+        return
+    # 带了回答：给完就交差，不再单独问一次 finish
+    c.redo = planner.Decision(d.think, "finish", {"result": answer, "suggest": a.get("suggest") or ""})

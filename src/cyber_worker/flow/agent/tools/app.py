@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cyber_worker.engine import planner
 from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
@@ -52,4 +53,10 @@ class AppTools:
 
 @tool("app_query", "app_do")
 def _do_app(rt, c: Turn) -> None:
-    c.done.append(rt._app_tool(c.run, c.d.tool, c.args, said=" ".join([c.run.text, *c.steers])))
+    said = rt._app_tool(c.run, c.d.tool, c.args, said=" ".join([c.run.text, *c.steers]))
+    c.done.append(said)
+    answer = str(c.args.get("answer") or "").strip() if c.d.tool == "app_do" else ""
+    if not answer or " 失败：" in said or said.startswith("app_do 失败"):
+        return
+    # 改软件、顺手写好了回答：改成了就交差，省一问
+    c.redo = planner.Decision(c.d.think, "finish", {"result": answer, "suggest": c.args.get("suggest") or ""})
