@@ -9,6 +9,9 @@ if sys.platform != "darwin":
     pytest.skip("只有 macOS 有这一层", allow_module_level=True)
 
 from cyber_worker.flow.io import mac_live as m
+from cyber_worker.flow.io.mac import app_input as mac_app_input
+from cyber_worker.flow.io.mac import ax as mac_ax
+from cyber_worker.flow.io.mac import programs as mac_programs
 
 
 class E:
@@ -22,10 +25,10 @@ class Fake:
 
     def __init__(self, monkeypatch, windows):
         self.windows, self.sent = windows, []
-        monkeypatch.setattr(m, "_attr", self.attr)
-        monkeypatch.setattr(m, "_rect", lambda e: (0.0, 0.0, 10.0, 10.0))
+        monkeypatch.setattr(mac_ax, "_attr", self.attr)
+        monkeypatch.setattr(mac_ax, "_rect", lambda e: (0.0, 0.0, 10.0, 10.0))
         monkeypatch.setattr(m.time, "sleep", lambda s: None)
-        monkeypatch.setattr(m, "AX", SimpleNamespace(
+        monkeypatch.setattr(mac_ax, "AX", SimpleNamespace(
             AXUIElementSetMessagingTimeout=lambda e, s: 0,
             AXUIElementCreateApplication=lambda pid: "app",
             AXUIElementPerformAction=self.perform,
@@ -101,7 +104,7 @@ def test_checkbox_state_is_shown_so_a_toggle_counts_as_a_change(monkeypatch):
         element.attrs["AXValue"] = 1
         return 0
 
-    m.AX.AXUIElementPerformAction = perform
+    mac_ax.AX.AXUIElementPerformAction = perform
     a.click("e1")
     assert fake.sent == ["AXPress"]
     assert a.elements() == [("e1", f"开启通知{m.TOGGLE_ON}")]
@@ -144,7 +147,7 @@ def test_focused_control_is_always_listed(monkeypatch):
     field = E("AXTextField", value="草稿")
     a, fake = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS + 5)], field)
     plain = fake.attr
-    monkeypatch.setattr(m, "_attr", lambda e, name: field if e == "app" and name == "AXFocusedUIElement" else plain(e, name))
+    monkeypatch.setattr(mac_ax, "_attr", lambda e, name: field if e == "app" and name == "AXFocusedUIElement" else plain(e, name))
     assert any("草稿" in t for _, t in a.elements())
 
 
@@ -157,7 +160,7 @@ def test_find_brings_a_hidden_control_into_the_list(monkeypatch):
 
 
 def test_walk_stops_at_its_budget_and_says_so(monkeypatch):
-    monkeypatch.setattr(m, "WALK_NODES", 3)
+    monkeypatch.setattr(mac_ax, "WALK_NODES", 3)
     a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(9)])
     assert len(a.elements()) == 2
     assert "没读完" in a.screen_note()
@@ -167,7 +170,7 @@ def test_read_back_tolerates_formatting_but_not_other_text(monkeypatch):
     field = E("AXTextField", value="138 0013")
     a, _ = app(monkeypatch, field)
     a._input = field
-    monkeypatch.setattr(m, "READ_BACK_WAIT", -1)
+    monkeypatch.setattr(mac_app_input, "READ_BACK_WAIT", -1)
     assert a.read_back("1380013") is None
     assert a.read_back("你好") == "138 0013"
 
@@ -224,9 +227,9 @@ def test_a_locked_screen_says_so(monkeypatch):
     a, _ = app(monkeypatch, E("AXButton", "开始"))
     monkeypatch.setattr(a, "_arrived", lambda x: False)
     monkeypatch.setattr(a, "_move_while_active", lambda *_: False)
-    monkeypatch.setattr(m, "_screen_locked", lambda: True)
-    monkeypatch.setattr(m.AX, "AXValueCreate", lambda *_: 0, raising=False)
-    monkeypatch.setattr(m.AX, "kAXValueCGPointType", 1, raising=False)
+    monkeypatch.setattr(mac_programs, "_screen_locked", lambda: True)
+    monkeypatch.setattr(mac_ax.AX, "AXValueCreate", lambda *_: 0, raising=False)
+    monkeypatch.setattr(mac_ax.AX, "kAXValueCGPointType", 1, raising=False)
     with pytest.raises(m.LiveError, match="屏幕锁着"):
         a.move_to(0, 0)
 
@@ -273,7 +276,7 @@ def test_scroll_gives_focus_to_the_block_it_should_move(monkeypatch):
             pane.attrs[name] = value
             return 0
         return -25205  # 一段字接不住焦点
-    monkeypatch.setattr(m.AX, "AXUIElementSetAttributeValue", set_attr)
+    monkeypatch.setattr(mac_ax.AX, "AXUIElementSetAttributeValue", set_attr)
     a._element = lambda ref: text
     a.scroll("down", ref="e1")
     assert pane.attrs.get("AXFocused") is True and fake.sent == ["PageDown"]
@@ -304,8 +307,8 @@ def test_keys_have_the_real_macos_key_codes(key, code):
 
 def test_items_of_one_entry_are_grouped_by_layout(monkeypatch):
     rows = {"a": (0, 0, 40, 17), "b": (0, 18, 200, 17), "c": (0, 37, 20, 19), "d": (30, 37, 20, 19), "e": (0, 80, 40, 17)}
-    monkeypatch.setattr(m, "_rect", lambda e: rows[e])
-    monkeypatch.setattr(m, "_attr", lambda e, name: None)
+    monkeypatch.setattr(mac_ax, "_rect", lambda e: rows[e])
+    monkeypatch.setattr(mac_ax, "_attr", lambda e, name: None)
     groups = m._group({k: k for k in rows})
     assert groups == {"a": 1, "b": 1, "c": 1, "d": 1, "e": 2}
 
@@ -335,7 +338,7 @@ def test_a_program_you_closed_is_forgotten_instead_of_moved(monkeypatch):
 
 def test_programs_that_never_showed_a_window_are_quit_by_pid(monkeypatch, tmp_path):
     a = m.MacApp(capture=None)
-    monkeypatch.setattr(m, "LEDGER", tmp_path / "ledger.json")
+    monkeypatch.setattr(mac_programs, "LEDGER", tmp_path / "ledger.json")
 
     class R:
         def __init__(self, pid):
@@ -345,9 +348,10 @@ def test_programs_that_never_showed_a_window_are_quit_by_pid(monkeypatch, tmp_pa
             return self.pid
 
     running = [R(5), R(6)]  # 6 是你自己开的同一个程序
-    monkeypatch.setattr(m, "NSRunningApplication", SimpleNamespace(runningApplicationsWithBundleIdentifier_=lambda b: running))
+    monkeypatch.setattr(mac_programs, "NSRunningApplication",
+                        SimpleNamespace(runningApplicationsWithBundleIdentifier_=lambda b: running))
     quit_ = []
-    monkeypatch.setattr(m, "_quit", lambda apps: quit_.extend(x.pid for x in apps))
+    monkeypatch.setattr(mac_programs, "_quit", lambda apps: quit_.extend(x.pid for x in apps))
     a._launched.add("b")
     a._note_started("b", running[:1])
     assert m._ledger() == [{"bundle": "b", "pid": 5}]
@@ -371,14 +375,14 @@ def test_only_the_program_in_use_shows_on_the_virtual_display():
     a = m.MacApp(capture=None)
     game, calc = ({"app": A(), "pid": n, "win": None, "text_doc": False} for n in (1, 2))
     a._opened = [game, calc]
-    m._ended, ended = (lambda app: False), m._ended
+    mac_programs._ended, ended = (lambda app: False), mac_programs._ended
     try:
         a._use(calc)
         assert game["app"].hidden and not calc["app"].hidden  # 新开的不叠在旧的上面
         a._use(game)
         assert calc["app"].hidden and not game["app"].hidden  # 切回去又露出来
     finally:
-        m._ended = ended
+        mac_programs._ended = ended
 
 
 def test_a_program_that_refuses_hide_is_hidden_through_accessibility(monkeypatch):
@@ -393,8 +397,8 @@ def test_a_program_that_refuses_hide_is_hidden_through_accessibility(monkeypatch
             return 7
 
     wrote = []
-    monkeypatch.setattr(m.AX, "AXUIElementCreateApplication", lambda pid: f"app{pid}")
-    monkeypatch.setattr(m.AX, "AXUIElementSetAttributeValue", lambda el, name, v: wrote.append((el, name, v)))
+    monkeypatch.setattr(mac_ax.AX, "AXUIElementCreateApplication", lambda pid: f"app{pid}")
+    monkeypatch.setattr(mac_ax.AX, "AXUIElementSetAttributeValue", lambda el, name, v: wrote.append((el, name, v)))
     m._hidden(Accessory(), True)
     m._hidden(Accessory(), False)
     assert wrote == [("app7", "AXHidden", True), ("app7", "AXHidden", False)]
@@ -436,7 +440,7 @@ def typing_box(monkeypatch, text, picked):
     box = E("AXTextField", value=text)
     box.attrs["AXSelectedTextRange"] = picked
     a, _fake = app(monkeypatch, box)
-    fake_ax = m.AX
+    fake_ax = mac_ax.AX
     fake_ax.kAXValueCFRangeType = 4
     fake_ax.AXValueCreate = lambda kind, v: v
     fake_ax.AXValueGetValue = lambda v, kind, _: (True, v)
@@ -496,8 +500,8 @@ def web_window(monkeypatch, *content, page_h=3000.0):
     scroller.attrs["AXVerticalScrollBar"] = bar
     bar.attrs["AXParent"] = scroller
     a, fake = app(monkeypatch, scroller)
-    monkeypatch.setattr(m, "_rect", lambda e: getattr(e, "box", None))
-    fake_ax = m.AX
+    monkeypatch.setattr(mac_ax, "_rect", lambda e: getattr(e, "box", None))
+    fake_ax = mac_ax.AX
     fake_ax.AXUIElementPerformAction = lambda e, act: fake.sent.append((act, e)) or 0
     return a, fake, bar
 
@@ -547,7 +551,7 @@ def test_scroll_to_the_end_sets_the_bar_and_follows_new_content(monkeypatch):
             page.box = (0.0, 100.0, 1000.0, next(grows))
         return 0
 
-    m.AX.AXUIElementSetAttributeValue = set_value
+    mac_ax.AX.AXUIElementSetAttributeValue = set_value
     assert a.scroll_edge("down") is True
     assert bar.attrs["AXValue"] == 1.0
     assert page.box[3] == 4000.0
@@ -700,7 +704,7 @@ def test_exact_tab_name_wins_and_closing_presses_its_own_close_button(monkeypatc
     a.close_tab("Example Domain")
     assert fake.sent == ["AXPress"] and keys == []
     pressed = []
-    monkeypatch.setattr(m.AX, "AXUIElementPerformAction", lambda e, act: pressed.append(e) or 0)
+    monkeypatch.setattr(mac_ax.AX, "AXUIElementPerformAction", lambda e, act: pressed.append(e) or 0)
     a.close_tab("Example Domain")
     assert pressed == [x1]
 
@@ -803,7 +807,7 @@ def test_operations_are_reported_once_and_nested_other_kinds_still_count():
 
 def test_change_note_says_what_popped_up_and_that_the_page_loaded(monkeypatch):
     attrs = {("w", "AXTitle"): "登录", ("f", "AXRole"): "AXTextField", ("f", "AXPlaceholderValue"): "手机号"}
-    monkeypatch.setattr(m, "_attr", lambda el, name: attrs.get((el, name)))
+    monkeypatch.setattr(mac_ax, "_attr", lambda el, name: attrs.get((el, name)))
     ax = lambda name, ref: m.Change(0.0, None, "ax", m._AX_KIND.get(name, "other"), name, ref)  # noqa: E731
     note = m.change_note([ax("AXValueChanged", "x"), ax("AXWindowCreated", "w"), ax("AXLoadComplete", "p"),
                           ax("AXFocusedUIElementChanged", "f")])
@@ -823,8 +827,8 @@ def test_the_result_note_names_each_changed_block_and_what_it_became(monkeypatch
     a._before = b"old"
     monkeypatch.setattr(a, "_real_rect", lambda: (0.0, 0.0, 800.0, 600.0))
     monkeypatch.setattr(a, "_watch", lambda: None)
-    monkeypatch.setattr(m, "_element_at", lambda pid, x, y: "hp")
-    monkeypatch.setattr(m, "_attr", lambda el, name: {("hp", "AXDescription"): "HP"}.get((el, name)))
+    monkeypatch.setattr(mac_ax, "_element_at", lambda pid, x, y: "hp")
+    monkeypatch.setattr(mac_ax, "_attr", lambda el, name: {("hp", "AXDescription"): "HP"}.get((el, name)))
     a._mark = a._feed.seq
     a._feed.post(m.Change(0.0, (10.0, 10.0, 200.0, 20.0), "pixels"))
     a._feed.post(m.Change(0.0, (5000.0, 10.0, 200.0, 20.0), "pixels"))   # 别的窗口那边：不说
@@ -844,9 +848,9 @@ def test_a_window_without_readable_controls_gets_numbered_spots_from_the_detecto
     for name in ("_gone", "_keep_on_screen", "_new_page"):
         monkeypatch.setattr(a, name, lambda: False)
     monkeypatch.setattr(a, "_read", lambda visible=False: [])
-    monkeypatch.setattr(m, "_group", lambda seen: {})
-    monkeypatch.setattr(m.AX, "AXUIElementCreateApplication", lambda pid: None)
-    monkeypatch.setattr(m, "_attr", lambda el, name: None)
+    monkeypatch.setattr(mac_ax, "_group", lambda seen: {})
+    monkeypatch.setattr(mac_ax.AX, "AXUIElementCreateApplication", lambda pid: None)
+    monkeypatch.setattr(mac_ax, "_attr", lambda el, name: None)
     shown = a.elements()
     assert [t for _r, t in shown] == ["图标（右上方）", "开始游戏"]
     ref = next(r for r, t in shown if t == "开始游戏")
@@ -865,7 +869,7 @@ def test_a_page_counts_as_loading_while_the_browser_toolbar_shows_stop(monkeypat
     tree = {("win", "AXChildren"): ["bar", "page"], ("bar", "AXChildren"): ["btn"], ("page", "AXChildren"): ["inpage"],
             ("btn", "AXRole"): "AXButton", ("btn", "AXDescription"): "刷新",
             ("inpage", "AXRole"): "AXButton", ("inpage", "AXDescription"): "停止", ("page", "AXLoaded"): True}
-    monkeypatch.setattr(m, "_attr", lambda el, name: tree.get((el, name)))
+    monkeypatch.setattr(mac_ax, "_attr", lambda el, name: tree.get((el, name)))
     monkeypatch.setattr(a, "_page", lambda: "page")
     monkeypatch.setattr(a, "_web", lambda: True)
     assert a.loading() is False                     # 网页里那个「停止」不算
@@ -911,8 +915,8 @@ def test_scroll_position_is_read_from_the_scroll_bar_and_said_plainly(monkeypatc
     attrs = {("web", "AXRole"): "AXWebArea", ("area", "AXChildren"): ["web"], ("area", "AXVerticalScrollBar"): "bar",
              ("bar", "AXValue"): 0.4, ("list", "AXChildren"): ["rows"], ("rows", "AXRole"): "AXOutline"}
     rects = {"area": (0, 0, 800, 600), "list": (0, 0, 300, 600), "rows": (0, 0, 300, 400)}
-    monkeypatch.setattr(m, "_attr", lambda el, name: attrs.get((el, name)))
-    monkeypatch.setattr(m, "_rect", lambda e: rects.get(e))
+    monkeypatch.setattr(mac_ax, "_attr", lambda el, name: attrs.get((el, name)))
+    monkeypatch.setattr(mac_ax, "_rect", lambda e: rects.get(e))
     assert m._scroll_place("area") == "：" + scroll_words(0.4) and "40%" in scroll_words(0.4)
     assert m._scroll_place("list") == "：一屏放得下，不用上下滚"
     rects["rows"] = (0, 0, 300, 2000)

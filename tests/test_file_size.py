@@ -13,7 +13,6 @@ SUFFIXES = {".py", ".js", ".css", ".swift"}
 LEGACY = {
     "src/cyber_worker/studio/static/style.css": 3778,
     "src/cyber_worker/studio/static/assistant.js": 3293,
-    "src/cyber_worker/flow/io/mac_live.py": 3246,
     "src/cyber_worker/studio/static/editor.js": 2985,
     "src/cyber_worker/game/agent.py": 1738,
     "src/cyber_worker/studio/static/persona.js": 1616,
