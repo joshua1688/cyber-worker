@@ -34,19 +34,7 @@ from cyber_worker.flow.agent.common import (
     remember_viewed,
 )
 from cyber_worker.flow.agent.context import TaskState, Turn
-from cyber_worker.flow.agent.guards.progress import (
-    MISMATCH_GAP,
-    MISMATCH_NOTE,
-    SCREEN_ACTS,
-    _Attempts,
-    _mismatch,
-    _Stuck,
-)
-from cyber_worker.flow.agent.guards.screen import (
-    _Reread,
-    _Revisits,
-    _StaleNotes,
-)
+from cyber_worker.flow.agent.guards.chain import Guards
 from cyber_worker.flow.agent.guards.typing import (
     typed_stale,
     typed_unseen,
@@ -70,7 +58,6 @@ from cyber_worker.flow.agent.tools.flows import (  # noqa: F401
     just_moves,
     replay_note,
 )
-from cyber_worker.flow.cycle_guard import CycleGuard
 
 LINGER = 0.5  # 做完以后虚拟屏再留多久，让最后一帧是结果
 
@@ -427,12 +414,7 @@ class AgentLoop:
             self.version += 1
         looked = False  # 「查流程」这一步：真要动手才显示，打个招呼不用
         st.rec = _Recording()  # 这次新建走过的每一步：存下来就是用户在应用页看到的流程
-        stuck = _Stuck(effort.tries(self.grit))
-        attempts = _Attempts()
-        reread = _Reread()
-        revisits = _Revisits()
-        stale = _StaleNotes()
-        cycles, last_way = CycleGuard(), ""  # 一步步做的动作也看打转：同一个动作做完画面来回变、又回到老样子
+        guards = Guards(effort.tries(self.grit))  # 打转、卡住、第几次尝试、题目变了……
         steers = st.steers
         st.ready = st.driver is not None  # 留着的程序：开着就能接着做
         doubted: set[str] = set()  # 提醒过「这个数没读到」的：再坚持就照做
@@ -481,19 +463,8 @@ class AgentLoop:
                 self._window_box(run, st.driver, st.screen)
             remember_viewed(viewed, seen)
             self._note_downloads(run, done, seen, st.driver)
-            if done and not done[-1].endswith("（画面没有变化）"):  # 画面没变是另一回事，_Stuck 管
-                where = (self._map.pos, self._map.head) if self._map.on else None  # 迷宫：同样的走廊到处都是，要按位置分
-                if back := revisits.after([t for _, t in seen], where):
-                    done.append(back)
-            if last_way and seen and (loop := cycles.note(last_way, repr(_Revisits.key([t for _, t in seen])),
-                                                          run.steps[-1].name if run.steps else "")):
-                done.append(f"提醒：在打转（{loop}）。别再这样做了，换一个明显不同的办法；画面上已经是要的结果就直接往下走")
-            last_way = ""
-            if attempts.acted and attempts.tool in SCREEN_ACTS and _mismatch(attempts.result(done)) \
-                    and MISMATCH_NOTE not in done[-MISMATCH_GAP:]:  # 在画面上动了手却和预想不一样：先回头确认刚才认的东西
-                done.append(MISMATCH_NOTE)
-            if note := reread.review(seen):  # 题目那块变了：先重新审题（没变就照旧做）
-                done.append(note)
+            guards.after_look(done, seen, (self._map.pos, self._map.head) if self._map.on else None,
+                              run.steps[-1].name if run.steps else "")
             refs = {r for r, _ in seen}
             fresh = frozenset(refs - before) if before else frozenset()  # 第一眼全是新的，不用标
             before = refs
@@ -505,7 +476,7 @@ class AgentLoop:
                 # 后台的视频搜索已经把你问的答出来了：直接交差（卡片照常放），省一问（十几到几十秒）
                 d, run.final = planner.Decision("", "finish", {"result": run.final}), ""
             else:
-                d = self._plan_or_wait(run, st.building, st.variables, done, stale.mark(seen), operations, steers, st.driver,
+                d = self._plan_or_wait(run, st.building, st.variables, done, guards.mark(seen), operations, steers, st.driver,
                                        viewed, fresh, thoughts, new_words, jobs)
             decided = time.monotonic()
             run.asks.append({"at": round(decided - run.began, 1), "read": round(thinking - looking, 1),
@@ -534,27 +505,24 @@ class AgentLoop:
                 raise LiveError("模型没有给出能做的下一步", "换个说法再试一次。")
             self._objective(run, d)
             renamed = self._strategy(run, d, done)
-            tries = attempts.step(d.tool, d.args, done, renamed)
-            if d.tool in SCREEN_ACTS:
-                last_way = _Attempts.way(d.tool, d.args)[:160]
+            tries, hold = guards.before_act(d, done, renamed, seen)
             if tries != run.attempt:
                 with self._lock:
                     run.attempt = tries
                     self.version += 1
-            if redo := reread.hold(d):  # 题目变了还原样再做一遍：先不做，让它看清现在的题目
-                done.append(redo)
+            if hold:  # 题目变了还原样再做一遍：先不做，让它看清现在的题目
+                done.append(hold)
                 continue
-            reread.acted(d, seen)
             self._await_marks(run)  # 模型想下一步的时候标注还在走：标完再动手、再交差
             a = d.args
             if d.tool == "open" and a.get("background") and not run.quiet:
                 with self._lock:
                     run.quiet = True
                     self.version += 1
-            advice = "" if d.tool in ("wait_agent", "job_kill") else stuck.after(d.tool, str(a), done[-1] if done else "")
+            advice = guards.advice(d, done)
             if getattr(d, "note", ""):  # 画面翻走就看不到了：记在这里，后面每一步都看得到
                 done.append(f"记下：{d.note}")
-            if advice == _Stuck.STOP:
+            if advice == Guards.STOP:
                 raise LiveError("试了很多次还是没有进展", "打开这个程序看看卡在哪，或者换个说法。")
             if advice:
                 done.append(advice)
