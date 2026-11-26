@@ -1,7 +1,7 @@
 """勤奋：每两格一档，定出错后试几次才问用户。"""
 from cyber_worker.engine import grit
 from cyber_worker.engine.planner import Situation, system_prompt
-from cyber_worker.flow.live import _Stuck
+from cyber_worker.flow.live import Stuck
 
 
 def test_two_cells_make_one_tier():
@@ -19,10 +19,10 @@ def test_planner_is_told_how_hard_to_try():
 
 
 def _fail_until_told(tries: int) -> list[str]:
-    stuck, said = _Stuck(tries), []
+    stuck, said = Stuck(tries), []
     for i in range(20):
         said.append(stuck.after("click", f"{{'target': 'e{i}'}}", "点「登录」：失败，没找到"))
-        if said[-1] == _Stuck.STOP:
+        if said[-1] == Stuck.STOP:
             break
     return said
 
@@ -30,14 +30,14 @@ def _fail_until_told(tries: int) -> list[str]:
 def test_lazy_asks_after_the_first_failure():
     said = _fail_until_told(1)
     assert "连着失败 1 次" in said[0] and "ask_user" in said[0]
-    assert said[-1] == _Stuck.STOP and len(said) == 4
+    assert said[-1] == Stuck.STOP and len(said) == 4
 
 
 def test_keen_keeps_trying_before_it_asks():
     said = _fail_until_told(8)
-    assert said[1] == said[3] == _Stuck.NUDGE  # 先提醒换一条路
+    assert said[1] == said[3] == Stuck.NUDGE  # 先提醒换一条路
     assert "连着失败 8 次" in said[7]
-    assert said[-1] == _Stuck.STOP and len(said) == 11
+    assert said[-1] == Stuck.STOP and len(said) == 11
 
 
 def test_a_blank_line_in_an_answer_is_the_next_message():

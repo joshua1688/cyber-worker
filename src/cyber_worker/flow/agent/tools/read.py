@@ -138,7 +138,7 @@ def _head_after(m: walking.Map, keys: list[str]) -> int | None:
     return head
 
 
-def _entries(seen: dict, groups: dict) -> list[tuple[str, str]]:
+def entries(seen: dict, groups: dict) -> list[tuple[str, str]]:
     """同一条的字连成一行（「3楼 甲一 LV3 | 东西用两天就坏了 | 赞 26」）：翻走以后也分得清哪句是谁说的。"""
     out: list[tuple[str, list[str]]] = []
     last = object()
@@ -536,7 +536,7 @@ class ReadTools:
         for _ in range(READ_ALL_MAX):
             self._check()
             seen = dict(driver.elements())
-            got = _entries(seen, getattr(driver, "groups", dict)())
+            got = entries(seen, getattr(driver, "groups", dict)())
             remember_viewed(viewed, got)
             lines = content_lines([t for _, t in got])
             had = len(acc)

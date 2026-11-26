@@ -551,7 +551,7 @@ _NAMED_VK = {
 
 def hotkey_spec(combo: str) -> tuple[int, int] | None:
     """"ctrl+alt+f9" → (修饰位, 虚拟键码)；认不出的键返回 None。"""
-    from cyber_worker.flow.io.pynput_input import _WIN_VK, MODIFIERS, normalize_combo
+    from cyber_worker.flow.io.pynput_input import MODIFIERS, WIN_VK, normalize_combo
 
     parts = normalize_combo(combo).split("+")
     mods = sum(_MOD_BITS[p] for p in parts if p in MODIFIERS)
@@ -559,7 +559,7 @@ def hotkey_spec(combo: str) -> tuple[int, int] | None:
     if len(keys) != 1:
         return None
     key = keys[0]
-    vk = _NAMED_VK.get(key) or next((v for v, n in _WIN_VK.items() if n == key), None)
+    vk = _NAMED_VK.get(key) or next((v for v, n in WIN_VK.items() if n == key), None)
     return (mods, vk) if vk else None
 
 

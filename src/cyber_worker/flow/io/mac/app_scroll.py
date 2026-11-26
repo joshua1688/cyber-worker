@@ -9,14 +9,14 @@ import Quartz
 
 from cyber_worker.flow.io.mac import ax
 from cyber_worker.flow.io.mac.ax import (
-    _Spot,
+    Spot,
 )
 from cyber_worker.flow.io.mac.scrolling import (
     REVEAL_WAIT,
-    _glide_bar,
-    _in_view,
-    _scroller_of,
-    _span_of,
+    glide_bar,
+    in_view,
+    scroller_of,
+    span_of,
 )
 from cyber_worker.flow.live import Rect
 
@@ -43,8 +43,8 @@ class ScrollMixin:
         """动手前先把它滚进画面（像 Playwright 那样）：列给模型的控件也有画面外的，不滚的话
         按下去你看不见，按坐标点的退路也点不着。已经整个看得见就不动；滚动由系统做，会把它放到中间。"""
         element = self._seen.get(ref)
-        rect = ax._rect(element) if element is not None else None
-        if rect is None or isinstance(element, _Spot) or _in_view(rect, element):  # 截图上认出来的本来就在画面上
+        rect = ax.frame_of(element) if element is not None else None
+        if rect is None or isinstance(element, Spot) or in_view(rect, element):  # 截图上认出来的本来就在画面上
             return
         if self._glide_into_view(element, rect, self._flicked):
             return
@@ -54,7 +54,7 @@ class ScrollMixin:
         last = rect
         while time.monotonic() < deadline:  # 平滑滚动要一会儿：位置停下再动手
             time.sleep(0.05)
-            now = ax._rect(element)
+            now = ax.frame_of(element)
             if now is None or (now == last and now != rect):
                 return
             last = now
@@ -66,23 +66,23 @@ class ScrollMixin:
     @staticmethod
     def _glide_into_view(element, rect: Rect, on_flick: Callable[[], None] | None = None) -> bool:
         """像人一样平滑地把它滚到画面中间（只管最近一层竖着滚的区域）。算不出位置返回 False（退回系统的一下跳过去）。"""
-        scroller = _scroller_of(element)
-        bar = ax._attr(scroller, "AXVerticalScrollBar") if scroller is not None else None
-        view = ax._rect(scroller) if scroller is not None else None
-        now = ax._attr(bar, "AXValue") if bar is not None else None
-        span = _span_of(scroller) if scroller is not None else 0.0
+        scroller = scroller_of(element)
+        bar = ax.attr(scroller, "AXVerticalScrollBar") if scroller is not None else None
+        view = ax.frame_of(scroller) if scroller is not None else None
+        now = ax.attr(bar, "AXValue") if bar is not None else None
+        span = span_of(scroller) if scroller is not None else 0.0
         if view is None or not isinstance(now, int | float) or span <= 0:
             return False
         top = float(now) * span + (rect[1] - view[1])  # 它在整段内容里离顶上多远
         want = (top - (view[3] - min(rect[3], view[3])) / 2) / span  # 放到画面中间
-        if not _glide_bar(bar, want, span, view[3], on_flick):
+        if not glide_bar(bar, want, span, view[3], on_flick):
             return False
-        return _in_view(ax._rect(element) or rect, element)
+        return in_view(ax.frame_of(element) or rect, element)
 
     def scroll_fraction(self, direction: str = "down", ref: str | None = None) -> float | None:
         """滚动条现在在哪（0 开头、1 结尾）：读到哪了、还要多久按它算。没有滚动条是 None。"""
         bar = self._bar(direction, ref)
-        value = ax._attr(bar, "AXValue") if bar is not None else None
+        value = ax.attr(bar, "AXValue") if bar is not None else None
         return max(0.0, min(1.0, float(value))) if isinstance(value, int | float) else None
 
     def scroll(self, direction: str, amount: int = 5, ref: str | None = None) -> None:
@@ -116,19 +116,19 @@ class ScrollMixin:
         bar = self._bar(direction, ref)
         if bar is None:
             return False
-        scroller = ax._attr(bar, "AXParent")
-        view = ax._rect(scroller) if scroller is not None else None
-        return _glide_bar(bar, where, _span_of(scroller), view[3] if view else 0.0, self._flicked)
+        scroller = ax.attr(bar, "AXParent")
+        view = ax.frame_of(scroller) if scroller is not None else None
+        return glide_bar(bar, where, span_of(scroller), view[3] if view else 0.0, self._flicked)
 
     def _bar(self, direction: str, ref: str | None):
         """要滚的那块内容的滚动条：给了编号就是它所在的那块，没给就是网页。"""
         element = self._seen.get(ref) if ref else None
-        scroller = _scroller_of(element) if element is not None else None
+        scroller = scroller_of(element) if element is not None else None
         if scroller is None:
             page = self._page()
-            scroller = _scroller_of(page) if page is not None else None
+            scroller = scroller_of(page) if page is not None else None
         horizontal = direction in ("left", "right")
-        return ax._attr(scroller, "AXHorizontalScrollBar" if horizontal else "AXVerticalScrollBar") if scroller else None
+        return ax.attr(scroller, "AXHorizontalScrollBar" if horizontal else "AXVerticalScrollBar") if scroller else None
 
     def scroll_edge(self, direction: str, ref: str | None = None, moved: Callable[[], None] | None = None) -> bool:
         """一下滚到这个方向的尽头（像 End / Home 键）：最新的在最下面时不用一屏一屏翻。
@@ -147,16 +147,16 @@ class ScrollMixin:
                 moved()
             time.sleep(EDGE_SETTLE)
             return False
-        inner = next(iter(ax._attr(ax._attr(bar, "AXParent"), "AXChildren") or []), None)
+        inner = next(iter(ax.attr(ax.attr(bar, "AXParent"), "AXChildren") or []), None)
         for _ in range(EDGE_ROUNDS):
-            size = ax._rect(inner) if inner is not None else None
+            size = ax.frame_of(inner) if inner is not None else None
             if ax.AX.AXUIElementSetAttributeValue(bar, "AXValue", far) != 0:
                 return False
             if moved:  # 一跳过去就算滚了（出声、光标跟上），再等有没有加载出新内容
                 moved()
                 moved = None
             time.sleep(EDGE_SETTLE)
-            if inner is None or ax._rect(inner) == size:  # 内容没变长：真到头了（往上翻聊天记录也会在上面加载出更早的）
+            if inner is None or ax.frame_of(inner) == size:  # 内容没变长：真到头了（往上翻聊天记录也会在上面加载出更早的）
                 return True
         return False  # 一直在加载新内容：没到真正的底
 

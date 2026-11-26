@@ -14,8 +14,8 @@ from cyber_worker.engine.planner.situation import (
     strategy,
 )
 from cyber_worker.engine.planner.tools import (
-    _PARAMS,
     JOB_TOOLS,
+    PARAMS,
     SKILL_TOOLS,
     TOOLS,
 )
@@ -61,37 +61,37 @@ SCHEDULE_RULE = {"every_minutes": "every", "at": "at", "weekday": "weekday", "da
                  "once": "once", "between": "between"}
 
 
-_VAR = re.compile(r"\{([^{}]+)\}")
+VAR = re.compile(r"\{([^{}]+)\}")
 
 
 SECRET_NAME = re.compile(r"\{((?:账号|密码|验证码)\d+)\}")  # 代号 {密码1}：真值只在打字那一下换进去
 
 
-_WEB = re.compile(r"https?://", re.I)  # 网址
+WEB = re.compile(r"https?://", re.I)  # 网址
 
 
-_SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
+SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
 
 
-_CLAIMED = re.compile(r"(?:删除?|删掉|发送?|发出去|改|存|下载|挪进)(?:好|掉|完)?了")  # 回答里说「删了 / 改好了 / 发了」
+CLAIMED = re.compile(r"(?:删除?|删掉|发送?|发出去|改|存|下载|挪进)(?:好|掉|完)?了")  # 回答里说「删了 / 改好了 / 发了」
 
 
 APP_DO_MORE = 30  # app_do 一次最多连着做几项
 
 
-_WHICH = re.compile(r"哪(?:个|一个|些|条|几个|一条|部)")  # 问的是「哪一个」：还没定下是哪个
+WHICH = re.compile(r"哪(?:个|一个|些|条|几个|一条|部)")  # 问的是「哪一个」：还没定下是哪个
 
 
-_NEEDLESS = re.compile(r"请确认|确认一下|确认要|是.{0,30}吗")  # 把用户说过的话再问一遍
+NEEDLESS = re.compile(r"请确认|确认一下|确认要|是.{0,30}吗")  # 把用户说过的话再问一遍
 
 
-_RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问一句是应该的
+RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问一句是应该的
 
 
-_PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
+PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
 
 
-_ENTER = {"enter", "return", "回车"}
+ENTER = {"enter", "return", "回车"}
 
 
 UNSURE = "（画面没有变化）"  # 按下去了但看不出结果：可能没按上，也可能程序还没反应过来
@@ -101,46 +101,46 @@ MAX_UNSURE_SENDS = 2  # 发送动作画面都没变，最多试几次：再按�
 
 
 # 退出、注销、强制退出、锁屏。多按别的修饰键通常还是这件事，所以只要包含这些就拦
-_BLOCKED_KEYS = (({"cmd"}, "q"), ({"cmd", "alt"}, "esc"), ({"cmd", "shift"}, "delete"), ({"alt"}, "f4"))
+BLOCKED_KEYS = (({"cmd"}, "q"), ({"cmd", "alt"}, "esc"), ({"cmd", "shift"}, "delete"), ({"alt"}, "f4"))
 
 
-_KEY_NAMES = {"command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "⌥": "alt", "escape": "esc",
+KEY_NAMES = {"command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "⌥": "alt", "escape": "esc",
               "backspace": "delete", "退格": "delete"}
 
 
 # 算式里同一个符号的不同写法：「12 乘 8」和「12×8」是一回事
-_OP_WORDS = re.compile(r"乘以|除以|加上|减去")
+OP_WORDS = re.compile(r"乘以|除以|加上|减去")
 
 
-_OPS = str.maketrans({"乘": "×", "*": "×", "x": "×", "除": "÷", "/": "÷", "加": "+", "减": "-"})
+OPS = str.maketrans({"乘": "×", "*": "×", "x": "×", "除": "÷", "/": "÷", "加": "+", "减": "-"})
 
 
 def blocked_key(combo: str) -> bool:
     parts = [p.strip().casefold() for p in combo.replace("＋", "+").split("+") if p.strip()]
-    parts = [_KEY_NAMES.get(p, p) for p in parts]
+    parts = [KEY_NAMES.get(p, p) for p in parts]
     if not parts:
         return False
     mods, key = set(parts[:-1]), parts[-1]
-    return any(key == k and need <= mods for need, k in _BLOCKED_KEYS)
+    return any(key == k and need <= mods for need, k in BLOCKED_KEYS)
 
 
-def _squeeze(text: str) -> str:
+def squeeze(text: str) -> str:
     text = re.sub(r"\s+", "", text).casefold()
-    return _OP_WORDS.sub(lambda m: m[0][0], text).translate(_OPS)  # 「乘以」和「乘」是一回事
+    return OP_WORDS.sub(lambda m: m[0][0], text).translate(OPS)  # 「乘以」和「乘」是一回事
 
 
-_SUM = re.compile(r"[\d.+\-*/()（）×÷xX]+")
+SUM = re.compile(r"[\d.+\-*/()（）×÷xX]+")
 
 
-_TIMES = re.compile(r"(?:重复|连续|反复)[^，。,.]{0,12}?(\d+|[两二三四五六七八九十])\s*[次遍]|(\d+|[两二三四五六七八九十])\s*遍")
+TIMES = re.compile(r"(?:重复|连续|反复)[^，。,.]{0,12}?(\d+|[两二三四五六七八九十])\s*[次遍]|(\d+|[两二三四五六七八九十])\s*遍")
 
 
-_CN_NUM = {"两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+CN_NUM = {"两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
-def _sum_from_said(value: str, said: str) -> bool:
+def sum_from_said(value: str, said: str) -> bool:
     """算式里的数都是用户说过（或者上一轮算出来）的。「再乘以 2」要用上一轮的结果，写不成原话。"""
-    if not _SUM.fullmatch(value):
+    if not SUM.fullmatch(value):
         return False
     return all(n in re.findall(r"\d+(?:\.\d+)?", said) for n in re.findall(r"\d+(?:\.\d+)?", value))
 
@@ -148,14 +148,14 @@ def _sum_from_said(value: str, said: str) -> bool:
 def asked_times(s: Situation) -> int:
     """用户明说要做几遍（「重复 3 次」「按 3 遍」），没说就是 1。"""
     for text in (*reversed(s.steers), s.task):
-        m = _TIMES.search(text)
+        m = TIMES.search(text)
         if m:
             got = m[1] or m[2]
-            return int(got) if got.isdigit() else _CN_NUM[got]
+            return int(got) if got.isdigit() else CN_NUM[got]
     return 1
 
 
-def _times_done(s: Situation) -> int:
+def times_done(s: Situation) -> int:
     """真动手做了几遍：回放算一遍，自己一步步输入也算一遍。"""
     return sum((x.startswith("回放流程") and "：做完了" in x) or x.startswith("输入") for x in s.done)
 
@@ -165,69 +165,69 @@ def replayed_or_open(s: Situation) -> bool:
     return any(x.startswith(("回放流程", "保存流程", "记下了步骤")) for x in s.done)
 
 
-def _context(s: Situation) -> str:
+def context(s: Situation) -> str:
     return " ".join([s.task, *s.steers, *(t for _, t in s.screen)])
 
 
-_SUBMIT = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)
+SUBMIT = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)
 
 
-_PRESS = re.compile(r"^(?:点击|双击|右键|长按)\s+(\S+?)（(.*?)）")
+PRESS = re.compile(r"^(?:点击|双击|右键|长按)\s+(\S+?)（(.*?)）")
 
 
-_LINK = set("的之和与那条个")  # 「李四的面馆」里的连接字
+LINK = set("的之和与那条个")  # 「李四的面馆」里的连接字
 
 
 SPOT_NAME = "图标"  # 读不到控件时检测模型找到、框里没字的东西的名字（mac_live._spots：「图标（右上方）」）
 
 
-_QUALIFIED = re.compile(r"^(.+?)\s*[（(]([^）)]+)[）)]")
+QUALIFIED = re.compile(r"^(.+?)\s*[（(]([^）)]+)[）)]")
 
 
-_ALL = re.compile(r"全部|所有|都看|看完|读完|从头到尾|一共|总共|最后一[条个页]|到底")
+ALL = re.compile(r"全部|所有|都看|看完|读完|从头到尾|一共|总共|最后一[条个页]|到底")
 
 
-_CHANGE = re.compile(r"改成|换成|改为|换为|不要.{0,6}要")
+CHANGE = re.compile(r"改成|换成|改为|换为|不要.{0,6}要")
 
 
 # 「还差一点就拼好了，我继续。」「第3、4集的图我马上补上」：答完就不会再做了
-_UNDERWAY = re.compile(r"^(?:正在|还在)|(?:继续|接着)(?:前进|往|找|走|试|点|按|做)|接下来(?:要|再|去)"
+UNDERWAY = re.compile(r"^(?:正在|还在)|(?:继续|接着)(?:前进|往|找|走|试|点|按|做)|接下来(?:要|再|去)"
                        r"|(?:我|再|会)继续\s*[。.!！]?\s*$|还差一点就"
                        r"|(?:马上|稍后|待会儿?|等下|回头|随后)(?:就|再)?(?:补|给|发|放|找|做|拼|整理)|⏳")
 
 
-_UNSURE_Q = re.compile(r"无法确定|不确定|拿不准|哪个|哪一个|要不要|帮忙判断|您来|你来|怎么走|往哪")
+UNSURE_Q = re.compile(r"无法确定|不确定|拿不准|哪个|哪一个|要不要|帮忙判断|您来|你来|怎么走|往哪")
 
 
-_PLACEHOLDER = re.compile(r"(?i)placeholder|todo|tbd|xxx|\.{2,}|…+|<[^<>]*>")
+PLACEHOLDER = re.compile(r"(?i)placeholder|todo|tbd|xxx|\.{2,}|…+|<[^<>]*>")
 
 
-_READING = re.compile(r"看|读|翻|浏览|评论|回复|消息|聊天|记录|内容|帖|动态|文章|列表|结果")
+READING = re.compile(r"看|读|翻|浏览|评论|回复|消息|聊天|记录|内容|帖|动态|文章|列表|结果")
 
 
-_FOLDED = re.compile(r"展开|点击查看|查看更多|更多回复|条回复|加载更多|下拉加载|上滑加载")
+FOLDED = re.compile(r"展开|点击查看|查看更多|更多回复|条回复|加载更多|下拉加载|上滑加载")
 
 
-_ENDLESS = re.compile(r"看不完|没有尽头|没完没了|一直有新|加载不完|不断|至少")
+ENDLESS = re.compile(r"看不完|没有尽头|没完没了|一直有新|加载不完|不断|至少")
 
 
 SCROLL_ENOUGH = 40  # 滚了这么多次还没到头，多半是看不完的内容
 
 
 # 提议上网查（「要我上网搜一下吗」）；「用词典查一下」是别的程序，不算
-_OFFER_LOOKUP = re.compile(r"(?:要不要|需不需要|需要|要)我[^。！!？?]{0,12}(?:搜|上网|网上)[^。！!？?]*[吗么][？?]?\s*$")
+OFFER_LOOKUP = re.compile(r"(?:要不要|需不需要|需要|要)我[^。！!？?]{0,12}(?:搜|上网|网上)[^。！!？?]*[吗么][？?]?\s*$")
 
 
-_DOING = re.compile(r"\d\s*[+\-*/×÷=]|[？?。！!，,]|等于多少|帮我|一下")
+DOING = re.compile(r"\d\s*[+\-*/×÷=]|[？?。！!，,]|等于多少|帮我|一下")
 
 
 REPEAT_MAX = 10000  # 循环展开后最多这么多步：防模型写错范围（比如 1 到 1 亿）把程序卡住
 
 
-_CN_DIGITS = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+CN_DIGITS = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
-_SHOWN_TEXT = ("result", "reason", "answer", "question", "suggest")  # 直接显示给用户的字
+SHOWN_TEXT = ("result", "reason", "answer", "question", "suggest")  # 直接显示给用户的字
 
 
 def fraction(value) -> float | None:
@@ -251,49 +251,49 @@ ASKED_MIN = 10  # 太短的问句（「你要选哪个？」）不比：字少�
 # 想法是给用户看的：模型偶尔还是写了工具名（「用extract按意思从整页里挑」）。它后面本来就用大白话说了在干什么，
 # 换成别的词会说重（「用按意思挑按意思…」），所以连同前面的「用 / 调用 / 通过」一起删掉
 @functools.cache
-def _tool_name() -> re.Pattern:
-    names = "|".join(sorted(_PARAMS, key=len, reverse=True))
+def tool_name() -> re.Pattern:
+    names = "|".join(sorted(PARAMS, key=len, reverse=True))
     lead = r"(?:(?:用|调用|使用|通过|靠|再用|先用)\s*)?"
     return re.compile(rf"{lead}`?(?<![A-Za-z_])({names})(?![A-Za-z_])`?(?:\s*(?:工具|来))?\s*")
 
 
-_CJK = "\u3400-\u9fff\uff00-\uffef（）：，。、"
+CJK = "\u3400-\u9fff\uff00-\uffef（）：，。、"
 
 
 # 想法是助手自己的话：「让模型挑」「交给程序读」说的都是它自己
-_SELF = re.compile(r"(?:让|交给|叫|请)(?:看图的?|认字的?)?(?:模型|大模型|小模型|AI|程序|系统|助手)(?:来|去)?")
+SELF = re.compile(r"(?:让|交给|叫|请)(?:看图的?|认字的?)?(?:模型|大模型|小模型|AI|程序|系统|助手)(?:来|去)?")
 
 
 # 「系统提醒我在打转」「程序提示我…」：背后谁提醒的不是它想的事，说成它自己发现的
-_TOLD = re.compile(r"(?:系统|程序|工具|后台|规则)(?:刚才?|又|已经)?(?:提醒|提示|告诉|说|警告|指出)(?:了)?"
+TOLD = re.compile(r"(?:系统|程序|工具|后台|规则)(?:刚才?|又|已经)?(?:提醒|提示|告诉|说|警告|指出)(?:了)?"
                    r"(?:我(?!在|又|还|一直|正|老|总|已经)|说)?")  # 「提醒我在打转」的「我」是后半句的：留着
 
 
 def plain_think(text: str) -> str:
     """想法里的工具名删掉：带下划线的一律删；单个英文词只在挨着中文或反引号时删（「open source」不动）。
     「让模型 / 交给程序…」换成「我」；「系统提醒我…」换成「我发现…」（背后谁提醒的不说）。"""
-    text = _TOLD.sub("我发现", _SELF.sub("我", text))
+    text = TOLD.sub("我发现", SELF.sub("我", text))
 
     def drop(m: re.Match) -> str:
         name, whole = m.group(1), m.group(0)
         before = text[m.start() - 1] if m.start() else ""
         after = text[m.end()] if m.end() < len(text) else ""
         near = "`" in whole or whole != name + whole[len(name):] or any(
-            c and re.match(f"[{_CJK}]", c) for c in (before, after, whole[:1]))
+            c and re.match(f"[{CJK}]", c) for c in (before, after, whole[:1]))
         return "" if "_" in name or near else whole
-    return re.sub(r"\s{2,}", " ", _tool_name().sub(drop, text)).strip()
+    return re.sub(r"\s{2,}", " ", tool_name().sub(drop, text)).strip()
 
 
-def _decided(raw: dict, s: Situation, tool: str, args: dict, note: str) -> Decision:
+def decided(raw: dict, s: Situation, tool: str, args: dict, note: str) -> Decision:
     goal, parts, part_done = objective(raw, s)
-    return Decision(plain_think(str(raw.get("think", ""))), tool, args, note, _reply(raw, s), goal, parts, part_done,
+    return Decision(plain_think(str(raw.get("think", ""))), tool, args, note, reply(raw, s), goal, parts, part_done,
                     strategy(raw))
 
 
 PART_FROM = 0.7  # 小清单的一件，这么多的字要出自用户的原话：模型自己想的步骤（「打开贪吃蛇」「后台玩3局」）不算
 
 
-def _from_words(part: str, said: str) -> bool:
+def from_words(part: str, said: str) -> bool:
     """这一件是不是用户说的事（不是模型自己拆的步骤）：它的字大半在用户的话里。"""
     chars = [c for c in part if c.isalnum()]
     return bool(chars) and sum(c in said for c in chars) / len(chars) >= PART_FROM
@@ -312,13 +312,13 @@ def objective(raw: dict, s: Situation) -> tuple[str, tuple[str, ...], int | None
     parts: tuple[str, ...] = ()
     if not s.goal and isinstance(raw.get("parts"), list):
         said = " ".join([s.task, *s.steers])
-        parts = tuple(p for p in (short(x, GOAL_MAX) for x in raw["parts"][:PARTS_MAX]) if p and _from_words(p, said))
+        parts = tuple(p for p in (short(x, GOAL_MAX) for x in raw["parts"][:PARTS_MAX]) if p and from_words(p, said))
         parts = parts if len(parts) >= 2 else ()
     done = raw.get("part_done")
     return goal, parts, (done if isinstance(done, int) and not isinstance(done, bool) and done >= 1 else None)
 
 
-def _reply(raw: dict, s: Situation) -> str:
+def reply(raw: dict, s: Situation) -> str:
     """用户插了话才要回；只留一句，太长的截到第一句。"""
     text = " ".join(str(raw.get("reply") or "").split())
     if not s.new_words or not text:
@@ -330,13 +330,13 @@ def _reply(raw: dict, s: Situation) -> str:
 TAKE_TITLE, TAKE_DETAIL = "我来操作", "你先停下，我在自己的屏幕上弄好了点「交还给助手」，你接着做"
 
 
-_TAKE_WORDS = re.compile(r"我来|自己(?:来|操作|登录|填)|接管")  # 模型自己也写了一项「我自己来」：不重复
+TAKE_WORDS = re.compile(r"我来|自己(?:来|操作|登录|填)|接管")  # 模型自己也写了一项「我自己来」：不重复
 
 
 SECRET_DETAIL = "在这里填，密码我看不到真的，只拿到代号；做完就忘"
 
 
-_TELL_WORDS = re.compile(r"告诉你|给你(?:账号|密码|验证码)|(?:账号|密码|验证码).{0,4}(?:发|给)你")  # 模型自己写的同一项
+TELL_WORDS = re.compile(r"告诉你|给你(?:账号|密码|验证码)|(?:账号|密码|验证码).{0,4}(?:发|给)你")  # 模型自己写的同一项
 
 
 
@@ -372,7 +372,7 @@ def check(raw: dict, s: Situation) -> Decision:
     tool = raw.get("tool")
     args = raw.get("args")
     args = args if isinstance(args, dict) else {}
-    args = {k: unescape_breaks(v) if k in _SHOWN_TEXT and isinstance(v, str) else v for k, v in args.items()}
+    args = {k: unescape_breaks(v) if k in SHOWN_TEXT and isinstance(v, str) else v for k, v in args.items()}
     if tool not in TOOLS:
         raise Rejected(f"没有这个工具：{tool}")
     for f in FORM.get(tool, ()):
@@ -381,10 +381,10 @@ def check(raw: dict, s: Situation) -> Decision:
         args = _use_skill(args, s)
     _gates(tool, args, s, raw)
     if tool in ("wait_agent", "job_kill"):
-        return _decided(raw, s, tool, args, "")
+        return decided(raw, s, tool, args, "")
     if (f := RULES.get(tool)) is not None:
         args = f(tool, args, s)
-    return _decided(raw, s, tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
+    return decided(raw, s, tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
 
 
 def _use_skill(args: dict, s: Situation) -> dict:

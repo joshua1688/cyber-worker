@@ -118,8 +118,8 @@ def test_old_content_is_not_typed_after_the_user_changed_it():
 
 
 def test_revisits_flag_a_position_seen_a_third_time_but_not_counters():
-    from cyber_worker.flow.live import _Revisits
-    r = _Revisits()
+    from cyber_worker.flow.live import Revisits
+    r = Revisits()
     a = ["已移动 1 次", "3行2列 6", "3行3列 空"]
     b = ["已移动 2 次", "3行2列 空", "3行3列 6"]
     assert r.after(a) == "" and r.after(b) == ""
@@ -233,8 +233,8 @@ def test_the_card_counts_attempts_not_repeated_tries():
 
 def test_looking_in_between_does_not_reset_the_attempt_count():
     """拖了没过 → 放大看一眼 → 再拖没过：看一眼不算进展，「第 N 次尝试」接着往上数；真有进展才回到 1。"""
-    from cyber_worker.flow.live import _Stuck
-    s = _Stuck(tries=99)
+    from cyber_worker.flow.live import Stuck
+    s = Stuck(tries=99)
     fail = "按看到的拖「滑块」：拖了 300, 0 点（新出现：验证失败，请重试）"
     s.after("drag_look", "a", "")
     s.after("zoom", "b", fail)                       # 第一回拖失败了
@@ -249,8 +249,8 @@ def test_looking_in_between_does_not_reset_the_attempt_count():
 
 def test_repeating_the_same_try_keeps_counting_across_a_look():
     """同样的拖法一回回重来、中间放大看一眼：还是同一个死局，次数接着往上数。"""
-    from cyber_worker.flow.live import _Stuck
-    s = _Stuck(tries=99)
+    from cyber_worker.flow.live import Stuck
+    s = Stuck(tries=99)
     for done in ("", "拖了 300, 0 点", "拖了 300, 0 点"):
         s.after("drag_look", "same", done)
     assert s.attempt == 3
@@ -262,7 +262,7 @@ def test_repeating_the_same_try_keeps_counting_across_a_look():
 def test_a_new_way_after_no_effect_is_the_next_attempt_and_progress_resets_it():
     """闯关第 4、5 关那样：拖了没跟着动 → 换个说法再拖 = 第 2 次；进下一关一次点三个没点上 → 原样再点不算 →
     改成一个一个点 = 第 2 次；点上了就回到 1。只看的步骤不打断。"""
-    a, done = live_module._Attempts(), []
+    a, done = live_module.Attempts(), []
 
     def step(tool, args, result=None, renamed=False):
         n = a.step(tool, args, done, renamed)
@@ -287,8 +287,8 @@ def test_a_result_that_differs_from_what_was_expected_is_a_mismatch():
     """工具报的没起作用、页面冒出来的报错都算和预想不一样；只是新出现了普通的字不算。"""
     for said in ("点击 e3（画面没有变化）", "拖完又弹回原处", "（一闪就没了：「验证失败，请重试」）", "（新出现：密码不正确）",
                  "「滑块」只能往右挪，认出的「缺口」却在另一边"):
-        assert live_module._NO_EFFECT.search(said), said
-    assert not live_module._NO_EFFECT.search("点击 e3（新出现：验证通过）")
+        assert live_module.NO_EFFECT.search(said), said
+    assert not live_module.NO_EFFECT.search("点击 e3（新出现：验证通过）")
 
 
 def test_claiming_done_when_every_hands_on_step_failed_is_sent_back_once():

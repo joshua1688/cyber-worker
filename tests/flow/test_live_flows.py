@@ -24,7 +24,7 @@ from cyber_worker.flow.io.base import WindowGeometry
 from cyber_worker.flow.live import (
     LiveRunner,
     Recorded,
-    _Recording,
+    Recording,
     just_moves,
 )
 
@@ -173,7 +173,7 @@ def test_anchor_is_a_part_that_stays_the_same_not_the_changing_title():
         def capture(self):
             return changed
 
-    rec = _Recording()
+    rec = Recording()
     rec.geo, rec.reference = WindowGeometry(0.0, 0.0, 600.0, 400.0, scale=1.0, handle=1), base
     rec.steps.append(Recorded("点", base, (0.0, 0.0, 10.0, 10.0), base[:10, :10]))
     _x, y, w, h = rec.anchor(Shots())
@@ -206,7 +206,7 @@ def test_a_button_that_repeats_on_every_row_ends_the_fixed_path():
     for top in (10, 60):  # 两行一样的按钮
         shot[top:top + 20, 20:60] = 200
         shot[top + 5:top + 15, 30:50] = 50
-    rec = _Recording()
+    rec = Recording()
     rec.geo = WindowGeometry(0, 0, 200, 100, scale=1.0)
     rec.steps.append(Recorded("点「打开」", shot))
     rec.click("点「加入购物车」", shot, (20, 10, 40, 20))

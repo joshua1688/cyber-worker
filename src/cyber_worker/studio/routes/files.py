@@ -85,7 +85,7 @@ def stop(request: Request, key: str):
     if key.startswith("v-"):
         queue_for(request.app.state.studio).stop(key[2:])
     else:
-        mac_live._tell_browser(f"cwbrowser://download-stop?id={key}")
+        mac_live.tell_browser(f"cwbrowser://download-stop?id={key}")
     return {"ok": True}
 
 
@@ -100,7 +100,7 @@ async def retry(request: Request, key: str):
     if old is None or not old.url:
         raise HTTPException(404, "找不到这个下载了（工作室重启过）")
     at = time.time()
-    mac_live._tell_browser(f"cwbrowser://download?url={mac_live.urllib.parse.quote(old.url, safe='')}")
+    mac_live.tell_browser(f"cwbrowser://download?url={mac_live.urllib.parse.quote(old.url, safe='')}")
 
     def wait():
         until = time.monotonic() + RETRY_WAIT

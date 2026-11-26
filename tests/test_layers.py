@@ -41,3 +41,14 @@ def test_inner_layers_do_not_import_outer_ones():
             continue
         bad += [f"{rel}:{line} → {dst}" for line, dst in _imports(path) if dst in FORBIDDEN[layer]]
     assert not bad, "内层依赖了外层：\n" + "\n".join(bad)
+
+
+def test_no_private_names_imported_from_other_modules():
+    """下划线开头的名字只在本文件里用（PEP 8）：别的文件要用就是公开接口，去掉下划线。"""
+    bad = []
+    for path in ROOT.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").startswith("cyber_worker")):
+                bad += [f"{path.relative_to(ROOT).as_posix()}:{node.lineno} {a.name}" for a in node.names
+                        if a.name.startswith("_") and not a.name.startswith("__")]
+    assert not bad, "从别的文件导入了下划线名字：\n" + "\n".join(bad)

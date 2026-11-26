@@ -17,17 +17,17 @@ WATCHED = ("AXLoadComplete", "AXLayoutChanged", "AXValueChanged", "AXUIElementDe
            "AXElementBusyChanged", "AXSelectedTextChanged", "AXRowCountChanged", "AXMenuOpened", "AXSheetCreated")
 
 
-_AX_LOOP: dict = {}  # 收辅助功能通知的消息循环（一个后台线程，所有程序共用）
+AX_LOOP: dict = {}  # 收辅助功能通知的消息循环（一个后台线程，所有程序共用）
 
 
-_AX_LOOP_LOCK = threading.Lock()
+AX_LOOP_LOCK = threading.Lock()
 
 
-def _ax_loop():
+def ax_loop():
     """收通知的消息循环：工作室的主线程是网页服务，没有消息循环，单开一个线程跑 CFRunLoop。"""
-    with _AX_LOOP_LOCK:
-        if "loop" in _AX_LOOP:
-            return _AX_LOOP["loop"]
+    with AX_LOOP_LOCK:
+        if "loop" in AX_LOOP:
+            return AX_LOOP["loop"]
         from CoreFoundation import (
             CFAbsoluteTimeGetCurrent,
             CFRunLoopAddTimer,
@@ -39,21 +39,21 @@ def _ax_loop():
         ready = threading.Event()
 
         def run() -> None:
-            _AX_LOOP["loop"] = CFRunLoopGetCurrent()
+            AX_LOOP["loop"] = CFRunLoopGetCurrent()
             # 没有任何来源时 CFRunLoopRun 立刻返回：挂一个永远不到点的定时器让它一直跑
-            _AX_LOOP["keep"] = CFRunLoopTimerCreate(None, CFAbsoluteTimeGetCurrent() + 1e9, 1e9, 0, 0,
+            AX_LOOP["keep"] = CFRunLoopTimerCreate(None, CFAbsoluteTimeGetCurrent() + 1e9, 1e9, 0, 0,
                                                     lambda *_a: None, None)
-            CFRunLoopAddTimer(_AX_LOOP["loop"], _AX_LOOP["keep"], kCFRunLoopDefaultMode)
+            CFRunLoopAddTimer(AX_LOOP["loop"], AX_LOOP["keep"], kCFRunLoopDefaultMode)
             ready.set()
             while True:
                 CFRunLoopRun()
 
         threading.Thread(target=run, daemon=True, name="ax-observer").start()
         ready.wait(2)
-        return _AX_LOOP.get("loop")
+        return AX_LOOP.get("loop")
 
 
-_AX_KIND = {"AXWindowCreated": "window", "AXSheetCreated": "window", "AXMenuOpened": "menu", "AXLoadComplete": "load",
+AX_KIND = {"AXWindowCreated": "window", "AXSheetCreated": "window", "AXMenuOpened": "menu", "AXLoadComplete": "load",
             "AXFocusedUIElementChanged": "focus", "AXValueChanged": "value", "AXTitleChanged": "title",
             "AXLayoutChanged": "layout", "AXCreated": "created", "AXUIElementDestroyed": "destroyed",
             "AXElementBusyChanged": "busy", "AXSelectedChildrenChanged": "selection",
@@ -66,7 +66,7 @@ class AXWatch:
     def __init__(self, pid: int, feed: ChangeFeed) -> None:
         from CoreFoundation import CFRunLoopAddSource, CFRunLoopWakeUp, kCFRunLoopDefaultMode
         self.pid = pid
-        loop = _ax_loop()
+        loop = ax_loop()
         if loop is None:
             raise LiveError("收不到程序的变化通知")
 
@@ -74,7 +74,7 @@ class AXWatch:
         def heard(_observer, element, name, _refcon) -> None:
             name = str(name)
             # 位置不在这里问（回调里少做事）：语义的变化都算这个程序的，摘要时再去问那个控件是什么
-            feed.post(Change(time.monotonic(), None, "ax", _AX_KIND.get(name, "other"), name, element))
+            feed.post(Change(time.monotonic(), None, "ax", AX_KIND.get(name, "other"), name, element))
 
         self._heard = heard  # 留着引用：回调被回收了程序会崩
         err, self._observer = ax.AX.AXObserverCreate(pid, heard, None)
@@ -93,11 +93,11 @@ class AXWatch:
         with suppress(Exception):
             for n in self.names:
                 ax.AX.AXObserverRemoveNotification(self._observer, self._app, n)
-            if _AX_LOOP.get("loop") is not None:
-                CFRunLoopRemoveSource(_AX_LOOP["loop"], self._source, kCFRunLoopDefaultMode)
+            if AX_LOOP.get("loop") is not None:
+                CFRunLoopRemoveSource(AX_LOOP["loop"], self._source, kCFRunLoopDefaultMode)
 
 
-def _merge_boxes(boxes: list[Rect]) -> list[Rect]:
+def merge_boxes(boxes: list[Rect]) -> list[Rect]:
     """一阵变化里报了很多次的块（逐帧报的）合成几块，大的在前。"""
     out: list[list[float]] = []
     for x, y, w, h in boxes:
@@ -118,7 +118,7 @@ def change_note(events: list[Change]) -> str:
     parts = []
     popped = next((c for c in events if c.kind == "window"), None)
     if popped is not None:
-        title = str(ax._attr(popped.ref, "AXTitle") or "").strip()
+        title = str(ax.attr(popped.ref, "AXTitle") or "").strip()
         parts.append(f"弹出了{'「' + title[:20] + '」' if title else '一个新'}窗口")
     if "menu" in kinds:
         parts.append("打开了一个菜单")
@@ -126,9 +126,9 @@ def change_note(events: list[Change]) -> str:
         parts.append("网页加载完了")
     focus = next((c.ref for c in reversed(events) if c.kind == "focus"), None)
     if focus is not None:
-        label = str(ax._attr(focus, "AXTitle") or ax._attr(focus, "AXDescription")
-                    or ax._attr(focus, "AXPlaceholderValue") or "").strip()
-        role = str(ax._attr(focus, "AXRole") or "")
+        label = str(ax.attr(focus, "AXTitle") or ax.attr(focus, "AXDescription")
+                    or ax.attr(focus, "AXPlaceholderValue") or "").strip()
+        role = str(ax.attr(focus, "AXRole") or "")
         if label and role in ("AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"):
             parts.append(f"焦点到了「{label[:20]}」输入框")
     return "；".join(dict.fromkeys(parts))

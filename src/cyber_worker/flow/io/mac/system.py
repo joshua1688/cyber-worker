@@ -20,7 +20,7 @@ def write_clipboard(text: str) -> None:
     board.setString_forType_(text, NSPasteboardTypeString)
 
 
-def _grab(capture, geo):
+def grab(capture, geo):
     """截窗口。系统截屏工具偶尔失败一下（返回错误、卡住）：等一会儿再截，三次都不行才报错。"""
     for attempt in range(3):
         try:
@@ -33,10 +33,10 @@ def _grab(capture, geo):
 
 
 # macOS 虚拟键码，顺序就是键码。10 是部分键盘才有的 § 键：漏了它，b 以后的字母和数字全错一位（按 R 发出去的是 E）
-_LETTERS = {k: v for k, v in zip("asdfhgzxcv§bqweryt123465=97-80]ou[ip", range(36), strict=True) if k != "§"}
+LETTERS = {k: v for k, v in zip("asdfhgzxcv§bqweryt123465=97-80]ou[ip", range(36), strict=True) if k != "§"}
 
 
-_KEYS = {**{k: v for k, v in _LETTERS.items() if k not in "]["}, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+KEYS = {**{k: v for k, v in LETTERS.items() if k not in "]["}, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
          "minus": 27, "plus": 24, "equal": 24, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "\\": 42, "`": 50, "[": 33, "]": 30,
          "enter": 36, "return": 36, "回车": 36, "tab": 48, "space": 49, "空格": 49, "backspace": 51, "delete": 51, "退格": 51,
          "forwarddelete": 117, "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
@@ -44,7 +44,7 @@ _KEYS = {**{k: v for k, v in _LETTERS.items() if k not in "]["}, "l": 37, "j": 3
          **{f"f{i}": c for i, c in enumerate((122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111), start=1)}}
 
 
-_MODS = {"cmd": Quartz.kCGEventFlagMaskCommand, "command": Quartz.kCGEventFlagMaskCommand,
+MODS = {"cmd": Quartz.kCGEventFlagMaskCommand, "command": Quartz.kCGEventFlagMaskCommand,
          "ctrl": Quartz.kCGEventFlagMaskControl,
          "control": Quartz.kCGEventFlagMaskControl, "alt": Quartz.kCGEventFlagMaskAlternate,
          "option": Quartz.kCGEventFlagMaskAlternate, "shift": Quartz.kCGEventFlagMaskShift}
@@ -57,9 +57,9 @@ def key_event(combo: str) -> tuple[int, int] | None:
         return None
     flags = 0
     for mod in parts[:-1]:
-        flag = _MODS.get(mod)
+        flag = MODS.get(mod)
         if flag is None:
             return None
         flags |= flag
-    code = _KEYS.get(parts[-1])
+    code = KEYS.get(parts[-1])
     return None if code is None else (code, flags)

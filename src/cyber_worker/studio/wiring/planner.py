@@ -32,7 +32,7 @@ from cyber_worker.flow.live import LiveError
 from cyber_worker.flow.media import library
 from cyber_worker.infra.llm import providers
 from cyber_worker.studio.wiring.stickers import (
-    _StickerKit,
+    StickerKit,
 )
 
 log = logging.getLogger(__name__)
@@ -70,7 +70,7 @@ VIDEO_LINES = 120  # 认得的视频：分析过的都给（只给 20 个时，�
 _COMMON = {"那个", "这个", "一个", "什么", "多少", "怎么", "为什么", "一共", "视频", "里面", "的是", "是什", "么时", "时候"}
 
 
-def _about_videos(app, task: str) -> bool:
+def about_videos(app, task: str) -> bool:
     """这句话多半在问分析过的视频（说了「视频」，或者有两个以上的词出现在某个视频的名字、总结里）：先把视频帮手带上，
     省掉模型「先加载技能」那一问。只是提示，模型自己判断的那条路照旧。"""
     if "视频" in task:
@@ -127,7 +127,7 @@ def _video_lines(app, recent=None) -> tuple[str, ...]:
                  + (f"：{a}" if (a := library.about(f, 50)) else "") for f in folders)
 
 
-def _learn_choices(app, st, planner_state: dict) -> None:
+def learn_choices(app, st, planner_state: dict) -> None:
     """选择题选完学偏好（同一种情况连着几次选同一项 → 记进记忆）；记忆一改就在聊天里告诉你。"""
     book, habits, live = planner_state["memory_book"], planner_state["habits"], st.live
 
@@ -146,7 +146,7 @@ def _learn_choices(app, st, planner_state: dict) -> None:
     live.on_memo = lambda changes: st.hub.publish({"type": "memo", "changes": changes})
 
 
-def _planner(app, api_state: dict | None = None):
+def planner(app, api_state: dict | None = None):
     """助手问模型下一步。连不上、没选模型都说清楚，不当成模型的回答。api_state：后面才建好的东西（待审队列）放这里。"""
     api_state = api_state if api_state is not None else {}
 
@@ -206,7 +206,7 @@ def _planner(app, api_state: dict | None = None):
             class_store.save([{"category": got or "none"}], p)
             classes[p] = got
         # 只发来一个链接 / 本机文件：能拿它做事的工具都要在手上（问你选哪种时列的就是这些，你选了也接得住）
-        also = BARE_INPUT_SKILLS if only_input(task) or _about_videos(app, task) else ()
+        also = BARE_INPUT_SKILLS if only_input(task) or about_videos(app, task) else ()
         # 接着问（「他一共出现了几次？」）：话里不一定有那类词，前面几件事用过的程序技能接着带上（上下文延续）。
         # 这件事自己认出来的、或者真用了它的工具的，才算这件用过（换了话题就不会一直带下去）
         carried = tuple(k for t, keys in recent.items() if t != task for k in keys)
@@ -310,7 +310,7 @@ def _planner(app, api_state: dict | None = None):
         except (LLMUnavailable, LLMError, LLMTooLong):
             return "unknown"  # 判不了不算没办成
 
-    stickers = _StickerKit(app)
+    stickers = StickerKit(app)
     if api_state is not None:
         api_state["stickers"] = stickers
 
@@ -416,7 +416,7 @@ def _planner(app, api_state: dict | None = None):
 REVIEW_KEEP = 8  # 等着复盘的事最多留几件（复盘在后台、空闲时才做）
 
 
-def _coordinator(app, workers):
+def coordinator(app, workers):
     """总管：几个帮手在干活时，新说的一句交给谁。连不上、读不懂返回 None（照旧交给眼前的帮手）。"""
     def decide(words, roster, history):
         if app.llm is None or not app.llm.model:
@@ -433,7 +433,7 @@ def _coordinator(app, workers):
     return decide
 
 
-def _after_run(app, planner_state):
+def after_run(app, planner_state):
     """一件事做完：存运行记录，再给用过的经验记一笔。"""
     log = _run_log(app)
 

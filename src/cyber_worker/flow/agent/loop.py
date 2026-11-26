@@ -30,8 +30,8 @@ from cyber_worker.flow.agent.capture import (
 )
 from cyber_worker.flow.agent.common import (
     HOLD_NOTE,
-    _submits,
     remember_viewed,
+    submits,
 )
 from cyber_worker.flow.agent.context import TaskState, Turn
 from cyber_worker.flow.agent.guards.chain import Guards
@@ -43,7 +43,7 @@ from cyber_worker.flow.agent.jobs import (
     THOUGHT_CHARS,
 )
 from cyber_worker.flow.agent.recording import (
-    _Recording,
+    Recording,
 )
 from cyber_worker.flow.agent.state import (
     Run,
@@ -51,12 +51,12 @@ from cyber_worker.flow.agent.state import (
 )
 from cyber_worker.flow.agent.tools import control as _control  # noqa: F401  登记交差、提问、交给审核这几个工具
 from cyber_worker.flow.agent.tools.flows import (  # noqa: F401
-    _MOVE_KEYS,
     FLOW_NAME,
+    MOVE_KEYS,
     MOVES_ONLY,
-    _uses,
     just_moves,
     replay_note,
+    uses,
 )
 
 LINGER = 0.5  # 做完以后虚拟屏再留多久，让最后一帧是结果
@@ -413,7 +413,7 @@ class AgentLoop:
             run.task = True
             self.version += 1
         looked = False  # 「查流程」这一步：真要动手才显示，打个招呼不用
-        st.rec = _Recording()  # 这次新建走过的每一步：存下来就是用户在应用页看到的流程
+        st.rec = Recording()  # 这次新建走过的每一步：存下来就是用户在应用页看到的流程
         guards = Guards(effort.tries(self.grit))  # 打转、卡住、第几次尝试、题目变了……
         steers = st.steers
         st.ready = st.driver is not None  # 留着的程序：开着就能接着做
@@ -557,7 +557,7 @@ class AgentLoop:
             singles = singles + 1 if d.tool in ("press_key", "click") else 0
             if singles == SINGLE_PRESSES:  # 只提醒一次：探路时一下一下按也是正常的
                 done.append(BATCH_HINT)
-            if _submits({"tool": d.tool, "args": a}, dict(seen)) and not self._inbox.empty():
+            if submits({"tool": d.tool, "args": a}, dict(seen)) and not self._inbox.empty():
                 done.append(HOLD_NOTE)  # 发出去之前用户又说话了：先听他说，可能是要改内容
                 continue
             self._act(run, d, st.driver, st.screen, st.variables, done, dict(seen), st.rec if st.building else None)

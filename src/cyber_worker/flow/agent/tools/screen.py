@@ -22,7 +22,6 @@ from cyber_worker.flow.agent.base import (
     Rect,
 )
 from cyber_worker.flow.agent.common import (
-    _SUBMIT_LIKE,
     DRAG_HOLD,
     HOLD_NOTE,
     NEW_TEXT_CHARS,
@@ -30,15 +29,16 @@ from cyber_worker.flow.agent.common import (
     PRESS_GAP,
     REPEAT_PROGRESS,
     SETTLE,
-    _human_drag,
-    _on_screen,
-    _plain_key,
-    _Sub,
-    _submits,
+    SUBMIT_LIKE,
+    Sub,
+    human_drag,
     new_texts,
+    on_screen,
+    plain_key,
+    submits,
 )
 from cyber_worker.flow.agent.recording import (
-    _Recording,
+    Recording,
 )
 from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.secrets import (
@@ -347,7 +347,7 @@ class ScreenTools:
         return driver, screen, ready
 
     def _act(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], planned: dict,
-             rec: _Recording | None) -> None:
+             rec: Recording | None) -> None:
         """动手前再看一眼：模型决定时看到的那个控件变了，就不做，让它看新的画面重新决定。"""
         if d.tool == "press_key" and self._map is not None:  # 按方向键：程序记下走到了哪
             before = [t for _, t in driver.elements()]
@@ -357,7 +357,7 @@ class ScreenTools:
         self._act_now(run, d, driver, screen, variables, done, planned, rec)
 
     def _act_now(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], planned: dict,
-                 rec: _Recording | None) -> None:
+                 rec: Recording | None) -> None:
         if getattr(d, "quick", False):  # 连按不看控件，也不等反应：这一串的最后一下才看结果
             self._tap(run, d, driver, done, rec)
             return
@@ -425,7 +425,7 @@ class ScreenTools:
             return f"{names[tool]} 失败：{e}"
         return names[tool]
 
-    def _tap(self, run: Run, d, driver: Driver, done: list[str], rec: _Recording | None) -> None:
+    def _tap(self, run: Run, d, driver: Driver, done: list[str], rec: Recording | None) -> None:
         key = str(d.args.get("key", ""))
         step = self._begin(run, f"按 {key}", d.think, "key")
         self._check()
@@ -446,7 +446,7 @@ class ScreenTools:
                 rec.steps.append(Recorded(step.name, shot, key=key.casefold()))
 
     def _agent_step(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], seen: dict,
-                    rec: _Recording | None = None) -> None:
+                    rec: Recording | None = None) -> None:
         a = d.args
         if d.tool == "click":
             ref = str(a.get("target", ""))
@@ -530,9 +530,9 @@ class ScreenTools:
                     sx, sy = driver_rect[0] + driver_rect[2] / 2, driver_rect[1] + driver_rect[3] / 2
                     tx, ty = to_rect[0] + to_rect[2] / 2, to_rect[1] + to_rect[3] / 2
                     driver.mouse_event("down", sx, sy)
-                    step.action, step.drag = "drag", _on_screen(screen, sx, sy)
+                    step.action, step.drag = "drag", on_screen(screen, sx, sy)
                     took = self._mark(step, screen, to_rect)
-                    _human_drag(driver, self._sleep, sx, sy, tx - sx, ty - sy, seconds=took)
+                    human_drag(driver, self._sleep, sx, sy, tx - sx, ty - sy, seconds=took)
                     self._sleep(DRAG_HOLD)
                     driver.mouse_event("up", tx, ty)
                     step.hit = True
@@ -608,7 +608,7 @@ class ScreenTools:
         # 没起作用的不录：回放时不该再做一遍。提交一类的按钮例外：成功了常常没有提示，不录它流程就少了最要紧的一步
         if rec and shot is not None and d.tool == "scroll" and planner.fraction(a.get("to")) is not None:
             pass  # 滚到某个位置是按这次的内容估的，回放时内容长短不同，不存
-        elif rec and shot is not None and (not same or (d.tool == "click" and _SUBMIT_LIKE.search(label or ""))):
+        elif rec and shot is not None and (not same or (d.tool == "click" and SUBMIT_LIKE.search(label or ""))):
             if d.tool == "click" and (button != "left" or count != 1 or hold or mods):
                 rec.gesture(step.name, shot, "click", driver_rect, button=button, count=count, hold=hold, modifiers=list(mods))
             elif d.tool in ("hover", "drag"):
@@ -674,15 +674,15 @@ def _do_steps(rt, c: Turn) -> None:
     planned, areas = dict(c.seen), {}
     batch = c.args.get("list") or []  # 不限步数：失败、点了没反应、用户插话、急停都会停下
     for i, one in enumerate(batch):
-        if _submits(one, planned) and not rt._inbox.empty():
+        if submits(one, planned) and not rt._inbox.empty():
             done.append(HOLD_NOTE)
             break
         if c.typed_check(one):
             break
         if len(batch) >= REPEAT_PROGRESS:
             rt._progress(run, card_progress(f"第 {i + 1} / {len(batch)} 步", done=i, total=len(batch)))
-        sub = _Sub(str(one.get("tool", "")), one.get("args") or {}, c.d.think,
-                   i + 1 < len(batch) and _plain_key(one) and _plain_key(batch[i + 1]))
+        sub = Sub(str(one.get("tool", "")), one.get("args") or {}, c.d.think,
+                   i + 1 < len(batch) and plain_key(one) and plain_key(batch[i + 1]))
         if sub.tool == "click_look":  # 按看到的点也能连着做（「依次点击：足球、甜甜圈、蝴蝶」）
             if c.rec is not None:
                 c.rec.unreplayable = True

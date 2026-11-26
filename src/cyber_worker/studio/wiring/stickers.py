@@ -17,7 +17,7 @@ from cyber_worker.infra.text.bge import Bge
 STICKERS = "stickers"  # 表情包库：user_data/stickers（图片 + index.json），做好的图在 .made 里
 
 
-class _StickerKit:
+class StickerKit:
     """表情包：库（按意思粗筛）+ 后台换字。库和按意思找的模型都在本机才发；缺了就只发字（模型要先问过用户再下）。"""
 
     def __init__(self, app: App) -> None:

@@ -16,26 +16,26 @@ from cyber_worker.flow.io.mac.app_changes import (
     AX_POLLS,
 )
 from cyber_worker.flow.io.mac.app_read import (
-    _INPUTS,
+    INPUTS,
     LABEL_CHARS,
 )
 from cyber_worker.flow.io.mac.ax import (
     AX_BUSY,
     AX_TIMEOUT,
-    _inside,
-    _press,
-    _secure,
-    _selection,
-    _Spot,
-    _text_of,
-    _walk,
-    _within,
+    Spot,
+    ax_press,
+    inside,
+    rect_within,
+    secure,
+    selection,
+    text_of,
+    walk,
 )
 from cyber_worker.flow.io.mac.programs import (
-    _front_bundle,
+    front_bundle,
 )
 from cyber_worker.flow.io.mac.system import (
-    _MODS,
+    MODS,
     key_event,
 )
 from cyber_worker.flow.io.mac_post import HOLD_PRIMER_GAP, Gesture
@@ -52,7 +52,7 @@ NAMES = {**{d: (d,) for d in "0123456789"},
          "全部清除": ("全部清除", "All Clear", "清除", "Clear")}
 
 
-_FRONT = threading.Lock()  # 把程序换到前台做一下：几个帮手不能同时换，不然前台被抢来抢去
+FRONT = threading.Lock()  # 把程序换到前台做一下：几个帮手不能同时换，不然前台被抢来抢去
 
 
 HOLD_KEY_MAX = 10.0  # 按住一个键最多多久
@@ -61,7 +61,7 @@ HOLD_KEY_MAX = 10.0  # 按住一个键最多多久
 CONTENT_POINTS = 200  # 找内容在哪时最多看这么多个控件
 
 
-_BUTTONS = {"left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp,
+BUTTONS = {"left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp,
                      Quartz.kCGEventLeftMouseDragged),
             "right": (Quartz.kCGMouseButtonRight, Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp,
                       Quartz.kCGEventRightMouseDragged),
@@ -90,15 +90,15 @@ class InputMixin:
     def click(self, ref: str) -> None:
         """只有确实没按上才换办法。按下去了但画面没变是「不确定」：可能只是程序慢，再点一次可能发两遍、把勾选又关掉。"""
         element = self._element(ref)
-        if isinstance(element, _Spot):  # 截图上认出来的：点那个位置（往窗口发真实的点击，不动你的鼠标）
+        if isinstance(element, Spot):  # 截图上认出来的：点那个位置（往窗口发真实的点击，不动你的鼠标）
             x, y, w, h = element.rect
             self._click_in_window(x + w / 2, y + h / 2)
             return
-        if ax._attr(element, "AXRole") in _INPUTS:
+        if ax.attr(element, "AXRole") in INPUTS:
             ax.AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
             self._input, self._fresh, self._unsure = element, True, None
             return
-        rect = ax._rect(element)
+        rect = ax.frame_of(element)
         again = self._unsure == element
         self._unsure = None
         if again and rect is not None:  # 模型看过画面，确认上一下没起作用：有的按钮要程序在前台才响应
@@ -106,7 +106,7 @@ class InputMixin:
             self._while_front(lambda: self._click_in_window(x, y))
             return
         before = self._looks()
-        pressed = _press(element)
+        pressed = ax_press(element)
         if self._changed(before):
             return
         # 用 iOS 技术做的程序（比如时钟）说按了却没反应，只有它们才接着试
@@ -149,12 +149,12 @@ class InputMixin:
         if app is None:
             act()
             return
-        with _FRONT:
+        with FRONT:
             self._front_now(app, act)
 
     @staticmethod
     def _front_now(app, act) -> None:
-        front = _front_bundle()
+        front = front_bundle()
         try:
             app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
             time.sleep(0.15)
@@ -170,10 +170,10 @@ class InputMixin:
         g = self._gesture_at(x, y)
         if g is None:
             return False
-        code, down, up, _ = _BUTTONS[button]
+        code, down, up, _ = BUTTONS[button]
         flags = 0
         for mod in mods:
-            flags |= _MODS.get(mod.casefold(), 0)
+            flags |= MODS.get(mod.casefold(), 0)
         g.focus()
         if count == 1:  # 双击的第二下不再垫一下：中间多一次按下就不算双击了
             g.prime((x, y))
@@ -186,7 +186,7 @@ class InputMixin:
         """发给 (x, y) 处这个程序的窗口（弹出的小窗口在主窗口前面）；都不在那里就发给主窗口。"""
         listed = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
         mine = [w for w in listed if w.get("kCGWindowOwnerPID") == self._pid and w.get("kCGWindowLayer") == 0]
-        hit = next((w for w in mine if _inside(w["kCGWindowBounds"], x, y)), None)
+        hit = next((w for w in mine if inside(w["kCGWindowBounds"], x, y)), None)
         if hit is None:
             try:
                 hit = self._cg_window()
@@ -209,8 +209,8 @@ class InputMixin:
         for _ in range(5):
             if err != 0 or element is None:
                 break
-            role = ax._attr(element, "AXRole")
-            if role in _INPUTS:
+            role = ax.attr(element, "AXRole")
+            if role in INPUTS:
                 ax.AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
                 self._input, self._fresh = element, True
                 return
@@ -224,7 +224,7 @@ class InputMixin:
                     if not self._changed(before):
                         self._while_front(lambda: self._click_in_window(x, y))
                 return
-            element = ax._attr(element, "AXParent")
+            element = ax.attr(element, "AXParent")
         if self._click_in_window(x, y):
             return
         raise LiveError("这个位置上没有能按的东西，窗口可能变了")
@@ -235,8 +235,8 @@ class InputMixin:
             return
         key = CHAR_KEYS.get(ch) or ch
         wanted = NAMES.get(key, (key,))
-        found = _walk(self._win, lambda e: ax._attr(e, "AXRole") == "AXButton"
-                      and (ax._attr(e, "AXDescription") in wanted or ax._attr(e, "AXTitle") in wanted))
+        found = walk(self._win, lambda e: ax.attr(e, "AXRole") == "AXButton"
+                      and (ax.attr(e, "AXDescription") in wanted or ax.attr(e, "AXTitle") in wanted))
         if not found:
             raise LiveError(f"这个窗口没有能输入的地方，也没有「{ch}」这个键")
         if ax.AX.AXUIElementPerformAction(found[0], "AXPress") != 0:
@@ -246,12 +246,12 @@ class InputMixin:
         """写完对一遍：框里没有这段字就返回框里现在的内容；对得上或读不了返回 None。"""
         if self._input is None:
             return None
-        if _secure(self._input):  # 密码框看不到字：只对个数（读不到就不对）
-            value = ax._attr(self._input, "AXValue")
+        if secure(self._input):  # 密码框看不到字：只对个数（读不到就不对）
+            value = ax.attr(self._input, "AXValue")
             return None if not isinstance(value, str) or not value or len(value) == len(text) else "•" * len(value)
         deadline = time.monotonic() + READ_BACK_WAIT
         while True:
-            value = ax._attr(self._input, "AXValue")
+            value = ax.attr(self._input, "AXValue")
             if not isinstance(value, str) or normalize(text) in normalize(value):
                 return None
             if time.monotonic() > deadline:
@@ -260,11 +260,11 @@ class InputMixin:
 
     def type_char(self, ch: str) -> None:
         self._unsure = None
-        if self._input is not None and ax._attr(self._input, "AXRole") is None:
+        if self._input is not None and ax.attr(self._input, "AXRole") is None:
             self._input = None  # 记着的框已经不在了（网页换了、弹窗关了）：当没点过
         if self._input is None:  # 没点过输入框：窗口里只有一个就用它（网页里只看网页的，浏览器的地址栏不算）
             page = self._page() if self._web() else None
-            inputs = _walk(page if page is not None else self._win, lambda e: ax._attr(e, "AXRole") in _INPUTS)
+            inputs = walk(page if page is not None else self._win, lambda e: ax.attr(e, "AXRole") in INPUTS)
             if not inputs:
                 self._press_key_button(ch)
                 return
@@ -278,22 +278,22 @@ class InputMixin:
             self._post_text(ch)
             time.sleep(0.03)
             return
-        if _secure(self._input):  # 密码框读回来是圆点：接着写的是自己记着的那段，不是读到的
+        if secure(self._input):  # 密码框读回来是圆点：接着写的是自己记着的那段，不是读到的
             self._secret = ("" if self._fresh else self._secret) + ch
             self._fresh = False
             err = ax.AX.AXUIElementSetAttributeValue(self._input, "AXValue", self._secret)
             if err != 0:
                 raise LiveError("这个输入框写不进去")
             return
-        value = ax._attr(self._input, "AXValue")
+        value = ax.attr(self._input, "AXValue")
         kept = "" if self._fresh or not isinstance(value, str) else value  # 点进去后第一个字替换旧内容（字典会留着上次查的词）
         self._fresh = False
-        picked = _selection(self._input, kept)
+        picked = selection(self._input, kept)
         caret = None
         if picked is not None:  # 有选中（比如全选过）：像真键盘一样，新字替换选中的那段
             start, length = picked
             kept, caret = kept[:start] + ch + kept[start + length:], start + len(ch)
-        elif self._caret is not None and _selection(self._input, kept, empty=True) == (self._caret, 0):
+        elif self._caret is not None and selection(self._input, kept, empty=True) == (self._caret, 0):
             start = self._caret  # 上一下替换在中间：光标是自己放的，接着在那里插
             kept, caret = kept[:start] + ch + kept[start:], start + len(ch)
         else:
@@ -356,14 +356,14 @@ class InputMixin:
 
     def _center(self, ref: str | None = None) -> tuple[float, float]:
         rect = self.rect(ref) if ref else None
-        rect = rect or ax._rect(self._win)
+        rect = rect or ax.frame_of(self._win)
         return (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
 
     def _content_point(self) -> tuple[float, float]:
         """内容在哪：上次读到的画面上那些控件的中间（取中位数，标题栏、输入框这类边上的不会把它拉偏）。没有就窗口中间。"""
-        win = ax._rect(self._win) if self._win is not None else None
+        win = ax.frame_of(self._win) if self._win is not None else None
         centers = [(r[0] + r[2] / 2, r[1] + r[3] / 2) for e in list(self._seen.values())[:CONTENT_POINTS]
-                   if (r := ax._rect(e)) is not None and r[2] > 0 and r[3] > 0 and (win is None or _within(r, win))]
+                   if (r := ax.frame_of(e)) is not None and r[2] > 0 and r[3] > 0 and (win is None or rect_within(r, win))]
         if not centers:
             return self._center()
         xs, ys = sorted(c[0] for c in centers), sorted(c[1] for c in centers)
@@ -376,18 +376,18 @@ class InputMixin:
             if element is None:
                 return
             ax.AX.AXUIElementSetMessagingTimeout(element, AX_TIMEOUT)
-            if ax.AX.AXUIElementSetAttributeValue(element, "AXFocused", True) == 0 and ax._attr(element, "AXFocused"):
+            if ax.AX.AXUIElementSetAttributeValue(element, "AXFocused", True) == 0 and ax.attr(element, "AXFocused"):
                 return
-            element = ax._attr(element, "AXParent")
+            element = ax.attr(element, "AXParent")
 
     def focus_note(self) -> str:
         """键盘焦点在哪：翻页只滚有焦点的那一块，模型要知道。"""
-        focused = ax._attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement")
+        focused = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement")
         if focused is None:
             return ""
-        role = ax._attr(focused, "AXRole")
-        name = _text_of(focused).strip()
-        if role in _INPUTS:
+        role = ax.attr(focused, "AXRole")
+        name = text_of(focused).strip()
+        if role in INPUTS:
             return f"键盘焦点在输入框「{name[:20]}」，要翻内容就在 scroll 的 target 写那块内容里的一段字"
         return f"键盘焦点在「{name[:20]}」" if name else ""
 
@@ -446,7 +446,7 @@ class InputMixin:
 
     def mouse_event(self, kind: str, x: float, y: float, button: str = "left") -> None:
         """按下、拖着走、松开（长按和拖动用）。按下时开始一个手势，拖动和松开沿用它（同一个窗口、同一个编号）。"""
-        code, down, up, moved = _BUTTONS[button]
+        code, down, up, moved = BUTTONS[button]
         g = self._held if kind != "down" else None
         if g is None:
             g = self._gesture_at(x, y)

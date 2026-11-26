@@ -6,7 +6,7 @@ from cyber_worker.engine import choice, cite
 from cyber_worker.flow.agent.base import LiveError
 from cyber_worker.flow.agent.guards.finish import before_finish, drop_pointers
 from cyber_worker.flow.agent.registry import Turn, tool
-from cyber_worker.flow.agent.tools.flows import _uses, just_moves
+from cyber_worker.flow.agent.tools.flows import just_moves, uses
 
 NO_ANSWER_NOTE = "等了一阵没等到你回答，这件事先停在这儿；想接着做再跟我说"
 
@@ -43,7 +43,7 @@ def _do_finish(rt, c: Turn) -> None:
             if kept:
                 st.saved_flow = rt._library.save_built(
                     st.building, rec.app, rec.geo, rec.reference, rec.anchor(st.driver), kept,
-                    variables=tuple(v for v in st.variables if _uses(kept, v)), description=st.description)
+                    variables=tuple(v for v in st.variables if uses(kept, v)), description=st.description)
         except (LiveError, ValueError, OSError):
             st.saved_flow = ""  # 没存上不影响回答
     if run.cards:

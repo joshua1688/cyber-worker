@@ -72,11 +72,11 @@ from cyber_worker.studio.state import Studio
 
 # 旧的导入路径照用：这些名字已经搬走
 from cyber_worker.studio.wiring.planner import (
-    _about_videos,  # noqa: F401  旧的导入路径
-    _after_run,
-    _coordinator,
-    _learn_choices,
-    _planner,
+    about_videos,  # noqa: F401  旧的导入路径
+    after_run,
+    coordinator,
+    learn_choices,
+    planner,
 )
 
 STATIC = Path(__file__).parent / "static"
@@ -340,7 +340,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio = Studio(app, run_idle_sec=studio_cfg.run_idle_sec if run_idle_sec is None else run_idle_sec,
                               record_delays=studio_cfg.record_delays, record_append=studio_cfg.record_append)
     planner_state: dict = {}
-    step, judge, learn, tidy, lessons, chat, reach = _planner(app, planner_state)
+    step, judge, learn, tidy, lessons, chat, reach = planner(app, planner_state)
     api.state.studio.sticker_jobs = planner_state["stickers"]  # 表情包换好字的图：routes/stickers 从这里取
     workers = WorkerStore()
     holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
@@ -360,11 +360,11 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         service.add = review_add
     api.state.studio.live = LiveRunner(app.live, StudioLibrary(api.state.studio), cancel_error=Cancelled,
                                        agent=app.live_agent, plan=step, judge=judge, learn=learn, tidy=tidy, lessons=lessons,
-                                       chat=chat, reach=reach, record=_after_run(app, planner_state),
+                                       chat=chat, reach=reach, record=after_run(app, planner_state),
                                        read_text=_reader(app), review=service.add if service else None,
                                        motion=lambda: bool(app.effects and app.effects.enabled),
                                        game=_game_env(app) if sys.platform == "darwin" else None,
-                                       route=_coordinator(app, workers), icons={k: w.icon for k, w in workers.kinds.items()})
+                                       route=coordinator(app, workers), icons={k: w.icon for k, w in workers.kinds.items()})
     api.state.studio.live.keep_display = app.config.assistant.keep_virtual_display
     if sys.platform == "darwin":  # 剪贴板：读用户复制的字、放长文字进去粘贴
         from cyber_worker.flow.io import mac_live
@@ -419,7 +419,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     if app.llm is not None:  # 以前分析的视频补写总结：没事干时在后台一个个补（按内容找视频靠它）
         threading.Thread(target=api.state.studio.live.backfill_summaries, args=(threading.Event(),), daemon=True,
                          name="backfill-summaries").start()
-    _learn_choices(app, api.state.studio, planner_state)
+    learn_choices(app, api.state.studio, planner_state)
     api.state.studio.scene = api.state.studio.live.scene = _scene(api.state.studio)
     api.state.studio.live.scene_for = _scene_for(api.state.studio)
     holder["live"] = planner_state["live"] = api.state.studio.live

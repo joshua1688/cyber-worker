@@ -13,38 +13,38 @@ from Foundation import NSAppleEventDescriptor
 from cyber_worker.flow.io.mac import ax
 
 
-def _web_page(window):
+def web_page(window):
     """窗口里正在显示的网页（地址是 http(s) 的那一块，浏览器自己的地址栏也是网页，不算）。"""
     stack, seen = [window], 0
     while stack and seen < CONTENT_NODES:
         element, seen = stack.pop(), seen + 1
-        if ax._attr(element, "AXRole") == "AXWebArea":
-            url = str(ax._attr(element, "AXURL") or "")
+        if ax.attr(element, "AXRole") == "AXWebArea":
+            url = str(ax.attr(element, "AXURL") or "")
             if url.startswith(("http://", "https://")):
                 return element
             continue
-        stack.extend(reversed(ax._attr(element, "AXChildren") or []))
+        stack.extend(reversed(ax.attr(element, "AXChildren") or []))
     return None
 
 
-def _content_start(page):
+def content_start(page):
     """网页正文从哪开始：先看网页标的「正文」（main 区域），没标就用级别最高的第一个标题。都没有就是 None。"""
     stack, seen, heading, level = [page], 0, None, 99
     while stack and seen < CONTENT_NODES:
         element, seen = stack.pop(), seen + 1
-        role = ax._attr(element, "AXRole")
-        if ax._attr(element, "AXSubrole") == "AXLandmarkMain":
+        role = ax.attr(element, "AXRole")
+        if ax.attr(element, "AXSubrole") == "AXLandmarkMain":
             return element
         if role == "AXHeading":
-            n = ax._attr(element, "AXValue")
+            n = ax.attr(element, "AXValue")
             n = n if isinstance(n, int) and n > 0 else 6
             if n < level:
                 heading, level = element, n
-        stack.extend(reversed(ax._attr(element, "AXChildren") or []))
+        stack.extend(reversed(ax.attr(element, "AXChildren") or []))
     return heading
 
 
-def _four(code: str) -> int:
+def four(code: str) -> int:
     return int.from_bytes(code.encode(), "big")
 
 
@@ -54,15 +54,15 @@ def open_url_in(pid: int, url: str) -> bool:
     try:
         target = NSAppleEventDescriptor.descriptorWithProcessIdentifier_(pid)
         event = NSAppleEventDescriptor.appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID_(
-            _four("GURL"), _four("GURL"), target, -1, 0)
-        event.setParamDescriptor_forKeyword_(NSAppleEventDescriptor.descriptorWithString_(url), _four("----"))
+            four("GURL"), four("GURL"), target, -1, 0)
+        event.setParamDescriptor_forKeyword_(NSAppleEventDescriptor.descriptorWithString_(url), four("----"))
         _reply, error = event.sendEventWithOptions_timeout_error_(GURL_NO_REPLY, GURL_TIMEOUT, None)
     except Exception:  # noqa: BLE001 —— 发不出去就退回 open 命令
         return False
     return error is None
 
 
-def _flat(text: str) -> str:
+def collapse_spaces(text: str) -> str:
     return " ".join(text.split())
 
 
@@ -72,7 +72,7 @@ QUOTE_PIECE = 10  # 整句对不上时，至少这么多个字连着对得上才
 QUOTE_PART = 0.5  # 而且至少是整句的这么多
 
 
-def _skeleton(text: str) -> tuple[str, list[int]]:
+def skeleton(text: str) -> tuple[str, list[int]]:
     """只留字和数字（全角半角、大小写一样；空白、标点都不算），和每个字在原文里的位置：
     模型抄的原句常把弯引号写成直的、「...」写成「…」、换了空格，这些不该让它对不上。"""
     out, where = [], []
@@ -91,8 +91,8 @@ def quote_span(text: str, quote: str) -> tuple[int, int] | None:
     at = text.find(quote)
     if at >= 0:
         return units(text[:at]), units(quote)
-    bones, where = _skeleton(text)
-    want, _ = _skeleton(quote)
+    bones, where = skeleton(text)
+    want, _ = skeleton(quote)
     if not want or not bones:
         return None
     lo, n = bones.find(want), len(want)
@@ -118,20 +118,20 @@ def host_of(url: str) -> str:
 OWN_BROWSER, OWN_BROWSER_NAME = "com.cyberworker.browser", "赛博打工人浏览器"
 
 
-_browser_app: Path | None = None  # 助手自己的浏览器（studio/cover 编的 .app）；没编好就退回 Safari
+browser_app: Path | None = None  # 助手自己的浏览器（studio/cover 编的 .app）；没编好就退回 Safari
 
 
 def use_browser(app: Path | None) -> None:
     """打开网址用助手自己的浏览器（不碰用户的浏览器，每次全新）。工作室编好以后告诉这里。"""
-    global _browser_app
-    _browser_app = app
+    global browser_app
+    browser_app = app
 
 
 def browser() -> tuple[str, Path | None]:
     """打开网址用哪个浏览器：(bundle id, 自己的浏览器的 .app；用 Safari 时是 None)。
     Safari 是退路：它的网页内容读得到控件（Chrome 不改启动设定读不到）。"""
-    if _browser_app is not None and (_browser_app / "Contents/MacOS").is_dir():
-        return OWN_BROWSER, _browser_app
+    if browser_app is not None and (browser_app / "Contents/MacOS").is_dir():
+        return OWN_BROWSER, browser_app
     return SAFARI, None
 
 
@@ -141,10 +141,10 @@ GURL_NO_REPLY, GURL_TIMEOUT = 0x1 | 0x8, 5.0  # 打开网址事件：不等回�
 CONTENT_NODES = 3000  # 找正文最多看多少个控件
 
 
-_DOWNLOAD_WORD = re.compile(r"^\s*(?:下载|download|保存|save)", re.I)  # 以它开头：「下载 1」「Download PDF」，不是「某某下载器」
+DOWNLOAD_WORD = re.compile(r"^\s*(?:下载|download|保存|save)", re.I)  # 以它开头：「下载 1」「Download PDF」，不是「某某下载器」
 
 
-_MEDIA_QUERY = re.compile(r"mime_type=(?:video|audio)|[?&](?:response-content-disposition|attachment)=", re.I)
+MEDIA_QUERY = re.compile(r"mime_type=(?:video|audio)|[?&](?:response-content-disposition|attachment)=", re.I)
 
 
 def downloadable(url: str, label: str = "") -> bool:
@@ -153,12 +153,12 @@ def downloadable(url: str, label: str = "") -> bool:
     from cyber_worker.flow.media.browser_downloads import KINDS
     path = urllib.parse.urlparse(url).path.lower()
     ext = "." + path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
-    if (ext and any(ext in exts for exts in KINDS.values())) or path.endswith(".m3u8") or _MEDIA_QUERY.search(url):
+    if (ext and any(ext in exts for exts in KINDS.values())) or path.endswith(".m3u8") or MEDIA_QUERY.search(url):
         return True
-    return bool(_DOWNLOAD_WORD.search(label)) and ext not in (".html", ".htm", ".php", ".asp", ".aspx", ".jsp")
+    return bool(DOWNLOAD_WORD.search(label)) and ext not in (".html", ".htm", ".php", ".asp", ".aspx", ".jsp")
 
 
-def _tell_browser(url: str) -> None:
+def tell_browser(url: str) -> None:
     """给助手自己的浏览器发一条指令（cwbrowser://…，由 application(_:open:) 收）。"""
     _, app = browser()
     if app is not None:

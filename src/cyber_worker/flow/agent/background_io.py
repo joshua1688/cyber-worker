@@ -19,7 +19,7 @@ MOVE_TIME = 0.12  # 先告诉页面目标在哪，光标滑过去这么久，到
 DOUBLE_SEC = 2.0  # 回放时同一个位置连着两下算双击（两下之间有等待，这里放宽）
 
 
-class _Gate:
+class Gate:
     """回放的闸门：你用着电脑也不打断（走的是后台，不抢鼠标键盘），只听「停下」和急停。"""
 
     def __init__(self, cancelled: threading.Event, cancel_error: type[Exception]) -> None:

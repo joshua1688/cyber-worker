@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cyber_worker.engine.planner.checks import _RISKY, _SEND_WORD, ZOOM_MAX, ZOOMED, rule
+from cyber_worker.engine.planner.checks import RISKY, SEND_WORD, ZOOM_MAX, ZOOMED, rule
 from cyber_worker.engine.planner.situation import Rejected, Situation
 
 
@@ -21,7 +21,7 @@ def _click_look(tool: str, args: dict, s: Situation) -> dict:
     if not look and not looks and not str(args.get("task") or "").strip():
         raise Rejected("click_look 要写 look：要点的是画面上什么样的东西（有汽车的图片、左边第二张照片）；"
                        "依次点几样写 looks；画面上是一道要点图的题就把题目原文抄进 task")
-    if any(_RISKY.search(x) or _SEND_WORD.search(x) for x in (look, *looks)):
+    if any(RISKY.search(x) or SEND_WORD.search(x) for x in (look, *looks)):
         raise Rejected("发送、付钱、删除这类按钮有编号就按编号点，不按看到的点")
     return args
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cyber_worker.engine.planner.checks import _WEB, _squeeze, _sum_from_said, asked_times, rule
+from cyber_worker.engine.planner.checks import WEB, asked_times, rule, squeeze, sum_from_said
 from cyber_worker.engine.planner.situation import Rejected, Situation
 
 
@@ -27,10 +27,10 @@ def _reuse_flow(tool: str, args: dict, s: Situation) -> dict:
     if ran >= (1 if op.sends else asked_times(s)):  # 发出去的东西，说了几遍也只发一次
         raise Rejected(f"这句话要的「{op.name}」已经成功做了 {ran} 次，这就是用户要的，再做会发两次。"
                        "用 finish 直接说做好了什么，不要提重复的事")
-    said = _squeeze(" ".join([s.task, *s.steers, *(x for pair in s.history for x in pair)]))
+    said = squeeze(" ".join([s.task, *s.steers, *(x for pair in s.history for x in pair)]))
     # 不发东西的流程里，要打开哪个网页由你来定（搜索网址是你拿用户的问题拼的，写不成原话）：只是去看，不算编内容
-    made_up = [k for k, v in inputs.items() if _squeeze(str(v)) not in said
-               and (op.sends or not (_sum_from_said(_squeeze(str(v)), said) or _WEB.match(str(v).strip())))]
+    made_up = [k for k, v in inputs.items() if squeeze(str(v)) not in said
+               and (op.sends or not (sum_from_said(squeeze(str(v)), said) or WEB.match(str(v).strip())))]
     if made_up:  # 内容要来自用户这句话，不能是模型编的；用户亲口说的就是确认，模型写的要进审核
         hint = "这是要发出去的内容，用 to_review 放进审核" if op.sends else "不确定就用 ask_user 问"
         raise Rejected(f"这些变量的内容不是用户说的：{'、'.join(made_up)}。{hint}")

@@ -7,15 +7,15 @@ from collections.abc import Callable
 
 from cyber_worker.flow.io.mac import ax
 from cyber_worker.flow.io.mac.ax import (
-    _Look,
-    _text_of,
-    _toggle_mark,
+    Look,
     differs,
+    text_of,
+    toggle_mark,
 )
 from cyber_worker.flow.io.mac.watch import (
     AXWatch,
-    _merge_boxes,
     change_note,
+    merge_boxes,
 )
 from cyber_worker.flow.live import Rect
 from cyber_worker.flow.vision.change import ChangeFeed, overlaps
@@ -111,7 +111,7 @@ class ChangesMixin:
         """这一下操作以后，这个窗口里哪几块像素变了（屏幕上的点，合并过）。没接画面流就 None。"""
         if self._pixels is None:
             return None
-        return _merge_boxes([c.box for c in self._feed.since(self._mark, self._region())
+        return merge_boxes([c.box for c in self._feed.since(self._mark, self._region())
                              if c.source == "pixels" and c.box is not None])
 
     def _pixel_notes(self, boxes: list[Rect]) -> list[str]:
@@ -119,7 +119,7 @@ class ChangesMixin:
         if not boxes or win is None or self._pixels is None or self._before is None:
             return []
         out, area = [], win[2] * win[3]
-        for box in _merge_boxes(boxes)[:CHANGE_REGIONS]:
+        for box in merge_boxes(boxes)[:CHANGE_REGIONS]:
             if box[2] < CHANGE_MIN and box[3] < CHANGE_MIN:
                 continue
             share = box[2] * box[3] / area if area else 1.0
@@ -132,13 +132,13 @@ class ChangesMixin:
             out.append(f"{self._name_of(box, win)}{kind.detail}")
         return out
 
-    def _looks(self) -> _Look:
+    def _looks(self) -> Look:
         """窗口现在显示什么：按完比一比，就知道程序是不是真的有反应。"""
-        look = _Look(f"{_text_of(e)}{_toggle_mark(e, role)}" for e, role, _ in self._read())
+        look = Look(f"{text_of(e)}{toggle_mark(e, role)}" for e, role, _ in self._read())
         look.whole = self._complete
         return look
 
-    def _changed(self, before: _Look, look: Callable[[], _Look] | None = None) -> bool:
+    def _changed(self, before: Look, look: Callable[[], Look] | None = None) -> bool:
         """按完程序有没有反应：一变就走，一直没变才等满。收得到通知时，来了一阵变化先等它安静下来再比
         （网页、弹窗还在出来时就比，常比出「没变」或半截画面）；没来通知照样按时比一次（有的变化不发通知）。"""
         heard, after, settled = self._heard_anything(), self._mark, False
@@ -153,9 +153,9 @@ class ChangesMixin:
                 return True
         return False
 
-    def _view(self) -> _Look:
+    def _view(self) -> Look:
         """画面上看得见的是什么、在哪：滚动不改网页上的字，只改露出来的是哪一段、在什么位置。"""
-        look = _Look(f"{_text_of(e)}@{(ax._rect(e) or (0, 0))[1]:.0f}" for e, _role, _ in self._read(visible=True))
+        look = Look(f"{text_of(e)}@{(ax.frame_of(e) or (0, 0))[1]:.0f}" for e, _role, _ in self._read(visible=True))
         look.whole = self._complete
         return look
 
@@ -165,18 +165,18 @@ class ChangesMixin:
         page = self._page() if self._win is not None and self._web() else None
         if page is None:
             return None
-        return not ax._attr(page, "AXLoaded") or self._stop_shown(page)
+        return not ax.attr(page, "AXLoaded") or self._stop_shown(page)
 
     def _stop_shown(self, page) -> bool:
         """浏览器工具栏上有「停止」按钮（正在加载时刷新按钮变成它）。只看网页以外的地方（工具栏），网页里的不算。"""
-        todo, left = list(ax._attr(self._win, "AXChildren") or []), STOP_NODES
+        todo, left = list(ax.attr(self._win, "AXChildren") or []), STOP_NODES
         while todo and left > 0:  # 广度优先，跳过网页那一整块（进去就是几千个控件）
             e = todo.pop(0)
             left -= 1
             if e == page:
                 continue
-            label = str(ax._attr(e, "AXDescription") or ax._attr(e, "AXTitle") or "").strip()
-            if ax._attr(e, "AXRole") == "AXButton" and label in STOP_LABELS:
+            label = str(ax.attr(e, "AXDescription") or ax.attr(e, "AXTitle") or "").strip()
+            if ax.attr(e, "AXRole") == "AXButton" and label in STOP_LABELS:
                 return True
-            todo += list(ax._attr(e, "AXChildren") or [])
+            todo += list(ax.attr(e, "AXChildren") or [])
         return False

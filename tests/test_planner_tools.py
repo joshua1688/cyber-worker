@@ -307,10 +307,10 @@ def test_literal_newlines_in_answer_become_breaks():
 
 
 def test_finish_promising_more_later_is_underway():
-    from cyber_worker.engine.planner import _UNDERWAY
-    assert _UNDERWAY.search("第1集的图在上面，第3、4集的图我马上补上 ⏳")
-    assert _UNDERWAY.search("剩下的稍后再发给你")
-    assert not _UNDERWAY.search("四集都找完了，图在一起了")
+    from cyber_worker.engine.planner import UNDERWAY
+    assert UNDERWAY.search("第1集的图在上面，第3、4集的图我马上补上 ⏳")
+    assert UNDERWAY.search("剩下的稍后再发给你")
+    assert not UNDERWAY.search("四集都找完了，图在一起了")
 
 
 def test_zoom_needs_something_on_screen():

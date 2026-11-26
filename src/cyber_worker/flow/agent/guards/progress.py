@@ -29,7 +29,7 @@ LOOK_ONLY = {"zoom", "read", "read_all", "find", "extract", "wait", "wait_for", 
              "web_search", "web_fetch", "web_list", "use_skill"}
 
 
-class _Stuck:
+class Stuck:
     """卡住的阶梯：动作重复、画面不变、连续失败，先提醒，最后才叫停。"""
 
     STOP = "stop"
@@ -59,7 +59,7 @@ class _Stuck:
 
     @staticmethod
     def _level(n: int, ladder: tuple[int, int, int]) -> str:
-        return _Stuck.STOP if n >= ladder[2] else _Stuck.NUDGE if n in ladder else ""
+        return Stuck.STOP if n >= ladder[2] else Stuck.NUDGE if n in ladder else ""
 
     def after(self, tool: str, args: str, last_done: str) -> str:
         if tool in ("finish", "fail", "ask_user", "to_review"):
@@ -78,13 +78,13 @@ class _Stuck:
 
 # 「做了但和预期不一样」的说法：自己的工具报的（点了那一块没变化、拖了没跟着动、拖完弹回原处、只能往一边挪、画面没变、失败），
 # 和动手后页面冒出来的报错（错误、不正确、请重试）
-_NO_EFFECT = re.compile(r"失败|没有变化|没跟着动|没点上|弹回|只能往.挪|错误|不正确|没通过|请重试|重新输入")
+NO_EFFECT = re.compile(r"失败|没有变化|没跟着动|没点上|弹回|只能往.挪|错误|不正确|没通过|请重试|重新输入")
 
 
 _NOT_A_WAY = frozenset({*planner.CARD_FIELDS, "reply", "note", "suggest", "name"})  # 不算做法的字段：写到卡片上的、回话、记下的
 
 
-class _Attempts:
+class Attempts:
     """同一个地方第几次尝试（任务卡片上的「第 N 次尝试」）：上一下动手没起作用，这一下换了做法（点的对象、方式不一样，
     或者模型报了新的办法名）就 +1；原样再来一遍是重试，不算；一有进展就回到 1。只是看的步骤不算，也不打断计数。"""
 
@@ -108,7 +108,7 @@ class _Attempts:
 
     def step(self, tool: str, args: dict, done: list[str], renamed: bool = False) -> int:
         if self.acted:
-            self.stalled, self.acted = bool(_NO_EFFECT.search(self.result(done))), False
+            self.stalled, self.acted = bool(NO_EFFECT.search(self.result(done))), False
         if tool in LOOK_ONLY or tool in self.SKIP:
             return self.n
         way = self.way(tool, args)
@@ -132,7 +132,7 @@ MISMATCH_GAP = 4  # 最近这几行里已经提醒过就不再说
 SCREEN_ACTS = planner.BATCH_TOOLS | {"drag_look", "steps"}  # 在画面上动手的工具（打开程序、回放流程、改设置失败不是认错了东西）
 
 
-def _mismatch(result: str) -> bool:
+def mismatch(result: str) -> bool:
     """做了、结果和预想不一样，要回头确认刚才认的东西。只是画面没变另有 _Stuck 管（多半是没点上，可以再点）；
     工具自己报错没做成（「失败：……」）不是认错了东西。"""
-    return bool(_NO_EFFECT.search(result)) and not result.endswith("（画面没有变化）") and "失败：" not in result
+    return bool(NO_EFFECT.search(result)) and not result.endswith("（画面没有变化）") and "失败：" not in result

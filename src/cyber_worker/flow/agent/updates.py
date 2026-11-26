@@ -12,7 +12,7 @@ from cyber_worker.flow.agent.base import (
     LiveError,
 )
 from cyber_worker.flow.agent.common import (
-    _on_screen,
+    on_screen,
 )
 from cyber_worker.flow.agent.state import (
     OPS_KEEP,
@@ -166,7 +166,7 @@ class RunUpdates:
         screen = run.screen
         if not screen or not screen[2] or not screen[3]:
             return
-        fx, fy = _on_screen(screen, x, y)
+        fx, fy = on_screen(screen, x, y)
         now = time.monotonic()
         with self._lock:
             last = run.ops[-1] if run.ops else None

@@ -30,7 +30,7 @@ def cell_color(img, cx, cy, size, skip, bgs):
     return None
 
 
-def _moved_along(a, b, ex, ey):
+def moved_along(a, b, ex, ey):
     """两个点之间的位移是不是沿着按键方向、大约一格（8 像素以上，横向几乎不偏）。"""
     dx, dy = b[0] - a[0], b[1] - a[1]
     along, side = (dy * ey, dx) if ey else (dx * ex, dy)
@@ -247,12 +247,12 @@ class FindMeMixin:
                     b1 = b0                          # 开局停着、等按键才动：直接按键看谁走
                 p0, p1 = self.blobs(b0), self.blobs(b1)
                 ex, ey = DELTA[d]
-                if any(_moved_along(p0[c], p1[c], ex, ey) for c in p1 if c in p0):
+                if any(moved_along(p0[c], p1[c], ex, ey) for c in p1 if c in p0):
                     self.say(f"  [试键] {d}：本来就往这边走，跳过")
                     continue                         # 本来就在往这个方向动：按了也看不出是不是按键起的作用（主动性检测只认「改变了运动」）
                 b2 = self.wait_change(b1, 0.3)
                 pre1, pre2 = self.new_front(b0, b1), (self.new_front(b1, b2) if b2 is not None else None)
-                if pre1 and pre2 and _moved_along(pre1[0], pre2[0], ex, ey):
+                if pre1 and pre2 and moved_along(pre1[0], pre2[0], ex, ey):
                     self.say(f"  [试键] {d}：新占的格子本来就往这边走，跳过")
                     continue                         # 同色蛇头的情况：新占上的格子本来就在往这边走
                 if b2 is not None:
@@ -288,7 +288,7 @@ class FindMeMixin:
                                          f"{'不按也一直往前跑' if self.auto else '不按就不动'}")
                                 return True
                     front = self.new_front(prev, nb)
-                    if front and fronts and _moved_along(fronts[-1][0], front[0], ex, ey):
+                    if front and fronts and moved_along(fronts[-1][0], front[0], ex, ey):
                         col = front[1]                       # 按键以后「新占上的那一块」一直朝按的方向走：那就是我的头（同色的蛇头也认得出）
                         self.keys, self.me = keys, col
                         self.body_col = col

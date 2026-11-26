@@ -46,8 +46,8 @@ from cyber_worker.flow.agent.capture import (
 )
 from cyber_worker.flow.agent.common import new_texts, off_screen, remember_viewed  # noqa: F401
 from cyber_worker.flow.agent.guards.finish import drop_pointers, gives_nothing, left_on_screen, unseen_numbers  # noqa: F401
-from cyber_worker.flow.agent.guards.progress import _NO_EFFECT, _Attempts, _Stuck  # noqa: F401
-from cyber_worker.flow.agent.guards.screen import _Reread, _Revisits, _StaleNotes  # noqa: F401
+from cyber_worker.flow.agent.guards.progress import NO_EFFECT, Attempts, Stuck  # noqa: F401
+from cyber_worker.flow.agent.guards.screen import Reread, Revisits, StaleNotes  # noqa: F401
 from cyber_worker.flow.agent.guards.typing import typed_stale, typed_unseen  # noqa: F401
 from cyber_worker.flow.agent.jobs import (
     JobControl,
@@ -63,7 +63,7 @@ from cyber_worker.flow.agent.loop import (  # noqa: F401
     tasky,
     with_sticker,
 )
-from cyber_worker.flow.agent.recording import _Recording  # noqa: F401
+from cyber_worker.flow.agent.recording import Recording  # noqa: F401
 from cyber_worker.flow.agent.secrets import (
     SecretsMixin,
     seal,  # noqa: F401
@@ -93,12 +93,12 @@ from cyber_worker.flow.agent.tools.game import (
 from cyber_worker.flow.agent.tools.look import (  # noqa: F401
     PROBE,
     LookTools,
-    _chars_by_ocr,
-    _sure_text,
+    chars_by_ocr,
     label_of,
+    sure_text,
     with_verb,
 )
-from cyber_worker.flow.agent.tools.look_image import SIDES, _behind, _blocked_side, _bounced, _fit_into, _own_box, _piece  # noqa: F401
+from cyber_worker.flow.agent.tools.look_image import SIDES, behind, blocked_side, bounced, crop_box, fit_into, own_box  # noqa: F401
 from cyber_worker.flow.agent.tools.media import (  # noqa: F401
     HUMAN_CHECK,
     MediaTools,
@@ -114,11 +114,11 @@ from cyber_worker.flow.agent.tools.media import (  # noqa: F401
 from cyber_worker.flow.agent.tools.read import (  # noqa: F401
     BLIND_CHARS,
     ReadTools,
-    _entries,
     between,
     both_ends,
     card_progress,
     content_lines,
+    entries,
     estimate,
     keep_in_order,
     merge_screen,

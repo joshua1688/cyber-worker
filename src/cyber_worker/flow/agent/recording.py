@@ -17,7 +17,7 @@ from cyber_worker.flow.vision.template import find_all
 LOOKALIKE = 0.9  # 按钮和窗口里别处像到这个分数，就分不清是哪一个
 
 
-class _Recording:
+class Recording:
     """模型新建流程时走过的每一步。"""
 
     def __init__(self) -> None:

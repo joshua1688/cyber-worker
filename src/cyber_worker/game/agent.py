@@ -31,9 +31,9 @@ DEBUG = os.environ.get("RP_DEBUG")
 from cyber_worker.game.agent_find import (  # noqa: F401
     LOOK_MATCH,
     FindMeMixin,
-    _moved_along,
     cell_color,
     grid_edges,
+    moved_along,
 )
 from cyber_worker.game.agent_reward import (  # noqa: F401
     MEASURED,

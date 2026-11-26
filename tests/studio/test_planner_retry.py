@@ -6,7 +6,7 @@ import pytest
 
 from cyber_worker.engine.ports.llm import LLMTooLong, LLMUnavailable
 from cyber_worker.flow.live import LiveError
-from cyber_worker.studio.server import _planner
+from cyber_worker.studio.server import planner
 
 
 class Busy:
@@ -26,7 +26,7 @@ def ask(tmp_path, llm):
     app = SimpleNamespace(llm=llm, config=SimpleNamespace(paths=SimpleNamespace(user_data=tmp_path),
                                                           assistant=SimpleNamespace(remember=True, learn=True)),
                           memory_store=None, lesson_store=None, class_store=None, proposal_store=None)
-    return _planner(app)[0]("打开记事本", None, {}, (), ())
+    return planner(app)[0]("打开记事本", None, {}, (), ())
 
 
 def test_one_timeout_is_tried_again(tmp_path):
@@ -66,4 +66,4 @@ def test_giving_up_after_a_dead_end_tells_the_real_reason(tmp_path):
                           memory_store=None, lesson_store=None, class_store=None, proposal_store=None)
     done = ("打开 https://www.example.com/s?q=1 失败：Safari已经开着了，可能是用户自己在用的，我不碰它",)
     with pytest.raises(LiveError, match="做不下去了：Safari已经开着了"):
-        _planner(app)[0]("查一下", None, {}, done, ())
+        planner(app)[0]("查一下", None, {}, done, ())

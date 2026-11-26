@@ -7,25 +7,24 @@ import urllib.parse
 from dataclasses import replace
 
 from cyber_worker.engine.planner.checks import (
-    _CHANGE,
-    _CN_DIGITS,
-    _DOING,
-    _ENTER,
-    _LINK,
-    _PAY_WORD,
-    _PRESS,
-    _QUALIFIED,
-    _SEND_WORD,
-    _SUBMIT,
-    _VAR,
-    _WEB,
     ASKED,
+    CHANGE,
+    CN_DIGITS,
+    DOING,
+    ENTER,
+    LINK,
     MAX_UNSURE_SENDS,
+    PAY_WORD,
+    PRESS,
+    QUALIFIED,
     REPEAT_MAX,
     SECRET_NAME,
+    SEND_WORD,
     SPOT_NAME,
+    SUBMIT,
     UNSURE,
-    _squeeze,
+    VAR,
+    WEB,
     asked_times,
     blocked_key,
     check,
@@ -33,10 +32,11 @@ from cyber_worker.engine.planner.checks import (
     fraction,
     replayed_or_open,
     rule,
+    squeeze,
 )
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import BATCH_TOOLS, STEP_TOOLS
-from cyber_worker.engine.planner.tools.web import _check_link_copied
+from cyber_worker.engine.planner.tools.web import check_link_copied
 
 
 @form("scroll")
@@ -67,20 +67,20 @@ def _play_game(tool: str, args: dict, s: Situation) -> dict:
 def on_screen(tool: str, args: dict, s: Situation) -> dict:
     replayed = replayed_or_open(s)  # 回放完、回放到一半或流程已经存好：接着当前画面操作，不从头来
     # 上网查点东西：直接打开网址、在网页上看和点，不用先建流程（看完就回答的事，没有下次要回放的固定步骤）
-    browsing = ((tool == "open" and bool(_WEB.match(str(args.get("target", "")).strip())))
+    browsing = ((tool == "open" and bool(WEB.match(str(args.get("target", "")).strip())))
                 or any(x.startswith("打开 http") and "失败" not in x for x in s.done))
     if not s.building and not replayed and not browsing:
         raise Rejected("要先用 reuse_flow 复用，或用 create_flow 新建，才能操作")
     if tool == "stroke":
-        _check_stroke(args)
-    args = _check_link_copied(tool, args, s)
-    _check_target_before_send(tool, args, s)
-    _check_not_again(tool, args, s)
-    _check_which_one(tool, args, s)
+        check_stroke(args)
+    args = check_link_copied(tool, args, s)
+    check_target_before_send(tool, args, s)
+    check_not_again(tool, args, s)
+    check_which_one(tool, args, s)
     if tool == "press_key" and blocked_key(str(args.get("key", ""))):
         raise Rejected(f"「{args.get('key')}」会退出程序或注销，不能用。做完了用 finish，程序由系统来关")
     if tool == "open":
-        _check_open_failed_before(str(args.get("target", "")), s)
+        check_open_failed_before(str(args.get("target", "")), s)
     if tool == "open" and not_a_program(str(args.get("target", "")).strip(), s.task):
         raise Rejected("open 只写程序名（比如「计算器」）或网址，不写要做的事。先打开程序，再一步步操作")
     if tool == "find" and not s.screen_note:
@@ -89,7 +89,7 @@ def on_screen(tool: str, args: dict, s: Situation) -> dict:
         raise Rejected("find 要写 text：找什么字")
     if tool == "click":
         shown = dict(s.screen).get(str(args.get("target", "")), str(args.get("target", "")))
-        if _PAY_WORD.search(shown):  # 钱的事一律交给用户，这条不靠模型自觉
+        if PAY_WORD.search(shown):  # 钱的事一律交给用户，这条不靠模型自觉
             raise Rejected(f"「{shown}」是付钱的动作，不能替用户点。用 ask_user 交给用户")
     names = {r for r, _ in s.screen} | {t for _, t in s.screen}
     if tool in ("click", "hover", "drag") and s.screen and args.get("target") not in names:
@@ -112,11 +112,11 @@ def _check_typed(args: dict, s: Situation) -> None:
         codes = "、".join("{" + n + "}" for n in given)
         raise Rejected(f"没有叫「{bad[0]}」的保密内容：只能用用户给你的代号"
                        + (f"（{codes}）" if given else "；要账号密码就 ask_user 带 secrets"))
-    unknown = [v for v in _VAR.findall(text) if v not in s.variables and not SECRET_NAME.fullmatch("{" + v + "}")]
+    unknown = [v for v in VAR.findall(text) if v not in s.variables and not SECRET_NAME.fullmatch("{" + v + "}")]
     if unknown:
         raise Rejected(f"流程里没有这些变量：{'、'.join(unknown)}")
-    used = [v for v in _VAR.findall(text) if v in s.variables]
-    changed = [t for t in s.steers if _CHANGE.search(t)]
+    used = [v for v in VAR.findall(text) if v in s.variables]
+    changed = [t for t in s.steers if CHANGE.search(t)]
     if used and changed and not isinstance(args.get("inputs"), dict):
         # {变量} 填的还是一开始的内容：用户中途改了，要先把变量改成新的
         raise Rejected(f"用户刚说「{changed[-1]}」，变量「{used[0]}」现在还是「{s.variables[used[0]]}」。"
@@ -148,27 +148,27 @@ def _steps(tool: str, args: dict, s: Situation) -> dict:
     return args
 
 
-def _unsure_send(text: str) -> bool:
+def unsure_send(text: str) -> bool:
     action = text.removesuffix(UNSURE).casefold()
-    return text.endswith(UNSURE) and (bool(_SUBMIT.search(action)) or action.startswith(tuple(f"按 {k}" for k in _ENTER)))
+    return text.endswith(UNSURE) and (bool(SUBMIT.search(action)) or action.startswith(tuple(f"按 {k}" for k in ENTER)))
 
 
-def _check_not_again(tool: str, args: dict, s: Situation) -> None:
+def check_not_again(tool: str, args: dict, s: Situation) -> None:
     """提交一类的按钮做成过一次，同样的内容不再按：发两遍、加两遍好友收不回来。这条不靠模型自觉。"""
-    enter = tool == "press_key" and str(args.get("key", "")).strip().casefold() in _ENTER
+    enter = tool == "press_key" and str(args.get("key", "")).strip().casefold() in ENTER
     if tool != "click" and not enter:
         return
     ref = str(args.get("target", ""))
     label = dict(s.screen).get(ref, ref) if not enter else "回车"
-    if not enter and not _SUBMIT.search(label):
+    if not enter and not SUBMIT.search(label):
         return
     pressed, typed = [], ""
     for line in s.done:
         if line.startswith("输入 ") and "失败" not in line:
             typed = line[3:].removesuffix(UNSURE)
             continue
-        m = _PRESS.match(line)
-        if m and "失败" not in line and _SUBMIT.search(m[2]):
+        m = PRESS.match(line)
+        if m and "失败" not in line and SUBMIT.search(m[2]):
             pressed.append((m[1], m[2], typed))  # 看不出结果也算按过：成功了不提示的页面，再按就是第二遍
             typed = ""
     if enter:  # 提交过以后什么也没改就按回车，等于再提交一遍
@@ -182,7 +182,7 @@ def _check_not_again(tool: str, args: dict, s: Situation) -> None:
                        "收不回来。用 finish 照实说按过了、页面没有显示结果；真的没成功（画面上有报错）才用 fail")
 
 
-def _shown(value: str, shown: str) -> bool:
+def visible_on_screen(value: str, shown: str) -> bool:
     """画面上看得到这个内容：原样有，或者能拆成画面上都有的几段（「张三爬山」= 张三 + 爬山）。每段至少两个字，不拆成单字乱凑。"""
     if value in shown:
         return True
@@ -190,7 +190,7 @@ def _shown(value: str, shown: str) -> bool:
     for i in range(len(value)):
         if not ok[i]:
             continue
-        if value[i] in _LINK:
+        if value[i] in LINK:
             ok[i + 1] = True
         for j in range(i + 2, len(value) + 1):
             if value[i:j] in shown:
@@ -198,51 +198,51 @@ def _shown(value: str, shown: str) -> bool:
     return ok[-1] and len(value) >= 2
 
 
-def _check_which_one(tool: str, args: dict, s: Situation) -> None:
+def check_which_one(tool: str, args: dict, s: Situation) -> None:
     """画面上有好几个同名的（张伟（同事）、张伟（大学同学）），用户这次没说是哪一个，就不能替他选，也不能按记忆选。"""
     if tool != "click":
         return
     label = dict(s.screen).get(str(args.get("target", "")), "")
-    m = _QUALIFIED.match(label.strip())
+    m = QUALIFIED.match(label.strip())
     if not m:
         return
     name, which = m[1].strip(), m[2].strip()
     if name == SPOT_NAME:  # 截图上找到的没字的东西，括号里是方位不是身份：分辨它靠放大看，不靠问
         return
     others = [t for _, t in s.screen if t.strip() != label.strip()
-              and (o := _QUALIFIED.match(t.strip())) and o[1].strip() == name and o[2].strip() != which]
+              and (o := QUALIFIED.match(t.strip())) and o[1].strip() == name and o[2].strip() != which]
     answers = [m2.group(2) for line in s.done if (m2 := ASKED.match(line))]  # 问过以后用户答的也算他说的
-    said = _squeeze(" ".join([s.task, *s.steers, *answers]))
-    if others and _squeeze(which) not in said:
+    said = squeeze(" ".join([s.task, *s.steers, *answers]))
+    if others and squeeze(which) not in said:
         raise Rejected(f"画面上有好几个「{name}」，用户这次没说是「{which}」那个。用 ask_user 问是哪一个；以前记得的不算")
 
 
-def _check_target_before_send(tool: str, args: dict, s: Situation) -> None:
+def check_target_before_send(tool: str, args: dict, s: Situation) -> None:
     """按发送之前，发给谁、发什么都要在画面上看得到：开错聊天绝不能发，这条不靠模型自觉。"""
     texts = dict(s.screen)
     if tool == "click":
         target = str(args.get("target", ""))
-        sending = _SEND_WORD.search(texts.get(target, target))
+        sending = SEND_WORD.search(texts.get(target, target))
     elif tool == "press_key":
-        sending = str(args.get("key", "")).casefold() in _ENTER and any(
-            _SEND_WORD.fullmatch(t.strip()) for t in texts.values())
+        sending = str(args.get("key", "")).casefold() in ENTER and any(
+            SEND_WORD.fullmatch(t.strip()) for t in texts.values())
     else:
         return
     if not sending:
         return
-    if sum(_unsure_send(x) for x in s.done) >= MAX_UNSURE_SENDS:
+    if sum(unsure_send(x) for x in s.done) >= MAX_UNSURE_SENDS:
         raise Rejected("发送已经按过了，画面都没变，不知道发出去没有。不能再按，用 ask_user 让用户看一眼")
-    shown = _squeeze(" ".join(texts.values()))
-    missing = [v for v in s.variables.values() if v and not _shown(_squeeze(v), shown)]
+    shown = squeeze(" ".join(texts.values()))
+    missing = [v for v in s.variables.values() if v and not visible_on_screen(squeeze(v), shown)]
     if missing:
         raise Rejected(f"画面上看不到「{'、'.join(missing)}」，不能发。可能开错了地方，用 fail 说明")
 
 
 def not_a_program(target: str, task: str) -> bool:
     """open 的 target 写成了要做的事（「计算器算一下2+2等于多少」）：程序名不带算式、问号、整句话。网址不算。"""
-    if not target or _WEB.match(target):
+    if not target or WEB.match(target):
         return False
-    return len(target) > 30 or bool(_DOING.search(target)) or (len(target) >= 8 and target in task)
+    return len(target) > 30 or bool(DOING.search(target)) or (len(target) >= 8 and target in task)
 
 
 def expand_repeat(steps, repeat) -> list:
@@ -279,31 +279,31 @@ def rounds_wanted(task: str) -> int | None:
     m = re.search(r"(\d+|[一两二三四五六七八九十])\s*(?:局|盘|把)", task or "")
     if not m:
         return None
-    n = int(m.group(1)) if m.group(1).isdigit() else _CN_DIGITS[m.group(1)]
+    n = int(m.group(1)) if m.group(1).isdigit() else CN_DIGITS[m.group(1)]
     return n if 0 < n <= 50 else None
 
 
-def _same_target(a: str, b: str) -> bool:
+def same_target(a: str, b: str) -> bool:
     """同一个打开对象：一样的名字，或者同一个网页（问号后面的参数不算）。"""
     a, b = a.strip(), b.strip()
     if a == b:
         return True
-    if not (_WEB.match(a) and _WEB.match(b)):
+    if not (WEB.match(a) and WEB.match(b)):
         return False
     pa, pb = urllib.parse.urlparse(a), urllib.parse.urlparse(b)
     return (pa.netloc, pa.path.rstrip("/")) == (pb.netloc, pb.path.rstrip("/"))
 
 
-def _check_open_failed_before(target: str, s: Situation) -> None:
+def check_open_failed_before(target: str, s: Situation) -> None:
     """打开过同一个东西、失败了：原样再开一遍还是一样，不让白等。"""
     for line in s.done:
         name, sep, why = line.partition(" 失败：")
-        if sep and name.startswith("打开 ") and _same_target(name[3:], target):
+        if sep and name.startswith("打开 ") and same_target(name[3:], target):
             raise Rejected(f"「{target}」刚才打开失败了（{why}），再开一遍还是一样。换个明显不同的办法，"
                            "或者用 ask_user 问用户，或者用 fail 说清楚卡在哪")
 
 
-def _check_stroke(args: dict) -> None:
+def check_stroke(args: dict) -> None:
     shape = str(args.get("shape") or "path")
     if shape not in ("path", "line", "rect", "ellipse", "polygon"):
         raise Rejected("stroke 的 shape 只能是 path / line / rect / ellipse / polygon")

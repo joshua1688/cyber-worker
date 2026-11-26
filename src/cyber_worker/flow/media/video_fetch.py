@@ -88,7 +88,7 @@ class Refused(ValueError):
     """网站不让程序读这个网页的源码（412 这类反爬拒绝）：视频本身是公开的，还可以在后台打开网页抓。"""
 
 
-_TRACKING = re.compile(r"^(?:utm_.*|spm.*|track.*|vd_source|share.*|from.*|si|feature|is_story_h5|buvid|mid|"
+TRACKING = re.compile(r"^(?:utm_.*|spm.*|track.*|vd_source|share.*|from.*|si|feature|is_story_h5|buvid|mid|"
                        r"timestamp|unique_k)$", re.I)  # 分享、统计用的参数
 
 
@@ -96,7 +96,7 @@ def link_key(url: str) -> str:
     """同一个视频的链接认成一样：不管 http / https、www / m，去掉分享、统计用的参数（视频编号这类参数留着）。"""
     u = urllib.parse.urlparse(url.strip())
     host = re.sub(r"^(?:www|m)\.", "", (u.hostname or "").lower())
-    query = sorted((k, v) for k, v in urllib.parse.parse_qsl(u.query) if not _TRACKING.match(k))
+    query = sorted((k, v) for k, v in urllib.parse.parse_qsl(u.query) if not TRACKING.match(k))
     return f"{host}{u.path.rstrip('/')}?{urllib.parse.urlencode(query)}"
 
 

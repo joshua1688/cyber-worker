@@ -25,7 +25,7 @@ LINE_SLACK = 0.3  # 只能沿一个方向动的东西：沿那条线找时两边
 DRAG_FIT = 0.3  # 轮廓比对的把握至少这么多，才用比对出的位置（不然用模型框的）
 
 
-def _tight(img: np.ndarray, after: np.ndarray, box) -> tuple[int, int, int, int]:
+def tight(img: np.ndarray, after: np.ndarray, box) -> tuple[int, int, int, int]:
     """挪走的那一块原来在哪，收紧到真正变了的像素（它本身连着白边），不带四周的背景：比对缺口时轮廓才分明。
     变了的太少（说不清）就用原来的框。"""
     import cv2
@@ -39,7 +39,7 @@ def _tight(img: np.ndarray, after: np.ndarray, box) -> tuple[int, int, int, int]
             x0 + int(xs.max()) + 1 + pad, y0 + int(ys.max()) + 1 + pad)
 
 
-def _ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
+def ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
     """画完前后一比：出没出墨、有没有弹出别的东西。看不了就不说。"""
     geo = getattr(driver, "geometry", None)
     if before is None or after is None or geo is None:
@@ -63,7 +63,7 @@ def _edges(img: np.ndarray) -> np.ndarray:
     return cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 60, 160)
 
 
-def _bounced(before: np.ndarray, after: np.ndarray, box, goal=None) -> bool:
+def bounced(before: np.ndarray, after: np.ndarray, box, goal=None) -> bool:
     """拖完松手、画面停稳以后，要挪的那块原来的地方又和拖之前一样了，要放过去的地方（goal）也还是老样子：
     它弹回了原处（页面判了没对准、没拖住）。框都是截图像素。它留在了新位置、页面换了新题，原处会不一样；
     拖的是一份拷贝（复制文件、从素材栏拖元件），原处不变但目标那里多了东西，也不算。"""
@@ -81,13 +81,13 @@ def _bounced(before: np.ndarray, after: np.ndarray, box, goal=None) -> bool:
     return bool(same(box)) and (goal is None or same(goal) is not False)
 
 
-def _piece(img: np.ndarray, box) -> np.ndarray | None:
+def crop_box(img: np.ndarray, box) -> np.ndarray | None:
     x0, y0, x1, y1 = (round(v) for v in box)
     part = img[max(0, y0):y1, max(0, x0):x1]
     return part.copy() if part.size and min(part.shape[:2]) >= 8 else None
 
 
-def _fit_into(img: np.ndarray, patch: np.ndarray, mover, goal,
+def fit_into(img: np.ndarray, patch: np.ndarray, mover, goal,
               free: tuple[bool, bool] = (True, True)) -> tuple[float, float] | None:
     """拿要挪的那块的样子（轮廓）找它该去的准确位置（形状一样的目标，比如拼图对缺口）。只在它到得了的地方找：
     拖的时候只往一个方向动的，就在那条线上找；两个方向都动的，在模型框的目标附近（各向外扩一个它自己的大小）找。
@@ -108,13 +108,13 @@ def _fit_into(img: np.ndarray, patch: np.ndarray, mover, goal,
     return (hit[0], hit[1]) if hit is not None and hit[2] >= DRAG_FIT else None
 
 
-def _beyond(box: Rect, spot: Rect, slack: float = 4.0) -> bool:
+def beyond(box: Rect, spot: Rect, slack: float = 4.0) -> bool:
     """box（变了的一块）超出了 spot（按下的那一点）：不只是按下那一下按钮变了样子，是有东西挪到了别处。"""
     return (box[0] < spot[0] - slack or box[1] < spot[1] - slack
             or box[0] + box[2] > spot[0] + spot[2] + slack or box[1] + box[3] > spot[1] + spot[3] + slack)
 
 
-def _covers(goal, mover, share: float = 0.5) -> bool:
+def covers(goal, mover, share: float = 0.5) -> bool:
     """模型框的目标和要挪的那块几乎是同一处（重叠占小的那个一半以上）：它把要挪的那块自己当成了目标。"""
     ix = min(goal[2], mover[2]) - max(goal[0], mover[0])
     iy = min(goal[3], mover[3]) - max(goal[1], mover[1])
@@ -142,7 +142,7 @@ def _best_fit(img: np.ndarray, patch: np.ndarray, box, skip: tuple[float, float]
     return (x0 + loc[0] + w / 2, y0 + loc[1] + h / 2, float(score))
 
 
-def _find_near(img: np.ndarray, patch: np.ndarray, near) -> tuple[float, float] | None:
+def find_near(img: np.ndarray, patch: np.ndarray, near) -> tuple[float, float] | None:
     """拖着的那块现在在哪：在估计的位置附近找它（它自己的样子没变）。"""
     import cv2
     h, w = patch.shape[:2]
@@ -167,23 +167,23 @@ def _cell_rect(cell, geo, x0: int, y0: int, k: float) -> Rect:
     return (geo.x + (x0 + cell[0]) / k, geo.y + (y0 + cell[1]) / k, (cell[2] - cell[0]) / k, (cell[3] - cell[1]) / k)
 
 
-def _cell_has(cell, geo, x0: int, y0: int, k: float, px: float, py: float) -> bool:
+def cell_has(cell, geo, x0: int, y0: int, k: float, px: float, py: float) -> bool:
     """屏幕上的这一点在不在这一格里。"""
     x, y, w, h = _cell_rect(cell, geo, x0, y0, k)
     return x <= px <= x + w and y <= py <= y + h
 
 
-def _cell_spot(cell, geo, x0: int, y0: int, k: float) -> tuple[float, float, float]:
+def cell_spot(cell, geo, x0: int, y0: int, k: float) -> tuple[float, float, float]:
     """点这一格：中心和半径（屏幕上的点）。"""
     x, y, w, h = _cell_rect(cell, geo, x0, y0, k)
     return (x + w / 2, y + h / 2, min(w, h) / 2)
 
 
-def _grown(cell, grow: float) -> tuple[int, int, int, int]:
+def grown(cell, grow: float) -> tuple[int, int, int, int]:
     return tuple(int(v * grow) for v in cell)
 
 
-def _spot_of(img, geo, spot) -> np.ndarray | None:
+def spot_of(img, geo, spot) -> np.ndarray | None:
     """截图上这一处（屏幕上的点 x, y, 半径）那一块（截图像素）。"""
     k = geo.scale or 1.0
     x, y, r = spot[0], spot[1], spot[2]
@@ -192,21 +192,21 @@ def _spot_of(img, geo, spot) -> np.ndarray | None:
     return part if part.size else None
 
 
-def _look_of(img, geo, spot) -> np.ndarray | None:
+def look_of(img, geo, spot) -> np.ndarray | None:
     """截图上这一处现在什么样：缩成一张很小的灰度图。"""
     import cv2
-    part = _spot_of(img, geo, spot)
+    part = spot_of(img, geo, spot)
     if part is None:
         return None
     gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY) if part.ndim == 3 else part
     return cv2.resize(gray, (LOOK_SIDE, LOOK_SIDE), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
-def _same_look(a, b) -> bool:
+def same_look(a, b) -> bool:
     return a is None or b is None or float(np.mean(np.abs(a - b))) < LOOK_SAME
 
 
-def _own_box(driver, ref: str, geo) -> tuple[float, float, float, float] | None:
+def own_box(driver, ref: str, geo) -> tuple[float, float, float, float] | None:
     """编号那一项在窗口里的位置（0–1 的 左、上、右、下）；它太大（整块区域）或不在窗口里就 None，让模型在截图上圈。"""
     try:
         rect = driver.rect(ref)
@@ -225,19 +225,19 @@ def _own_box(driver, ref: str, geo) -> tuple[float, float, float, float] | None:
 ZOOM_DIRECT = 0.25  # 给了编号、那一项不超过窗口这么大：位置就用它自己的，不用先问模型在截图上圈
 
 
-def _toward(target: str, mover: str, side) -> str:
+def toward(target: str, mover: str, side) -> str:
     """只在要拖的那块的某一边重新找目标时的说法。"""
     return f"{target}（只看「{mover}」{side[2]}的那些）"
 
 
-def _behind(mover, goal, side) -> bool:
+def behind(mover, goal, side) -> bool:
     """目标不在要拖的那块的 side 那一边（框都是截图像素）：往那边拖到不了它。"""
     mx, my = (mover[0] + mover[2]) / 2, (mover[1] + mover[3]) / 2
     gx, gy = (goal[0] + goal[2]) / 2, (goal[1] + goal[3]) / 2
     return (gx - mx) * side[0] + (gy - my) * side[1] <= 0
 
 
-def _blocked_side(dx: float, dy: float, wx: float, wy: float, free) -> tuple | None:
+def blocked_side(dx: float, dy: float, wx: float, wy: float, free) -> tuple | None:
     """朝目标 (dx, dy) 推不动、反过来推 (wx, wy) 它才跟着动：它只能往 (wx, wy) 那边走。"""
     if free[0] and abs(wx) > 2 and wx * dx < 0:
         return SIDES["right" if wx > 0 else "left"]

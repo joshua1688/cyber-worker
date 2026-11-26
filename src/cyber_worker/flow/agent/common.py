@@ -41,7 +41,7 @@ GRAB_CHECK = 5  # 拖到第几下时看一眼：要动的东西跟着动了没�
 DRAG_HOLD = 0.25  # 拖到位后停一下再松手
 
 
-def _human_drag(driver, sleep, x: float, y: float, dx: float, dy: float, steps: int = DRAG_STEPS,
+def human_drag(driver, sleep, x: float, y: float, dx: float, dy: float, steps: int = DRAG_STEPS,
                 seconds: float = 0.0, grabbed: Callable[[], bool | None] | None = None) -> tuple[float, float] | None:
     """按着鼠标从 (x, y) 挪 (dx, dy)：先快后慢（ease-out），每下一点点抖动，最后一下正好到位；分成 seconds 秒发完
     （和直播窗里光标游过去的时间一样，看到的就是实际拖的）。挪了一小段后问 grabbed：要动的东西没跟着动（False）
@@ -58,13 +58,13 @@ def _human_drag(driver, sleep, x: float, y: float, dx: float, dy: float, steps: 
     return x + dx, y + dy
 
 
-def _shot(driver) -> np.ndarray | None:
+def shot(driver) -> np.ndarray | None:
     with suppress(Exception):
         return driver.capture()
     return None
 
 
-def _on_screen(screen: Rect, x: float, y: float) -> tuple[float, float]:
+def on_screen(screen: Rect, x: float, y: float) -> tuple[float, float]:
     """屏幕上的点 → 直播画面上的位置（0–1）。"""
     sx, sy, sw, sh = screen
     return ((x - sx) / sw, (y - sy) / sh)
@@ -123,7 +123,7 @@ FIND_SHOW = 300  # find 一次最多交回多少处
 ATTACH_HINT = "要把这些原样给用户：finish 写 attach: \"found\"，result 只写一两句说明，程序把找到的全部原文附在后面，不用你抄"
 
 
-def _submits(one: dict, seen: dict) -> bool:
+def submits(one: dict, seen: dict) -> bool:
     """这一步会把东西发出去 / 提交出去：点「发送」「发表」这类按钮，或按回车。"""
     if not isinstance(one, dict):
         return False
@@ -133,10 +133,10 @@ def _submits(one: dict, seen: dict) -> bool:
     if one.get("tool") != "click":
         return False
     target = str(args.get("target", ""))
-    return bool(_SUBMIT_LIKE.search(seen.get(target, target)))
+    return bool(SUBMIT_LIKE.search(seen.get(target, target)))
 
 
-def _plain_key(one: dict) -> bool:
+def plain_key(one: dict) -> bool:
     """连按时可以不等画面的键：组合键可能是复制粘贴，回车可能发出去，都要看结果。"""
     if not isinstance(one, dict) or one.get("tool") != "press_key":
         return False
@@ -145,7 +145,7 @@ def _plain_key(one: dict) -> bool:
 
 
 @dataclass
-class _Sub:
+class Sub:
     """一次多步里的一步。"""
 
     tool: str
@@ -154,4 +154,4 @@ class _Sub:
     quick: bool = False  # 连按里不是最后一下：只按，不等画面
 
 
-_SUBMIT_LIKE = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)
+SUBMIT_LIKE = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)

@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from cyber_worker.engine import schedule as schedule_rule
-from cyber_worker.engine.planner.checks import _PLACEHOLDER, _UNDERWAY, APP_DO_MORE, SCHEDULE_RULE, form, rule
+from cyber_worker.engine.planner.checks import APP_DO_MORE, PLACEHOLDER, SCHEDULE_RULE, UNDERWAY, form, rule
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import APP_QUERIES
 
 
 @form("app_do")
 def _app_do_form(tool: str, args: dict, s: Situation) -> dict:
-    if (answer := str(args.get("answer") or "").strip()) and (_UNDERWAY.search(answer) or _PLACEHOLDER.fullmatch(answer)):
+    if (answer := str(args.get("answer") or "").strip()) and (UNDERWAY.search(answer) or PLACEHOLDER.fullmatch(answer)):
         raise Rejected("app_do 的 answer 是这件事的最后回答：写改了什么；还要接着做就先不写 answer")
     return args
 
@@ -25,11 +25,11 @@ def _app_query(tool: str, args: dict, s: Situation) -> dict:
 @rule("app_do")
 def _app_do(tool: str, args: dict, s: Situation) -> dict:
     more = [x for x in args.get("more") or [] if isinstance(x, dict)][:APP_DO_MORE]  # 一次做好几项（删三个视频）
-    return {**_app_do_args(args, s), **{k: args[k] for k in ("answer", "suggest") if args.get(k)},  # 顺手写好的回答留着
-            **({"more": [_app_do_args(x, s) for x in more]} if more else {})}
+    return {**app_do_args(args, s), **{k: args[k] for k in ("answer", "suggest") if args.get(k)},  # 顺手写好的回答留着
+            **({"more": [app_do_args(x, s) for x in more]} if more else {})}
 
 
-def _app_do_args(args: dict, s: Situation) -> dict:
+def app_do_args(args: dict, s: Situation) -> dict:
     """软件操作：清单里有这一项；删除档要先问过用户（ask_user 问了、用户答了）；定时任务的规则和编号对得上。"""
     name = str(args.get("action") or "")
     known = {n: risk for n, _, risk in s.actions}

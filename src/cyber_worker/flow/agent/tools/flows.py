@@ -8,7 +8,7 @@ from decimal import Decimal, DivisionByZero, InvalidOperation
 from cyber_worker.engine import planner
 from cyber_worker.flow.agent.background_io import (
     BackgroundIO,
-    _Gate,
+    Gate,
 )
 from cyber_worker.flow.agent.base import (
     VARIABLE,
@@ -24,7 +24,7 @@ from cyber_worker.flow.agent.common import (
     SETTLE,
 )
 from cyber_worker.flow.agent.recording import (
-    _Recording,
+    Recording,
 )
 from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
@@ -124,13 +124,13 @@ class FlowTools:
 
         io = BackgroundIO(driver, aim, pressed, typing, sleep=self._sleep, on_key=lambda combo: begin())
         try:
-            status, reason = self._library.replay(flow_id, inputs, io, _Gate(self._cancel, self._cancel_error))
+            status, reason = self._library.replay(flow_id, inputs, io, Gate(self._cancel, self._cancel_error))
         except LiveError as e:  # 回放对不上：交还模型，它看当前画面接着做
             return "failed", str(e)
         self._sleep(SETTLE)
         return status, reason
 
-    def _worth_keeping(self, run: Run, rec: _Recording, variables: dict, goal: str, done: list[str]) -> list[Recorded]:
+    def _worth_keeping(self, run: Run, rec: Recording, variables: dict, goal: str, done: list[str]) -> list[Recorded]:
         """只存做对了、下次还用得上的步骤：走错的、绕路的、只对这一次才对的都不要。"""
         steps = rec.fixed(variables)
         if not self._tidy or not steps:
@@ -235,7 +235,7 @@ class FlowTools:
             self._typed(step, ch)
 
         io = BackgroundIO(target, aim, pressed, typing, sleep=self._sleep)
-        status, reason = self._library.replay(flow_id, {VARIABLE: expr}, io, _Gate(self._cancel, self._cancel_error))
+        status, reason = self._library.replay(flow_id, {VARIABLE: expr}, io, Gate(self._cancel, self._cancel_error))
         if status == "cancelled":
             raise LiveCancelled
         if status != "ok":
@@ -251,17 +251,17 @@ def replay_note(name: str, inputs: dict) -> str:
     return f"回放流程「{name}」（{filled}）"
 
 
-_MOVE_KEYS = {"up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d", "space"}
+MOVE_KEYS = {"up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d", "space"}
 
 
 MOVES_ONLY = 8  # 这么多步以上全是方向键：是这一局的走法，下次地图一变就不对，不存流程，也省下整理和判断的时间
 
 
 def just_moves(steps: list[Recorded]) -> bool:
-    return len(steps) >= MOVES_ONLY and all(s.key.casefold() in _MOVE_KEYS and not s.box for s in steps)
+    return len(steps) >= MOVES_ONLY and all(s.key.casefold() in MOVE_KEYS and not s.box for s in steps)
 
 
-def _uses(steps: list[Recorded], variable: str) -> bool:
+def uses(steps: list[Recorded], variable: str) -> bool:
     return any(f"{{{variable}}}" in s.text for s in steps)
 
 
@@ -343,7 +343,7 @@ def _do_save_flow(rt, c: Turn) -> None:
     try:
         st.saved_flow = rt._library.save_built(
             st.building, rec.app, rec.geo, rec.reference, rec.anchor(st.driver), kept,
-            variables=tuple(v for v in st.variables if _uses(kept, v)), description=st.description)
+            variables=tuple(v for v in st.variables if uses(kept, v)), description=st.description)
         done.append(f"保存流程「{st.building}」：存好了，用户在应用页能看到")
     except (LiveError, ValueError, OSError) as e:
         step.failed, step.think = True, str(e)

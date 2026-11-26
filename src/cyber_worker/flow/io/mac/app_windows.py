@@ -15,33 +15,33 @@ from Foundation import NSPoint, NSSize
 from cyber_worker.flow.io.base import WindowGeometry
 from cyber_worker.flow.io.mac import ax, programs
 from cyber_worker.flow.io.mac.ax import (
-    _SHEETS,
-    _walk,
+    SHEETS,
+    walk,
 )
 from cyber_worker.flow.io.mac.programs import (
     QUIT_WAIT,
-    _bundle_of,
-    _hidden,
-    _launch,
-    _ledger,
-    _ledger_save,
+    bundle_of,
+    hidden,
+    launch,
+    ledger,
+    ledger_save,
 )
 from cyber_worker.flow.io.mac.scrolling import (
-    _moved,
-    _scroller_of,
+    moved,
+    scroller_of,
 )
 from cyber_worker.flow.io.mac.system import (
-    _grab,
+    grab,
 )
 from cyber_worker.flow.io.mac.web import (
     OWN_BROWSER,
     OWN_BROWSER_NAME,
     SAFARI,
-    _content_start,
-    _tell_browser,
-    _web_page,
     browser,
+    content_start,
     open_url_in,
+    tell_browser,
+    web_page,
 )
 from cyber_worker.flow.live import NOT_FOUND, LiveError, Rect
 
@@ -84,7 +84,7 @@ ACTIVE_TRIES = 8  # 到前台后最多试几次（每次 0.1 秒）
 MOVE_SLOP = 4.0  # 位置差多少点以内算到了
 
 
-_LEDGER_LOCK = threading.Lock()  # 几个帮手的程序同时开、同时关：账本一次只改一处
+LEDGER_LOCK = threading.Lock()  # 几个帮手的程序同时开、同时关：账本一次只改一处
 
 
 class WindowsMixin:
@@ -98,7 +98,7 @@ class WindowsMixin:
             raise LiveError("没有辅助功能权限", "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
         raw = target.strip().removesuffix(".app")
         own, own_app = browser()
-        bundle = own if own_app is not None and raw == OWN_BROWSER_NAME else _bundle_of(APP_NAMES.get(raw.casefold(), raw))
+        bundle = own if own_app is not None and raw == OWN_BROWSER_NAME else bundle_of(APP_NAMES.get(raw.casefold(), raw))
         if not bundle:
             raise LiveError(f"{NOT_FOUND}「{target}」这个程序。换它的英文名或别的叫法再试一次，还没有再告诉用户")
         if bundle in NEVER_OPEN:
@@ -106,7 +106,7 @@ class WindowsMixin:
         for mine in list(self._opened):  # 这次任务自己开过的，切回去就行
             if mine["bundle"] != bundle:
                 continue
-            if programs._ended(mine["app"]):  # 中途被关掉了（你关了窗口，或者它自己退了）：当没开过，重新打开
+            if programs.ended(mine["app"]):  # 中途被关掉了（你关了窗口，或者它自己退了）：当没开过，重新打开
                 self._opened.remove(mine)
                 self._launched.discard(bundle)
                 continue
@@ -127,7 +127,7 @@ class WindowsMixin:
                     if int(a.processIdentifier()) not in others]
 
         self._launched.add(bundle)
-        _launch(bundle, new=separate)
+        launch(bundle, new=separate)
         started = time.monotonic()
         deadline = started + OPEN_WAIT
         relaunched = False
@@ -146,7 +146,7 @@ class WindowsMixin:
                     for a in running():  # 退得慢：强制退，
                         a.forceTerminate()  # 不然「打开」会交给正在退的那个，被吞掉（实测）
                     time.sleep(0.3)
-                _launch(bundle, new=separate)
+                launch(bundle, new=separate)
                 deadline = max(deadline, time.monotonic() + RELAUNCH_AFTER * 2)  # 重开的这一次也给够时间
                 continue
             if apps:
@@ -171,21 +171,21 @@ class WindowsMixin:
         new = {int(a.processIdentifier()) for a in apps} - pids
         if new:
             pids |= new
-            with _LEDGER_LOCK:
-                _ledger_save([*_ledger(), *({"bundle": bundle, "pid": pid} for pid in sorted(new))])
+            with LEDGER_LOCK:
+                ledger_save([*ledger(), *({"bundle": bundle, "pid": pid} for pid in sorted(new))])
 
     def drop_strays(self) -> None:
         """这次启动了却一直没接上窗口的程序：一件事做完就关掉（虚拟屏留着也一样，它们没用了）。"""
         strays = {b: pids for b, pids in self._started.items() if b not in {m["bundle"] for m in self._opened}}
         for bundle, pids in strays.items():
-            programs._quit([a for a in programs.NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
+            programs.quit([a for a in programs.NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
                    if int(a.processIdentifier()) in pids])
             self._started.pop(bundle, None)
             self._launched.discard(bundle)
         gone = {pid for pids in strays.values() for pid in pids}
         if gone:
-            with _LEDGER_LOCK:
-                _ledger_save([x for x in _ledger() if x.get("pid") not in gone])
+            with LEDGER_LOCK:
+                ledger_save([x for x in ledger() if x.get("pid") not in gone])
 
     def _goto(self, url: str) -> None:
         """打开网址：让系统把网址交给这次任务自己开的浏览器（和在别的程序里点一个链接一样），它在当前窗口开一个新标签页。
@@ -213,7 +213,7 @@ class WindowsMixin:
             self._to_content(old_page)
 
     def _page(self):
-        return _web_page(self._win) if self._win is not None else None
+        return web_page(self._win) if self._win is not None else None
 
     def _to_content(self, old_page) -> None:
         """打开网页后跳到正文（像读屏软件的「跳到正文」）：等网页加载完，正文开头不在画面上方就滚到顶上。
@@ -222,7 +222,7 @@ class WindowsMixin:
         page = None
         while time.monotonic() < deadline:
             page = self._page()
-            if page is not None and page != old_page and ax._attr(page, "AXLoaded"):
+            if page is not None and page != old_page and ax.attr(page, "AXLoaded"):
                 break
             page = None
             if self._heard_anything():  # 等下一个变化（加载完了也是一个），不再隔 0.2 秒问一次
@@ -230,14 +230,14 @@ class WindowsMixin:
             else:
                 time.sleep(0.2)
         if page is not None:
-            self._jumped = str(ax._attr(page, "AXURL") or "")
+            self._jumped = str(ax.attr(page, "AXURL") or "")
             self._jump(page)
 
     def page_url(self) -> str:
         """现在打开的网页的地址；不是网页、读不到是空。"""
         try:
             page = self._page() if self._win is not None and self._web() else None
-            return str(ax._attr(page, "AXURL") or "") if page is not None else ""
+            return str(ax.attr(page, "AXURL") or "") if page is not None else ""
         except Exception:  # noqa: BLE001 —— 只是给提示用，读不到就不给
             return ""
 
@@ -246,9 +246,9 @@ class WindowsMixin:
         if self._win is None or not self._web():
             return
         page = self._page()
-        if page is None or not ax._attr(page, "AXLoaded"):
+        if page is None or not ax.attr(page, "AXLoaded"):
             return
-        url = str(ax._attr(page, "AXURL") or "")
+        url = str(ax.attr(page, "AXURL") or "")
         if url == self._jumped:
             return
         self._jumped = url
@@ -258,21 +258,21 @@ class WindowsMixin:
 
     def _jump(self, page) -> None:
         """正文开头不在画面上方就把它滚到顶上。"""
-        start, scroller = _content_start(page), _scroller_of(page)
-        place = ax._rect(start) if start is not None else None
-        view = ax._rect(scroller) if scroller is not None else None
-        whole = ax._rect(page)
+        start, scroller = content_start(page), scroller_of(page)
+        place = ax.frame_of(start) if start is not None else None
+        view = ax.frame_of(scroller) if scroller is not None else None
+        whole = ax.frame_of(page)
         if place is None or view is None or whole is None or place[1] - view[1] <= view[3] * CONTENT_FOLD:
             return
-        bar = ax._attr(scroller, "AXVerticalScrollBar")
+        bar = ax.attr(scroller, "AXVerticalScrollBar")
         room = whole[3] - view[3]
         if bar is not None and room > 0:  # 滚动条能精确放：正文开头放到画面顶上
             offset = place[1] - whole[1] - CONTENT_MARGIN
             if ax.AX.AXUIElementSetAttributeValue(bar, "AXValue", max(0.0, min(1.0, offset / room))) == 0:
-                _moved(start, place)
+                moved(start, place)
                 return
         if ax.AX.AXUIElementPerformAction(start, "AXScrollToVisible") == 0:
-            _moved(start, place)
+            moved(start, place)
 
     def _use(self, mine: dict) -> None:
         self._screen_at = None
@@ -286,20 +286,20 @@ class WindowsMixin:
         """虚拟屏上只露出正在用的程序：这次（或留着的屏上上一件事）开过的别的程序先藏起来，不关，切回去再露出来。
         不藏的话新开的窗口叠在旧窗口上（计算器盖在贪吃蛇上）。藏、露都不会把程序换到前台。"""
         for other in self._opened:
-            if other is not mine and not programs._ended(other["app"]):
-                _hidden(other["app"], True)
-        _hidden(mine["app"], False)  # 不先问藏没藏：isHidden 在工作室进程里不更新（没有主线程的消息循环）
+            if other is not mine and not programs.ended(other["app"]):
+                hidden(other["app"], True)
+        hidden(mine["app"], False)  # 不先问藏没藏：isHidden 在工作室进程里不更新（没有主线程的消息循环）
 
     def pid(self) -> int | None:
         return self._pid or None
 
     def _has_window(self, pid: int, bundle: str) -> bool:
-        return bool(ax._attr(ax.AX.AXUIElementCreateApplication(pid), "AXWindows")) if bundle != "com.apple.TextEdit" else True
+        return bool(ax.attr(ax.AX.AXUIElementCreateApplication(pid), "AXWindows")) if bundle != "com.apple.TextEdit" else True
 
     def _document(self):
-        windows = ax._attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        windows = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
         if self._text_doc:
-            return next((w for w in windows if _walk(w, lambda e: ax._attr(e, "AXRole") == "AXTextArea")), None)
+            return next((w for w in windows if walk(w, lambda e: ax.attr(e, "AXRole") == "AXTextArea")), None)
         return windows[0] if windows else None
 
     def _real_rect(self) -> Rect | None:
@@ -331,7 +331,7 @@ class WindowsMixin:
         if self._move_while_active(x, y, value):
             self._screen_at = (x, y)
             return self._real_rect()
-        if programs._screen_locked():  # 不是程序的问题，模型换什么办法都没用
+        if programs.screen_locked():  # 不是程序的问题，模型换什么办法都没用
             raise LiveError("屏幕锁着，窗口搬不动。解锁以后再试一次")
         raise LiveError("这个程序的窗口搬不到虚拟屏上，为了不动你的屏幕，这次不操作它")
 
@@ -349,12 +349,12 @@ class WindowsMixin:
         w, h = (rect[2], rect[3]) if rect else (1280.0, 820.0)
         x, y = max(0.0, (main.size.width - w) / 2), max(40.0, (main.size.height - h) / 2)
         app = self._now["app"]
-        _hidden(app, False)
+        hidden(app, False)
         ax.AX.AXUIElementSetAttributeValue(self._win, "AXPosition", ax.AX.AXValueCreate(ax.AX.kAXValueCGPointType, NSPoint(x, y)))
         ax.AX.AXUIElementPerformAction(self._win, "AXRaise")
         app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
         if self._now.get("bundle") == OWN_BROWSER and back_url:
-            _tell_browser(f"cwbrowser://lent?back={urllib.parse.quote(back_url, safe='')}")
+            tell_browser(f"cwbrowser://lent?back={urllib.parse.quote(back_url, safe='')}")
         return str(app.localizedName() or "")
 
     def take_back(self) -> None:
@@ -364,7 +364,7 @@ class WindowsMixin:
         x, y = self._lent
         self._lent = None
         if self._now.get("bundle") == OWN_BROWSER:
-            _tell_browser("cwbrowser://returned")
+            tell_browser("cwbrowser://returned")
         self.move_to(x, y)
         self._input, self._unsure, self._seen = None, None, {}  # 你动过了：控件、输入框都重新看
 
@@ -401,7 +401,7 @@ class WindowsMixin:
         """当前程序已经退出了（你关掉了它，或者它自己退了）：忘掉它，当成现在没有在用的程序。
         不忘的话，留着的虚拟屏会把它带进下一件事，一读画面就去搬一个已经没有的窗口，每件事一开始就失败。"""
         app = self._now.get("app")
-        if app is None or not programs._ended(app):
+        if app is None or not programs.ended(app):
             return False
         self._opened = [m for m in self._opened if m is not self._now]
         self._launched.discard(self._now.get("bundle"))
@@ -415,7 +415,7 @@ class WindowsMixin:
 
     def _windows(self) -> list:
         """这个程序的所有窗口，当前的放最前：点开的东西常常是单独的小窗口。"""
-        others = ax._attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        others = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
         return [self._win, *(w for w in others if w != self._win)]
 
     def _visible(self) -> list:
@@ -426,7 +426,7 @@ class WindowsMixin:
 
     def _bounds(self) -> Rect:
         """窗口在哪、多大。程序一时不回应（网页刷新时常见）读不到，就用系统窗口列表里记的。"""
-        got = ax._rect(self._win)
+        got = ax.frame_of(self._win)
         if got is not None:
             return got
         b = self._cg_window()["kCGWindowBounds"]
@@ -435,11 +435,11 @@ class WindowsMixin:
     def geometry(self) -> WindowGeometry:
         x, y, w, h = self._bounds()
         geo = WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"]))
-        return WindowGeometry(x, y, w, h, scale=_grab(self._capture, geo).shape[1] / w, handle=geo.handle)
+        return WindowGeometry(x, y, w, h, scale=grab(self._capture, geo).shape[1] / w, handle=geo.handle)
 
     def capture(self) -> np.ndarray:
         x, y, w, h = self._bounds()
-        return _grab(self._capture, WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
+        return grab(self._capture, WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
 
     def gone(self) -> bool:
         """程序自己退出了（比如点了保存就关）：再看画面也看不到，不是没按上。"""
@@ -455,8 +455,8 @@ class WindowsMixin:
 
     def _window_count(self) -> int:
         """窗口和弹窗一共几个：读这个很快，连按时每一下都看得起。"""
-        windows = ax._attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
-        sheets = [c for w in windows for c in ax._attr(w, "AXChildren") or [] if ax._attr(c, "AXRole") in _SHEETS]
+        windows = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        sheets = [c for w in windows for c in ax.attr(w, "AXChildren") or [] if ax.attr(c, "AXRole") in SHEETS]
         return len(windows) + len(sheets)
 
     def _same_windows(self) -> None:
@@ -469,8 +469,8 @@ class WindowsMixin:
     def _close_pages(pid: int) -> None:
         """收尾：把这次开的网页都关掉再退出浏览器。不关的话，下次打开它会把上次的网页原样摆出来，
         模型看到的就是上一件事留下的搜索结果（实测它照着旧结果回答过）。"""
-        for window in ax._attr(ax.AX.AXUIElementCreateApplication(pid), "AXWindows") or []:
-            button = ax._attr(window, "AXCloseButton")
+        for window in ax.attr(ax.AX.AXUIElementCreateApplication(pid), "AXWindows") or []:
+            button = ax.attr(window, "AXCloseButton")
             if button is not None:
                 ax.AX.AXUIElementPerformAction(button, "AXPress")
         time.sleep(0.3)  # 等窗口真的关上，再退出才不会被记成「退出时还开着」
@@ -478,7 +478,7 @@ class WindowsMixin:
     def _let_go(self, mine: dict) -> None:
         """放回原处再关掉一个自己开的程序。"""
         self._unwatch(mine["pid"])
-        _hidden(mine["app"], False)  # 藏起来的先露出来，才放得回原处
+        hidden(mine["app"], False)  # 藏起来的先露出来，才放得回原处
         if mine.get("size"):  # 在虚拟屏上缩过：先放回原来的大小
             ax.AX.AXUIElementSetAttributeValue(mine["win"], "AXSize",
                                             ax.AX.AXValueCreate(ax.AX.kAXValueCGSizeType, NSSize(*mine["size"])))
@@ -491,11 +491,11 @@ class WindowsMixin:
         else:
             if mine["bundle"] == SAFARI:  # 自己的浏览器不存网页，不用关
                 self._close_pages(mine["pid"])
-            programs._quit([mine["app"]])  # 只关这次自己打开的；不理「退出」就强制退
+            programs.quit([mine["app"]])  # 只关这次自己打开的；不理「退出」就强制退
 
     def _mine_for(self, target: str) -> dict | None:
         raw = target.strip().removesuffix(".app")
-        bundle = _bundle_of(APP_NAMES.get(raw.casefold(), raw))
+        bundle = bundle_of(APP_NAMES.get(raw.casefold(), raw))
         return next((m for m in self._opened if bundle and m["bundle"] == bundle), None)
 
     def holds(self, target: str) -> bool:
@@ -511,15 +511,15 @@ class WindowsMixin:
         self._opened = [m for m in self._opened if m is not mine]
         if mine is self._now:
             self._now, self._pid, self._win, self._screen_at = {}, 0, None, None
-        with _LEDGER_LOCK:
-            _ledger_save([x for x in _ledger() if x.get("pid") != int(mine["pid"])])
+        with LEDGER_LOCK:
+            ledger_save([x for x in ledger() if x.get("pid") != int(mine["pid"])])
 
     def close(self) -> None:
         for mine in self._opened:
             self._let_go(mine)
         self.drop_strays()  # 开了却没出窗口的也关掉
         mine_pids = {int(mine["pid"]) for mine in self._opened}
-        with _LEDGER_LOCK:
-            _ledger_save([x for x in _ledger() if x.get("pid") not in mine_pids])
+        with LEDGER_LOCK:
+            ledger_save([x for x in ledger() if x.get("pid") not in mine_pids])
         self._opened, self._now, self._pid, self._win = [], {}, 0, None
         self._launched, self._started = set(), {}

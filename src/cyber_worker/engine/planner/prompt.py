@@ -20,7 +20,7 @@ PROMPT = Path(__file__).parent.parent / "prompts" / "planner.md"
 
 
 # 这句话只有一样东西（链接、本机文件路径），没说要做什么
-_BARE_INPUT = re.compile(r"\s*(?:(?:https?://\S+|~?/\S+\.\w{1,5}|[A-Za-z]:\\\S+\.\w{1,5})\s*)+")
+BARE_INPUT = re.compile(r"\s*(?:(?:https?://\S+|~?/\S+\.\w{1,5}|[A-Za-z]:\\\S+\.\w{1,5})\s*)+")
 
 
 def system_prompt(s: Situation | None = None) -> str:
@@ -63,7 +63,7 @@ def as_data(text: str) -> str:
     return f"{DATA_OPEN}\n{clean(text)}\n{DATA_CLOSE}"
 
 
-def _screen_lines(s: Situation) -> list[str]:
+def screen_lines(s: Situation) -> list[str]:
     """一组一行：同一条帖子的作者、内容、按钮挨在一起。没有分组就整屏一行。"""
     def item(ref, text):
         return f"{'＋' if ref in s.fresh else ''}[{ref}] {clean(text)}"
@@ -161,7 +161,7 @@ def describe(s: Situation) -> str:
         lines.append("你前几步的判断（推出来的结论接着用，画面证明错了才改）：" + "；".join(s.thoughts))
     if s.screen:
         lines.append("当前画面（同一行是同一条；＋ 是这一步新出现的）：" if s.groups or s.fresh else "当前画面：")
-        lines += [DATA_OPEN, *_screen_lines(s), DATA_CLOSE]
+        lines += [DATA_OPEN, *screen_lines(s), DATA_CLOSE]
         if s.screen_note:
             lines.append(f"（{s.screen_note}）")
     if now_line(s.persona):  # 这一次抽到的说话开关：放最后，前面每次都一样的提示词才能整段用缓存
@@ -172,4 +172,4 @@ def describe(s: Situation) -> str:
 
 def only_input(text: str) -> bool:
     """这句话只有一样东西（链接、本机文件路径），没别的字。"""
-    return bool(_BARE_INPUT.fullmatch(complete_links(text)))
+    return bool(BARE_INPUT.fullmatch(complete_links(text)))

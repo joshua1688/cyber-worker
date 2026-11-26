@@ -87,7 +87,7 @@ def system_cursor() -> tuple[bytes, float, float] | None:
     return base64.b64decode(png), hx, hy
 
 
-def _dirty_rects(sample) -> list | None:
+def dirty_rects(sample) -> list | None:
     """抓屏服务说这一帧哪几块动过（dirty rects，画面像素）；说不出来就 None（整帧都比）。"""
     try:
         info = CoreMedia.CMSampleBufferGetSampleAttachmentsArray(sample, False)[0]
@@ -104,11 +104,11 @@ def _dirty_rects(sample) -> list | None:
         return None
 
 
-class _Frames(NSObject):
+class Frames(NSObject):
     """抓屏服务的回调：每来一帧压成 JPEG，只留最新的。出错也不能抛回系统线程。"""
 
     def init(self):
-        self = objc.super(_Frames, self).init()
+        self = objc.super(Frames, self).init()
         self.latest = None
         self.at = 0.0  # 最新这一帧什么时候到的
         self.tap = None  # 另有人要原样的画面（游戏智能体）：每帧交给它一份，见 MacVirtualDisplay.share
@@ -131,7 +131,7 @@ class _Frames(NSObject):
                 bgr = raw.reshape(h, row)[:, :w * 4].reshape(h, w, 4)[:, :, :3]
                 if self.changes is not None:
                     with suppress(Exception):  # 找不出变化不影响画面
-                        self.changes(bgr, _dirty_rects(sample))
+                        self.changes(bgr, dirty_rects(sample))
                 if self.tap is not None:
                     self.tap(bgr)
                     if time.monotonic() - self.at < 1 / STREAM_FPS:  # 直播用不了这么多帧：不压 JPEG
@@ -189,7 +189,7 @@ def restore_arrangement(before: dict[int, tuple[float, float]]) -> None:
     Quartz.CGCompleteDisplayConfiguration(config, Quartz.kCGConfigureForSession)
 
 
-class _WindowShare:
+class WindowShare:
     """每来一帧，把窗口那一块（全局坐标，点）原样写进共享内存，给游戏智能体。窗口挪了改 rect 就行。
     这块屏在全局坐标里的位置每帧都重新问：别的帮手新开一块虚拟屏时系统会重排各块屏，这块屏跟着挪，
     拿开始时的位置去裁就裁错了地方（游戏智能体看不到自己，每局一开局就当成结束了）。"""
@@ -211,10 +211,10 @@ class _WindowShare:
         self.writer.write(part[:, :, ::-1])
 
 
-_SERIALS: set[int] = set()  # 开着的虚拟屏用了哪些序号：几个帮手同时干活时各一块，序号不能重
+SERIALS: set[int] = set()  # 开着的虚拟屏用了哪些序号：几个帮手同时干活时各一块，序号不能重
 
 
-_SERIALS_LOCK = threading.Lock()
+SERIALS_LOCK = threading.Lock()
 
 
 class MacVirtualDisplay:
@@ -229,10 +229,10 @@ class MacVirtualDisplay:
 
     def _take_serial(self) -> int:
         """最小的一个空着的序号：只有一块时总是同一个（系统记得它放在哪）。"""
-        with _SERIALS_LOCK:
+        with SERIALS_LOCK:
             if not self._serial:
-                self._serial = next(SERIAL + i for i in range(64) if SERIAL + i not in _SERIALS)
-                _SERIALS.add(self._serial)
+                self._serial = next(SERIAL + i for i in range(64) if SERIAL + i not in SERIALS)
+                SERIALS.add(self._serial)
             return self._serial
 
     @staticmethod
@@ -317,7 +317,7 @@ class MacVirtualDisplay:
         config.setShowsCursor_(False)  # 真实鼠标不属于这块屏；Agent 的光标由页面画
         config.setQueueDepth_(3)
         self._config = config
-        self._frames = _Frames.alloc().init()
+        self._frames = Frames.alloc().init()
         self._frames.changes = self._pixel_changes()
         self._stream = SC.SCStream.alloc().initWithFilter_configuration_delegate_(
             SC.SCContentFilter.alloc().initWithDisplay_excludingWindows_(screens[0], []), config, None)
@@ -371,7 +371,7 @@ class MacVirtualDisplay:
         """把这个窗口的画面原样分给别的进程：返回共享内存的名字（flow/frame_share.FrameReader 读）。"""
         self.unshare()
         writer = FrameWriter(int(rect[2]) + 64, int(rect[3]) + 64)  # 留点余量：窗口稍微变大也放得下
-        self._share = _WindowShare(writer, self._bounds, rect)
+        self._share = WindowShare(writer, self._bounds, rect)
         if self._frames is not None:
             self._frames.tap = self._share
         self._fps(SHARE_FPS)
@@ -417,8 +417,8 @@ class MacVirtualDisplay:
         others = {d: xy for d, xy in display_origins().items() if d != gone} if gone else {}
         self._id = 0
         self._display = None  # 放掉引用，虚拟屏就没了；进程崩溃时也一样
-        with _SERIALS_LOCK:
-            _SERIALS.discard(self._serial)
+        with SERIALS_LOCK:
+            SERIALS.discard(self._serial)
             self._serial = 0
         if gone:
             gc.collect()

@@ -30,7 +30,7 @@ def _sentence(text: str) -> bool:
     return len(t) >= 4 and bool(_SENTENCE.search(t))
 
 
-class _Reread:
+class Reread:
     """重新审题（re-read the task）：靠画面变化判断，不靠有没有出错。动手前记下画面上的每段字（编号 → 字），
     动手后同一个控件的字换了（一句话，不是数字、计时、刚打字的输入框），就是题目 / 要求变了：
     下一问先告诉它「原来 → 现在」、旧做法作废；它又原样做同一个动作就拦一次（坚持就放行，不卡死）。
@@ -86,7 +86,7 @@ _COUNTER = re.compile(r"已|共|步|次|秒|分钟|计时|得分|分数")
 _STATUS = re.compile(r"过期|失败|错误|出错|重试|超时|无效|expired|error|failed|try again|invalid", re.I)
 
 
-class _StaleNotes:
+class StaleNotes:
     """吓人的状态说明（已过期、失败、请重试）好几步都没变过，画面别的地方却一直在变：多半是控件说明里留下的旧话
     （系统没更新），不是现在的状态。给模型看时标出来，让它以画面上现在看到的为准，不照着旧话去做。"""
 
@@ -112,7 +112,7 @@ class _StaleNotes:
         return tuple(out)
 
 
-class _Revisits:
+class Revisits:
     """局面绕回来了：同一个画面（步数、计时这类计数不算）这件事里第三次出现，多半是把上一步又撤了回去。
     不分游戏、不分程序：解谜来回推、迷宫在同一格同一朝向转圈、页面来回切都算。"""
 

@@ -173,16 +173,16 @@ def test_words_about_an_analysed_video_bring_the_video_helper_along(tmp_path):
     from types import SimpleNamespace
 
     from cyber_worker.flow.media import library
-    from cyber_worker.studio.server import _about_videos
+    from cyber_worker.studio.server import about_videos
     folder = tmp_path / "videos" / "周末徒步记"
     folder.mkdir(parents=True)
     library.save_json(folder, library.BRIEF, {"shots": []})
     library.save_json(folder, library.SUMMARY, {"overall": "博主带着家人去爬山，山顶看日出"})
     app = SimpleNamespace(config=SimpleNamespace(paths=SimpleNamespace(user_data=tmp_path)))
-    assert _about_videos(app, "那个视频里第几分钟到的山顶")          # 说了视频
-    assert _about_videos(app, "爬山那个博主几点看的日出")           # 词对得上那个视频的总结
-    assert not _about_videos(app, "帮我打开计算器算一下")
-    assert not _about_videos(app, "明天北京天气怎么样")
+    assert about_videos(app, "那个视频里第几分钟到的山顶")          # 说了视频
+    assert about_videos(app, "爬山那个博主几点看的日出")           # 词对得上那个视频的总结
+    assert not about_videos(app, "帮我打开计算器算一下")
+    assert not about_videos(app, "明天北京天气怎么样")
 
 
 def test_the_same_operation_sounds_once_even_when_two_pages_ask(env):

@@ -98,9 +98,9 @@ def test_a_stated_total_must_match_what_read_all_counted():
 
 
 def test_read_all_keeps_each_entry_together():
-    from cyber_worker.flow.live import _entries
+    from cyber_worker.flow.live import entries
     seen = {"e1": "3楼 甲一", "e2": "我要退款", "e3": "4楼 老陈", "e4": "太真实了"}
-    assert _entries(seen, {"e1": 1, "e2": 1, "e3": 2, "e4": 2}) == [("e1", "3楼 甲一 | 我要退款"), ("e3", "4楼 老陈 | 太真实了")]
+    assert entries(seen, {"e1": 1, "e2": 1, "e3": 2, "e4": 2}) == [("e1", "3楼 甲一 | 我要退款"), ("e3", "4楼 老陈 | 太真实了")]
 
 
 def test_a_redrawn_control_is_found_again_by_its_name():
@@ -515,10 +515,10 @@ def test_it_rereads_the_task_only_when_the_question_on_screen_changed():
     """题目那块没变就照旧做；同一个控件上的那句要求换了（验证码换了要求）才重新审题，原样再做拦一次，坚持就放行。"""
     from types import SimpleNamespace as NS
 
-    from cyber_worker.flow.live import _Reread
+    from cyber_worker.flow.live import Reread
     pick = NS(tool="click_look", args={"look": "有汽车的图片", "all": True})
     before = [("e1", "请选择所有包含汽车的图片"), ("e2", "验证"), ("e3", "剩余 30 秒")]
-    r = _Reread()
+    r = Reread()
     r.acted(pick, before)
     assert r.review([("e1", "请选择所有包含汽车的图片"), ("e2", "验证"), ("e3", "剩余 28 秒")]) is None  # 只有计时变了
     assert r.hold(pick) is None
@@ -606,12 +606,12 @@ def test_a_half_shown_item_at_the_edge_is_replaced_by_the_full_one():
 
 def test_an_alarming_status_that_never_changes_while_the_screen_does_is_marked_as_possibly_stale():
     """「验证码已经过期」写在控件说明里好几步都没变，画面别处一直在变：标出来可能是旧的；画面没变过就不标。"""
-    stale = live_module._StaleNotes()
+    stale = live_module.StaleNotes()
     expired = ("e1", "验证码已经过期，请重新选中该复选框")
     assert "可能是旧的" not in stale.mark((expired, ("e2", "选出汽车")))[0][1]
     assert "可能是旧的" not in stale.mark((expired, ("e2", "选出公交车")))[0][1]
     assert "可能是旧的" in stale.mark((expired, ("e2", "选出摩托车")))[0][1]
-    calm = live_module._StaleNotes()
+    calm = live_module.StaleNotes()
     for _ in range(4):
         got = calm.mark((("e1", "密码错误"), ("e2", "登录")))
     assert "可能是旧的" not in got[0][1]  # 画面一直没变：那就是现在的状态

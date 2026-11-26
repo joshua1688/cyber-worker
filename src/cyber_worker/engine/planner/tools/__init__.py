@@ -15,7 +15,7 @@ from cyber_worker.engine.planner.situation import (
 NAME_MAX = 8  # 字幕上这一步的短名字最多几个字
 
 
-_NAME = {"type": "string", "description": f"字幕上这一步写的短名字：几个字说是画面上哪一块（≤{NAME_MAX} 字），"
+NAME = {"type": "string", "description": f"字幕上这一步写的短名字：几个字说是画面上哪一块（≤{NAME_MAX} 字），"
                                           "按这一步现说，不抄 ask / look 那一长句"}
 
 
@@ -129,58 +129,58 @@ BATCH_TOOLS = {"click", "type", "press_key", "wait", "scroll", "drag", "stroke",
                "click_look"}  # 键盘、鼠标的动作都能连着做；按看到的点也算（依次点击几样东西）
 
 
-_STR = {"type": "string"}
+STR = {"type": "string"}
 
 
-_QUESTION_OPTION = {"type": "object", "properties": {"title": _STR, "detail": _STR, "recommend": {"type": "boolean"}},
+QUESTION_OPTION = {"type": "object", "properties": {"title": STR, "detail": STR, "recommend": {"type": "boolean"}},
                     "required": ["title"]}
 
 
-_QUESTIONS = {  # 一次问几道题（和 Claude Code 的 AskUserQuestion 一样：1–4 题，每题 2–4 项），后面的题可带 show_if
+QUESTIONS = {  # 一次问几道题（和 Claude Code 的 AskUserQuestion 一样：1–4 题，每题 2–4 项），后面的题可带 show_if
     "type": "array", "maxItems": choice.MAX_QUESTIONS,
     "description": f"拿不准的有好几件（先定 A，A 定了还要定 B）时一次问完，最多 {choice.MAX_QUESTIONS} 题，"
                    "用户一题一题点、最后一起提交；这时不写 options",
     "items": {"type": "object", "required": ["header", "question", "options"], "properties": {
         "header": {"type": "string", "description": f"这道题的小标签，{choice.HEADER_MAX} 字以内，如「怎么处理」"},
-        "question": _STR,
-        "options": {"type": "array", "minItems": 2, "maxItems": choice.MAX_OPTIONS, "items": _QUESTION_OPTION},
+        "question": STR,
+        "options": {"type": "array", "minItems": 2, "maxItems": choice.MAX_OPTIONS, "items": QUESTION_OPTION},
         "show_if": {"type": "object", "description": "前面某题选了某项才问这题", "properties": {
             "question": {"type": "integer", "description": "前面第几题（从 1 数）"},
             "answer": {"type": "string", "description": "那题的选项名"}}}}}}
 
 
-_DICT = {"type": "object", "additionalProperties": {"type": "string"}}
+DICT = {"type": "object", "additionalProperties": {"type": "string"}}
 
 
 # 原生 tool calling 用的工具定义（OpenAI 格式的 JSON Schema）。详细用法在提示词「工具」一节，这里只给参数。
-_SUGGEST = {"type": "string", "description": "可选：用户接下来多半会说的一句（用他的口吻，像他自己打的字），"
+SUGGEST = {"type": "string", "description": "可选：用户接下来多半会说的一句（用他的口吻，像他自己打的字），"
             "只在做完的事顺带出一件很可能要做的小事、你又有把握时写；拿不准就不写。不建议发消息、付钱、删除这类"}
 
 
-_PARAMS: dict[str, tuple[dict, list[str]]] = {
-    "reuse_flow": ({"flow": _STR, "inputs": _DICT}, ["flow"]),
-    "create_flow": ({"name": _STR, "app": _STR, "description": _STR, "variables": {"type": "array", "items": _STR},
-                     "inputs": _DICT}, ["name", "app"]),
-    "open": ({"target": _STR,
+PARAMS: dict[str, tuple[dict, list[str]]] = {
+    "reuse_flow": ({"flow": STR, "inputs": DICT}, ["flow"]),
+    "create_flow": ({"name": STR, "app": STR, "description": STR, "variables": {"type": "array", "items": STR},
+                     "inputs": DICT}, ["name", "app"]),
+    "open": ({"target": STR,
               "background": {"type": "boolean", "description": "这件事不用人看着、在后台做完就行（下载文件、解析视频、抓数据）"
                              "写 true：直播窗不自动弹出给用户看；要用户看着、跟着学的不写"}}, ["target"]),
-    "click": ({"target": _STR, "count": {"type": "integer"}, "button": {"type": "string", "enum": ["left", "right", "middle"]},
-               "hold": {"type": "number"}, "modifiers": {"type": "array", "items": _STR}}, ["target"]),
+    "click": ({"target": STR, "count": {"type": "integer"}, "button": {"type": "string", "enum": ["left", "right", "middle"]},
+               "hold": {"type": "number"}, "modifiers": {"type": "array", "items": STR}}, ["target"]),
     "read": ({}, []),
-    "find": ({"text": _STR, "pattern": {"type": "string", "description": "正则：一次找出一批（「第(7\\d\\d|800)集」）"},
+    "find": ({"text": STR, "pattern": {"type": "string", "description": "正则：一次找出一批（「第(7\\d\\d|800)集」）"},
               "role": {"type": "string", "enum": ["link", "button", "textbox", "checkbox", "radio", "menuitem", "text"],
                        "description": "只找这一类控件"},
               "exact": {"type": "boolean", "description": "一字不差才算（找「第7集」不要「第17集」）"},
               "within": {"type": "string", "description": "只在这一块里找：那一块的编号，或那一块里的一段字"}}, []),
     "extract": ({"query": {"type": "string", "description": "要从这一页里挑出什么，一句话"}}, ["query"]),
     "zoom": ({"target": {"type": "string", "description": "可选：界面里相近的编号，只当提示；位置由程序看着截图找"},
-              "name": _NAME,
+              "name": NAME,
               "ask": {"type": "string", "description": "要看的是哪个东西、想看清什么：中间那张图上印的字、右上角的小图标是什么"},
               "text": {"type": "boolean", "description": "要认的是字、数字（小字、验证码、图上印的字）写 true："
                                                          "先交给认字的小模型，快得多；它没把握才再交给你看。看图里是什么东西就不写"}},
              ["ask"]),
     "click_look": ({"look": {"type": "string", "description": "要点的是画面上什么样的东西：有汽车的图片、九宫格里的第三张"},
-                    "name": _NAME,
+                    "name": NAME,
                     "task": {"type": "string",
                              "description": "画面上是一道要点图的题（依次点击某几个字 / 图标、选出所有…）："
                                             "把题目原文一字不改抄进来，不写 look；"
@@ -196,8 +196,8 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
                    "to_look": {"type": "string", "description": "要对准哪里：拼图缺口、空着的那一格"},
                    "moving": {"type": "string", "description": "可选：要对准的是跟着动的另一个东西时写它（拖滑块动的是拼图块）"}},
                   ["look", "to_look"]),
-    "hover": ({"target": _STR}, ["target"]),
-    "drag": ({"target": _STR, "to": _STR}, ["target", "to"]),
+    "hover": ({"target": STR}, ["target"]),
+    "drag": ({"target": STR, "to": STR}, ["target", "to"]),
     "stroke": ({"shape": {"type": "string", "enum": ["path", "line", "rect", "ellipse", "polygon"]},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
                            "description": "path / line / polygon 经过的点 [[x, y], …]，0–1000"},
@@ -205,14 +205,14 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
                         "description": "rect / ellipse 的范围 [左, 上, 右, 下]，0–1000"},
                 "target": {"type": "string", "description": "可选：在哪个控件里画（画布的编号），坐标按它算；不写按整个窗口"},
                 "smooth": {"type": "boolean"}, "close": {"type": "boolean"}}, []),
-    "type": ({"text": _STR, "inputs": _DICT}, ["text"]),
-    "press_key": ({"key": _STR}, ["key"]),
+    "type": ({"text": STR, "inputs": DICT}, ["text"]),
+    "press_key": ({"key": STR}, ["key"]),
     "scroll": ({"direction": {"type": "string", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "integer"},
-                "target": _STR, "edge": {"type": "boolean"}, "to": {"type": "number"}}, ["direction"]),
+                "target": STR, "edge": {"type": "boolean"}, "to": {"type": "number"}}, ["direction"]),
     "wait": ({"seconds": {"type": "number"}}, ["seconds"]),
-    "wait_for": ({"text": _STR, "state": {"type": "string", "enum": ["visible", "hidden", "load"]},
+    "wait_for": ({"text": STR, "state": {"type": "string", "enum": ["visible", "hidden", "load"]},
                   "seconds": {"type": "number"}}, []),
-    "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": _STR,
+    "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": STR,
                   "picture": {"type": "boolean", "description": "控件里的字不全、和画面对不上时写 true：按画面截长图认字"},
                   "from": {"type": "string", "description": "可选：只读一段时，开头的标记（画面上会出现的字）。"
                                                            "读昨天的消息：{\"from\": \"昨天\", \"to\": \"今天\"}"},
@@ -223,11 +223,11 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
     "list_tabs": ({}, []),
     "switch_tab": ({"tab": {"type": "string", "description": "标签页的名字（包含就算）或第几个（从 1 数）"}}, ["tab"]),
     "close_tab": ({"tab": {"type": "string", "description": "不写就是正在看的这个"}}, []),
-    "get_dropdown_options": ({"target": _STR}, ["target"]),
-    "select_option": ({"target": _STR, "option": _STR}, ["target", "option"]),
-    "hold_key": ({"key": _STR, "seconds": {"type": "number"}}, ["key", "seconds"]),
+    "get_dropdown_options": ({"target": STR}, ["target"]),
+    "select_option": ({"target": STR, "option": STR}, ["target", "option"]),
+    "hold_key": ({"key": STR, "seconds": {"type": "number"}}, ["key", "seconds"]),
     "read_clipboard": ({}, []),
-    "write_clipboard": ({"text": _STR}, ["text"]),
+    "write_clipboard": ({"text": STR}, ["text"]),
     "download_file": ({"target": {"type": "string",
                                   "description": "画面上那个链接的编号、嗅探到的地址编号（s1 这样），"
                                                  "或者用户给的网址"}}, ["target"]),
@@ -237,14 +237,14 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
                    "参数里的 {n} 每轮换成当前的数，程序按 n 依次展开"}},
         ["list"]),
     "save_flow": ({}, []),
-    "to_review": ({"to": _STR, "text": _STR, "said": _STR, "why": _STR, "flow": _STR}, ["to", "text"]),
+    "to_review": ({"to": STR, "text": STR, "said": STR, "why": STR, "flow": STR}, ["to", "text"]),
     "app_query": ({"what": {"type": "string", "enum": list(APP_QUERIES)}}, ["what"]),
-    "app_do": ({"action": _STR, "args": {"type": "object", "description": "这一项要的参数，见软件操作清单"},
-                "more": {"type": "array", "items": {"type": "object", "properties": {"action": _STR, "args": {"type": "object"}}},
+    "app_do": ({"action": STR, "args": {"type": "object", "description": "这一项要的参数，见软件操作清单"},
+                "more": {"type": "array", "items": {"type": "object", "properties": {"action": STR, "args": {"type": "object"}}},
                          "description": "接着一起做的几项（同样 {action, args}）：要做好几项时一次写完，不用一项问一次"},
                 "answer": {"type": "string", "description": "改完要跟用户说的那一两句：意思明确、改完就算做完时写上，"
                            "改成了就当 finish，不用再问一次；还要接着做别的、或者要先看改的结果再说，就不写"}}, ["action"]),
-    "ask_user": ({"question": _STR, "about": _STR,
+    "ask_user": ({"question": STR, "about": STR,
                   "confirm": {"type": "string", "description": "删东西前确认：要删的是什么、删了会怎样"},
                   "secrets": {"type": "array", "items": {"type": "string", "enum": list(SECRET_KINDS)},
                               "description": "要用户的账号、密码才能往下做时写要哪几样：多一项「告诉你…，你来填」，"
@@ -252,48 +252,48 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
                   "takeover": {"type": "boolean", "description": "付款要用户自己来，写 true："
                                "第一项自动是「我来操作」（窗口交到用户屏幕上，他弄完交还给你），options 只写别的做法"},
                   "options": {"type": "array", "items": {"type": "object", "properties": {
-                      "title": _STR, "detail": _STR,
-                      "changes": {"type": "array", "items": _STR, "description": "改设置时：这一项会改哪几条，如 [\"脾气 −2\"]"},
+                      "title": STR, "detail": STR,
+                      "changes": {"type": "array", "items": STR, "description": "改设置时：这一项会改哪几条，如 [\"脾气 −2\"]"},
                       "recommend": {"type": "boolean", "description": "这一项明显比别的更可能才写 true；几项差不多就都不写"},
                       "preview": {"type": "string", "enum": list(choice.PREVIEWS),
                                   "description": "拿不准怎么排给用户看时：这一项是哪种排法，页面画个小示意图"}},
                                                          "required": ["title"]}},
-                  "questions": _QUESTIONS}, ["question"]),
-    "finish": ({"result": _STR, "sure": {"type": "boolean"}, "suggest": _SUGGEST,
+                  "questions": QUESTIONS}, ["question"]),
+    "finish": ({"result": STR, "sure": {"type": "boolean"}, "suggest": SUGGEST,
                 "attach": {"type": "string", "enum": ["found"],
                            "description": "found：把最近一次 find 找到的原文全部附在回答后面（程序贴，你不用抄）"}}, ["result"]),
-    "fail": ({"reason": _STR}, ["reason"]),
-    "grid": ({"find": {"type": "array", "items": _STR}}, ["find"]),
-    "route": ({"to": _STR, "me": _STR, "avoid": {"type": "array", "items": _STR}}, ["to"]),
-    "walk": ({"dir": _STR, "to": _STR, "turn": _STR, "max": {"type": "integer"}, "key": _STR}, []),
+    "fail": ({"reason": STR}, ["reason"]),
+    "grid": ({"find": {"type": "array", "items": STR}}, ["find"]),
+    "route": ({"to": STR, "me": STR, "avoid": {"type": "array", "items": STR}}, ["to"]),
+    "walk": ({"dir": STR, "to": STR, "turn": STR, "max": {"type": "integer"}, "key": STR}, []),
     "play_game": ({"rounds": {"type": "integer"}}, []),
-    "video_brief": ({"path": _STR}, ["path"]),
-    "video_edit": ({"path": _STR}, ["path"]),
-    "video_download": ({"url": _STR, "series": _STR, "episode": {"type": "integer"}}, ["url"]),
-    "video_find": ({"what": _STR, "said": _STR, "looks": _STR, "after": _STR, "before": _STR,
+    "video_brief": ({"path": STR}, ["path"]),
+    "video_edit": ({"path": STR}, ["path"]),
+    "video_download": ({"url": STR, "series": STR, "episode": {"type": "integer"}}, ["url"]),
+    "video_find": ({"what": STR, "said": STR, "looks": STR, "after": STR, "before": STR,
                     "span": {"type": "array", "items": {"type": "number"}},
                     "order": {"type": "string", "enum": ["match", "time"]},
                     "from_end": {"type": "boolean"}, "count": {"type": "integer", "description": "要几个，全部写 -1"},
                     "tally": {"type": "boolean"},
                     "doing": {"type": "boolean",
                               "description": "用户要知道找到的每一处在干嘛、发生了什么：逐段看画面写一句（每段多十几秒）"},
-                    "ask": _STR, "look_in": {"type": "string", "enum": ["picture", "words", "both"]}, "en": _STR,
+                    "ask": STR, "look_in": {"type": "string", "enum": ["picture", "words", "both"]}, "en": STR,
                     "video": {"type": "string", "description": "在哪个视频里找（视频名或用户的叫法）。只有接着聊刚才那个视频"
                               "（他、这个、里面）才不写；问到别的人和事，先想是哪个视频里的再写"},
-                    "query": _STR}, []),
+                    "query": STR}, []),
     "wait_agent": ({"timeout_ms": {"type": "integer", "description": "最多等多久（毫秒），默认 600000"}}, []),
-    "job_kill": ({"job": _STR}, ["job"]),
+    "job_kill": ({"job": STR}, ["job"]),
     "use_skill": ({"name": {"type": "string", "description": "技能目录里的英文名"}}, ["name"]),
-    "show": ({"kind": {"type": "string", "enum": list(SHOW_KINDS)}, "title": _STR, "video": _STR,
+    "show": ({"kind": {"type": "string", "enum": list(SHOW_KINDS)}, "title": STR, "video": STR,
               "groups": {"type": "array", "items": {"type": "object", "properties": {
-                  "title": _STR, "note": _STR, "shots": {"type": "array", "items": {"type": "integer"}},
+                  "title": STR, "note": STR, "shots": {"type": "array", "items": {"type": "integer"}},
                   "video": {"type": "string", "description": "这组镜头是哪个视频的（几个视频放一起时写）"}}},
                   "description": "这一段没有就把 shots 写成空数组，卡片上放一张空图"},
               "rows": {"type": "array", "items": {"type": "object", "properties": {
                   "shot": {"type": "integer"},
                   "title": {"type": "string", "description": "这一行的标题，一短句（如「第1集 · 衣物被撩起」）"},
                   "time": {"type": "string", "description": "时间；带了 shot 就不用写，图上已经标了"},
-                  "text": {"type": "string", "description": "标题下面的说明：这一段在干嘛、简介，一两句"}, "small": _STR,
+                  "text": {"type": "string", "description": "标题下面的说明：这一段在干嘛、简介，一两句"}, "small": STR,
                   "video": {"type": "string", "description": "带 shot：这个镜头是哪个视频的（几个视频放一起时写）；"
                             "不带 shot：这一行是某个下载的视频，带上它的封面。别的行有图、这一行没有，就放一张空图"},
                   "url": {"type": "string", "description": "这一行的网址（读到的、搜到的），显示在标题下面，点网址打开"}}}},
@@ -302,23 +302,23 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
                                        "或「最近抓到的清单」里的编号；内容程序填"},
               "items": {"type": "array", "items": {"type": "integer"},
                         "description": "和 links 一起用：只要清单里的哪几条（编号），不写就是全部"},
-              "videos": {"type": "array", "items": _STR,
+              "videos": {"type": "array", "items": STR,
                          "description": "列下载的视频：[\"all\"] 全部，[\"last\"] 刚才那张卡片上的那几个，或视频名；内容程序填"},
               "covers": {"type": "boolean", "description": "和 videos 一起用：每条带上视频封面"},
               "fields": {"type": "array", "items": {"type": "string", "enum": list(VIDEO_FIELDS)},
                          "description": "和 videos 一起用：每条带哪几样（名字 / 简介 / 时长），按用户要的挑，不写就是名字和简介"},
               "layout": {"type": "string", "enum": list(LIST_LAYOUTS),
                          "description": "list 怎么排，看内容和用户的话自己挑：rows 一行一条 / cards 两列大图卡片 / table 表格"},
-              "columns": {"type": "array", "items": _STR},
-              "cells": {"type": "array", "items": {"type": "array", "items": _STR}},
-              "shots": {"type": "array", "items": {"type": "integer"}}, "captions": {"type": "array", "items": _STR},
+              "columns": {"type": "array", "items": STR},
+              "cells": {"type": "array", "items": {"type": "array", "items": STR}},
+              "shots": {"type": "array", "items": {"type": "integer"}}, "captions": {"type": "array", "items": STR},
               "answer": {"type": "string", "description": "给用户的最后回答（一两句）：写了就当 finish，这件事到此做完"},
-              "suggest": _SUGGEST},
+              "suggest": SUGGEST},
              ["kind"]),
     "web_search": ({"query": {"type": "string", "description": "要搜的词：只写要查的东西，不带用户的名字、聊天内容这类个人信息"},
-                    "queries": {"type": "array", "items": _STR,
+                    "queries": {"type": "array", "items": STR,
                                 "description": f"另外几种搜法（一共最多 {QUERIES_MAX} 种，同时搜）：中英文各一种或换个说法"},
-                    "allowed_domains": {"type": "array", "items": _STR}, "blocked_domains": {"type": "array", "items": _STR}},
+                    "allowed_domains": {"type": "array", "items": STR}, "blocked_domains": {"type": "array", "items": STR}},
                    ["query"]),
     "web_fetch": ({"url": {"type": "string", "description": "搜索结果里或用户给的网址"},
                    "focus": {"type": "string", "description": "这次在网页里要找什么（一句话）：只交回和它相关的段落"}},
@@ -326,12 +326,12 @@ _PARAMS: dict[str, tuple[dict, list[str]]] = {
     "web_list": ({"url": {"type": "string", "description": "用户给的、搜到的、或前面抓到 / 读到的网址"},
                   "pages": {"type": "integer", "description": f"从这一页起往后抓几页，默认 1；超过 {LIST_PAGES} 页转成后台任务、"
                                                              "抓完存成表格；-1 = 抓到最后一页"}}, ["url"]),
-    "calc": ({"expr": _STR, "numbers": {"type": "array", "items": {"type": "number"}},
+    "calc": ({"expr": STR, "numbers": {"type": "array", "items": {"type": "number"}},
               "op": {"type": "string", "enum": ["sum", "min", "max"]}}, []),
 }
 
 
-def _first_sentence(text: str) -> str:
+def first_sentence(text: str) -> str:
     """技能工具的第一句（做什么）：完整用法在加载了技能以后的「这一类还能用的工具」里。"""
     return re.split(r"[：。]", text, maxsplit=1)[0][:60]
 
@@ -340,14 +340,14 @@ def tool_specs(s: Situation) -> list[dict]:
     """全部工具，每一步都一样（顺序、字段都不变）：模型服务把工具定义排在提示词最前面，这一步多一个、少一个，
     后面两万多字的前缀缓存就全废了，要重读二三十秒。这一步能不能用某个工具由 check 拦（技能没加载、后台任务在跑），
     给模型看的说明在提示词和这一步的消息里。每个都要带 think（给用户看的一句话）。"""
-    names = [t for t in _PARAMS if t != "use_skill" or s.catalog]  # 技能目录每次都一样：有就一直有
+    names = [t for t in PARAMS if t != "use_skill" or s.catalog]  # 技能目录每次都一样：有就一直有
     out = []
     # think / note / reply / goal 怎么写在提示词里讲过一遍：每个工具都重复一遍说明太占地方
     talk = {"reply": {"type": "string"}, "goal": {"type": "string"}, "strategy": {"type": "string"},
             "parts": {"type": "array", "items": {"type": "string"}}, "part_done": {"type": "integer"}}
     for name in names:
-        props, required = _PARAMS[name]
-        desc = (_first_sentence(SKILL_TOOLS[name]) + "（属于某项本事：加载后提示词里有完整用法）" if name in SKILL_TOOLS
+        props, required = PARAMS[name]
+        desc = (first_sentence(SKILL_TOOLS[name]) + "（属于某项本事：加载后提示词里有完整用法）" if name in SKILL_TOOLS
                 else USE_SKILL if name == "use_skill" else f"见提示词「工具」一节的 `{name}`")
         out.append({"type": "function", "function": {"name": name, "description": desc, "parameters": {
             "type": "object", "properties": {

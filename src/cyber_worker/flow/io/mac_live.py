@@ -24,8 +24,8 @@ from cyber_worker.flow.agent.tools.screen import TOGGLE_OFF, TOGGLE_ON  # noqa: 
 from cyber_worker.flow.io.base import WindowGeometry
 from cyber_worker.flow.io.mac import ax
 from cyber_worker.flow.io.mac.app_browser import (  # noqa: F401
-    _TAB_CLOSE,
     DROPDOWN_WAIT,
+    TAB_CLOSE,
     BrowserMixin,
 )
 from cyber_worker.flow.io.mac.app_changes import (  # noqa: F401
@@ -40,23 +40,23 @@ from cyber_worker.flow.io.mac.app_changes import (  # noqa: F401
     ChangesMixin,
 )
 from cyber_worker.flow.io.mac.app_input import (  # noqa: F401
-    _BUTTONS,
-    _FRONT,
+    BUTTONS,
     CHAR_KEYS,
     CONTENT_POINTS,
     FOCUS_UP,
+    FRONT,
     HOLD_KEY_MAX,
     NAMES,
     READ_BACK_WAIT,
     InputMixin,
 )
 from cyber_worker.flow.io.mac.app_read import (  # noqa: F401
-    _INPUTS,
     ADDRESS_LABEL,
     FIND_NEST,
     FIND_NODES,
     FIND_ROLES,
     INPUT_CHARS,
+    INPUTS,
     LABEL_CHARS,
     MAX_ELEMENTS,
     MIN_CHAR_W,
@@ -78,12 +78,12 @@ from cyber_worker.flow.io.mac.app_scroll import (  # noqa: F401
     ScrollMixin,
 )
 from cyber_worker.flow.io.mac.app_windows import (  # noqa: F401
-    _LEDGER_LOCK,
     ACTIVE_TRIES,
     APP_NAMES,
     CONTENT_FOLD,
     CONTENT_MARGIN,
     GOTO_WAIT,
+    LEDGER_LOCK,
     LOAD_WAIT,
     MOVE_SLOP,
     MOVE_TRIES,
@@ -94,46 +94,44 @@ from cyber_worker.flow.io.mac.app_windows import (  # noqa: F401
     WindowsMixin,
 )
 from cyber_worker.flow.io.mac.ax import (  # noqa: F401
-    _DIALOGS,
-    _ROLES,
-    _SHEETS,
-    _TOGGLES,
     AX_BUSY,
     AX_TIMEOUT,
+    DIALOGS,
     GROUP_MAX,
     GROUP_UP,
     LINE_CHARS,
     MAX_DEPTH,
+    ROLES,
+    SHEETS,
+    TOGGLES,
     WALK_NODES,
     WALK_SECONDS,
-    _apart,
-    _attr,
-    _Budget,
-    _element_at,
-    _group,
-    _group_by_layout,
-    _holds_children,
-    _inside,
-    _line_rects,
-    _Look,
-    _overlap,
-    _press,
-    _range_rect,
-    _read_tree,
-    _rect,
-    _secure,
-    _selection,
-    _Spot,
-    _text_of,
-    _toggle_mark,
-    _utf16_index,
-    _walk,
-    _within,
+    Budget,
+    Look,
+    Spot,
+    apart,
+    attr,
+    ax_press,
     differs,
+    element_at,
+    frame_of,
+    group,
+    group_by_layout,
+    holds_children,
+    inside,
+    intersect,
+    line_rects,
+    range_rect,
+    read_tree,
+    rect_within,
+    secure,
+    selection,
+    text_of,
+    toggle_mark,
+    utf16_index,
+    walk,
 )
 from cyber_worker.flow.io.mac.display import (  # noqa: F401
-    _SERIALS,
-    _SERIALS_LOCK,
     BASE,
     BGRA,
     FIRST_FRAME_WAIT,
@@ -142,14 +140,16 @@ from cyber_worker.flow.io.mac.display import (  # noqa: F401
     JPEG_QUALITY,
     MAX_LONG,
     SERIAL,
+    SERIALS,
+    SERIALS_LOCK,
     SHARE_FPS,
     STREAM_FPS,
     STREAM_SCALE,
+    Frames,
     MacVirtualDisplay,
-    _dirty_rects,
-    _Frames,
-    _WindowShare,
+    WindowShare,
     capture_on,
+    dirty_rects,
     display_origins,
     display_size,
     keep_arrangement,
@@ -158,25 +158,25 @@ from cyber_worker.flow.io.mac.display import (  # noqa: F401
     system_cursor,
 )
 from cyber_worker.flow.io.mac.programs import (  # noqa: F401
-    _APP_DIRS,
+    APP_DIRS,
     LEDGER,
     QUIT_WAIT,
-    _bundle_by_chinese_name,
-    _bundle_of,
-    _chinese_names,
-    _ended,
-    _front_bundle,
-    _hidden,
-    _launch,
-    _ledger,
-    _ledger_save,
-    _quit,
-    _screen_locked,
+    bundle_by_chinese_name,
+    bundle_of,
+    chinese_names,
+    ended,
+    front_bundle,
+    hidden,
     keep_ledger,
+    launch,
+    ledger,
+    ledger_save,
+    quit,
+    screen_locked,
     sweep_leftovers,
 )
 from cyber_worker.flow.io.mac.scrolling import (  # noqa: F401
-    _AREA_NAMES,
+    AREA_NAMES,
     FLICK,
     FLICK_SEC,
     FLICKS_MAX,
@@ -187,62 +187,62 @@ from cyber_worker.flow.io.mac.scrolling import (  # noqa: F401
     SETTLE_MAX,
     SETTLE_MIN,
     UP_TO_SCROLLER,
-    _area_name,
-    _ease,
-    _ease_out,
-    _glide_bar,
-    _in_view,
-    _moved,
-    _scroll_place,
-    _scroller_of,
-    _scrollers_of,
-    _set_bar,
-    _span_of,
+    area_name,
+    ease_in_out,
+    ease_out,
     flick_plan,
+    glide_bar,
+    in_view,
+    moved,
+    scroll_place,
+    scroller_of,
+    scrollers_of,
+    set_bar,
+    span_of,
 )
 from cyber_worker.flow.io.mac.system import (  # noqa: F401
-    _KEYS,
-    _LETTERS,
-    _MODS,
-    _grab,
+    KEYS,
+    LETTERS,
+    MODS,
+    grab,
     key_event,
     read_clipboard,
     write_clipboard,
 )
 from cyber_worker.flow.io.mac.watch import (  # noqa: F401
-    _AX_KIND,
-    _AX_LOOP,
-    _AX_LOOP_LOCK,
+    AX_KIND,
+    AX_LOOP,
+    AX_LOOP_LOCK,
     WATCHED,
     AXWatch,
-    _ax_loop,
-    _merge_boxes,
+    ax_loop,
     change_note,
+    merge_boxes,
 )
 from cyber_worker.flow.io.mac.web import (  # noqa: F401
-    _DOWNLOAD_WORD,
-    _MEDIA_QUERY,
     CONTENT_NODES,
+    DOWNLOAD_WORD,
     GURL_NO_REPLY,
     GURL_TIMEOUT,
+    MEDIA_QUERY,
     OWN_BROWSER,
     OWN_BROWSER_NAME,
     QUOTE_PART,
     QUOTE_PIECE,
     SAFARI,
-    _browser_app,
-    _content_start,
-    _flat,
-    _four,
-    _skeleton,
-    _tell_browser,
-    _web_page,
     browser,
+    browser_app,
+    collapse_spaces,
+    content_start,
     downloadable,
+    four,
     host_of,
     open_url_in,
     quote_span,
+    skeleton,
+    tell_browser,
     use_browser,
+    web_page,
 )
 from cyber_worker.flow.live import LiveError, Rect
 from cyber_worker.flow.vision.change import (
@@ -409,7 +409,7 @@ class MacCalculator:
             pids = self._running()
             if pids:
                 self._pid = pids[0]
-                windows = ax._attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows")
+                windows = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows")
                 if windows:
                     self._win = windows[0]
                     return
@@ -417,22 +417,22 @@ class MacCalculator:
         raise LiveError("计算器没有打开", "确认「计算器」这个应用还在，再试一次。")
 
     def move_to(self, x: float, y: float) -> Rect:
-        home = ax._rect(self._win)
+        home = ax.frame_of(self._win)
         if home:
             self._home = (home[0], home[1])
         value = ax.AX.AXValueCreate(ax.AX.kAXValueCGPointType, NSPoint(x, y))
         if ax.AX.AXUIElementSetAttributeValue(self._win, "AXPosition", value) != 0:
             raise LiveError("计算器的窗口搬不过去", "再试一次。")
         time.sleep(0.3)
-        rect = ax._rect(self._win)
+        rect = ax.frame_of(self._win)
         if rect is None or abs(rect[0] - x) > 2:  # 只看它真的到了没有
             raise LiveError("计算器没有到虚拟屏上", "再试一次。")
         return rect
 
     def _button(self, name: str):
         wanted = NAMES[name]
-        buttons = _walk(self._win, lambda e: ax._attr(e, "AXRole") == "AXButton"
-                        and (ax._attr(e, "AXDescription") in wanted or ax._attr(e, "AXTitle") in wanted))
+        buttons = walk(self._win, lambda e: ax.attr(e, "AXRole") == "AXButton"
+                        and (ax.attr(e, "AXDescription") in wanted or ax.attr(e, "AXTitle") in wanted))
         if not buttons:
             raise LiveError(f"在计算器上没找到按钮「{name}」", "可能是系统版本改了叫法。")
         return buttons[0]
@@ -448,7 +448,7 @@ class MacCalculator:
 
     def _bounds(self) -> Rect:
         """窗口在哪、多大。程序一时不回应（网页刷新时常见）读不到，就用系统窗口列表里记的。"""
-        got = ax._rect(self._win)
+        got = ax.frame_of(self._win)
         if got is not None:
             return got
         b = self._cg_window()["kCGWindowBounds"]
@@ -457,22 +457,22 @@ class MacCalculator:
     def geometry(self) -> WindowGeometry:
         x, y, w, h = self._bounds()
         geo = WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"]))
-        return WindowGeometry(x, y, w, h, scale=_grab(self._capture, geo).shape[1] / w, handle=geo.handle)
+        return WindowGeometry(x, y, w, h, scale=grab(self._capture, geo).shape[1] / w, handle=geo.handle)
 
     def capture(self) -> np.ndarray:
         x, y, w, h = self._bounds()
-        return _grab(self._capture, WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
+        return grab(self._capture, WindowGeometry(x, y, w, h, scale=1.0, handle=int(self._cg_window()["kCGWindowNumber"])))
 
     def press_at(self, x: float, y: float) -> None:
         err, element = ax.AX.AXUIElementCopyElementAtPosition(ax.AX.AXUIElementCreateApplication(self._pid), x, y, None)
         for _ in range(4):  # 点到的可能是按钮里面的文字，往上找到按钮
             if err != 0 or element is None:
                 break
-            if ax._attr(element, "AXRole") == "AXButton":
+            if ax.attr(element, "AXRole") == "AXButton":
                 if ax.AX.AXUIElementPerformAction(element, "AXPress") != 0:
                     raise LiveError("这个按钮按不下去", "再试一次。")
                 return
-            element = ax._attr(element, "AXParent")
+            element = ax.attr(element, "AXParent")
         raise LiveError("这个位置上没有能按的按钮", "窗口可能变了，打开流程看看。")
 
     def type_char(self, ch: str) -> None:
@@ -483,19 +483,19 @@ class MacCalculator:
         self.press(key)
 
     def locate(self, name: str) -> Rect:
-        return ax._rect(self._button(name)) or (0.0, 0.0, 0.0, 0.0)
+        return ax.frame_of(self._button(name)) or (0.0, 0.0, 0.0, 0.0)
 
     def press(self, name: str) -> None:
         if ax.AX.AXUIElementPerformAction(self._button(name), "AXPress") != 0:
             raise LiveError(f"按钮「{name}」按不下去", "再试一次。")
 
     def read(self) -> tuple[str, Rect | None]:
-        texts = _walk(self._win, lambda e: ax._attr(e, "AXRole") == "AXStaticText" and ax._attr(e, "AXValue"))
+        texts = walk(self._win, lambda e: ax.attr(e, "AXRole") == "AXStaticText" and ax.attr(e, "AXValue"))
         if not texts:
             return "", None
         last = texts[-1]  # 上面一行是算式，最后一行是结果
-        shown = "".join(c for c in str(ax._attr(last, "AXValue")) if c.isdigit() or c in ".-")
-        return shown, ax._rect(last)
+        shown = "".join(c for c in str(ax.attr(last, "AXValue")) if c.isdigit() or c in ".-")
+        return shown, ax.frame_of(last)
 
     def close(self) -> None:
         if not self._pid:

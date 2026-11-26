@@ -203,7 +203,7 @@ def wait_for_click(timeout: float) -> tuple[float, float] | None:
 MODIFIERS = ("ctrl", "shift", "alt", "cmd")  # 也是组合键里修饰键的固定顺序
 
 # Windows 虚拟键码 → 键名。按住 Ctrl+Alt 时，pynput 给出的字母键只有键码、没有字符（比如 R 是 <82>）
-_WIN_VK = {
+WIN_VK = {
     **{0x30 + i: str(i) for i in range(10)},
     **{0x41 + i: chr(0x61 + i) for i in range(26)},
     0xBA: ";", 0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: ".", 0xBF: "/", 0xC0: "`",
@@ -246,7 +246,7 @@ def key_to_name(key, mods=()) -> str | None:
         if ch is not None:
             return ch
         if sys.platform == "win32":
-            return _WIN_VK.get(getattr(key, "vk", None))
+            return WIN_VK.get(getattr(key, "vk", None))
         return None
     return key.name.split("_")[0]  # ctrl_l → ctrl，cmd_r → cmd
 

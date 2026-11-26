@@ -222,16 +222,16 @@ def test_zoom_without_a_number_finds_the_thing_on_the_screenshot_first():
 def test_zoomed_text_goes_to_the_small_reader_first_and_only_unsure_reads_go_to_the_model():
     from types import SimpleNamespace as NS
 
-    from cyber_worker.flow.live import _own_box, _sure_text
+    from cyber_worker.flow.live import own_box, sure_text
     sure = [NS(text="4948", score=0.97, x=10, y=10, w=80, h=30)]
-    assert _sure_text(lambda img: sure, None) == "4948"
+    assert sure_text(lambda img: sure, None) == "4948"
     unsure = [NS(text="49A8", score=0.6, x=10, y=10, w=80, h=30)]               # 歪扭的验证码：没把握，交给模型
-    assert _sure_text(lambda img: unsure, None) == ""
+    assert sure_text(lambda img: unsure, None) == ""
     geo = NS(x=100.0, y=100.0, width=1000.0, height=800.0)
     small = NS(rect=lambda ref: (600.0, 500.0, 100.0, 40.0))
-    assert _own_box(small, "e3", geo) == (0.5, 0.5, 0.6, 0.55)                    # 程序知道在哪：不用模型圈
+    assert own_box(small, "e3", geo) == (0.5, 0.5, 0.6, 0.55)                    # 程序知道在哪：不用模型圈
     big = NS(rect=lambda ref: (100.0, 100.0, 1000.0, 700.0))
-    assert _own_box(big, "e1", geo) is None                                      # 一大块区域：让模型在图上圈
+    assert own_box(big, "e1", geo) is None                                      # 一大块区域：让模型在图上圈
 
 
 def test_click_look_enlarges_the_area_then_clicks_every_match_at_its_screen_position():
@@ -357,13 +357,13 @@ def test_a_thing_seen_moving_only_sideways_is_aimed_along_its_line_even_if_the_m
     import cv2
     import numpy as np
 
-    from cyber_worker.flow.live import _fit_into
+    from cyber_worker.flow.live import fit_into
     img = np.full((400, 600, 3), 200, np.uint8)
     for x0, y0 in ((40, 100), (400, 100), (250, 260)):          # 拼图块、真缺口（同一行）、假坑（低一截）
         cv2.rectangle(img, (x0, y0), (x0 + 50, y0 + 50), (30, 30, 30), 2)
         cv2.circle(img, (x0 + 50, y0 + 25), 8, (30, 30, 30), 2)
     patch = img[88:162, 28:110].copy()
-    x, y = _fit_into(img, patch, (28, 88, 110, 162), (238, 248, 320, 322), free=(True, False))  # 模型框的是低一截的
+    x, y = fit_into(img, patch, (28, 88, 110, 162), (238, 248, 320, 322), free=(True, False))  # 模型框的是低一截的
     assert abs(x - 429) <= 2 and abs(y - 125) <= 2                          # 真缺口的中心（不是低一截的假坑）
 
 
@@ -435,7 +435,7 @@ def test_a_piece_that_only_moves_sideways_ignores_a_look_alike_hole_at_another_h
     import cv2
     import numpy as np
 
-    from cyber_worker.flow.live import _fit_into, _piece
+    from cyber_worker.flow.live import crop_box, fit_into
     rng = np.random.default_rng(3)
     img = cv2.GaussianBlur(rng.integers(0, 255, (360, 640, 3), dtype=np.uint8), (0, 0), 3)
     shape = np.array([[0, 0], [24, 0], [30, -8], [36, 0], [60, 0], [60, 24], [68, 30], [60, 36], [60, 60], [0, 60]])
@@ -446,9 +446,9 @@ def test_a_piece_that_only_moves_sideways_ignores_a_look_alike_hole_at_another_h
     outline(420, 150)                     # 真缺口：同一行
     outline(250, 40)                      # 假坑：一样的形状，高度不同
     mover = (6, 138, 82, 214)
-    patch = _piece(img, mover)
+    patch = crop_box(img, mover)
     fake = (246, 28, 322, 104)
-    aim = _fit_into(img, patch, mover, fake, (True, False))
+    aim = fit_into(img, patch, mover, fake, (True, False))
     assert aim is not None and abs(aim[0] - (420 + 34)) <= 6 and abs(aim[1] - 176) <= 6
 
 
@@ -463,8 +463,8 @@ def test_pressing_moves_only_toward_the_target_never_around():
     frame = np.zeros((400, 600, 3), np.uint8)
     r = LiveRunner(None, sleep=lambda s: None)
     drags = []
-    old = look_tools._human_drag
-    look_tools._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: drags.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
+    old = look_tools.human_drag
+    look_tools.human_drag = lambda d, sleep, x, y, ddx, ddy, **k: drags.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
     try:
         still = NS(changed_boxes=lambda: [], capture=lambda: frame, next_change=lambda t: True)
         assert r._probe_mover(still, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, -100.0, -200.0, (0, 360, 60, 400)) is False
@@ -475,7 +475,7 @@ def test_pressing_moves_only_toward_the_target_never_around():
         moves = NS(changed_boxes=lambda: [(10.0, 100.0, 120.0, 60.0)], capture=lambda: frame, next_change=lambda t: True)
         got = r._probe_mover(moves, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, 360.0, 0.0, (0, 360, 60, 400))
     finally:
-        look_tools._human_drag = old
+        look_tools.human_drag = old
     assert drags == [(round(PROBE), 0)]                                            # 横着朝目标，没有上下晃
     _, _, trans, box, _, free = got
     assert trans == (PROBE, 0.0) and free == (True, False) and box == (10, 100, 70, 160)
@@ -488,19 +488,19 @@ def test_click_chars_by_the_small_reader_first_and_hand_over_when_unsure():
 
     import numpy as np
 
-    from cyber_worker.flow.live import _chars_by_ocr
+    from cyber_worker.flow.live import chars_by_ocr
     img = np.zeros((200, 400, 3), np.uint8)
     box = lambda t, x, y, s=0.95: NS(text=t, x=x, y=y, w=20.0 * len(t), h=20.0, score=s)  # noqa: E731
     ocr = lambda im: [box("天", 300, 100), box("花", 40, 20), box("火日", 200, 50)]  # noqa: E731
-    got = _chars_by_ocr(ocr, img, "请依次点击：花 火 天")
+    got = chars_by_ocr(ocr, img, "请依次点击：花 火 天")
     assert [w for w, _ in got] == ["花", "火", "天"]
     assert got[1][1] == (200 / 400, 50 / 200, 220 / 400, 70 / 200)  # 「火日」框里的第一个字
-    assert _chars_by_ocr(lambda im: [box("花", 40, 20), box("火", 200, 50)], img, "请依次点击：花 火 天") is None
-    assert _chars_by_ocr(lambda im: [box("花", 40, 20), box("花", 90, 20), box("火", 200, 50), box("天", 300, 100)],
+    assert chars_by_ocr(lambda im: [box("花", 40, 20), box("火", 200, 50)], img, "请依次点击：花 火 天") is None
+    assert chars_by_ocr(lambda im: [box("花", 40, 20), box("花", 90, 20), box("火", 200, 50), box("天", 300, 100)],
                          img, "请依次点击：花 火 天") is None
-    assert _chars_by_ocr(lambda im: [box("花", 40, 20, 0.5), box("火", 200, 50), box("天", 300, 100)],
+    assert chars_by_ocr(lambda im: [box("花", 40, 20, 0.5), box("火", 200, 50), box("天", 300, 100)],
                          img, "请依次点击：花 火 天") is None
-    assert _chars_by_ocr(ocr, img, "请依次点击：汽车、房子、苹果") is None
+    assert chars_by_ocr(ocr, img, "请依次点击：汽车、房子、苹果") is None
 
 
 def test_the_moved_piece_is_found_even_on_a_busy_static_background():
@@ -577,13 +577,13 @@ def test_pressing_measures_how_far_a_thing_moved_even_when_only_its_edge_was_rep
     before, after = draw(40), draw(40 + round(PROBE))
     driver = NS(changed_boxes=lambda: [(96.0, 100.0, 16.0, 60.0)],          # 只报了右边缘一条
                 capture=lambda: after, next_change=lambda t: True)
-    old = look_tools._human_drag
-    look_tools._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: (x + ddx, y + ddy)
+    old = look_tools.human_drag
+    look_tools.human_drag = lambda d, sleep, x, y, ddx, ddy, **k: (x + ddx, y + ddy)
     try:
         got = LiveRunner(None, sleep=lambda s: None)._probe_mover(
             driver, before, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, 300.0, 0.0, (0, 360, 60, 400))
     finally:
-        look_tools._human_drag = old
+        look_tools.human_drag = old
     _, _, (tx, ty), _box, _, free = got
     assert abs(tx - PROBE) <= 1 and abs(ty) <= 1 and free == (True, False)
 
@@ -639,12 +639,12 @@ def test_pressing_pushes_back_once_when_the_way_to_the_target_is_blocked():
                 capture=lambda: frame, next_change=lambda t: True, mouse_event=lambda kind, x, y: ups.append(kind))
     r = LiveRunner(None, sleep=lambda s: None)
     r._moved_block = lambda *a: ((PROBE, 0.0), (10, 100, 70, 160))
-    old = look_tools._human_drag
-    look_tools._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: pushes.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
+    old = look_tools.human_drag
+    look_tools.human_drag = lambda d, sleep, x, y, ddx, ddy, **k: pushes.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
     try:
         got = r._probe_mover(driver, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, -300.0, 0.0, (0, 360, 60, 400))
     finally:
-        look_tools._human_drag = old
+        look_tools.human_drag = old
     assert pushes == [(-round(PROBE), 0), (2 * round(PROBE), 0)] and "up" not in ups   # 往左推不动，往回推，没松手
     (wx, wy), _, (tx, _ty), _box, _, free = got
     assert (round(wx), round(wy)) == (round(PROBE), 0) and tx == PROBE and free == (True, False)
@@ -675,13 +675,13 @@ def test_when_only_the_handle_itself_moves_its_own_motion_tells_which_way_it_can
         return x + ddx, y + ddy
     driver = NS(changed_boxes=lambda: [(30.0, 340.0, 90.0, 40.0)], capture=lambda: draw(pos["x"]),
                 next_change=lambda t: True)
-    old = look_tools._human_drag
-    look_tools._human_drag = push
+    old = look_tools.human_drag
+    look_tools.human_drag = push
     try:
         got = LiveRunner(None, sleep=lambda s: None)._probe_mover(
             driver, before, NS(x=0.0, y=0.0, scale=1.0), 60.0, 360.0, 300.0, -200.0, (30, 340, 90, 380))
     finally:
-        look_tools._human_drag = old
+        look_tools.human_drag = old
     (wx, wy), _, (tx, ty), _box, _, free = got
     assert wy < -5 and abs(ty) <= 1 and abs(tx - wx) <= 1 and free == (True, False)   # 手往上推了，它没往上走
 
@@ -694,15 +694,15 @@ def test_a_piece_back_where_it_started_after_the_drag_bounced():
     moved[40:60, 10:30] = 0
     moved[40:60, 150:170] = 255  # 留在了缺口里
     box = (10, 40, 30, 60)
-    assert live_module._bounced(before, before.copy(), box)
-    assert not live_module._bounced(before, moved, box)
-    assert not live_module._bounced(before, None, box)
+    assert live_module.bounced(before, before.copy(), box)
+    assert not live_module.bounced(before, moved, box)
+    assert not live_module.bounced(before, None, box)
     goal = (150, 40, 170, 60)
-    assert live_module._bounced(before, before.copy(), box, goal)  # 缺口还是老样子：弹回了
+    assert live_module.bounced(before, before.copy(), box, goal)  # 缺口还是老样子：弹回了
     copied = before.copy()
     copied[40:60, 150:170] = 255  # 拖的是拷贝：原处还在，目标那里多了一份
-    assert not live_module._bounced(before, copied, box, goal)
-    assert live_module._NO_EFFECT.search("拖了 200, 0 点；松手后它又弹回了原处，没成")
+    assert not live_module.bounced(before, copied, box, goal)
+    assert live_module.NO_EFFECT.search("拖了 200, 0 点；松手后它又弹回了原处，没成")
 
 
 def test_drag_look_says_so_when_the_piece_snaps_back_after_letting_go():
@@ -744,16 +744,16 @@ def test_drag_look_says_so_when_the_piece_snaps_back_after_letting_go():
     said, failed = drag(stays=False)
     assert "弹回了原处" in said and failed
     said, _ = drag(stays=True, says="验证失败，请重试")  # 松手那一下冒出来的提示算新出现的，第几次尝试照它数
-    assert "验证失败，请重试" in said and live_module._NO_EFFECT.search(said)
+    assert "验证失败，请重试" in said and live_module.NO_EFFECT.search(said)
 
 
 def test_a_thing_that_only_moves_away_from_the_goal_is_at_its_end():
     """朝目标推不动、反过来才动：它只能往反方向走；目标在走不到的那一边就是认错了。"""
-    side = live_module._blocked_side(-100, 0, 24, 0, (True, False))
+    side = live_module.blocked_side(-100, 0, 24, 0, (True, False))
     assert side == live_module.SIDES["right"]
-    assert live_module._blocked_side(100, 0, 24, 0, (True, False)) is None
-    assert live_module._behind((28, 88, 110, 162), (0, 88, 20, 162), side)
-    assert not live_module._behind((28, 88, 110, 162), (394, 88, 470, 162), side)
+    assert live_module.blocked_side(100, 0, 24, 0, (True, False)) is None
+    assert live_module.behind((28, 88, 110, 162), (0, 88, 20, 162), side)
+    assert not live_module.behind((28, 88, 110, 162), (394, 88, 470, 162), side)
 
 
 def test_a_clicked_tile_counts_as_swapped_by_its_content_when_the_model_is_there():

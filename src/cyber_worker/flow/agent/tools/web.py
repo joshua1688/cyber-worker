@@ -84,9 +84,9 @@ CRAWL_TOLD = 20      # 后台抓完，完成通知里列前几条
 
 def short_link(url: str) -> str:
     """去掉分享、统计用的参数，链接短一些（同一个页面）。"""
-    from cyber_worker.flow.media.video_fetch import _TRACKING
+    from cyber_worker.flow.media.video_fetch import TRACKING
     u = urllib.parse.urlparse(url)
-    query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if not _TRACKING.match(k)]
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if not TRACKING.match(k)]
     return urllib.parse.urlunparse(u._replace(query=urllib.parse.urlencode(query)))
 
 
