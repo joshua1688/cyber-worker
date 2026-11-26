@@ -4051,13 +4051,13 @@ def test_pressing_moves_only_toward_the_target_never_around():
 
     import numpy as np
 
-    import cyber_worker.flow.live as live
+    import cyber_worker.flow.agent.tools.look as look_tools
     from cyber_worker.flow.live import PROBE, LiveRunner
     frame = np.zeros((400, 600, 3), np.uint8)
     r = LiveRunner(None, sleep=lambda s: None)
     drags = []
-    old = live._human_drag
-    live._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: drags.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
+    old = look_tools._human_drag
+    look_tools._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: drags.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
     try:
         still = NS(changed_boxes=lambda: [], capture=lambda: frame, next_change=lambda t: True)
         assert r._probe_mover(still, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, -100.0, -200.0, (0, 360, 60, 400)) is False
@@ -4068,7 +4068,7 @@ def test_pressing_moves_only_toward_the_target_never_around():
         moves = NS(changed_boxes=lambda: [(10.0, 100.0, 120.0, 60.0)], capture=lambda: frame, next_change=lambda t: True)
         got = r._probe_mover(moves, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, 360.0, 0.0, (0, 360, 60, 400))
     finally:
-        live._human_drag = old
+        look_tools._human_drag = old
     assert drags == [(round(PROBE), 0)]                                            # 横着朝目标，没有上下晃
     _, _, trans, box, _, free = got
     assert trans == (PROBE, 0.0) and free == (True, False) and box == (10, 100, 70, 160)
@@ -4227,7 +4227,7 @@ def test_pressing_measures_how_far_a_thing_moved_even_when_only_its_edge_was_rep
     import cv2
     import numpy as np
 
-    import cyber_worker.flow.live as live
+    import cyber_worker.flow.agent.tools.look as look_tools
     from cyber_worker.flow.live import PROBE, LiveRunner
     rng = np.random.default_rng(0)
     ground = cv2.GaussianBlur(rng.integers(0, 255, (400, 600, 3), dtype=np.uint8), (0, 0), 6)   # 像照片：有起伏、不是满屏噪点
@@ -4240,13 +4240,13 @@ def test_pressing_measures_how_far_a_thing_moved_even_when_only_its_edge_was_rep
     before, after = draw(40), draw(40 + round(PROBE))
     driver = NS(changed_boxes=lambda: [(96.0, 100.0, 16.0, 60.0)],          # 只报了右边缘一条
                 capture=lambda: after, next_change=lambda t: True)
-    old = live._human_drag
-    live._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: (x + ddx, y + ddy)
+    old = look_tools._human_drag
+    look_tools._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: (x + ddx, y + ddy)
     try:
         got = LiveRunner(None, sleep=lambda s: None)._probe_mover(
             driver, before, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, 300.0, 0.0, (0, 360, 60, 400))
     finally:
-        live._human_drag = old
+        look_tools._human_drag = old
     _, _, (tx, ty), _box, _, free = got
     assert abs(tx - PROBE) <= 1 and abs(ty) <= 1 and free == (True, False)
 
@@ -4294,7 +4294,7 @@ def test_pressing_pushes_back_once_when_the_way_to_the_target_is_blocked():
 
     import numpy as np
 
-    import cyber_worker.flow.live as live
+    import cyber_worker.flow.agent.tools.look as look_tools
     from cyber_worker.flow.live import PROBE, LiveRunner
     frame = np.zeros((400, 600, 3), np.uint8)
     pushes, ups = [], []
@@ -4302,12 +4302,12 @@ def test_pressing_pushes_back_once_when_the_way_to_the_target_is_blocked():
                 capture=lambda: frame, next_change=lambda t: True, mouse_event=lambda kind, x, y: ups.append(kind))
     r = LiveRunner(None, sleep=lambda s: None)
     r._moved_block = lambda *a: ((PROBE, 0.0), (10, 100, 70, 160))
-    old = live._human_drag
-    live._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: pushes.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
+    old = look_tools._human_drag
+    look_tools._human_drag = lambda d, sleep, x, y, ddx, ddy, **k: pushes.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
     try:
         got = r._probe_mover(driver, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, -300.0, 0.0, (0, 360, 60, 400))
     finally:
-        live._human_drag = old
+        look_tools._human_drag = old
     assert pushes == [(-round(PROBE), 0), (2 * round(PROBE), 0)] and "up" not in ups   # 往左推不动，往回推，没松手
     (wx, wy), _, (tx, _ty), _box, _, free = got
     assert (round(wx), round(wy)) == (round(PROBE), 0) and tx == PROBE and free == (True, False)
@@ -4320,7 +4320,7 @@ def test_when_only_the_handle_itself_moves_its_own_motion_tells_which_way_it_can
     import cv2
     import numpy as np
 
-    import cyber_worker.flow.live as live
+    import cyber_worker.flow.agent.tools.look as look_tools
     from cyber_worker.flow.live import LiveRunner
     rng = np.random.default_rng(2)
     ground = cv2.GaussianBlur(rng.integers(0, 255, (400, 600, 3), dtype=np.uint8), (0, 0), 6)
@@ -4338,13 +4338,13 @@ def test_when_only_the_handle_itself_moves_its_own_motion_tells_which_way_it_can
         return x + ddx, y + ddy
     driver = NS(changed_boxes=lambda: [(30.0, 340.0, 90.0, 40.0)], capture=lambda: draw(pos["x"]),
                 next_change=lambda t: True)
-    old = live._human_drag
-    live._human_drag = push
+    old = look_tools._human_drag
+    look_tools._human_drag = push
     try:
         got = LiveRunner(None, sleep=lambda s: None)._probe_mover(
             driver, before, NS(x=0.0, y=0.0, scale=1.0), 60.0, 360.0, 300.0, -200.0, (30, 340, 90, 380))
     finally:
-        live._human_drag = old
+        look_tools._human_drag = old
     (wx, wy), _, (tx, ty), _box, _, free = got
     assert wy < -5 and abs(ty) <= 1 and abs(tx - wx) <= 1 and free == (True, False)   # 手往上推了，它没往上走
 

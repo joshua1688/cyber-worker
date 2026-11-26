@@ -11,7 +11,7 @@ MAX_LINES = 1000
 SUFFIXES = {".py", ".js", ".css", ".swift"}
 
 LEGACY = {
-    "src/cyber_worker/flow/live.py": 7196,
+    "src/cyber_worker/flow/live.py": 5642,
     "src/cyber_worker/studio/static/style.css": 3778,
     "src/cyber_worker/studio/static/assistant.js": 3293,
     "src/cyber_worker/flow/io/mac_live.py": 3246,

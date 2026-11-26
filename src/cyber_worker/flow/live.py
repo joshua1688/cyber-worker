@@ -25,11 +25,11 @@ import urllib.parse
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal, DivisionByZero, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 
@@ -41,26 +41,159 @@ from cyber_worker.engine.lessons import worth_learning
 from cyber_worker.engine.links import complete_links, find_links
 from cyber_worker.engine.ports.llm import cancel_on, meter_on
 from cyber_worker.engine.video_find import Hit
-from cyber_worker.flow import glide, kit, run_trace, stroke
+from cyber_worker.flow import glide, kit, run_trace
 from cyber_worker.flow import walk as walking
+from cyber_worker.flow.agent.background_io import (  # noqa: F401
+    DOUBLE_SEC,
+    MOVE_TIME,
+    BackgroundIO,
+    _Gate,
+)
+from cyber_worker.flow.agent.base import (
+    VARIABLE,
+    Display,
+    Driver,
+    Library,
+    LiveBusy,
+    LiveCancelled,
+    LiveError,
+    Recorded,
+    Rect,
+    Target,
+)
+from cyber_worker.flow.agent.common import (  # noqa: F401
+    DRAG_HOLD,
+    DRAG_STEPS,
+    GRAB_CHECK,
+    NEW_TEXT_CHARS,
+    NEW_TEXTS,
+    PRESS_GAP,
+    SETTLE,
+    _human_drag,
+    _on_screen,
+    _shot,
+    left,
+    new_texts,
+)
+from cyber_worker.flow.agent.guards.progress import (  # noqa: F401
+    _NO_EFFECT,
+    _NOT_A_WAY,
+    FAIL_GRACE,
+    FAIL_NUDGES,
+    FAIL_STOP,
+    LOOK_ONLY,
+    NO_CHANGE_LADDER,
+    SAME_LADDER,
+    _Attempts,
+    _Stuck,
+)
+from cyber_worker.flow.agent.guards.screen import (  # noqa: F401
+    _COUNTER,
+    _DIGITS,
+    _REREAD_ACTS,
+    _SENTENCE,
+    _STATUS,
+    REDO_HELD,
+    REREAD,
+    REREAD_LOCAL,
+    _Reread,
+    _Revisits,
+    _sentence,
+    _StaleNotes,
+)
+from cyber_worker.flow.agent.recording import (  # noqa: F401
+    LOOKALIKE,
+    _Recording,
+)
+from cyber_worker.flow.agent.state import (  # noqa: F401
+    ACTIVE,
+    OBJECTIVE_MAX,
+    OPS_KEEP,
+    OPS_SHOWN,
+    Job,
+    Run,
+    Step,
+    fallback_objective,
+    marker,
+    retro,
+    step_progress,
+)
+from cyber_worker.flow.agent.tools.look import (  # noqa: F401
+    _ASIDE,
+    _CLAUSE_END,
+    _CLICK_CHARS,
+    _LABEL_TRIM,
+    _VERB_HEAD,
+    CELL_CLICKS,
+    CHAR_SURE,
+    LOOK_SWAPPED,
+    MIN_BODY,
+    PROBE,
+    PROBE_PEAK,
+    PROBE_SAME,
+    REACH_PAD,
+    SERVO_DONE,
+    SERVO_MAX,
+    STILL_DIFF,
+    STROKE_KEYS,
+    STROKE_NAMES,
+    STROKE_SETTLE,
+    SWAP_ROUNDS,
+    SWAP_SETTLE,
+    ZOOM_LABEL,
+    ZOOM_MIN,
+    ZOOM_OCR_SURE,
+    ZOOM_PAD,
+    ZOOM_SIDE,
+    ZOOM_TIMES,
+    LookTools,
+    _chars_by_ocr,
+    _same_named,
+    _sure_text,
+    label_of,
+    with_verb,
+)
+from cyber_worker.flow.agent.tools.look_image import (  # noqa: F401
+    BOUNCE_SAME,
+    DRAG_FIT,
+    LINE_SLACK,
+    LOOK_SAME,
+    LOOK_SIDE,
+    SIDES,
+    TIGHT_DIFF,
+    ZOOM_DIRECT,
+    _behind,
+    _best_fit,
+    _beyond,
+    _blocked_side,
+    _bounced,
+    _cell_has,
+    _cell_rect,
+    _cell_spot,
+    _covers,
+    _edges,
+    _find_near,
+    _fit_into,
+    _grown,
+    _ink_note,
+    _look_of,
+    _own_box,
+    _piece,
+    _same_look,
+    _spot_of,
+    _tight,
+    _toward,
+)
 from cyber_worker.flow.cycle_guard import CycleGuard
-from cyber_worker.flow.io.base import CalibrationError, WindowGeometry
 from cyber_worker.flow.media import library, parse_service
 from cyber_worker.flow.observation import scroll_words
 from cyber_worker.flow.verify import Verifier
-from cyber_worker.flow.vision.auto_anchor import pick_stable_region
 from cyber_worker.flow.vision.longshot import Long
-from cyber_worker.flow.vision.template import find_all
-from cyber_worker.flow.vision.tiles import find_tiles, numbered
 from cyber_worker.flow.workers import SHORT_MAX, Worker, short_of
-
-Rect = tuple[float, float, float, float]  # 屏幕坐标（点）：x, y, 宽, 高
 
 FLOW_NAME = "计算器算术"
 FRAME_GAP = 1 / 25  # 两帧之间至少隔多久
-MOVE_TIME = 0.12  # 先告诉页面目标在哪，光标滑过去这么久，到位了才真的按（「显示操作效果」关着时）
 GLIDE_KEYS = 40  # 游过去的路线发给页面几个点
-PRESS_GAP = 0.15  # 按完一下留点时间，看得清
 EDGE = 24.0  # 程序窗口在虚拟屏上四周至少留这么多点：整个窗口都看得见
 TYPE_GAP = 0.06  # 打字时两个字符之间
 TYPE_MAX = 1.5  # 一段字的打字动画最多这么久：再长就打快点，只是看着，不影响对错
@@ -110,12 +243,6 @@ AGENT_STEPS = 60  # 模型一次任务问到这么多次以后，要一直有进
 AGENT_STEPS_MAX = 200  # 有进展也到此为止
 PROGRESS_WITHIN = 10  # 最近这么多次里看到过新东西（新的字、新走到的格子）就算还有进展
 VIEWED_MAX = 12000  # 看过的内容最多留多少字给模型
-# 卡住了先提醒（换路、问用户、交出已有的），阶梯最后一级才叫停
-SAME_LADDER = (3, 6, 9)  # 同一个动作连着几次
-NO_CHANGE_LADDER = (3, 6, 9)  # 连着几步画面没变
-FAIL_NUDGES = (2, 4)  # 连着失败到这几次，提醒换一条路（还没到该问用户的次数时）
-FAIL_STOP = 8  # 连着失败到这么多次就叫停；勤奋高、要多试的，在该问用户的次数之后再留 FAIL_GRACE 次
-FAIL_GRACE = 3
 HUMAN_CHECK = "解析网站要人机验证，后台过不去"  # parse_service.HUMAN_CHECK（子进程里报上来的那句）
 HUMAN_CHECK_HINT = ("。换用你自己的浏览器做：open {page}（不带 background，用户要看着），把 {link} 填进贴链接的输入框、点解析；"
                     "解析出来的视频地址（s1 这样的编号）用 download_file 下，之前选了分析就下好以后 video_brief")
@@ -123,9 +250,6 @@ ANSWER_WAIT = 600.0  # 问了用户，最多等多久
 NO_ANSWER_NOTE = "等了一阵没等到你回答，这件事先停在这儿；想接着做再跟我说"
 MISSES_OFF = 2  # 回放连着失败几次就不再用
 MAX_QUESTIONS = 3  # 一件事最多问用户几次
-NEW_TEXTS = 3  # 一步做完，新出现的字最多记几段
-NEW_TEXT_CHARS = 24  # 太长的不算（是整段内容，不是结果）
-LOOKALIKE = 0.9  # 按钮和窗口里别处像到这个分数，就分不清是哪一个
 KEY_GAP = 0.05  # 连按时两下之间：给程序一点时间处理，不等画面
 WAIT_MS, WAIT_MAX_MS = 600_000, 3_600_000  # wait_agent 默认等多久、最多等多久：有新情况马上回来
 GAME_ROUNDS, GAME_ROUNDS_MAX = 3, 10  # play_game 默认玩几局、最多几局
@@ -141,18 +265,15 @@ FETCH_CMD = ["-m", "cyber_worker.flow.media.video_fetch"]  # 下载视频的子�
 _WEB_LINK = re.compile(r"https?://\S+$", re.I)
 BRIEF_MAX = 4000  # 交给模型的文字稿最多这么多字（太长的视频后面省略，完整的在文字稿文件里）
 _NUMBER = re.compile(r"\d[\d,.]*\d|\d{2,}")
-SETTLE = 0.6  # 操作完最多等这么久看界面变不变；一变就走
 SETTLE_POLL = 0.1
 WATCH_QUIET = 0.25  # 收得到变化通知时：稳定以后再等这么久没有新变化，才算这一下的结果出完了
 ACTIVE_MAX = 3.0  # 动手后字还没变、画面却还在动（加载新网页）：最多等这么久
 LOAD_SETTLE = 8.0  # 动手后网页还在加载：最多再等这么久让它加载完
 WATCH = 2.5  # 界面变了以后再盯多久（连着两次一样就提前停）：一闪就没的提示也看得到
-DOUBLE_SEC = 2.0  # 回放时同一个位置连着两下算双击（两下之间有等待，这里放宽）
 WAIT_MAX = 10.0  # 模型要等待时最多等几秒
 READ_MAX = 3000  # 读到的字最多给模型多少
 TOGGLE_ON, TOGGLE_OFF = "（已选）", "（没选）"  # 勾选框的状态写在字后面，步骤名和比较时不算
 
-VARIABLE = "算式"
 OPS = {"+": "加", "-": "减", "*": "乘", "×": "乘", "x": "乘", "X": "乘", "/": "除", "÷": "除"}
 _EXPR = re.compile(r"(\d+(?:\.\d+)?)\s*([+\-*/×÷xX])\s*(\d+(?:\.\d+)?)")
 
@@ -202,136 +323,9 @@ def replay_note(name: str, inputs: dict) -> str:
 NOT_FOUND = "这台电脑上没找到"  # 打开程序失败里只有这一种该换个叫法再试（其余的照实说）
 
 
-class LiveError(RuntimeError):
-    """任务做不下去。message 说发生了什么，hint 说怎么办。"""
-
-    def __init__(self, message: str, hint: str = "") -> None:
-        super().__init__(message)
-        self.hint = hint
-
-
-class LiveBusy(RuntimeError):
-    """已经有一个任务在跑。"""
-
-
-class LiveCancelled(RuntimeError):
-    pass
-
-
-class Display(Protocol):
-    """一块虚拟屏。"""
-
-    def start(self) -> Rect: ...  # 建好，返回它在全局坐标里的位置
-    def frame(self) -> bytes | None: ...  # 当前画面的 JPEG；抓不到返回 None
-    def stop(self) -> None: ...
-
-
-class Target(Protocol):
-    """被操作的程序（读控件树、按控件，不动鼠标键盘，也不改它的设定）。"""
-
-    def open(self) -> None: ...
-    def move_to(self, x: float, y: float) -> Rect: ...  # 搬到这个位置，返回窗口范围
-    def app_name(self) -> str: ...  # 窗口所属的程序名
-    def geometry(self) -> WindowGeometry: ...
-    def capture(self) -> np.ndarray: ...  # 窗口自己的画面
-    def locate(self, name: str) -> Rect: ...  # 找到名字叫 name 的按钮，返回它的范围
-    def press(self, name: str) -> None: ...
-    def press_at(self, x: float, y: float) -> None: ...  # 按这个位置上的按钮（回放时图找到的位置）
-    def type_char(self, ch: str) -> None: ...  # 输入一个字符，不动你的键盘
-    def read(self) -> tuple[str, Rect | None]: ...  # 屏幕上显示的结果和它的范围
-    def close(self) -> None: ...
-
-
-@dataclass
-class Recorded:
-    """新建时录下的一步。click：按图找着按；type：输入 text（可以含 {变量}）。"""
-
-    label: str
-    shot: np.ndarray  # 这一步动作之前的窗口画面
-    box: Rect | None = None  # 按钮在窗口内的位置（点）
-    crop: np.ndarray | None = None  # 按钮的样子
-    text: str = ""
-    key: str = ""  # 按键（如 enter）
-    gesture: dict = field(default_factory=dict)  # 其他手势：kind = double / right / hover / drag / scroll，加上要用的参数
-    lookalike: bool = False  # 窗口里还有长得一样的（每行都有的「加入购物车」）：点哪个要看这次的内容
-
-
-class Driver(Protocol):
-    """模型操作的程序：看控件、按控件，不动你的鼠标键盘。做不到就抛 LiveError，模型会换办法。"""
-
-    def open(self, target: str) -> None: ...
-    def move_to(self, x: float, y: float) -> Rect: ...
-    def frame(self) -> Rect | None: ...  # 窗口现在的范围（只读，不动它）
-    def resize(self, w: float, h: float) -> Rect: ...  # 改窗口大小（收尾时放回原来的大小），返回改完的范围
-    def elements(self) -> list[tuple[str, str]]: ...  # 当前画面：（编号, 文字）
-    def rect(self, ref: str) -> Rect | None: ...
-    def screen_note(self) -> str: ...  # 当前画面没列全时给模型的一句话
-    def find(self, text: str) -> int: ...  # 按字找，找到的下次排在当前画面最前面；返回找到几个
-    def click(self, ref: str) -> None: ...
-    def type_char(self, ch: str) -> None: ...
-    def read_back(self, text: str) -> str | None: ...  # 写完对一遍：对不上返回框里现在的内容
-    def press_key(self, key: str) -> None: ...
-    def tap(self, key: str) -> None: ...
-    def scroll(self, direction: str, amount: int = 5, ref: str | None = None) -> None: ...
-    def hover(self, ref: str) -> None: ...
-    def drag(self, ref: str, to: str) -> None: ...
-    def click_with(self, ref: str, button: str, count: int, hold: float, modifiers: tuple[str, ...]) -> None: ...
-    def click_at(self, x: float, y: float, button: str = "left", count: int = 1, mods: tuple[str, ...] = ()) -> None: ...  # 回放
-    def mouse_event(self, kind: str, x: float, y: float, button: str = "left") -> None: ...
-    def scroll_at(self, x: float, y: float, dy: int, dx: int = 0) -> None: ...
-    def hover_at(self, x: float, y: float) -> None: ...
-    def app_name(self) -> str: ...
-    def pid(self) -> int | None: ...  # 当前操作的程序的进程号（交给游戏智能体时用）
-    def geometry(self) -> WindowGeometry: ...
-    def capture(self) -> np.ndarray: ...
-    def press_at(self, x: float, y: float) -> None: ...  # 回放：按这个位置上的东西
-    def close(self) -> None: ...
-
-
-class Library(Protocol):
-    """流程库。"""
-
-    def find(self, name: str) -> str | None: ...  # 按名字找流程，返回 flow_id
-    def save_built(self, name: str, app: str, geo: WindowGeometry, reference: np.ndarray, anchor: Rect,
-                   steps: list[Recorded], *, variables: tuple[str, ...] = (VARIABLE,), description: str = "") -> str: ...
-    def labels(self, flow_id: str) -> list[str]: ...  # 流程每一步给人看的字（不含延迟）
-    def backstage(self, name: str) -> tuple[str, str] | None: ...  # 能在虚拟屏里回放的流程：（flow_id, 程序名）
-    def discard(self, flow_id: str) -> None: ...  # 这次没办成：刚存的流程不留
-    def note_replay(self, flow_id: str, ok: bool) -> None: ...  # 记回放成败，老失败的就不再用
-    def operations(self) -> list: ...  # 模型能复用的现有流程（名字、说明、变量）
-    def run_flow(self, name: str, inputs: dict[str, str], cancelled: threading.Event) -> tuple[str, str]:
-        """回放现有流程（和点「执行」一样排队）。返回（ok / cancelled / 别的, 原因或读到的内容）。"""
-        ...
-    def replay(self, flow_id: str, variables: dict[str, str], io, gate) -> tuple[str, str]:
-        """填上变量，回放存下来的步骤。返回（ok / cancelled / 别的, 原因）。"""
-        ...
-
-
 Tools = tuple[Display, Target]
 MOMENT_R = 0.02  # 游戏高光闪的那一圈多大（画面宽的比例）
 HIGHLIGHT_MOMENTS = ("best", "big", "streak")  # 录像进度条上标的：破纪录、一次大爆发、连着得分（普通得分、输了都不标）
-ACTIVE = ("running", "waiting")  # waiting：问了用户，在等回答
-
-
-@dataclass
-class Step:
-    name: str
-    think: str
-    action: str = ""  # click：要按一下
-    hit: bool = False  # 真的按下去了：页面这时才放波纹和音效
-    failed: bool = False  # 这一步没成，任务还在继续（模型换个办法）
-    typed: str = ""  # 这一步已经打出来的字：多一个字，页面就响一下键盘声、标签长一点
-    keys: list[str] = field(default_factory=list)  # 工具一口气按的键（walk、route）：多一个，页面就响一下按键声
-    at: tuple[float, float] | None = None  # 画面上的位置（0–1）
-    glide: list[tuple[float, float, float]] | None = None  # 光标游过去的路线（x、y 0–1，t 秒）：页面照着播；没有就直接滑过去
-    box: Rect | None = None  # 画面上的目标框（0–1）
-    drag: tuple[float, float] | None = None  # 拖动从哪按下的（0–1）：页面画按住的圈和拖着的线，松手时淡出
-    sec: float | None = None
-    moment: str = ""  # 游戏字幕是哪个场合（got 得分 / died 输了 / perk 发现好处 / round 一局打完）：页面按人格加口气
-    short: str = ""  # 同一句的精简版：话少、高冷的人格用
-    facts: dict = field(default_factory=dict)  # 拆开的事实（what / verb / d / score / n）：页面换着句式说
-    doing: str = ""  # 这一步正在做、但眼下主要在等模型：「思考中」（游戏控制器在等模型，游戏可能还在跑）；空 = 操作中
-    progress: dict | None = None  # 后台任务（下载、分析视频）做到哪：{pct, text}，页面画成圆环 + 一行小字
 
 
 def url_label(url: str) -> str:
@@ -408,13 +402,6 @@ def edit_card(done: dict, out: Path, root: Path) -> dict:
     marks = [[r.get("out", 0), r.get("kind", "")] for r in plan.get("removed") or []]
     return {"kind": "edit", "id": rel, "title": done.get("title") or out.name, "duration": done.get("duration") or 0,
             "kept": done.get("kept") or plan.get("kept") or 0, "counts": done.get("counts") or {}, "marks": marks}
-
-
-def left(eta) -> str:
-    """还要多久，给人看的：还要 12 秒 / 还要 3 分钟；算不出给空。"""
-    if not isinstance(eta, int | float) or eta <= 0:
-        return ""
-    return f"还要 {int(eta)} 秒" if eta < 60 else f"还要 {-(-int(eta) // 60)} 分钟"
 
 
 LIST_SHOW = 300      # 抓到的列表最多交给模型多少条
@@ -553,310 +540,9 @@ def clock(t: float) -> str:
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
 
 
-DRAG_STEPS = 24  # 按住拖过去分多少下（像人：先快后慢）
-PROBE = 24.0  # 按住以后先挪这么多点，看谁跟着动
-SIDES = {"left": (-1, 0, "左边"), "right": (1, 0, "右边"), "up": (0, -1, "上边"), "down": (0, 1, "下边")}  # 拖的方向
-REACH_PAD = 8.0  # 量挪了多少时，变了的那块按手挪的距离放宽以后再多放这么多点
-STILL_DIFF = 10.0  # 试挪前后差不到这么多的像素算没动
-PROBE_PEAK = 0.02  # 相位相关的峰至少这么高才拿它的位移去核对
-MIN_BODY = 64      # 核对「整块挪了」至少要这么多个像素是那块东西本身
-PROBE_SAME = 18.0  # 挪过去以后和原来的样子平均每像素差不到这么多，算同一块（整块跟着挪了）
-TIGHT_DIFF = 40  # 原来的位置上变了这么多（0–255）的像素，算它本身
-GRAB_CHECK = 5  # 拖到第几下时看一眼：要动的东西跟着动了没有（没动 = 没按在能拖的东西上）
-DRAG_HOLD = 0.25  # 拖到位后停一下再松手
-SERVO_MAX = 5  # 边拖边看：拖过去以后最多再看着补几下
-SERVO_DONE = 1.5  # 还差不到这么多点就算对准了
-BOUNCE_SAME = 6.0  # 松手停稳后，要挪的那块原来的地方和拖之前平均差不到这么多：它又回到了原处（没成）
-LINE_SLACK = 0.3  # 只能沿一个方向动的东西：沿那条线找时两边多放这么多（它自己大小的比例）
-DRAG_FIT = 0.3  # 轮廓比对的把握至少这么多，才用比对出的位置（不然用模型框的）
-
-
-def _human_drag(driver, sleep, x: float, y: float, dx: float, dy: float, steps: int = DRAG_STEPS,
-                seconds: float = 0.0, grabbed: Callable[[], bool | None] | None = None) -> tuple[float, float] | None:
-    """按着鼠标从 (x, y) 挪 (dx, dy)：先快后慢（ease-out），每下一点点抖动，最后一下正好到位；分成 seconds 秒发完
-    （和直播窗里光标游过去的时间一样，看到的就是实际拖的）。挪了一小段后问 grabbed：要动的东西没跟着动（False）
-    就停下返回 None（没按在能拖的东西上）。返回停在哪。"""
-    import random
-    gap = max(0.012, seconds / steps) if seconds else 0.025
-    for i in range(1, steps + 1):
-        t = 1 - (1 - i / steps) ** 3
-        wobble = 0.0 if i == steps else random.uniform(-0.6, 0.6)
-        driver.mouse_event("drag", x + dx * t, y + dy * t + wobble)
-        sleep(gap)
-        if grabbed is not None and i == GRAB_CHECK and grabbed() is False:
-            return None
-    return x + dx, y + dy
-
-
-def _tight(img: np.ndarray, after: np.ndarray, box) -> tuple[int, int, int, int]:
-    """挪走的那一块原来在哪，收紧到真正变了的像素（它本身连着白边），不带四周的背景：比对缺口时轮廓才分明。
-    变了的太少（说不清）就用原来的框。"""
-    import cv2
-    x0, y0, x1, y1 = (int(v) for v in box)
-    gone = cv2.absdiff(img[y0:y1, x0:x1], after[y0:y1, x0:x1]).max(axis=2) > TIGHT_DIFF
-    ys, xs = np.nonzero(gone)
-    if len(xs) < 30:
-        return (x0, y0, x1, y1)
-    pad = 2
-    return (max(0, x0 + int(xs.min()) - pad), max(0, y0 + int(ys.min()) - pad),
-            x0 + int(xs.max()) + 1 + pad, y0 + int(ys.max()) + 1 + pad)
-
-
-STROKE_NAMES = {"path": "一笔", "line": "直线", "rect": "矩形", "ellipse": "圆", "polygon": "多边形"}
-STROKE_KEYS = 60  # 描线的路线发给页面几个点
-STROKE_SETTLE = 0.3  # 松手后等程序把这一笔画完再比
-
-
-def _shot(driver) -> np.ndarray | None:
-    with suppress(Exception):
-        return driver.capture()
-    return None
-
-
-def _ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
-    """画完前后一比：出没出墨、有没有弹出别的东西。看不了就不说。"""
-    geo = getattr(driver, "geometry", None)
-    if before is None or after is None or geo is None:
-        return ""
-    try:
-        g = geo()
-    except Exception:  # noqa: BLE001 拿不到窗口位置：只是少一句检查
-        return ""
-    k = after.shape[1] / g.width
-    covered, stray = stroke.ink(before, after, [((x - g.x) * k, (y - g.y) * k) for x, y in path])
-    if covered < stroke.INKED:
-        return "（没画上：笔走过的地方没有变化。多半是没选上画笔、按在了不能画的地方，或者这里按住拖是在挪东西）"
-    if stray > stroke.STRAY:
-        return "（画上了，可路线以外也变了一大片：可能弹出了别的东西、选中了别的图形，看一眼画面）"
-    return f"（画上了，路线上 {round(covered * 100)}% 有笔迹）"
-
-
-def _on_screen(screen: Rect, x: float, y: float) -> tuple[float, float]:
-    """屏幕上的点 → 直播画面上的位置（0–1）。"""
-    sx, sy, sw, sh = screen
-    return ((x - sx) / sw, (y - sy) / sh)
-
-
 def cv2_absdiff(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     import cv2
     return cv2.absdiff(a, b)
-
-
-def _edges(img: np.ndarray) -> np.ndarray:
-    import cv2
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
-    return cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 60, 160)
-
-
-def _bounced(before: np.ndarray, after: np.ndarray, box, goal=None) -> bool:
-    """拖完松手、画面停稳以后，要挪的那块原来的地方又和拖之前一样了，要放过去的地方（goal）也还是老样子：
-    它弹回了原处（页面判了没对准、没拖住）。框都是截图像素。它留在了新位置、页面换了新题，原处会不一样；
-    拖的是一份拷贝（复制文件、从素材栏拖元件），原处不变但目标那里多了东西，也不算。"""
-    import cv2
-    if after is None or after.shape != before.shape:
-        return False
-    H, W = before.shape[:2]
-
-    def same(b) -> bool | None:
-        x0, y0 = max(0, int(b[0])), max(0, int(b[1]))
-        x1, y1 = min(W, int(b[2])), min(H, int(b[3]))
-        if x1 - x0 < 8 or y1 - y0 < 8:
-            return None
-        return float(cv2.absdiff(before[y0:y1, x0:x1], after[y0:y1, x0:x1]).mean()) < BOUNCE_SAME
-    return bool(same(box)) and (goal is None or same(goal) is not False)
-
-
-def _piece(img: np.ndarray, box) -> np.ndarray | None:
-    x0, y0, x1, y1 = (round(v) for v in box)
-    part = img[max(0, y0):y1, max(0, x0):x1]
-    return part.copy() if part.size and min(part.shape[:2]) >= 8 else None
-
-
-def _fit_into(img: np.ndarray, patch: np.ndarray, mover, goal,
-              free: tuple[bool, bool] = (True, True)) -> tuple[float, float] | None:
-    """拿要挪的那块的样子（轮廓）找它该去的准确位置（形状一样的目标，比如拼图对缺口）。只在它到得了的地方找：
-    拖的时候只往一个方向动的，就在那条线上找；两个方向都动的，在模型框的目标附近（各向外扩一个它自己的大小）找。
-    goal = None：模型框的目标不能信（框在要挪的那块自己身上），只沿它能走的那条线找。
-    把握不够（DRAG_FIT）就不用，照模型框的。返回准确中心（截图像素）。"""
-    h, w = patch.shape[:2]
-    if free[0] != free[1]:  # 只沿一个方向动：在它那条线上找（跳过它自己）
-        if free[0]:
-            pad = h * LINE_SLACK
-            hit = _best_fit(img, patch, (0, mover[1] - pad, img.shape[1], mover[3] + pad), skip=(mover[0] - w, mover[2] + w))
-        else:
-            pad = w * LINE_SLACK
-            hit = _best_fit(img, patch, (mover[0] - pad, 0, mover[2] + pad, img.shape[0]))
-    elif goal is not None:
-        hit = _best_fit(img, patch, (goal[0] - w, goal[1] - h, goal[2] + w, goal[3] + h))
-    else:
-        return None
-    return (hit[0], hit[1]) if hit is not None and hit[2] >= DRAG_FIT else None
-
-
-def _beyond(box: Rect, spot: Rect, slack: float = 4.0) -> bool:
-    """box（变了的一块）超出了 spot（按下的那一点）：不只是按下那一下按钮变了样子，是有东西挪到了别处。"""
-    return (box[0] < spot[0] - slack or box[1] < spot[1] - slack
-            or box[0] + box[2] > spot[0] + spot[2] + slack or box[1] + box[3] > spot[1] + spot[3] + slack)
-
-
-def _covers(goal, mover, share: float = 0.5) -> bool:
-    """模型框的目标和要挪的那块几乎是同一处（重叠占小的那个一半以上）：它把要挪的那块自己当成了目标。"""
-    ix = min(goal[2], mover[2]) - max(goal[0], mover[0])
-    iy = min(goal[3], mover[3]) - max(goal[1], mover[1])
-    if ix <= 0 or iy <= 0:
-        return False
-    small = min((goal[2] - goal[0]) * (goal[3] - goal[1]), (mover[2] - mover[0]) * (mover[3] - mover[1]))
-    return small > 0 and ix * iy >= share * small
-
-
-def _best_fit(img: np.ndarray, patch: np.ndarray, box, skip: tuple[float, float] | None = None):
-    """在 box（截图像素）里按轮廓找和 patch 最像的位置：(中心 x, 中心 y, 吻合度)。skip = 跳过的横向一段（它自己）。"""
-    import cv2
-    h, w = patch.shape[:2]
-    x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
-    x1, y1 = min(img.shape[1], int(box[2])), min(img.shape[0], int(box[3]))
-    area = img[y0:y1, x0:x1]
-    if area.shape[0] < h or area.shape[1] < w:
-        return None
-    res = cv2.matchTemplate(_edges(area), _edges(patch), cv2.TM_CCOEFF_NORMED)
-    if skip is not None:  # 结果的第 i 列 = 模板左边在 x0 + i：左边落在 skip 里的都不要
-        lo, hi = max(0, int(skip[0]) - x0), min(res.shape[1], int(skip[1]) - x0)
-        if lo < hi:
-            res[:, lo:hi] = -1
-    _, score, _, loc = cv2.minMaxLoc(res)
-    return (x0 + loc[0] + w / 2, y0 + loc[1] + h / 2, float(score))
-
-
-def _find_near(img: np.ndarray, patch: np.ndarray, near) -> tuple[float, float] | None:
-    """拖着的那块现在在哪：在估计的位置附近找它（它自己的样子没变）。"""
-    import cv2
-    h, w = patch.shape[:2]
-    x0, y0 = max(0, int(near[0] - w)), max(0, int(near[1] - h))
-    x1, y1 = min(img.shape[1], int(near[2] + w)), min(img.shape[0], int(near[3] + h))
-    area = img[y0:y1, x0:x1]
-    if area.shape[0] < h or area.shape[1] < w:
-        return None
-    res = cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED)
-    _, score, _, loc = cv2.minMaxLoc(res)
-    return (x0 + loc[0] + w / 2, y0 + loc[1] + h / 2) if score >= 0.5 else None
-
-
-LOOK_SIDE = 12  # 记一块的样子：缩成这么大的灰度小图
-LOOK_SWAPPED = 25.0  # 点完那一块平均每格差这么多：不是打了个勾，是整块换成了别的（实测打勾 7–23，换新图 26–95）
-LOOK_SAME = 24.0  # 两次的样子平均每格差不到这么多，算同一个样子（压缩噪点、光标闪过不算换了）
-SWAP_ROUNDS = 6  # 格子题：点过的格子换了新图，最多再看几轮
-CELL_CLICKS = 3  # 格子题：一次里同一格最多点几次（换了新图的同一格可能要再点；再多就是在来回点了）
-SWAP_SETTLE = 1.0  # 秒：换新图有淡入，等它出来再看
-
-
-def _cell_rect(cell, geo, x0: int, y0: int, k: float) -> Rect:
-    """截下的那一块里的一格（像素）→ 屏幕上的点 (x, y, 宽, 高)。"""
-    return (geo.x + (x0 + cell[0]) / k, geo.y + (y0 + cell[1]) / k, (cell[2] - cell[0]) / k, (cell[3] - cell[1]) / k)
-
-
-def _cell_has(cell, geo, x0: int, y0: int, k: float, px: float, py: float) -> bool:
-    """屏幕上的这一点在不在这一格里。"""
-    x, y, w, h = _cell_rect(cell, geo, x0, y0, k)
-    return x <= px <= x + w and y <= py <= y + h
-
-
-def _cell_spot(cell, geo, x0: int, y0: int, k: float) -> tuple[float, float, float]:
-    """点这一格：中心和半径（屏幕上的点）。"""
-    x, y, w, h = _cell_rect(cell, geo, x0, y0, k)
-    return (x + w / 2, y + h / 2, min(w, h) / 2)
-
-
-def _grown(cell, grow: float) -> tuple[int, int, int, int]:
-    return tuple(int(v * grow) for v in cell)
-
-
-def _spot_of(img, geo, spot) -> np.ndarray | None:
-    """截图上这一处（屏幕上的点 x, y, 半径）那一块（截图像素）。"""
-    k = geo.scale or 1.0
-    x, y, r = spot[0], spot[1], spot[2]
-    x0, y0 = max(0, int((x - r - geo.x) * k)), max(0, int((y - r - geo.y) * k))
-    part = img[y0:int((y + r - geo.y) * k), x0:int((x + r - geo.x) * k)]
-    return part if part.size else None
-
-
-def _look_of(img, geo, spot) -> np.ndarray | None:
-    """截图上这一处现在什么样：缩成一张很小的灰度图。"""
-    import cv2
-    part = _spot_of(img, geo, spot)
-    if part is None:
-        return None
-    gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY) if part.ndim == 3 else part
-    return cv2.resize(gray, (LOOK_SIDE, LOOK_SIDE), interpolation=cv2.INTER_AREA).astype(np.float32)
-
-
-def _same_look(a, b) -> bool:
-    return a is None or b is None or float(np.mean(np.abs(a - b))) < LOOK_SAME
-
-
-def _own_box(driver, ref: str, geo) -> tuple[float, float, float, float] | None:
-    """编号那一项在窗口里的位置（0–1 的 左、上、右、下）；它太大（整块区域）或不在窗口里就 None，让模型在截图上圈。"""
-    try:
-        rect = driver.rect(ref)
-    except (LiveError, AttributeError, KeyError):
-        return None
-    if rect is None or not geo.width or not geo.height:
-        return None
-    x, y, w, h = rect
-    left, top = (x - geo.x) / geo.width, (y - geo.y) / geo.height
-    right, bottom = left + w / geo.width, top + h / geo.height
-    if left < 0 or top < 0 or right > 1 or bottom > 1 or (right - left) * (bottom - top) > ZOOM_DIRECT:
-        return None
-    return left, top, right, bottom
-
-
-def _same_named(driver, ref: str) -> list[str]:
-    """画面上和这一项同名的其它编号（名字一样，模型分不清是哪个）。"""
-    try:
-        items = list(driver.elements())
-    except (LiveError, AttributeError):
-        return []
-    name = dict(items).get(ref)
-    return [r for r, t in items if t == name and r != ref] if name else []
-
-
-_CLICK_CHARS = re.compile(r"(?:依次|按顺序|顺序)?点击?[：:]\s*(.+)$")
-CHAR_SURE = 0.8  # 认字小模型的把握到这么高才直接点（不然交给大模型）
-
-
-def _chars_by_ocr(ocr, img: np.ndarray, task: str) -> list[tuple[str, tuple[float, float, float, float]]] | None:
-    """「依次点击：花 火 天」这类题（要点的全是单个字）：认字小模型在放大的图上找，每个字正好找到一处、把握够高，
-    就按题目的先后给出位置（0–1）；有一个没找到、找到好几处、没把握，返回 None，交给大模型看图做题。
-    实测：普通的字小半能直接做（0.2–0.5 秒，大模型要 3–4 秒），杂色、歪得厉害的认不出就交出去，没有认错位置的。"""
-    m = _CLICK_CHARS.search(task.strip())
-    want = [w for w in re.split(r"[\s、，,；;]+", m.group(1)) if w] if m else []
-    if not want or any(len(w) != 1 or not ("\u4e00" <= w <= "\u9fff") for w in want) or len(set(want)) != len(want):
-        return None
-    try:
-        boxes = ocr(img)
-    except Exception:  # noqa: BLE001 —— 认字出错：交给大模型
-        return None
-    h, w = img.shape[:2]
-    found: dict[str, list] = {}
-    for b in boxes:
-        for i, ch in enumerate(b.text):
-            if ch in want:  # 一个框里认出好几个字：按字在框里的位置估
-                cw = b.w / max(1, len(b.text))
-                found.setdefault(ch, []).append((b.x + i * cw, b.y, cw, b.h, b.score))
-    if any(len(found.get(ch, [])) != 1 or found[ch][0][4] < CHAR_SURE for ch in want):
-        return None
-    return [(ch, (x / w, y / h, (x + bw) / w, (y + bh) / h)) for ch in want for x, y, bw, bh, _ in found[ch]]
-
-
-def _sure_text(ocr, img) -> str:
-    """认字的小模型认出的字（从上到下、从左到右）；没认出、或者有一行没把握，就空（交给模型看）。"""
-    try:
-        boxes = list(ocr(img))
-    except Exception:  # noqa: BLE001 —— 认不了就交给模型
-        return ""
-    if not boxes or min(float(b.score) for b in boxes) < ZOOM_OCR_SURE:
-        return ""
-    boxes.sort(key=lambda b: (round(b.y / max(1.0, b.h)), b.x))
-    return "\n".join(str(b.text).strip() for b in boxes if str(b.text).strip())
 
 
 def name_clue(title: str) -> str:
@@ -922,13 +608,11 @@ def brief_text(done: dict, out: Path) -> str:
     return head + "\n每个镜头说了什么：\n" + body
 
 
-OBJECTIVE_MAX = planner.GOAL_MAX  # 卡片上的目标（模型还没给时用你的原话）最多几个字
 MARKS_MAX = 5  # 同一屏里一起标的最多几条（便签放得下）；多的下一批再标
 # 一条标注停多久：按要读的字数算（字幕的阅读速度：中文每秒 9 个字、英文每秒 17 个字母），再加找到它的 1 秒
 READ_CPS_CJK, READ_CPS_LATIN, MARK_FIND = 9, 17, 1.0
 MARK_MIN, MARK_MAX = 2.5, 20.0  # 同一屏一起标好几条时字多，最多停这么久
 MOVE_GAP = 0.04  # 按着挪的位置最多每这么多秒记一条（中间的只留最新的）
-OPS_KEEP, OPS_SHOWN = 400, 60  # 操作记多少条、每次给页面最近多少条（页面按编号只放新的）
 READ_TICK = 0.4  # 画面在划时多久看一次划到哪了（卡片上的「已读」）
 MARK_FADE = 0.45  # 页面上标注淡出要多久（assistant.js MARK_FADE 0.4 秒）：收掉以后等这么久画面再动
 
@@ -988,17 +672,6 @@ ETA_FROM = 0.05  # 做完这么多以后才估「还要多久」：太早估得�
 REPEAT_PROGRESS = 5  # 一口气做这么多步以上，卡片上才写「第 i / n 步」
 
 
-def fallback_objective(text: str) -> str:
-    """模型还没给目标时卡片上写的：你的原话去掉网址、压成一行、截短。"""
-    out, at = [], 0
-    for start, end, _url in find_links(text):
-        out.append(text[at:start])
-        at = end
-    out.append(text[at:])
-    line = " ".join("".join(out).split()).strip(" ，,。")
-    return line if len(line) <= OBJECTIVE_MAX else line[:OBJECTIVE_MAX - 1] + "…"
-
-
 def estimate(done: int, total: int, since: float, now: float | None = None) -> float | None:
     """按到现在的速度估还要几秒（做完 ETA_FROM 以后才估）；算不出给 None。"""
     if total <= 0 or done <= 0 or done >= total or done / total < ETA_FROM:
@@ -1026,155 +699,6 @@ def read_progress(items: int, frac: float | None, since: float, now: float | Non
     return card_progress(f"已读 {items}{guess} 条", eta=eta, pct=pct)
 
 
-def step_progress(p: dict | None) -> dict | None:
-    """后台任务那一步的圆环小字（job_progress 的 {pct, text}）→ 卡片的进度行：「还要…」拆出来放中间。"""
-    if not p:
-        return None
-    bits = [b for b in str(p.get("text") or "").split(" · ") if b]
-    eta = next((b for b in bits if b.startswith("还要")), "")
-    main = " · ".join(b for b in bits if b != eta)
-    pct = p.get("pct")
-    if not main and pct is None:
-        return None
-    return {"main": main, "pct": pct if isinstance(pct, int) else None, "eta": eta, "side": ""}
-
-
-@dataclass
-class Job:
-    """后台任务（background job）：跑很久的工具（play_game）一开始就返回编号，主循环空出来接用户的话；
-    结束时往收件箱发完成通知（completion notice）。模型用 wait_agent 等、job_kill 停。"""
-
-    id: str
-    title: str  # 在干什么：玩「贪吃蛇」3 局
-    step: Step  # 链上那一步：字幕、胶囊跟着它
-    stop: threading.Event = field(default_factory=threading.Event)
-    status: str = "running"  # running / done / failed / stopped
-    scores: list[int] = field(default_factory=list)
-    playing: int = 0  # 正在打第几局；0 = 还没开打
-    result: str = ""
-    note: str = ""  # 给模型看的补充（比如网页里找到的几个视频，等用户挑）
-    thread: threading.Thread | None = None
-
-    def progress(self) -> str:
-        """给模型看的一行：问进度时照这个答。"""
-        f = self.step.facts or {}
-        bits = [f"已打完 {len(self.scores)} 局" + (f"（每局 {'、'.join(map(str, self.scores))} 分）" if self.scores else "")]
-        if self.playing > len(self.scores):
-            bits.append(f"正在打第 {self.playing} 局" + (f"，这局现在 {f['score']} 分" if f.get("score") else ""))
-        if self.step.think:
-            bits.append(f"刚才：{self.step.think}")
-        if self.note:
-            bits.append(self.note)
-        return f"{self.id}：{self.title}，" + "，".join(bits)
-
-
-@dataclass
-class Run:
-    id: str
-    text: str
-    steps: list[Step] = field(default_factory=list)  # 只有做过的和正在做的：走到哪才知道下一步
-    status: str = "running"  # running / done / stopped / failed
-    began: float = field(default_factory=time.monotonic)
-    ended: float | None = None
-    result: str = ""
-    note: str = ""  # 做完告诉你的话
-    options: list[dict] = field(default_factory=list)  # 正在问你的问题的选项（{title, detail}，最可能的在前）
-    questions: list[dict] = field(default_factory=list)  # 一次问几道题时的那几道（choice.clean_questions），页面画成表单
-    taken: bool = False  # 你接管了（take over）：窗口在你的屏幕上，你在操作；助手停着、不看画面，交还后接着做
-    choices: list[dict] = field(default_factory=list)  # 问过的选择题：{question, options, picked（第几项，None = 没对上）}
-    picks: list[tuple[str, str, str]] = field(default_factory=list)  # 选好的（情况, 选的那项, 原话）：这件事做完再学偏好
-    sticker: dict | None = None  # 闲聊回答配的表情包（{src, alt}：图在后台换字，页面字发完再取）
-    sources: cite.Sources = field(default_factory=cite.Sources)  # 这件事上网查到的来源（编号给模型标出处）
-    cites: list[dict] = field(default_factory=list)  # 回答用到的出处（页面「N 个来源」）：{n, title, url, site, claims, quotes}
-    intent: str = ""  # 聊天时读懂的要做什么（切过来干活时带着），当线索用
-    hunch: str = ""  # 拿不准的事先凭印象回的那句（「好像是…我查一下」），接着真去查；页面放在你那句和卡片之间
-    suggest: str = ""  # 做完以后建议你接着说的一句（输入框里灰色显示，Tab 填进去），没有就空
-    born: float = field(default_factory=time.time)  # 开始的时刻（墙上时间：和浏览器下载记录里的时间比）
-    quiet: bool = False  # 不用人看着的事（下载、解析、抓数据，模型 open 时说的）：直播窗不自动弹出，想看自己点开
-    files: dict | None = None  # 「下载的文件」卡片（也在 cards 里）：这件事里下的文件和视频，一行一个，进度跟着走
-    links_told: set = field(default_factory=set)  # 告诉过模型的能下载的链接（同一个不说第二遍）
-    sniffed: list = field(default_factory=list)  # 这件事里嗅探到的视频地址，按先后编号 s1、s2…（download_file 用编号）
-    file_dupes: dict = field(default_factory=dict)  # 同一个网址又下了一遍的下载 id → 先下的那一行的名字（多的那份不留）
-    files_follow: Any = None  # 后台跟着下载进度更新卡片的那条线（threading.Thread）
-    cards: list[dict] = field(default_factory=list)  # 回答后面跟着的结果卡片（视频分析：分镜、说的话、总结），聊天记录里也留着
-    candidates: tuple[str, list[str]] = ("", [])  # 这件事里按用户的叫法对上的几个视频（叫法, 视频名）：挑了其中一个时说还有哪些
-    final: str = ""  # 后台任务已经把用户问的答出来了（视频里找到、看画面答了）：不再问模型，直接用它交差
-    auto_show: dict | None = None  # 找到很多处、模型还没用 show 给用户看：做完时程序自动放这张（按出场分段的拼图）
-    flow_id: str = ""  # 用到的流程，页面上能点开
-    flow: str = ""  # 点名要跑的流程（起始窗口的例子）：不经过模型，直接在虚拟屏里回放
-    kept: bool = False  # 做完以后虚拟显示器留着（设置里「任务结束后保留虚拟显示器」）：直播窗也留着
-    clipboard: str | None = None  # 这件事往剪贴板里放过字：用户原来剪贴板里的，做完放回去
-    found: list[str] = field(default_factory=list)  # 最近一次 find 找到的每一段原文：finish 带 attach 时原样附在回答后面
-    live: bool = False  # 虚拟屏开了：页面这时才出现直播窗，只是聊天、问问题不开
-    recorded: float | None = None  # 录像开始的时刻（time.monotonic）：过程记录里每一步算成录像里第几秒
-    exchanges: list = field(default_factory=list)  # 调试模式：每一问发给模型的完整内容和模型原话，和 asks 一一对应
-    capture: Any = None  # 这件事的录像（broadcast.episode.EpisodeCapture）：虚拟屏一开就录，到最后的字幕打完，整件事一个文件
-    told: int = 0  # 任务进行中用户插了几句话
-    heard: int = 0  # 其中几句模型已经读到了
-    talk: list[dict] = field(default_factory=list)  # 干活时插的话：you 说的，at 当时第几步，heard 读到没，reply 回的一句
-    task: bool = False  # 确定是要动手的事（不是闲聊）：页面这时就显示「规划中」、上班中、亮小点
-    phase: str = "think"  # think：在等模型想；act：在动手（点、打字、翻页）。页面据此显示「思考中」或「操作中」
-    error: str = ""
-    hint: str = ""
-    said: list[str] = field(default_factory=list)  # 这次任务用户说的所有话：记忆只从这里记
-    trace: list[str] = field(default_factory=list)  # 这次做过的每一步和结果：整理经验用
-    retro: list[str] = field(default_factory=list)  # 复盘用：每一步当时怎么想的，夹在做了什么、结果怎样中间
-    retro_at: int = 0  # trace 里已经抄进 retro 的条数
-    asks: list[dict] = field(default_factory=list)  # 每问一次模型记一条：读画面、想、动手各用了几秒，好查慢在哪
-    # 任务卡片（objective tracker：录像、直播左上角）
-    objective: str = ""  # 模型把你的话缩成的一句目标；空 = 还没给，卡片上先写你的原话
-    objective_n: int = 0  # 第几次定目标：变大了（不是第一次）页面就播「目标更新」
-    progress: dict | None = None  # 工具报的进度行（card_progress）；没有就看正在跑的后台任务那一步
-    model: dict = field(default_factory=dict)  # 用的哪个模型 {name, icon}（卡片最底下一行）
-    speed: dict = field(default_factory=dict)  # 模型速度 {state: read / out / idle, pre: 读提示, tps: 出字}（每秒词元数）
-    attempt: int = 1  # 同一个地方第几次尝试（_Attempts）：卡片上「第 N 次尝试」
-    strategies: list = field(default_factory=list)  # 用过的策略，按先后 [{name, why}]：最后一个是现在用的，why = 为什么换掉
-    parts: list[dict] = field(default_factory=list)  # 你一句话里的几件事：{text, done}
-    # 按看到的点过、点了画面有变化的地方：(x, y, 半径, 点完后那一块的样子)，屏幕上的点。那一块后来换了样子
-    # （选错换了一批图、刷新了）这条就作废：同一个位置已经不是那张了
-    pressed: list[tuple] = field(default_factory=list)
-    marks: list[dict] = field(default_factory=list)  # 画面标注（callout）：{id, box 0–1, text, kind quote / box}
-    window: Rect | None = None  # 正在用的程序窗口在画面里的范围（0–1）：卡片、便签避开它
-    marked: int = 0  # 标注编号
-    marker: Any = None  # 还在画面上一条条标挑中内容的那条线（threading.Thread）：下一步动手前等它标完
-    ops: list[dict] = field(default_factory=list)  # 做过的每一个真实操作（点一下、按一个键、打一个字、滚轮一下）：
-    ops_n: int = 0  # {n 第几个, kind click / key / type / scroll, t 什么时候, label / text / dy}；声音只按它出，不按步骤
-    screen: Rect | None = None  # 这件事用的虚拟屏（屏幕上的点）：按着挪的位置换算成画面上的 0–1
-
-    def card_progress(self) -> dict | None:
-        """卡片上的进度：工具报的优先；不然是正在跑的那一步的后台进度（下载、视频分析）。"""
-        if self.progress:
-            return dict(self.progress)
-        last = self.steps[-1] if self.steps else None
-        if last is not None and self.status in ACTIVE and last.progress and not last.progress.get("step"):
-            return step_progress(last.progress)
-        return None
-
-    def snapshot(self) -> dict:
-        end = self.ended if self.ended is not None else time.monotonic()
-        return {
-            "id": self.id, "text": self.text, "status": self.status, "live": self.live, "phase": self.phase, "task": self.task,
-            "told": self.told, "heard": self.heard, "talk": [dict(t) for t in self.talk],
-            "sec": round(end - self.began), "result": self.result, "note": self.note, "flow_id": self.flow_id,
-            "kept": self.kept, "quiet": self.quiet, "error": self.error, "hint": self.hint,
-            "cards": [dict(c) for c in self.cards],
-            "suggest": self.suggest, "cites": self.cites, "hunch": self.hunch, "sticker": self.sticker, "taken": self.taken,
-            "options": [dict(o) for o in self.options], "questions": [dict(q) for q in self.questions],
-            "choices": [dict(c) for c in self.choices],
-            "objective": self.objective or (fallback_objective(self.text) if self.task else ""),
-            "objective_n": self.objective_n, "progress": self.card_progress(),
-            "strategy": ({"n": self.attempt, "name": self.strategies[-1]["name"] if self.strategies else ""}
-                         if self.attempt > 1 else {}),
-            "model": dict(self.model), "speed": dict(self.speed),
-            "parts": [dict(x) for x in self.parts], "marks": [dict(m) for m in self.marks], "window": self.window,
-            "ops": [{k: v for k, v in o.items() if k != "t"} for o in self.ops[-OPS_SHOWN:]],
-            "steps": [{"name": s.name, "think": s.think, "action": s.action, "hit": s.hit, "failed": s.failed, "typed": s.typed,
-                       "keys": list(s.keys),
-                       "at": s.at, "glide": s.glide, "box": s.box, "drag": s.drag, "sec": s.sec, "doing": s.doing,
-                       "moment": s.moment, "short": s.short, "facts": s.facts, "progress": s.progress} for s in self.steps],
-        }
-
-
 # 一看就要动手的：不走闲聊的短路，直接按完整流程想
 _INPUT = re.compile(r"(?i:https?://)|(?i:\.(?:mp4|mov|mkv|webm|avi|m4v))\b")  # 链接、视频文件：格式上就看得出要动手
 
@@ -1195,37 +719,6 @@ TAIL_LAG = 1.0   # 页面收到「做完了」、开始打最后的字幕之前�
 SAVED_WAIT = 3.0  # 录像停了以后最多等这么久拿到存好的文件名（存过程记录用）
 TAIL_MAX = 120.0  # 保险：结尾最多多录几秒（字幕再长也不一直录下去）
 WHY_MAX = 40  # 换掉的策略记下的结果最多几个字（之后每一步告诉模型）
-ZOOM_PAD = 12    # 放大时往圈出的框四周多截几点：边上的字常被切掉
-ZOOM_MIN = 64    # 截的一块至少这么大（点）
-ZOOM_LABEL = 12  # 模型没给短名字时，步骤名里写要看的东西最多几个字（label_of）
-_CLAUSE_END = "，,。；;！!？?"
-_LABEL_TRIM = "，,。.；;、：:！!？? "
-
-
-_VERB_HEAD = ("找", "点", "选", "看", "放大", "拖", "读", "认")
-_ASIDE = re.compile(r"\s*[（(][^（）()]*(?:[）)]|$)")  # 括号里的补充说明（没写完的括号也算）
-
-
-def with_verb(verb: str, name: str) -> str:
-    """步骤名 = 动作 + 模型给的短名字；短名字自己就以动作开头（「选甜甜圈图」）就原样用，不叠成「找选甜甜圈图」。"""
-    return name if name.startswith(_VERB_HEAD) else verb + name
-
-
-def label_of(text: str, n: int = ZOOM_LABEL) -> str:
-    """步骤名里写的那几个字：括号里的补充说明去掉；放得下就整句；放不下取第一个完整的小句（到逗号、句号为止）；
-    第一句也太长就截断加省略号。结尾的标点去掉，不会出现「…内容，」这种半句。"""
-    t = _ASIDE.sub("", " ".join(str(text or "").split())).strip(_LABEL_TRIM)  # 括号里是解释：不进步骤名
-    if len(t) <= n:
-        return t
-    head = t[:n + 1]
-    cut = max(head.rfind(c) for c in _CLAUSE_END)
-    if cut >= 4:
-        return head[:cut].rstrip(_LABEL_TRIM)
-    return t[:n].rstrip(_LABEL_TRIM) + "…"
-ZOOM_TIMES = 4   # 最多放大几倍
-ZOOM_SIDE = 1024  # 放大到长边大约这么多像素就够看清
-ZOOM_OCR_SURE = 0.9  # 认字的小模型每一行都有这么大把握，才直接用它认的（验证码这类歪扭的字常没把握：交给模型看）
-ZOOM_DIRECT = 0.25  # 给了编号、那一项不超过窗口这么大：位置就用它自己的，不用先问模型在截图上圈
 
 
 def record_title(text: str, title: str = "") -> str:
@@ -1367,11 +860,6 @@ def place(driver: Driver, screen: Rect) -> Rect:
     return driver.move_to(*centred(screen, rect[2], rect[3]))
 
 
-def retro(run: Run) -> list[str]:
-    """复盘材料：按顺序「想：…」→ 做了什么、结果怎样，用户中途的纠正夹在当时那一步。"""
-    return [*run.retro, *run.trace[run.retro_at:]] if run.retro else list(run.trace)
-
-
 def parse_sum(text: str) -> tuple[str, str, str] | None:
     """从一句话里认出算式：（第一个数, 运算符, 第二个数）。认不出返回 None。"""
     m = _EXPR.search(text)
@@ -1395,137 +883,6 @@ def same_number(shown: str, want: Decimal | None) -> bool:
     except InvalidOperation:
         return False
     return got == want or abs(got - want) < Decimal(10) ** got.as_tuple().exponent  # 差不到显示的最后一位
-
-
-class _Gate:
-    """回放的闸门：你用着电脑也不打断（走的是后台，不抢鼠标键盘），只听「停下」和急停。"""
-
-    def __init__(self, cancelled: threading.Event, cancel_error: type[Exception]) -> None:
-        self._cancelled, self._error = cancelled, cancel_error
-
-    def check(self) -> None:
-        if self._cancelled.is_set():
-            raise self._error("已停下")
-
-
-class BackgroundIO:
-    """回放器用的「屏幕」：不动真实鼠标键盘，点击、打字都变成操作目标程序的控件。流程本身不用改。
-    现在只会点击和打字；别的动作（拖动、按键…）明确报错，不假装做了。"""
-
-    def __init__(self, target: Target, on_aim: Callable[[float, float], float | None], on_press: Callable[[], None],
-                 on_type: Callable[[str], None] = lambda ch: None, sleep: Callable[[float], None] = time.sleep,
-                 on_key: Callable[[str], None] = lambda combo: None) -> None:
-        self._target, self._on_aim, self._on_press, self._on_type = target, on_aim, on_press, on_type
-        self._on_key = on_key
-        self._down: str | None = None  # 按住的是哪个键
-        self._mods: list[str] = []  # 流程里按住的修饰键（Ctrl+点击）
-        self._last_click: tuple[tuple[float, float], float] | None = None
-        self._sleep = sleep
-        self._at = (0.0, 0.0)
-
-    def _go(self, at: tuple[float, float], plain: float = 0.0) -> None:
-        """告诉页面要去哪，等光标游到（on_aim 返回要等的秒数；没返回就等 plain）。"""
-        wait = self._on_aim(*at)
-        self._sleep(plain if wait is None else wait)
-
-    def calibrate(self, window, avoid=()) -> WindowGeometry:
-        return self._target.geometry()
-
-    locate_window = calibrate
-
-    def capture(self, geo: WindowGeometry) -> np.ndarray:
-        return self._target.capture()
-
-    def mouse_position(self) -> tuple[float, float]:
-        return self._at
-
-    def move_mouse(self, x: float, y: float) -> None:
-        self._at = (x, y)
-        if self._down:  # 按住时移动：拖动的路上
-            self._need("mouse_event")("drag", x, y, self._down)
-
-    def _need(self, name: str):
-        """这个程序不支持的动作明确报错，不假装做了。"""
-        found = getattr(self._target, name, None)
-        if found is None:
-            raise CalibrationError(f"这个程序的回放不支持这个动作（{name}）")
-        return found
-
-    def click(self, button: str) -> None:
-        at, last = self._at, self._last_click
-        if last and last[0] == at and time.monotonic() - last[1] < DOUBLE_SEC:  # 流程里的双击：紧接着的第二下
-            self._need("click_at")(*at, button, 2, tuple(self._mods))
-            self._on_press()
-            self._last_click = None
-            return
-        if button != "left" or self._mods:
-            click_at = self._need("click_at")
-        self._go(at, MOVE_TIME)
-        if button == "left" and not self._mods:
-            self._target.press_at(*at)
-        else:
-            click_at(*at, button, 1, tuple(self._mods))
-        self._on_press()
-        self._last_click = (self._at, time.monotonic())
-
-    def type_char(self, ch: str) -> None:
-        self._target.type_char(ch)
-        self._on_type(ch)  # 真的打出去了才告诉页面，和点击一样
-
-    def press_combo(self, combo: str) -> None:
-        press = getattr(self._target, "press_key", None)
-        if press is None:
-            raise CalibrationError("虚拟屏回放现在只会点击和打字，这个程序不支持按键")
-        self._on_key(combo)
-        press(combo)
-
-    def clear_field(self) -> None:
-        clear = getattr(self._target, "clear_field", None)
-        if clear:
-            clear()
-
-    def effect(self, kind: str, **_kw) -> None:
-        if kind == "hover":  # 流程里的悬停：让程序收到鼠标移动
-            self._go(self._at)
-            self._need("hover_at")(*self._at)
-
-    def scroll(self, dy: int, dx: int = 0) -> None:
-        self._go(self._at)
-        self._need("scroll_at")(*self._at, -dy, -dx)  # 流程里正数向下；系统的滚轮事件正数向上
-
-    def mouse_down(self, button: str = "left") -> None:
-        self._go(self._at)
-        self._need("mouse_event")("down", *self._at, button)
-        self._down = button
-
-    def mouse_up(self, button: str = "left") -> None:
-        self._need("mouse_event")("up", *self._at, button)
-        self._down = None
-
-    def key_down(self, key: str) -> None:
-        self._mods.append(key)
-
-    def key_up(self, key: str) -> None:
-        if key in self._mods:
-            self._mods.remove(key)
-
-    def __getattr__(self, name: str):
-        def refuse(*_a, **_k):
-            raise CalibrationError(f"虚拟屏回放现在只会点击和打字，还不支持这个动作（{name}）")
-
-        return refuse
-
-
-def new_texts(before: dict, after: dict, flashes: dict | None = None) -> str:
-    """这一步做完画面上新出现的短字（计算器显示的结果、弹出的提示）：一串连着做时，中间每一步的结果也看得到，不用停下来看。
-    flashes：这一步之后冒出来过的字（字 → {color, gone}）：标上颜色（红字多半是出错），一闪就没了的单独说。"""
-    flashes = flashes or {}
-    old = set(before.values())
-    fresh = [t.strip() for t in after.values() if t and t.strip() and t not in old and len(t.strip()) <= NEW_TEXT_CHARS]
-    tag = lambda t: f"{t}（{flashes[t]['color']}）" if flashes.get(t, {}).get("color") else t  # noqa: E731
-    fresh = [tag(t) for t in list(dict.fromkeys(fresh))[:NEW_TEXTS]]
-    gone = [f"「{t}」" + (f"（{i['color']}）" if i.get("color") else "") for t, i in flashes.items() if i.get("gone")][:NEW_TEXTS]
-    return (f"（新出现：{'、'.join(fresh)}）" if fresh else "") + (f"（一闪就没了：{'、'.join(gone)}）" if gone else "")
 
 
 TONES = (("红字", 0, 18), ("橙字", 18, 40), ("绿字", 70, 170), ("红字", 330, 360))  # 色相范围（度）→ 叫法；蓝、灰的不说
@@ -1717,17 +1074,6 @@ def time_order(lines: list[str]) -> int:
     return 1 if up > 2 * down else -1 if down > 2 * up else 0
 
 
-def marker(spec: str) -> re.Pattern | None:
-    """范围的边界标记：写的是正则就按正则，不是就按原字找。"""
-    spec = (spec or "").strip()
-    if not spec:
-        return None
-    try:
-        return re.compile(spec)
-    except re.error:
-        return re.compile(re.escape(spec))
-
-
 def content_lines(screen: list[str]) -> list[str]:
     """一屏的内容：去掉「加载更多 / 正在加载」这类提示（它们会变，拼接时对不上）。"""
     return [t.strip() for t in screen if t.strip() and not _CHROME_LINE.search(t.strip()) and not _FOLD.search(t)]
@@ -1862,126 +1208,6 @@ class _Sub:
     quick: bool = False  # 连按里不是最后一下：只按，不等画面
 
 
-REREAD = ("画面上的题目 / 要求变了：{changes}。按现在的题目重新判断；之前「记下」的做法、要找的东西是旧题的，作废，"
-          "别照旧题再做一遍")
-REDO_HELD = ("题目变了，你又原样做了同一个动作（{what}），这一次没执行：按现在的题目决定怎么做；"
-             "真要原样再来就再说一次")
-_REREAD_ACTS = {"click", "click_look", "drag_look", "type", "press_key", "select_option", "drag", "steps"}
-REREAD_LOCAL = 3   # 一次动作后换了内容的句子不超过这么多条才算「换题」（再多就是整页换了：翻页、打开新页面）
-_DIGITS = re.compile(r"\d+")
-_SENTENCE = re.compile(r"[\u4e00-\u9fffA-Za-z]{2}")  # 像一句话（有字），不是数字、计时
-
-
-def _sentence(text: str) -> bool:
-    t = text.strip()
-    return len(t) >= 4 and bool(_SENTENCE.search(t))
-
-
-class _Reread:
-    """重新审题（re-read the task）：靠画面变化判断，不靠有没有出错。动手前记下画面上的每段字（编号 → 字），
-    动手后同一个控件的字换了（一句话，不是数字、计时、刚打字的输入框），就是题目 / 要求变了：
-    下一问先告诉它「原来 → 现在」、旧做法作废；它又原样做同一个动作就拦一次（坚持就放行，不卡死）。
-    题目那块没变就照旧做；整页都换了（翻页、开新页面）不算换题。"""
-
-    def __init__(self) -> None:
-        self.before: dict[str, str] | None = None  # 动手前画面上的字
-        self.last: tuple[str, str] | None = None
-        self.stale: tuple[str, str] | None = None
-        self.held = False
-
-    @staticmethod
-    def sig(d) -> tuple[str, str]:
-        return d.tool, json.dumps(d.args or {}, ensure_ascii=False, sort_keys=True, default=str)
-
-    def acted(self, d, seen) -> None:
-        if d.tool in _REREAD_ACTS:
-            typed = {str((d.args or {}).get(k)) for k in ("ref", "target") if (d.args or {}).get(k)}
-            self.before = {r: t for r, t in seen if r not in typed}
-            self.last = self.sig(d)
-        else:
-            self.before = self.last = None
-
-    def review(self, seen) -> str | None:
-        """问模型之前：同一个控件上的句子换了内容 → 返回要塞给它的提醒。"""
-        before, last, self.before, self.last = self.before, self.last, None, None
-        if not before:
-            return None
-        now = dict(seen)
-        changed = [(before[r], now[r]) for r in before if r in now and now[r] != before[r]
-                   and _sentence(before[r]) and _sentence(now[r])
-                   and _DIGITS.sub("", before[r]) != _DIGITS.sub("", now[r])]  # 只有数字变了（计时、计数）不算
-        if not changed or len(changed) > REREAD_LOCAL:
-            self.stale = None
-            return None
-        self.stale, self.held = last, False
-        return REREAD.format(changes="；".join(f"原来「{a[:60]}」→ 现在「{b[:60]}」" for a, b in changed))
-
-    def hold(self, d) -> str | None:
-        """模型的决定：题目变了还原样再做一遍 → 这一次不执行，返回告诉它的话。"""
-        if self.stale is None:
-            return None
-        if d.tool not in _REREAD_ACTS or self.sig(d) != self.stale or self.held:
-            self.stale = None  # 先看了（放大、读字），或者换了做法：放行
-            return None
-        self.held = True
-        return REDO_HELD.format(what=d.tool)
-
-
-# 只看不动手的工具：做成了也不算有进展（死局里停下来看一眼，「第 N 次尝试」接着数）
-LOOK_ONLY = {"zoom", "read", "read_all", "find", "extract", "wait", "wait_for", "read_clipboard", "app_query",
-             "web_search", "web_fetch", "web_list", "use_skill"}
-
-
-class _Stuck:
-    """卡住的阶梯：动作重复、画面不变、连续失败，先提醒，最后才叫停。"""
-
-    STOP = "stop"
-    NUDGE = "提醒：这样一直没有进展。换一条明显不同的路，或者用 ask_user 问用户，或者用 fail 交出已有的结果、说明缺什么"
-
-    ASK = ("提醒：已经连着失败 {n} 次。别再自己试了：用 ask_user 说清楚卡在哪、问用户怎么办，"
-           "或者用 fail 交出已有的结果、说明缺什么")
-
-    def __init__(self, tries: int = effort.tries(None)) -> None:
-        self.same, self.flat, self.bad = 0, 0, 0
-        self.last, self.prev = "", ""  # 上一次的回答、上一步用的工具
-        self.tries = tries  # 连着失败几次就该问用户（人格的勤奋定的）
-
-    def _failed(self) -> str:
-        """连着失败：到了该问的次数就让它问；之前提醒换路；问了还接着失败，再留几次就叫停。"""
-        if self.bad >= max(self.tries + FAIL_GRACE, min(FAIL_STOP, self.tries * 2 + 2)):
-            return self.STOP
-        if self.bad == self.tries:
-            return self.ASK.format(n=self.tries)
-        return self.NUDGE if self.bad in FAIL_NUDGES and self.bad < self.tries else ""
-
-    @property
-    def attempt(self) -> int:
-        """这一下是第几次尝试：连着没进展（失败、画面没变、原样重复）的次数 + 1；有进展就回到 1。
-        操作做成了、目的没达到（页面说「验证失败」）也算没进展：死局多半是这样。"""
-        return 1 + max(self.bad, self.flat, self.same - 1)
-
-    @staticmethod
-    def _level(n: int, ladder: tuple[int, int, int]) -> str:
-        return _Stuck.STOP if n >= ladder[2] else _Stuck.NUDGE if n in ladder else ""
-
-    def after(self, tool: str, args: str, last_done: str) -> str:
-        if tool in ("finish", "fail", "ask_user", "to_review"):
-            return ""
-        if tool not in LOOK_ONLY:  # 这一步只是看：不打断「原样重复」的计数（看完再做同样的事接着数）
-            answer = f"{tool}{args}"
-            self.same = self.same + 1 if answer == self.last else 1
-            self.last = answer
-        looked, self.prev = self.prev in LOOK_ONLY, tool
-        if not looked:  # 上一步只是看（放大看、读、找、等）：不算进展也不算没进展，连着没进展的次数接着数
-            self.flat = self.flat + 1 if last_done.endswith("（画面没有变化）") else 0
-            self.bad = self.bad + 1 if "失败" in last_done and not last_done.startswith("提醒") else 0
-        levels = [self._failed(), self._level(self.same, SAME_LADDER), self._level(self.flat, NO_CHANGE_LADDER)]
-        return self.STOP if self.STOP in levels else next((x for x in levels if x), "")
-
-
-# 「做了但和预期不一样」的说法：自己的工具报的（点了那一块没变化、拖了没跟着动、拖完弹回原处、只能往一边挪、画面没变、失败），
-# 和动手后页面冒出来的报错（错误、不正确、请重试）
-_NO_EFFECT = re.compile(r"失败|没有变化|没跟着动|没点上|弹回|只能往.挪|错误|不正确|没通过|请重试|重新输入")
 MISMATCH_NOTE = ("提醒：刚才这一下和预想的不一样。先别照原来的打算接着做、也别只改一点点再来一遍：先重新看一眼，"
                  "把刚才认定的东西再确认一次（点的是不是那个、要对准的在哪、焦点在哪、题目和画面上的说明要的是什么），"
                  "认错了就按新认的做")
@@ -1993,195 +1219,6 @@ def _mismatch(result: str) -> bool:
     """做了、结果和预想不一样，要回头确认刚才认的东西。只是画面没变另有 _Stuck 管（多半是没点上，可以再点）；
     工具自己报错没做成（「失败：……」）不是认错了东西。"""
     return bool(_NO_EFFECT.search(result)) and not result.endswith("（画面没有变化）") and "失败：" not in result
-def _toward(target: str, mover: str, side) -> str:
-    """只在要拖的那块的某一边重新找目标时的说法。"""
-    return f"{target}（只看「{mover}」{side[2]}的那些）"
-
-
-def _behind(mover, goal, side) -> bool:
-    """目标不在要拖的那块的 side 那一边（框都是截图像素）：往那边拖到不了它。"""
-    mx, my = (mover[0] + mover[2]) / 2, (mover[1] + mover[3]) / 2
-    gx, gy = (goal[0] + goal[2]) / 2, (goal[1] + goal[3]) / 2
-    return (gx - mx) * side[0] + (gy - my) * side[1] <= 0
-
-
-def _blocked_side(dx: float, dy: float, wx: float, wy: float, free) -> tuple | None:
-    """朝目标 (dx, dy) 推不动、反过来推 (wx, wy) 它才跟着动：它只能往 (wx, wy) 那边走。"""
-    if free[0] and abs(wx) > 2 and wx * dx < 0:
-        return SIDES["right" if wx > 0 else "left"]
-    if free[1] and abs(wy) > 2 and wy * dy < 0:
-        return SIDES["down" if wy > 0 else "up"]
-    return None
-
-
-_NOT_A_WAY = frozenset({*planner.CARD_FIELDS, "reply", "note", "suggest", "name"})  # 不算做法的字段：写到卡片上的、回话、记下的
-
-
-class _Attempts:
-    """同一个地方第几次尝试（任务卡片上的「第 N 次尝试」）：上一下动手没起作用，这一下换了做法（点的对象、方式不一样，
-    或者模型报了新的办法名）就 +1；原样再来一遍是重试，不算；一有进展就回到 1。只是看的步骤不算，也不打断计数。"""
-
-    SKIP = frozenset({"finish", "fail", "ask_user", "to_review", "wait_agent", "job_kill"})
-
-    def __init__(self) -> None:
-        self.n = 1
-        self.ways: set[str] = set()  # 这个地方用过的做法
-        self.acted = False  # 上一次是动手（它的结果是下一回 done 里最新的那行）
-        self.stalled = False  # 上一下动手没起作用
-        self.tool = ""  # 上一次动手用的工具
-
-    @staticmethod
-    def way(tool: str, args: dict) -> str:
-        return tool + json.dumps({k: v for k, v in args.items() if k not in _NOT_A_WAY}, ensure_ascii=False, sort_keys=True)
-
-    @staticmethod
-    def result(done: list[str]) -> str:
-        """最近一下动手的结果：跳过程序后来加的提醒、记下的话。"""
-        return next((x for x in reversed(done) if not x.startswith(("提醒", "记下"))), "")
-
-    def step(self, tool: str, args: dict, done: list[str], renamed: bool = False) -> int:
-        if self.acted:
-            self.stalled, self.acted = bool(_NO_EFFECT.search(self.result(done))), False
-        if tool in LOOK_ONLY or tool in self.SKIP:
-            return self.n
-        way = self.way(tool, args)
-        if self.ways and not self.stalled:
-            self.n, self.ways = 1, set()
-        elif self.ways and (way not in self.ways or renamed):
-            self.n += 1
-        self.ways.add(way)
-        self.acted, self.tool = True, tool
-        return self.n
-
-
-_COUNTER = re.compile(r"已|共|步|次|秒|分钟|计时|得分|分数")
-
-
-_STATUS = re.compile(r"过期|失败|错误|出错|重试|超时|无效|expired|error|failed|try again|invalid", re.I)
-
-
-class _StaleNotes:
-    """吓人的状态说明（已过期、失败、请重试）好几步都没变过，画面别的地方却一直在变：多半是控件说明里留下的旧话
-    （系统没更新），不是现在的状态。给模型看时标出来，让它以画面上现在看到的为准，不照着旧话去做。"""
-
-    STEPS = 2  # 连着这么多步原样都在、画面别处变过，才标
-
-    def __init__(self) -> None:
-        self.first: dict[str, tuple[int, frozenset]] = {}  # 那句话 → (第一次见是第几步, 那时画面上的其它字)
-        self.turn = 0
-
-    def mark(self, seen: tuple) -> tuple:
-        self.turn += 1
-        texts = frozenset(t for _, t in seen)
-        out = []
-        for ref, text in seen:
-            if not _STATUS.search(text or ""):
-                out.append((ref, text))
-                continue
-            since, then = self.first.setdefault(text, (self.turn, texts))
-            if self.turn - since >= self.STEPS and texts != then:
-                text = f"{text}（这句说明好几步前就在了，一直没变，画面别处却变过：可能是旧的，以画面上现在看到的为准）"
-            out.append((ref, text))
-        self.first = {t: v for t, v in self.first.items() if t in texts}  # 不见了的下次再出现重新算
-        return tuple(out)
-
-
-class _Revisits:
-    """局面绕回来了：同一个画面（步数、计时这类计数不算）这件事里第三次出现，多半是把上一步又撤了回去。
-    不分游戏、不分程序：解谜来回推、迷宫在同一格同一朝向转圈、页面来回切都算。"""
-
-    AGAIN = 2  # 之前已经见过几次才提醒
-    NOTE = ("提醒：现在的局面之前已经出现过 {n} 次了，你可能在来回打转（刚才那步很可能把前面的一步撤了回去）。"
-            "先把从这里到目标的整条路线想清楚、记下来，再一步步照着做；不要做和上一步正好相反的动作。"
-            "这只说明画面和以前一样，不代表做完了：做没做完照题目本身看（比如点过的图换成了新图，新图里可能还有要点的）")
-
-    def __init__(self) -> None:
-        self.count: dict[tuple, int] = {}
-
-    @staticmethod
-    def key(texts, where=None) -> tuple:
-        return (tuple(re.sub(r"\d+", "#", t) if _COUNTER.search(t) else t for t in texts), where)
-
-    def after(self, texts, where=None) -> str:
-        """这一步看到的画面；该提醒就返回提醒的话。画面空着（还没打开程序）不算。"""
-        if not texts:
-            return ""
-        k = self.key(texts, where)
-        self.count[k] = self.count.get(k, 0) + 1
-        n = self.count[k] - 1
-        return self.NOTE.format(n=n) if n >= self.AGAIN else ""
-
-
-class _Recording:
-    """模型新建流程时走过的每一步。"""
-
-    def __init__(self) -> None:
-        self.steps: list[Recorded] = []
-        self.geo: WindowGeometry | None = None
-        self.reference = None
-        self.app = ""
-        self.mixed = False  # 这次操作了不止一个程序：流程只记一个窗口，存下来回放会点错地方
-        # 这次有流程录不下来的动作（当场看画面才定得下来的点 / 拖、做题，描线）：
-        # 存下的流程缺了这几步，回放不了，就不存
-        self.unreplayable = False
-
-    def before(self, driver: Driver) -> np.ndarray | None:
-        """动作之前的画面。第一次顺便记下窗口：流程的参考图和尺寸。"""
-        try:
-            shot = driver.capture()
-            if self.geo is None:  # geometry 自己也要截一张，只在第一次要
-                self.geo, self.reference, self.app = driver.geometry(), shot, driver.app_name()
-            elif driver.app_name() != self.app:
-                self.mixed = True
-        except (LiveError, CalibrationError):
-            return None
-        return shot
-
-    def click(self, label: str, shot: np.ndarray, rect: Rect | None, *, by_image: bool = True) -> None:
-        if rect is None or self.geo is None:
-            return
-        scale = shot.shape[1] / self.geo.width
-        x, y, w, h = rect[0] - self.geo.x, rect[1] - self.geo.y, rect[2], rect[3]
-        if not by_image:
-            self.steps.append(Recorded(label, shot, (x, y, w, h)))
-            return
-        crop = shot[round(y * scale):round((y + h) * scale), round(x * scale):round((x + w) * scale)].copy()
-        if crop.size:
-            twins = len(find_all(shot, crop, LOOKALIKE)[0]) > 1
-            self.steps.append(Recorded(label, shot, (x, y, w, h), crop, lookalike=twins))
-
-    def gesture(self, label: str, shot: np.ndarray, kind: str, rect: Rect | None, to: Rect | None = None, **more) -> None:
-        """双击、右键、悬停、拖动、滚动：按位置存（窗口内坐标）。"""
-        if self.geo is None:
-            return
-        def center(r):
-            return ((r[0] + r[2] / 2 - self.geo.x, r[1] + r[3] / 2 - self.geo.y))
-        at = center(rect) if rect else (self.geo.width / 2, self.geo.height / 2)
-        size = (self.geo.width, self.geo.height)
-        gesture = {"kind": kind, "at": at, "to": center(to) if to else None, "size": size, **more}
-        self.steps.append(Recorded(label, shot, gesture=gesture))
-
-    def waits(self, label: str, seconds: float) -> None:
-        if self.reference is not None:
-            self.steps.append(Recorded(label, self.reference, gesture={"kind": "wait", "seconds": seconds}))
-
-    def anchor(self, driver: Driver) -> Rect:
-        """页面锚点：这几步画面里一直没变的一块。标题栏不一定行：字典的标题会跟着查的词变。"""
-        if self.geo is None or not self.steps:
-            raise LiveError("还没有做过任何步骤，没东西可存")
-        frames = [self.reference, *(s.shot for s in self.steps), driver.capture()]
-        region = pick_stable_region(frames, frames[0].shape[1] / self.geo.width)
-        return tuple(region) if region else (0.0, 0.0, self.geo.width, min(28.0, self.geo.height))
-
-    def fixed(self, variables: dict) -> list[Recorded]:
-        """只存固定的路：点到这次内容（比如搜索结果里的「外滩」）就停，后面每次都不一样，回放时交给模型。"""
-        values = [v for v in variables.values() if v]
-        kept = []
-        for step in self.steps:
-            if step.lookalike or (not step.text and any(v in step.label for v in values)):
-                break
-            kept.append(step)
-        return kept
 
 
 def _uses(steps: list[Recorded], variable: str) -> bool:
@@ -2195,7 +1232,7 @@ HIT_ROWS = 3  # 找到的超过这么多处：交给 show（拼图）给用户�
 ANALYSED_SHOWN = 8  # 找片段没对上视频名：把做过分析的这么多个告诉模型
 
 
-class LiveRunner:
+class LiveRunner(LookTools):
     """助手（总管）和它的帮手：一件事一个帮手，可以同时有几个在干（各用各的虚拟屏）。
     页面轮询 state() 和 frame()（都是正看着的那个帮手的），version 变了才取。"""
 
@@ -4219,53 +3256,6 @@ class LiveRunner:
             return
         self._agent_step(run, d, driver, screen, variables, done, now, rec)
 
-    def _stroke(self, run: Run, d, driver: Driver, screen: Rect, seen: dict, rec: _Recording | None) -> str:
-        """描线：按住、按人手的速度沿路线走完、松开；直播窗的光标照同一条路走。画完前后一比，看出没出墨。"""
-        a = d.args
-        shape = str(a.get("shape") or "path")
-        target = str(a.get("target") or "")
-        ref = next((r for r, t in seen.items() if target in (r, t)), None) if target else None
-        what = f"画{STROKE_NAMES.get(shape, '一笔')}" + (f"（在「{seen.get(ref, target)}」里）" if ref else "")
-        step = self._begin(run, what, d.think, "drag")
-        if rec is not None:
-            rec.unreplayable = True  # 流程里没有描线这种步骤
-        area = driver.rect(ref) if ref else driver.frame()
-        if area is None or not hasattr(driver, "mouse_event"):
-            step.failed = True
-            return f"{what} 失败：这个程序里画不了"
-        try:
-            path = stroke.resample(stroke.place(stroke.expand(
-                shape, a.get("points"), a.get("box"), smooth=bool(a.get("smooth")), close=bool(a.get("close"))), area))
-        except (stroke.StrokeError, TypeError, ValueError) as e:
-            step.failed = True
-            return f"{what} 失败：{e}"
-        seconds = stroke.seconds_for(path)
-        before = _shot(driver)
-        x0, y0 = path[0]
-        self._sleep(self._mark(step, screen, (x0, y0, 0.0, 0.0)))
-        self._check()
-        sx, sy, sw, sh = screen
-        gap = seconds / max(len(path) - 1, 1)
-        keys = path[::max(1, len(path) // STROKE_KEYS)] + path[-1:]
-        with self._lock:  # 直播窗的光标按同样的时间沿路线走
-            step.drag = _on_screen(screen, x0, y0)
-            step.glide = [((x - sx) / sw, (y - sy) / sh, round(i * seconds / max(len(keys) - 1, 1), 3))
-                          for i, (x, y) in enumerate(keys)]
-            step.hit = True
-            self.version += 1
-        driver.mouse_event("down", x0, y0)
-        last = path[0]
-        try:
-            for last in path[1:]:
-                driver.mouse_event("drag", *last)
-                self._sleep(gap)
-        finally:  # 叫停了也要松开，不能让鼠标一直按着
-            driver.mouse_event("up", *last)
-        if self._glider is not None:
-            self._glider.pos = (last[0] - sx, last[1] - sy)
-        self._sleep(STROKE_SETTLE)
-        return what + _ink_note(driver, before, _shot(driver), path)
-
     def _general(self, run: Run, d, driver: Driver, seen: dict) -> str:
         """业界通用的操作：后退前进刷新、标签页、下拉框、按住键。程序替它做完，回一句结果。"""
         a, tool = d.args, d.tool
@@ -5997,550 +4987,6 @@ class LiveRunner:
                     run.cards.append(got["card"])
                 self.version += 1
         return f"改了：{got['say']}" if got["card"] else got["say"]
-
-    def _zoom(self, run: Run, d, driver) -> str:
-        """放大看：先把整个窗口的截图交给模型，让它圈出要看的东西（位置以它在截图上圈的为准，编号只当提示），
-        再截那一块放大交给模型看，回答当读到的内容交回。"""
-        a = d.args
-        target, ask = str(a.get("target") or ""), str(a.get("ask") or "")
-        label = self._seen_label(driver, target) if target else label_of(ask)
-        name = planner.step_name(a)  # 模型给的短名字（这一步放大的是哪一块）：字幕上写它，不抄那一长句
-        step = self._begin(run, with_verb("放大看", name) if name else f"放大看「{label}」", d.think)
-        if driver is None or self.look is None:
-            step.failed, step.think = True, "这里放大不了"
-            return f"{planner.ZOOMED}{label}」失败：这里放大不了"
-        try:
-            reveal = getattr(driver, "reveal", None)
-            if target and reveal is not None:
-                reveal(target)  # 要看的那一项在画面外：先滚进来，截图里才有它
-            geo, img = driver.geometry(), driver.capture()
-            k = geo.scale or 1.0
-            import cv2
-            ok, whole = cv2.imencode(".png", img)
-            hint = f"{ask}（界面里相近的一项叫「{label}」，只是提示，以你在图上看到的为准）" if target else ask
-            box = _own_box(driver, target, geo) if target else None  # 程序知道它在哪：省一次问模型
-            if box is not None:  # 同名的还有几个（「图标（右上方）」两个）：一起框进来，模型才比得出是哪个
-                for other in _same_named(driver, target):
-                    more = _own_box(driver, other, geo)
-                    if more is not None:
-                        box = (min(box[0], more[0]), min(box[1], more[1]), max(box[2], more[2]), max(box[3], more[3]))
-            if box is None:
-                box = self.locate(whole.tobytes(), hint) if ok and self.locate is not None else None
-            if box is None:
-                raise LiveError("在画面上没找到要看的东西")
-            left, top, right, bottom = box
-            x, y = left * geo.width - ZOOM_PAD, top * geo.height - ZOOM_PAD
-            w, h = (right - left) * geo.width + 2 * ZOOM_PAD, (bottom - top) * geo.height + 2 * ZOOM_PAD
-            if w < ZOOM_MIN or h < ZOOM_MIN:  # 圈得太细（只剩一条边）：以它的中心截一块够看的
-                cx, cy = x + w / 2, y + h / 2
-                w, h = max(w, ZOOM_MIN), max(h, ZOOM_MIN)
-                x, y = cx - w / 2, cy - h / 2
-            x0, y0 = max(0, int(x * k)), max(0, int(y * k))
-            part = img[y0:max(y0 + 1, int((y + h) * k)), x0:max(x0 + 1, int((x + w) * k))]
-            if not part.size:
-                raise LiveError("这一块不在窗口里")
-            grow = max(1.0, min(ZOOM_TIMES, ZOOM_SIDE / max(part.shape[:2])))
-            big = cv2.resize(part, None, fx=grow, fy=grow, interpolation=cv2.INTER_CUBIC) if grow > 1 else part
-            ok, buf = cv2.imencode(".png", big)
-            if not ok:
-                raise LiveError("截图存不了")
-        except (LiveError, OSError, ValueError, TypeError) as e:
-            step.failed, step.think = True, str(e)
-            return f"{planner.ZOOMED}{label}」失败：{e}"
-        read = _sure_text(self.ocr, big) if a.get("text") and self.ocr is not None else ""
-        if read:  # 认字的小模型有把握：直接用（零点几秒），不再问模型
-            self._touch()
-            return f"{planner.ZOOMED}{label}」（放大 {grow:.1f} 倍，认字），看到：\n{planner.as_data(read)}"
-        seen = self.look(buf.tobytes(), ask)
-        self._touch()
-        if not seen:
-            return f"{planner.ZOOMED}{label}」（放大 {grow:.1f} 倍）：还是看不清"
-        return f"{planner.ZOOMED}{label}」（放大 {grow:.1f} 倍），看到：\n{planner.as_data(seen)}"
-
-    def _click_look(self, run: Run, d, driver, screen: Rect, areas: dict | None = None) -> str:
-        """按看到的点（visual grounding）：要点的东西没有编号时（网页里一格格的图片、选图验证）。先找到那一块、
-        截下来放大（在整个窗口截图上圈常多一张少一张），让模型一次圈出所有符合的，再像人一样一个个点下去。"""
-        a = d.args
-        task = str(a.get("task") or "").strip()  # 题目原文：连题目带图一起交给模型做（不先转述成要找什么）
-        look, every, within = str(a.get("look") or task), bool(a.get("all")) or bool(task), str(a.get("within") or "")
-        again = bool(a.get("again"))  # 明说要再点一次（取消选中）
-        solve = getattr(self, "solve", None)
-        if driver is None or self.locate_all is None or self.locate is None or (task and solve is None):
-            return f"按看到的点「{look}」失败：这里还看不了画面"
-        name = planner.step_name(a)
-        step = self._begin(run, with_verb("找", name) if name else f"找画面上的「{label_of(look)}」", d.think)
-        try:
-            import cv2
-            geo, img = driver.geometry(), driver.capture()
-            k = geo.scale or 1.0
-            ok, whole = cv2.imencode(".png", img)
-            # 同一批里连着点的东西多半在同一块里（依次点几样）：那一块只找一次（areas 是这一批共用的）
-            area = areas.get(within) if areas is not None else None
-            reused = area is not None
-            if area is None and ok:
-                whole_task = within or f"这道题「{task}」所在的那一整块：题目文字和要点的那张图（或那些格子）都框进去"
-                area = self.locate(whole.tobytes(), whole_task) if task else self._look_area(whole.tobytes(), look, within)
-                if areas is not None and area is not None:
-                    areas[within] = area
-            left, top, right, bottom = area or (0.0, 0.0, 1.0, 1.0)
-            x, y = left * geo.width - ZOOM_PAD, top * geo.height - ZOOM_PAD
-            w, h = (right - left) * geo.width + 2 * ZOOM_PAD, (bottom - top) * geo.height + 2 * ZOOM_PAD
-            x0, y0 = max(0, int(x * k)), max(0, int(y * k))
-            part = img[y0:max(y0 + 1, int((y + h) * k)), x0:max(x0 + 1, int((x + w) * k))]
-            if not part.size:
-                raise LiveError("这一块不在窗口里")
-            grow = ZOOM_SIDE / max(part.shape[:2])
-            big = cv2.resize(part, None, fx=grow, fy=grow, interpolation=cv2.INTER_CUBIC)
-            ok, buf = cv2.imencode(".png", big)
-            # 点过的那块换了样子（换了一批图、刷新了）：那条记录作废
-            run.pressed[:] = [p for p in run.pressed if _same_look(p[3], _look_of(img, geo, p))]
-            # 这件事里点过的位置告诉模型（放大图上的比例）：选中了长什么样说不准，不说它会又圈回已经选了的那张
-            cw, ch = part.shape[1] / k, part.shape[0] / k  # 那一块多大（点）
-            ax, ay = geo.x + x0 / k, geo.y + y0 / k
-            done_boxes = [((px - pr - ax) / cw, (py - pr - ay) / ch, (px + pr - ax) / cw, (py + pr - ay) / ch)
-                          for px, py, pr, _ in run.pressed if ax <= px <= ax + cw and ay <= py <= ay + ch]
-            whats: list[str] = []
-            cells = find_tiles(part) if every and not again and ok and self.pick_cells is not None else None
-            picked: list[int] | None = None
-            taken: list[int] = []
-            if cells:  # 一格一格的（选图题、相册）：按格子判断，只露一部分也算，不按东西圈
-                taken = [i for i, c in enumerate(cells, 1)
-                         if any(_cell_has(c, geo, x0, y0, k, p[0], p[1]) for p in run.pressed)]
-                good, shown = cv2.imencode(".png", numbered(big, [_grown(c, grow) for c in cells]))
-                picked = self.pick_cells(shown.tobytes(), task or look, len(cells), (), taken) if good else None
-            if picked is not None:
-                ph_, pw_ = part.shape[:2]
-                boxes = [(c[0] / pw_, c[1] / ph_, c[2] / pw_, c[3] / ph_) for c in (cells[i - 1] for i in picked)]
-                whats = [f"第 {i} 格" for i in picked]
-            elif task and ok:  # 看图做题：按点的先后，每处带「是什么」。先让认字小模型试（快），没把握再交给大模型
-                solved = _chars_by_ocr(self.ocr, big, task) if self.ocr is not None else None
-                if solved is None:
-                    solved = solve(buf.tobytes(), task, [] if again else done_boxes)
-                whats, boxes = [w for w, _ in solved], [b for _, b in solved]
-            else:
-                boxes = self.locate_all(buf.tobytes(), look, [] if again else done_boxes) if ok else []
-            if picked == []:  # 按格子看过了：一格都不用选
-                step.name = f"「{label_of(look)}」没有要选的格子"
-                self._touch()
-                return (f"按格子判断「{look}」：一共 {len(cells)} 格"
-                        + (f"，已经选上的第 {'、'.join(map(str, taken))} 格不算" if taken else "")
-                        + "，没有要选的了：这一题选完了，直接提交（点「验证」「下一步」这类按钮），不用回头再查")
-            if not boxes and reused:  # 上一下找的那一块里没有：可能不在同一块，重新找一块再试一次
-                areas.pop(within, None)
-                return self._click_look(run, d, driver, screen, areas)
-        except (LiveError, OSError, ValueError, TypeError) as e:
-            step.failed, step.think = True, str(e)
-            return f"按看到的点「{look}」失败：{e}"
-        if not boxes:
-            step.name = f"画面上没找到「{label_of(look)}」"
-            self._touch()
-            return f"按看到的点「{look}」：画面上没找到这样的东西（没有点）"
-        ph, pw = part.shape[:2]
-        spots = []
-        for bl, bt, br, bb in boxes:
-            # 框的中心：放大图上的比例 → 截图像素 → 屏幕上的点；半径取框的短边一半
-            cx, cy = geo.x + (x0 + (bl + br) / 2 * pw) / k, geo.y + (y0 + (bt + bb) / 2 * ph) / k
-            spots.append((cx, cy, min((br - bl) * pw, (bb - bt) * ph) / k / 2))
-        # 点过的不再点：一格格能选的东西（选图验证、相册勾选）再点一下就是取消，模型要取消就明说 again
-        fresh = spots if again else [p for p in spots if not any(
-            (p[0] - x) ** 2 + (p[1] - y) ** 2 <= max(r, p[2]) ** 2 for x, y, r, _ in run.pressed)]
-        skipped = len(spots) - len(fresh)
-        fresh = fresh if every else fresh[:1]
-        if not fresh:
-            step.name = f"「{label_of(look)}」都点过了"
-            self._touch()
-            return (f"按看到的点「{look}」：圈出的 {skipped} 处都是这件事里点过的，没有再点（再点会取消选中）。"
-                    "还缺的话换个说法再找，或者 zoom 放大看清楚；真要取消选中写 again: true")
-        seen = dict(driver.elements())
-        clicked, dead = 0, 0
-        nxt, moved = getattr(driver, "next_change", None), getattr(driver, "changed_at", None)
-        named = dict(zip(spots, whats, strict=False)) if whats else {}
-        guard, cycling = CycleGuard(), []  # 这一次里同一处来回变（选上又取消）：停下照实说
-
-        def press(targets: list, base) -> list:
-            """一个个点下去；回点完整块换成了别的内容（换新图）的那几处。base：点之前的截图。"""
-            nonlocal clicked, dead
-            changed = []
-            for i, (cx, cy, radius) in enumerate(targets, 1):
-                self._check()
-                what = named.get((cx, cy, radius), "")
-                name = (f"点「{label_of(what)}」（第 {i} 个）" if what else
-                        f"点「{label_of(look)}」" + (f"第 {i} 处" if every else ""))
-                one = self._begin(run, name, d.think, "click")
-                self._sleep(self._mark(one, screen, (cx - 4, cy - 4, 8, 8)))
-                try:
-                    driver.click_at(cx, cy)
-                except LiveError as e:
-                    one.failed, one.think = True, str(e)
-                    break
-                one.hit = True
-                clicked += 1
-                # 以画面为准：点的那一块变了才算点上（选中、取消都是变化）；没变 = 没点上，不记，下次还能再点
-                if nxt is not None:
-                    nxt(SETTLE)
-                took = moved((cx - radius, cy - radius, 2 * radius, 2 * radius)) if moved is not None else None
-                if took is False:
-                    dead += 1
-                    one.think = "点了，这一块没有变化"
-                elif again:  # 明说再点一次：点过的那处取消了，从记录里拿掉
-                    run.pressed[:] = [p for p in run.pressed
-                                      if (p[0] - cx) ** 2 + (p[1] - cy) ** 2 > max(p[2], radius) ** 2]
-                else:
-                    with suppress(Exception):  # 记下点完后这一块的样子（截不到就不记）
-                        now = driver.capture()
-                        after = _look_of(now, driver.geometry(), (cx, cy, radius))
-                        run.pressed.append((cx, cy, radius, after))
-                        if self._swapped(base, now, geo, (cx, cy, radius)):
-                            changed.append((cx, cy, radius))  # 不是打了个勾：整块换成了别的（选图验证点过的格子换新图）
-                        if note := guard.note(what or f"({round(cx)}, {round(cy)}) 那一处", after):
-                            cycling.append(note)
-                            one.think = "来回在变，停下"
-                            break
-                self._touch()
-                self._sleep(PRESS_GAP)
-            return changed
-
-        changed, base = press(fresh, img), img
-        swapped, rounds, more_cells = len(changed), 0, []
-        if cells and picked is not None:
-            # 格子题：换了新图的格子程序自己再看，新图里还有就接着点，直到没有（像人一样点到一张都没有再提交）
-            while changed and rounds < SWAP_ROUNDS and not cycling:
-                self._sleep(SWAP_SETTLE)
-                now = self._still(driver)
-                # 点完那一下常在动画里（选中的格子缩小、打勾）：停稳了再和点之前比，真换了内容的才算换新图
-                changed = [p for p in changed if self._swapped(base, now, geo, p)]
-                if not changed:
-                    break
-                rounds += 1
-                redo = sorted({i for i, c in enumerate(cells, 1)
-                               for p in changed if _cell_has(c, geo, x0, y0, k, p[0], p[1])})
-                run.pressed[:] = [p for p in run.pressed  # 换上来的新图还没选，那几格的记录作废
-                                  if not any(_cell_has(cells[i - 1], geo, x0, y0, k, p[0], p[1]) for i in redo)]
-                part2 = now[y0:y0 + part.shape[0], x0:x0 + part.shape[1]]
-                big2 = cv2.resize(part2, None, fx=grow, fy=grow, interpolation=cv2.INTER_CUBIC)
-                good, shown = cv2.imencode(".png", numbered(big2, [_grown(c, grow) for c in cells]))
-                hits = (self.pick_cells(shown.tobytes(), task or look, len(cells), redo, ()) or []) if good else []
-                hits = [i for i in hits if (picked + more_cells).count(i) < CELL_CLICKS]  # 同一格最多点这么多次：不来回点
-                more_cells += hits
-                targets = [_cell_spot(cells[i - 1], geo, x0, y0, k) for i in hits]
-                named.update({sp: f"第 {i} 格" for sp, i in zip(targets, hits, strict=True)})
-                changed, base = press(targets, now), now
-        self._settled(driver, seen)
-        if cells and picked is not None:
-            chosen = sorted(set(picked) | set(more_cells))
-            tail = ""
-            if rounds:
-                tail = (f"；点过的格子换了新图，又看了 {rounds} 轮" +
-                        (f"，新图里又选了第 {'、'.join(map(str, more_cells))} 格" if more_cells else "，新图里没有要选的"))
-            finished = (f"。停下了，在打转：{'；'.join(cycling)}。别再点这一格，看清它现在是不是已经选上，选上了就直接提交"
-                        if cycling else
-                        "。现在没有要选的了，这一题选完了：直接提交（点「验证」「下一步」这类按钮），不用回头再查" if not changed
-                        else f"。换了 {SWAP_ROUNDS} 轮还在出新图，再用 click_look 看一次")
-            return (f"按格子判断「{look}」（一共 {len(cells)} 格，只露一部分的也算）：选了第 {'、'.join(map(str, chosen))} 格"
-                    + (f"，其中 {dead} 格点了没有变化（可能没点上，可以再点）" if dead else "") + tail + finished
-                    + new_texts(seen, getattr(self, "_after", {}), getattr(self, "_flashes", {})))
-        order = "，按顺序点的是：" + "、".join(w for w in whats if w) if whats else ""
-        return (f"按看到的点「{look}」：点了 {clicked} 处{order}"
-                + (f"，其中 {dead} 处点了那一块没有变化（可能没点上，可以再点）" if dead else "")
-                + (f"；点过的 {swapped} 处整块换成了新的内容（不只是打勾），新内容里可能还有要找的：提交前再看一遍"
-                   if swapped else "")
-                + (f"，跳过 {skipped} 处这件事里点过的（再点会取消选中；真要取消写 again: true）" if skipped else "")
-                + new_texts(seen, getattr(self, "_after", {}), getattr(self, "_flashes", {})))
-
-    def _drag_look(self, run: Run, d, driver, screen: Rect) -> str:
-        """按看到的拖：拖住 look，让 moving（不写就是 look 自己）对准 to_look（滑块拼图：拖滑块，让拼图块对准缺口）。
-        看图框出这几样；moving 和 to_look 一样大时（拼图块和缺口）拿它的轮廓在 to_look 附近比对出准确位置；
-        像人一样按住拖过去，先不松手，截图看还差多少，补上再松手。"""
-        a = d.args
-        look, target = str(a.get("look") or ""), str(a.get("to_look") or "")
-        moving = str(a.get("moving") or "")
-        side = None  # 它只能往哪边挪（按住试推时才知道）
-        if driver is None or self.locate_many is None or not hasattr(driver, "mouse_event"):
-            return f"按看到的拖「{look}」失败：这里还拖不了"
-        step = self._begin(run, f"找「{label_of(look)}」和「{label_of(target)}」", d.think)
-        import cv2
-        try:
-            geo, img = driver.geometry(), driver.capture()
-            k = geo.scale or 1.0
-            names = [f"{look}（能按住拖动的那个把手、按钮）", target, *([moving] if moving else [])]
-            boxes = self.locate_many(cv2.imencode(".png", img)[1].tobytes(), names)
-        except (LiveError, OSError, ValueError, TypeError) as e:
-            step.failed, step.think = True, str(e)
-            return f"按看到的拖「{look}」失败：{e}"
-        H, W = img.shape[:2]
-        px = [None if b is None else (b[0] * W, b[1] * H, b[2] * W, b[3] * H) for b in boxes]
-        grip, goal, mover = px[0], px[1], (px[2] if moving else px[0])
-        if mover is None:  # 模型没认出要动的那块：先当是把手，按住试挪时看画面上谁跟着动，那块才是
-            mover = grip
-        if grip is None or goal is None:
-            missing = "、".join(n for n, b in zip(names[:2], px[:2], strict=True) if b is None)
-            step.failed, step.think = True, f"画面上没找到：{missing}"
-            return f"按看到的拖「{look}」失败：画面上没找到 {missing}"
-        center = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)  # noqa: E731
-        patch = _piece(img, mover)
-        aim = _fit_into(img, patch, mover, goal) if patch is not None else None  # 轮廓比对出的准确位置
-        gx, gy = aim or center(goal)
-        mx, my = center(mover)
-        dx, dy = (gx - mx) / k, (gy - my) / k  # 要挪多远（屏幕上的点）
-        sx, sy = geo.x + center(grip)[0] / k, geo.y + center(grip)[1] / k
-        one = self._begin(run, f"按住「{label_of(look)}」", d.think, "click")
-        self._sleep(self._mark(one, screen, (sx - 4, sy - 4, 8, 8)))
-        mx0, my0, mx1, my1 = (v / k for v in mover)
-        mover_pts = (geo.x + mx0, geo.y + my0, mx1 - mx0, my1 - my0)  # 要动的那块（屏幕上的点）
-        moved = getattr(driver, "changed_at", None)
-        nxt = getattr(driver, "next_change", None)
-
-        boxes_now = getattr(driver, "changed_boxes", None)
-
-        def grabbed() -> bool | None:
-            """拖住东西没有，以画面为准：认出的要动的那块变了，或者按下那一点以外有东西变了（把手自己跟着走了）都算。
-            不只信模型认的那块：它认错了（把不动的坑当成要动的），东西明明在动也会被当成没拖住。"""
-            if moved is None:
-                return None
-            if nxt is not None:
-                nxt(0.3)
-            if moved(mover_pts):
-                return True
-            here = (geo.x + grip[0] / k, geo.y + grip[1] / k, (grip[2] - grip[0]) / k, (grip[3] - grip[1]) / k)
-            return any(_beyond(b, here) for b in (boxes_now() or [])) if boxes_now is not None else False
-        try:
-            driver.mouse_event("down", sx, sy)
-            one.hit = True
-            self._touch()
-            first_x, first_y = sx, sy  # 按下的地方：直播窗里从这里拉线
-            # 先挪一小段，看画面上谁跟着挪了同样的距离：那才是真正跟着动的（形状一样的假坑模型会认错）
-            real = self._probe_mover(driver, img, geo, sx, sy, dx, dy, grip)
-            if real is False:  # 什么都没动：多半按在了字上。松开，自己再找一次能按住的把手，按住再试
-                driver.mouse_event("up", sx, sy)
-                alt = self.locate(cv2.imencode(".png", img)[1].tobytes(),
-                                  f"「{look}」那一条上，可以用鼠标按住拖动的那个小按钮或把手（不是上面写的字）")
-                if alt is not None:
-                    grip = (alt[0] * W, alt[1] * H, alt[2] * W, alt[3] * H)
-                    sx, sy = geo.x + center(grip)[0] / k, geo.y + center(grip)[1] / k
-                    self._sleep(self._mark(one, screen, (sx - 4, sy - 4, 8, 8)))
-                    driver.mouse_event("down", sx, sy)
-                    first_x, first_y = sx, sy
-                    real = self._probe_mover(driver, img, geo, sx, sy, dx, dy, grip)
-            if real is False:
-                driver.mouse_event("up", sx, sy)
-                one.failed, one.think = True, "按住挪了一下，什么都没跟着动"
-                return (f"按看到的拖「{look}」：按住挪了一下，画面上什么都没跟着动，多半没按在能拖的东西上。"
-                        "换个说法再找要按住的地方（比如滑轨上的按钮、把手）")
-            free: tuple[bool, bool] = (True, True)
-            gain = [1.0, 1.0]  # 手挪 1 点它挪几点（每个方向分开）
-            home = mover  # 要挪的那块原来在哪（截图像素）：松手后看它弹没弹回来
-            if real is not None:
-                # 手挪了、它跟着挪了、它挪之前的框和画面、横竖跟没跟着动
-                (wx, wy), _hand, (tx, ty), mover, img, free = real
-                home = mover
-                side = _blocked_side(dx, dy, wx, wy, free)  # 朝目标推不动、反过来才动：它顶在头上，只能往反方向走
-                if side and _behind(mover, goal, side):  # 认出的目标在它走不到的那一边：多半认错了，在能走的那边再找
-                    goal = self._goal_toward(img, target, moving or look, mover, side)
-                    if goal is None:
-                        driver.mouse_event("up", sx + wx, sy + wy)
-                        one.failed, one.think = True, f"它只能往{side[2][0]}挪，目标却在另一边"
-                        return (f"按看到的拖「{look}」：「{moving or look}」只能往{side[2][0]}挪，认出的「{target}」却在另一边，"
-                                f"多半认错了；它{side[2]}也没找到像「{target}」的地方。看清楚要对准的是哪一块，换个说法再描述")
-                gain = [tx / wx if abs(wx) > 2 and free[0] else 1.0, ty / wy if abs(wy) > 2 and free[1] else 1.0]
-                patch = _piece(img, mover)
-                own = _covers(goal, mover)  # 模型把要挪的那块自己当成了目标（拼图块认成缺口）
-                aim = _fit_into(img, patch, mover, None if own else goal, free) if patch is not None else None
-                if own and aim is None:
-                    driver.mouse_event("up", sx + wx, sy + wy)
-                    one.failed, one.think = True, "认出的目标就是要挪的那块自己"
-                    return (f"按看到的拖「{look}」：认出的「{target}」就是要挪的那块自己，它能走的那条线上也没比出位置。"
-                            "换个说法描述要对准的地方（比如图上凹进去、颜色发暗的那个空位）")
-                sx, sy = sx + wx, sy + wy
-                mover = (mover[0] + tx * k, mover[1] + ty * k, mover[2] + tx * k, mover[3] + ty * k)  # 它现在在这
-            gx, gy = aim or center(goal)
-
-            def hand_for(err_x: float, err_y: float) -> tuple[float, float]:
-                """它还差 (err_x, err_y) 点：手要挪多少（按它跟手的比例；跟不动的方向不挪）。"""
-                return (err_x / gain[0] if free[0] else 0.0, err_y / gain[1] if free[1] else 0.0)
-            mx, my = center(mover)
-            dx, dy = hand_for((gx - mx) / k, (gy - my) / k)
-            # 拖的那一段：光标在直播窗里沿着同样的路游过去，事件按同样的时间发
-            seg = self._begin(run, f"拖到「{label_of(target)}」", d.think, "drag")
-            seg.drag = _on_screen(screen, first_x, first_y)
-            took = self._mark(seg, screen, (sx + dx - 4, sy + dy - 4, 8, 8))
-            got = _human_drag(driver, self._sleep, sx, sy, dx, dy, seconds=took, grabbed=grabbed if real is None else None)
-            if got is None:
-                driver.mouse_event("up", sx + dx * 0.2, sy + dy * 0.2)
-                seg.failed, seg.think = True, "按住拖了，但它没跟着动"
-                return (f"按看到的拖「{look}」：按住拖了，但「{moving or look}」没跟着动，多半没按在能拖的东西上。"
-                        "换个说法再找要按住的地方（比如滑轨上的按钮、把手）")
-            ex, ey = got
-            # 边拖边看（visual servoing）：不松手，截图看它实际到了哪，按它实际跟手的比例补；挪了手它不动的方向从此不挪
-            left = None
-            if patch is not None:
-                was, moved_hand = (mx, my), (dx, dy)
-                guess = (mover[0] + gx - mx, mover[1] + gy - my, mover[2] + gx - mx, mover[3] + gy - my)
-                for _ in range(SERVO_MAX):
-                    now = _find_near(driver.capture(), patch, guess)
-                    if now is None:
-                        break
-                    for axis in (0, 1):  # 刚才手挪了、它实际挪了多少：更新比例；手挪了它没动 = 这个方向动不了
-                        if abs(moved_hand[axis]) > 2:
-                            went = (now[axis] - was[axis]) / k
-                            if abs(went) < 0.2 * abs(moved_hand[axis]):
-                                free = (False, free[1]) if axis == 0 else (free[0], False)
-                            else:
-                                gain[axis] = went / moved_hand[axis]
-                    left = ((gx - now[0]) / k, (gy - now[1]) / k)
-                    rx, ry = hand_for(*left)
-                    if (rx * rx + ry * ry) ** 0.5 <= SERVO_DONE:
-                        break
-                    ex, ey = _human_drag(driver, self._sleep, ex, ey, rx, ry, steps=6) or (ex + rx, ey + ry)
-                    was, moved_hand = now, (rx, ry)
-                    nx, ny = now[0] + rx * gain[0] * k, now[1] + ry * gain[1] * k  # 补完它该在的地方
-                    half_w, half_h = (mover[2] - mover[0]) / 2, (mover[3] - mover[1]) / 2
-                    guess = (nx - half_w, ny - half_h, nx + half_w, ny + half_h)
-            # 松手前读一次画面：松手那一下冒出来的提示（「验证失败，请重试」，随后换新题就没了）才算新出现的
-            seen = dict(driver.elements())
-            self._sleep(DRAG_HOLD)
-            driver.mouse_event("up", ex, ey)
-            dx, dy = ex - first_x, ey - first_y
-        except LiveError as e:
-            one.failed, one.think = True, str(e)
-            with suppress(Exception):
-                driver.mouse_event("up", sx, sy)
-            return f"按看到的拖「{look}」失败：{e}"
-        seg.hit = True
-        self._touch()
-        self._settled(driver, seen)
-        off = f"（松手时看着还差 {round(left[0])}, {round(left[1])} 点）" \
-            if left is not None and (left[0] ** 2 + left[1] ** 2) ** 0.5 > 3 * SERVO_DONE else ""
-        with suppress(Exception):  # 看不出来就照常报
-            if _bounced(img, driver.capture(), home, goal):
-                seg.failed, seg.think = True, "拖完又弹回原处"
-                off += "；松手后它又弹回了原处，没成（多半没对准；看清它和要对准的地方差多少再拖）"
-        return (f"按看到的拖「{look}」：让「{moving or look}」对准「{target}」，拖了 {round(dx)}, {round(dy)} 点"
-                + ("（按轮廓对准）" if aim else "") + off
-                + new_texts(seen, getattr(self, "_after", {}), getattr(self, "_flashes", {})))
-
-    def _seer(self):
-        """以图搜图的模型：已经有就用；模型文件刚下好（设置里下的）就现在造一个；没下就 None。"""
-        if self.see is None and self.make_see is not None and self.models is not None and not self.models.missing(("dino",)):
-            self.see = self.make_see()
-        return self.see
-
-    def _swapped(self, before_img, after_img, geo, spot) -> bool:
-        """点完这一块整块换成了别的内容（不只是选上、打了勾、亮了一下）：交给统一核对（画面 → 以图搜图 → 模型）；
-        都看不出来再比像素。"""
-        a, b = _spot_of(before_img, geo, spot), _spot_of(after_img, geo, spot)
-        if a is None or b is None:
-            return False
-        if self._verifier is None:
-            self._verifier = Verifier(see=self._seer, ask=self.same_cell)
-        verdict = self._verifier.replaced(a, b)
-        if verdict.outcome != "unsure":
-            return verdict.outcome == "replaced"
-        before, after = _look_of(before_img, geo, spot), _look_of(after_img, geo, spot)
-        return before is not None and after is not None and float(np.mean(np.abs(before - after))) > LOOK_SWAPPED
-
-    def _goal_toward(self, img, target: str, mover_name: str, mover, side):
-        """要对准的地方只在要拖的那块的 side 那一边重新找一次（截图像素的框）；找不到、还在反方向都算没有。"""
-        import cv2
-        try:
-            box = self.locate_many(cv2.imencode(".png", img)[1].tobytes(), [_toward(target, mover_name, side)])[0]
-        except (LiveError, OSError, ValueError, TypeError, IndexError):
-            return None
-        if box is None:
-            return None
-        H, W = img.shape[:2]
-        goal = (box[0] * W, box[1] * H, box[2] * W, box[3] * H)
-        return None if _behind(mover, goal, side) else goal
-
-    def _probe_mover(self, driver, img, geo, sx: float, sy: float, dx: float, dy: float, grip):
-        """按住以后朝目标拖出头一小段（PROBE 点，就是正式拖动的开头；推不动就反过来推一下，不往别的方向试），
-        看画面上哪一块整块跟着挪了、实际挪了多少：
-        返回 (手挪了的 (x, y) 点, 同上, 那块实际挪了的 (x, y) 点, 它原来的框·截图像素, 挪之前的画面,
-        它在横、竖方向上跟没跟着动)；什么都没变 = False（没按住能拖的东西）；看不出来（没接画面流、对不上）= None。
-        不预设它和手挪得一样：有的东西只能沿一个方向走，手斜着挪它也只沿那个方向动。"""
-        boxes = getattr(driver, "changed_boxes", None)
-        if boxes is None:
-            return None
-        n = (dx * dx + dy * dy) ** 0.5
-        ux, uy = (dx / n, dy / n) if n else (1.0, 0.0)
-        hand = (ux * PROBE, uy * PROBE)
-        _human_drag(driver, self._sleep, sx, sy, *hand, steps=6)
-        nxt = getattr(driver, "next_change", None)
-        if nxt is not None:
-            nxt(0.4)
-        changed = boxes()
-        if changed is None:
-            return None
-        if not changed:
-            # 朝目标推不动：可能是按住了、只是这个方向走不了（顶到头、只能沿别的方向走）。先别松手（松手可能就算一次），
-            # 反过来推一下：也不动才是没按住能拖的东西
-            _human_drag(driver, self._sleep, sx + hand[0], sy + hand[1], -2 * hand[0], -2 * hand[1], steps=8)
-            hand = (-hand[0], -hand[1])  # 从按下的地方算，手一共挪了这么多
-            if nxt is not None:
-                nxt(0.4)
-            changed = boxes()
-            if changed is None:
-                return None
-            if not changed:
-                return False
-        # 变化检测常只报出那块东西的一条边（里面挪前挪后颜色差不多）：量它挪了多少之前，按手挪的距离把范围往四周放宽，
-        # 整块都框进来（它最多挪手那么远）
-        reach = max(abs(hand[0]), abs(hand[1])) + REACH_PAD
-        wide = [(x - reach, y - reach, w + 2 * reach, h + 2 * reach) for x, y, w, h in changed]
-        after = driver.capture()
-        # 先找被把手带着动的那块；没认出来就看把手自己怎么动（只横着走 = 只能水平拖，第一下就不斜着拖）
-        got = self._moved_block(img, after, geo, wide, grip) or self._moved_block(img, after, geo, wide, grip, skip_grip=False)
-        if got is None:
-            return None
-        (tx, ty), box = got
-        free = (abs(hand[0]) > 2 and abs(tx) > 0.3 * abs(hand[0]), abs(hand[1]) > 2 and abs(ty) > 0.3 * abs(hand[1]))
-        return hand, hand, (tx, ty), box, img, free
-
-    @staticmethod
-    def _moved_block(img, after, geo, changed, grip, skip_grip: bool = True):
-        """变了的那几块里，哪一块是整块平移了的：((挪了的 x, y 点), 它原来的框·截图像素)。
-        skip_grip：把手自己不算（要找的是被它带着动的）；别的都没认出来时，再看把手自己怎么动。"""
-        import cv2
-        k = geo.scale or 1.0
-        gx0, gy0, gx1, gy1 = grip
-        for bx, by, bw, bh in changed:
-            x0, y0 = int((bx - geo.x) * k), int((by - geo.y) * k)  # 屏幕上的点 → 截图像素
-            x1, y1 = int(x0 + bw * k), int(y0 + bh * k)
-            if skip_grip and x0 < gx1 and gx0 < x1 and y0 < gy1 and gy0 < y1:  # 把手自己不算：要找的是被它带着动的
-                continue
-            was, now = img[y0:y1, x0:x1], after[y0:y1, x0:x1]
-            if was.shape != now.shape or min(was.shape[:2]) < 16:
-                continue
-            a, b = (cv2.cvtColor(x, cv2.COLOR_BGR2GRAY).astype(np.float32) for x in (was, now))
-            # 满屏杂色这类不动的背景会把相关峰压得很低（实测 0.04）：门槛放低，挪得对不对由下面只看那块东西的核对来把关
-            (tx, ty), response = cv2.phaseCorrelate(a.copy(), b.copy())
-            tx, ty = round(tx), round(ty)
-            if response < PROBE_PEAK or (tx * tx + ty * ty) < 9:
-                continue
-            # 那一块原来在哪：变了的这块 = 原来的位置 ∪ 新位置
-            ox0, oy0 = x0 + max(0, -tx), y0 + max(0, -ty)
-            ox1, oy1 = x1 - max(0, tx), y1 - max(0, ty)
-            old, new = img[oy0:oy1, ox0:ox1], after[oy0 + ty:oy1 + ty, ox0 + tx:ox1 + tx]
-            if old.shape != new.shape or not old.size:
-                continue
-            # 只核对那块东西本身：原位置变了、挪过去的位置也变了的像素（被它盖住又露出来的背景不算）
-            gone = cv2.absdiff(old, after[oy0:oy1, ox0:ox1]).max(axis=2) >= STILL_DIFF
-            came = cv2.absdiff(new, img[oy0 + ty:oy1 + ty, ox0 + tx:ox1 + tx]).max(axis=2) >= STILL_DIFF
-            body = gone & came
-            if body.sum() >= MIN_BODY and float(cv2.absdiff(old, new)[body].mean()) < PROBE_SAME:
-                return (tx / k, ty / k), _tight(img, after, (ox0, oy0, ox1, oy1))
-        return None
-
-    def _look_area(self, png: bytes, look: str, within: str):
-        """要在哪一块里找：说了 within 就找它；没说就找放着这类东西的那一整块（整张大图、整个宫格），不只框那一个。"""
-        return self.locate(png, within or f"放着「{look}」这类东西的那一整块区域（整张大图、整个宫格，整块框住；"
-                                          "不要只框那一个东西）")
-
-    def _seen_label(self, driver, ref: str) -> str:
-        """编号对应的控件名字（画面上找不到就用编号本身）。"""
-        try:
-            return dict(driver.elements()).get(ref, ref)
-        except (LiveError, AttributeError):
-            return ref
 
     def _kit(self, run: Run, d, driver: Driver, viewed: dict, rec) -> str:
         """程序替模型做的事：一口气做完，只回几个字。"""

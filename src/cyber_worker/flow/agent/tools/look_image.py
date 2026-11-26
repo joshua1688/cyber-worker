@@ -1,0 +1,246 @@
+"""看画面动手用到的图像计算：找位置、比两块像不像、格子、拖完弹回、出没出墨。"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from cyber_worker.flow import stroke
+from cyber_worker.flow.agent.base import (
+    LiveError,
+    Rect,
+)
+
+SIDES = {"left": (-1, 0, "左边"), "right": (1, 0, "右边"), "up": (0, -1, "上边"), "down": (0, 1, "下边")}  # 拖的方向
+
+
+TIGHT_DIFF = 40  # 原来的位置上变了这么多（0–255）的像素，算它本身
+
+
+BOUNCE_SAME = 6.0  # 松手停稳后，要挪的那块原来的地方和拖之前平均差不到这么多：它又回到了原处（没成）
+
+
+LINE_SLACK = 0.3  # 只能沿一个方向动的东西：沿那条线找时两边多放这么多（它自己大小的比例）
+
+
+DRAG_FIT = 0.3  # 轮廓比对的把握至少这么多，才用比对出的位置（不然用模型框的）
+
+
+def _tight(img: np.ndarray, after: np.ndarray, box) -> tuple[int, int, int, int]:
+    """挪走的那一块原来在哪，收紧到真正变了的像素（它本身连着白边），不带四周的背景：比对缺口时轮廓才分明。
+    变了的太少（说不清）就用原来的框。"""
+    import cv2
+    x0, y0, x1, y1 = (int(v) for v in box)
+    gone = cv2.absdiff(img[y0:y1, x0:x1], after[y0:y1, x0:x1]).max(axis=2) > TIGHT_DIFF
+    ys, xs = np.nonzero(gone)
+    if len(xs) < 30:
+        return (x0, y0, x1, y1)
+    pad = 2
+    return (max(0, x0 + int(xs.min()) - pad), max(0, y0 + int(ys.min()) - pad),
+            x0 + int(xs.max()) + 1 + pad, y0 + int(ys.max()) + 1 + pad)
+
+
+def _ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
+    """画完前后一比：出没出墨、有没有弹出别的东西。看不了就不说。"""
+    geo = getattr(driver, "geometry", None)
+    if before is None or after is None or geo is None:
+        return ""
+    try:
+        g = geo()
+    except Exception:  # noqa: BLE001 拿不到窗口位置：只是少一句检查
+        return ""
+    k = after.shape[1] / g.width
+    covered, stray = stroke.ink(before, after, [((x - g.x) * k, (y - g.y) * k) for x, y in path])
+    if covered < stroke.INKED:
+        return "（没画上：笔走过的地方没有变化。多半是没选上画笔、按在了不能画的地方，或者这里按住拖是在挪东西）"
+    if stray > stroke.STRAY:
+        return "（画上了，可路线以外也变了一大片：可能弹出了别的东西、选中了别的图形，看一眼画面）"
+    return f"（画上了，路线上 {round(covered * 100)}% 有笔迹）"
+
+
+def _edges(img: np.ndarray) -> np.ndarray:
+    import cv2
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    return cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 60, 160)
+
+
+def _bounced(before: np.ndarray, after: np.ndarray, box, goal=None) -> bool:
+    """拖完松手、画面停稳以后，要挪的那块原来的地方又和拖之前一样了，要放过去的地方（goal）也还是老样子：
+    它弹回了原处（页面判了没对准、没拖住）。框都是截图像素。它留在了新位置、页面换了新题，原处会不一样；
+    拖的是一份拷贝（复制文件、从素材栏拖元件），原处不变但目标那里多了东西，也不算。"""
+    import cv2
+    if after is None or after.shape != before.shape:
+        return False
+    H, W = before.shape[:2]
+
+    def same(b) -> bool | None:
+        x0, y0 = max(0, int(b[0])), max(0, int(b[1]))
+        x1, y1 = min(W, int(b[2])), min(H, int(b[3]))
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return None
+        return float(cv2.absdiff(before[y0:y1, x0:x1], after[y0:y1, x0:x1]).mean()) < BOUNCE_SAME
+    return bool(same(box)) and (goal is None or same(goal) is not False)
+
+
+def _piece(img: np.ndarray, box) -> np.ndarray | None:
+    x0, y0, x1, y1 = (round(v) for v in box)
+    part = img[max(0, y0):y1, max(0, x0):x1]
+    return part.copy() if part.size and min(part.shape[:2]) >= 8 else None
+
+
+def _fit_into(img: np.ndarray, patch: np.ndarray, mover, goal,
+              free: tuple[bool, bool] = (True, True)) -> tuple[float, float] | None:
+    """拿要挪的那块的样子（轮廓）找它该去的准确位置（形状一样的目标，比如拼图对缺口）。只在它到得了的地方找：
+    拖的时候只往一个方向动的，就在那条线上找；两个方向都动的，在模型框的目标附近（各向外扩一个它自己的大小）找。
+    goal = None：模型框的目标不能信（框在要挪的那块自己身上），只沿它能走的那条线找。
+    把握不够（DRAG_FIT）就不用，照模型框的。返回准确中心（截图像素）。"""
+    h, w = patch.shape[:2]
+    if free[0] != free[1]:  # 只沿一个方向动：在它那条线上找（跳过它自己）
+        if free[0]:
+            pad = h * LINE_SLACK
+            hit = _best_fit(img, patch, (0, mover[1] - pad, img.shape[1], mover[3] + pad), skip=(mover[0] - w, mover[2] + w))
+        else:
+            pad = w * LINE_SLACK
+            hit = _best_fit(img, patch, (mover[0] - pad, 0, mover[2] + pad, img.shape[0]))
+    elif goal is not None:
+        hit = _best_fit(img, patch, (goal[0] - w, goal[1] - h, goal[2] + w, goal[3] + h))
+    else:
+        return None
+    return (hit[0], hit[1]) if hit is not None and hit[2] >= DRAG_FIT else None
+
+
+def _beyond(box: Rect, spot: Rect, slack: float = 4.0) -> bool:
+    """box（变了的一块）超出了 spot（按下的那一点）：不只是按下那一下按钮变了样子，是有东西挪到了别处。"""
+    return (box[0] < spot[0] - slack or box[1] < spot[1] - slack
+            or box[0] + box[2] > spot[0] + spot[2] + slack or box[1] + box[3] > spot[1] + spot[3] + slack)
+
+
+def _covers(goal, mover, share: float = 0.5) -> bool:
+    """模型框的目标和要挪的那块几乎是同一处（重叠占小的那个一半以上）：它把要挪的那块自己当成了目标。"""
+    ix = min(goal[2], mover[2]) - max(goal[0], mover[0])
+    iy = min(goal[3], mover[3]) - max(goal[1], mover[1])
+    if ix <= 0 or iy <= 0:
+        return False
+    small = min((goal[2] - goal[0]) * (goal[3] - goal[1]), (mover[2] - mover[0]) * (mover[3] - mover[1]))
+    return small > 0 and ix * iy >= share * small
+
+
+def _best_fit(img: np.ndarray, patch: np.ndarray, box, skip: tuple[float, float] | None = None):
+    """在 box（截图像素）里按轮廓找和 patch 最像的位置：(中心 x, 中心 y, 吻合度)。skip = 跳过的横向一段（它自己）。"""
+    import cv2
+    h, w = patch.shape[:2]
+    x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
+    x1, y1 = min(img.shape[1], int(box[2])), min(img.shape[0], int(box[3]))
+    area = img[y0:y1, x0:x1]
+    if area.shape[0] < h or area.shape[1] < w:
+        return None
+    res = cv2.matchTemplate(_edges(area), _edges(patch), cv2.TM_CCOEFF_NORMED)
+    if skip is not None:  # 结果的第 i 列 = 模板左边在 x0 + i：左边落在 skip 里的都不要
+        lo, hi = max(0, int(skip[0]) - x0), min(res.shape[1], int(skip[1]) - x0)
+        if lo < hi:
+            res[:, lo:hi] = -1
+    _, score, _, loc = cv2.minMaxLoc(res)
+    return (x0 + loc[0] + w / 2, y0 + loc[1] + h / 2, float(score))
+
+
+def _find_near(img: np.ndarray, patch: np.ndarray, near) -> tuple[float, float] | None:
+    """拖着的那块现在在哪：在估计的位置附近找它（它自己的样子没变）。"""
+    import cv2
+    h, w = patch.shape[:2]
+    x0, y0 = max(0, int(near[0] - w)), max(0, int(near[1] - h))
+    x1, y1 = min(img.shape[1], int(near[2] + w)), min(img.shape[0], int(near[3] + h))
+    area = img[y0:y1, x0:x1]
+    if area.shape[0] < h or area.shape[1] < w:
+        return None
+    res = cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED)
+    _, score, _, loc = cv2.minMaxLoc(res)
+    return (x0 + loc[0] + w / 2, y0 + loc[1] + h / 2) if score >= 0.5 else None
+
+
+LOOK_SIDE = 12  # 记一块的样子：缩成这么大的灰度小图
+
+
+LOOK_SAME = 24.0  # 两次的样子平均每格差不到这么多，算同一个样子（压缩噪点、光标闪过不算换了）
+
+
+def _cell_rect(cell, geo, x0: int, y0: int, k: float) -> Rect:
+    """截下的那一块里的一格（像素）→ 屏幕上的点 (x, y, 宽, 高)。"""
+    return (geo.x + (x0 + cell[0]) / k, geo.y + (y0 + cell[1]) / k, (cell[2] - cell[0]) / k, (cell[3] - cell[1]) / k)
+
+
+def _cell_has(cell, geo, x0: int, y0: int, k: float, px: float, py: float) -> bool:
+    """屏幕上的这一点在不在这一格里。"""
+    x, y, w, h = _cell_rect(cell, geo, x0, y0, k)
+    return x <= px <= x + w and y <= py <= y + h
+
+
+def _cell_spot(cell, geo, x0: int, y0: int, k: float) -> tuple[float, float, float]:
+    """点这一格：中心和半径（屏幕上的点）。"""
+    x, y, w, h = _cell_rect(cell, geo, x0, y0, k)
+    return (x + w / 2, y + h / 2, min(w, h) / 2)
+
+
+def _grown(cell, grow: float) -> tuple[int, int, int, int]:
+    return tuple(int(v * grow) for v in cell)
+
+
+def _spot_of(img, geo, spot) -> np.ndarray | None:
+    """截图上这一处（屏幕上的点 x, y, 半径）那一块（截图像素）。"""
+    k = geo.scale or 1.0
+    x, y, r = spot[0], spot[1], spot[2]
+    x0, y0 = max(0, int((x - r - geo.x) * k)), max(0, int((y - r - geo.y) * k))
+    part = img[y0:int((y + r - geo.y) * k), x0:int((x + r - geo.x) * k)]
+    return part if part.size else None
+
+
+def _look_of(img, geo, spot) -> np.ndarray | None:
+    """截图上这一处现在什么样：缩成一张很小的灰度图。"""
+    import cv2
+    part = _spot_of(img, geo, spot)
+    if part is None:
+        return None
+    gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY) if part.ndim == 3 else part
+    return cv2.resize(gray, (LOOK_SIDE, LOOK_SIDE), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def _same_look(a, b) -> bool:
+    return a is None or b is None or float(np.mean(np.abs(a - b))) < LOOK_SAME
+
+
+def _own_box(driver, ref: str, geo) -> tuple[float, float, float, float] | None:
+    """编号那一项在窗口里的位置（0–1 的 左、上、右、下）；它太大（整块区域）或不在窗口里就 None，让模型在截图上圈。"""
+    try:
+        rect = driver.rect(ref)
+    except (LiveError, AttributeError, KeyError):
+        return None
+    if rect is None or not geo.width or not geo.height:
+        return None
+    x, y, w, h = rect
+    left, top = (x - geo.x) / geo.width, (y - geo.y) / geo.height
+    right, bottom = left + w / geo.width, top + h / geo.height
+    if left < 0 or top < 0 or right > 1 or bottom > 1 or (right - left) * (bottom - top) > ZOOM_DIRECT:
+        return None
+    return left, top, right, bottom
+
+
+ZOOM_DIRECT = 0.25  # 给了编号、那一项不超过窗口这么大：位置就用它自己的，不用先问模型在截图上圈
+
+
+def _toward(target: str, mover: str, side) -> str:
+    """只在要拖的那块的某一边重新找目标时的说法。"""
+    return f"{target}（只看「{mover}」{side[2]}的那些）"
+
+
+def _behind(mover, goal, side) -> bool:
+    """目标不在要拖的那块的 side 那一边（框都是截图像素）：往那边拖到不了它。"""
+    mx, my = (mover[0] + mover[2]) / 2, (mover[1] + mover[3]) / 2
+    gx, gy = (goal[0] + goal[2]) / 2, (goal[1] + goal[3]) / 2
+    return (gx - mx) * side[0] + (gy - my) * side[1] <= 0
+
+
+def _blocked_side(dx: float, dy: float, wx: float, wy: float, free) -> tuple | None:
+    """朝目标 (dx, dy) 推不动、反过来推 (wx, wy) 它才跟着动：它只能往 (wx, wy) 那边走。"""
+    if free[0] and abs(wx) > 2 and wx * dx < 0:
+        return SIDES["right" if wx > 0 else "left"]
+    if free[1] and abs(wy) > 2 and wy * dy < 0:
+        return SIDES["down" if wy > 0 else "up"]
+    return None
