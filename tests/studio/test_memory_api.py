@@ -1,6 +1,6 @@
 """人格页 › 记忆的接口：看、删、留下、开关。"""
 
-from test_studio_api import client  # noqa: F401 —— 共用同一个装好的 studio
+from studio_fakes import client  # noqa: F401 —— 共用同一个装好的 studio
 
 from cyber_worker.engine.memory import InMemoryStore
 

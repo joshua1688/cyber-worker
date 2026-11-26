@@ -6,7 +6,7 @@ import threading
 import time
 
 import pytest
-from test_studio_api import client  # noqa: F401 —— 共用的假 studio
+from studio_fakes import client  # noqa: F401 —— 共用的假 studio
 
 from cyber_worker.infra import models
 

@@ -6,7 +6,7 @@ import random
 
 from fakes import FakeActivity, FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
-from test_studio_api import fake_clicks, fake_listen, win_config
+from studio_fakes import fake_clicks, fake_listen, win_config
 
 from cyber_worker.bootstrap import App
 from cyber_worker.flow.executor import Executor

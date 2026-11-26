@@ -18,8 +18,6 @@ LEGACY = {
     "src/cyber_worker/studio/static/persona.js": 1616,
     "src/cyber_worker/game/runner_controller.py": 1374,
     "src/cyber_worker/game/entity_model.py": 1049,
-    "tests/studio/test_studio_api.py": 1731,
-    "tests/test_planner.py": 1358,
 }
 
 
