@@ -119,3 +119,20 @@ class _Attempts:
         self.ways.add(way)
         self.acted, self.tool = True, tool
         return self.n
+
+
+MISMATCH_NOTE = ("提醒：刚才这一下和预想的不一样。先别照原来的打算接着做、也别只改一点点再来一遍：先重新看一眼，"
+                 "把刚才认定的东西再确认一次（点的是不是那个、要对准的在哪、焦点在哪、题目和画面上的说明要的是什么），"
+                 "认错了就按新认的做")
+
+
+MISMATCH_GAP = 4  # 最近这几行里已经提醒过就不再说
+
+
+SCREEN_ACTS = planner.BATCH_TOOLS | {"drag_look", "steps"}  # 在画面上动手的工具（打开程序、回放流程、改设置失败不是认错了东西）
+
+
+def _mismatch(result: str) -> bool:
+    """做了、结果和预想不一样，要回头确认刚才认的东西。只是画面没变另有 _Stuck 管（多半是没点上，可以再点）；
+    工具自己报错没做成（「失败：……」）不是认错了东西。"""
+    return bool(_NO_EFFECT.search(result)) and not result.endswith("（画面没有变化）") and "失败：" not in result
