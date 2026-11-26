@@ -11,7 +11,6 @@ MAX_LINES = 1000
 SUFFIXES = {".py", ".js", ".css", ".swift"}
 
 LEGACY = {
-    "src/cyber_worker/studio/static/assistant.js": 3293,
     "src/cyber_worker/game/agent.py": 1738,
     "src/cyber_worker/game/runner_controller.py": 1374,
     "src/cyber_worker/game/entity_model.py": 1049,

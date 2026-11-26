@@ -102,7 +102,7 @@ def test_live_stream_sends_state_and_ends_when_the_page_leaves(env):
 
 def test_schedule_and_review_pages_open(env):
     c, *_ = env
-    for url, word in (("/schedule", "定时"), ("/review", "审核"), ("/persona", "人格"), ("/init", "persona.js")):
+    for url, word in (("/schedule", "定时"), ("/review", "审核"), ("/persona", "人格"), ("/init", "/static/persona/")):
         r = c.get(url)
         assert r.status_code == 200 and word in r.text
 
