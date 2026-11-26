@@ -104,6 +104,7 @@ def token_meter():
 
 class LLM(Protocol):
     def chat(self, messages: list[Message], *, max_tokens: int | None = None,
-             temperature: float | None = None, max_seconds: float | None = None) -> str:
-        """返回模型的正式回答（思考过程已去掉）。连不上抛 LLMUnavailable，其余错误抛 LLMError。"""
+             temperature: float | None = None, think: bool = False, max_seconds: float | None = None) -> str:
+        """返回模型的正式回答（思考过程已去掉）。think：让模型先想再答（会慢）。
+        连不上抛 LLMUnavailable，其余错误抛 LLMError。"""
         ...
