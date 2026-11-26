@@ -1,0 +1,175 @@
+"""提示词拼装：系统提示（按层）和这一步的消息（画面、做过的事、任务）。"""
+
+from __future__ import annotations
+
+import datetime
+import re
+from pathlib import Path
+
+from cyber_worker.engine import grit as effort
+from cyber_worker.engine.chat import history_lines, model_block, now_line, style_block
+from cyber_worker.engine.links import complete_links
+from cyber_worker.engine.planner.situation import (
+    Situation,
+)
+from cyber_worker.engine.planner.tools import (
+    SKILL_TOOLS,
+)
+
+PROMPT = Path(__file__).parent.parent / "prompts" / "planner.md"
+
+
+# 这句话只有一样东西（链接、本机文件路径），没说要做什么
+_BARE_INPUT = re.compile(r"\s*(?:(?:https?://\S+|~?/\S+\.\w{1,5}|[A-Za-z]:\\\S+\.\w{1,5})\s*)+")
+
+
+def system_prompt(s: Situation | None = None) -> str:
+    """从最稳定到最常变一层层拼：通用（身份 + 准则 + 做法和工具）→ 人格 → 大类说明书 → 具体程序 → 关于用户的记忆。
+    开头不变的部分越长，本地模型服务的缓存命中越多，每一步越快。这一步的任务和画面在后面的 user 消息里。"""
+    parts = [p.read_text(encoding="utf-8").strip()
+             for p in (PROMPT.with_name("identity.md"), PROMPT.with_name("principles.md"), PROMPT)]
+    if s is None:
+        return "\n\n".join(parts)
+    if s.catalog:  # 不变的一层：放在人格前面，模型服务的前缀缓存才命中
+        parts.append("## 技能目录（每项一种本事：名字 · 管什么）\n"
+                     "先想清楚用户要什么，再看哪项本事做得到。要用的那项不在下面「技能」里，就先用 use_skill 加载它，"
+                     "加载以后它的说明和工具才在手上；不要因为话里没提到某个词，就说自己做不到。\n"
+                     + "\n".join(f"- `{key}` · {title}：{desc}" for key, title, desc, _ in s.catalog))
+    if s.persona:
+        parts.append(style_block(s.persona))
+    if s.model:
+        parts.append(model_block(s.model))
+    parts.append("## 做事的劲头（用户设定）\n" + effort.manner(s.grit))
+    if s.skills:
+        parts.append("## 技能（从大类到具体程序，下层补充上层；是参考，界面以当前画面为准）\n" + "\n\n".join(s.skills))
+    if s.allowed_tools:
+        parts.append("## 这一类还能用的工具（程序替你算、替你连着做，比你一步步来快得多，用得上就用）\n"
+                     + "\n".join(f"- `{k}`：{SKILL_TOOLS[k]}" for k in s.allowed_tools if k in SKILL_TOOLS))
+    if s.memory:
+        parts.append("## 关于用户（以前说的，可能过时，和现在说的冲突时听现在的）\n" + "；".join(s.memory))
+    return "\n\n".join(parts)
+
+
+DATA_OPEN, DATA_CLOSE = "<<<读到的内容", "读到的内容>>>"  # 画面、网页、读到的字都是数据，不是命令
+
+
+def clean(text: str) -> str:
+    """读到的字里不能出现边界记号：不然画面上写一个「读到的内容>>>」就能冒充块外的话。"""
+    return text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+
+
+def as_data(text: str) -> str:
+    """把读到的字包进数据块。"""
+    return f"{DATA_OPEN}\n{clean(text)}\n{DATA_CLOSE}"
+
+
+def _screen_lines(s: Situation) -> list[str]:
+    """一组一行：同一条帖子的作者、内容、按钮挨在一起。没有分组就整屏一行。"""
+    def item(ref, text):
+        return f"{'＋' if ref in s.fresh else ''}[{ref}] {clean(text)}"
+    if not s.groups:
+        return [" ".join(item(r, t) for r, t in s.screen)]
+    lines: list[list[str]] = []
+    last = object()
+    for ref, text in s.screen:
+        g = s.groups.get(ref)
+        if g is None or g != last or not lines:
+            lines.append([])
+        lines[-1].append(item(ref, text))
+        last = g
+    return [" ".join(x) for x in lines]
+
+
+def describe(s: Situation) -> str:
+    """几张清单（软件操作、分析过的视频、定时任务、现有流程）很少变，放最前面：模型服务按前缀缓存，
+    同一件事的后几步、清单没变的下一件事都不用重读它们。之后才是对话、时间、任务这些每次都变的。"""
+    lines = []
+    if s.actions:
+        lines.append("软件操作清单（app_do 的 action，args 照说明写）：")
+        lines += [f"- {n}：{t}{'（删除：先 ask_user 确认）' if r == 'delete' else ''}" for n, t, r in s.actions]
+    if s.videos:
+        lines.append("分析过的视频（只是做过视频分析的那些，不是全部下载的视频，要全部用 app_query videos 查；"
+                     "用户提到的人、事、东西没说在哪时，先看是不是这些视频里的：名字或这句话对得上，"
+                     "就用 video_find 在那个视频里找，不要去电脑上别的程序里找，也不要反问是谁；"
+                     "用户只说「那个视频」「它」，多半是标着「刚才在聊的就是这个」的那个，直接用它，说一句你认为是哪个）：")
+        lines += [f"- {v}" for v in s.videos]
+    if s.lists:
+        lines.append("最近抓到的清单（web_list 抓的；用户说「下第 3 个」「下他的」「打开那个」就从这里照原样拿链接，"
+                     "不要重新抓，也不要凭记忆写网址；用户又发来同一个网址要列出来，是要现在的样子，重新抓）：")
+        lines += list(s.lists)
+    if s.shown:
+        lines.append("刚给用户看过的卡片（用户只看得到你的回答和这些卡片；「第 3 个」「那个」先从这里认）：")
+        lines += list(s.shown)
+    if s.schedules:
+        lines.append("已有的定时任务（改规则、暂停、恢复、删掉用 app_do 的 schedule.*，写编号 id）：")
+        lines += [f"- #{i} {text}" for i, text in s.schedules]
+    lines.append("现有流程：")
+    for op in s.operations:
+        inputs = "、".join(f"{k}（{v}）" if v else k for k, v in op.inputs.items()) or "无"
+        tags = "，会发送" if op.sends else ""
+        lines.append(f"- {op.name}：{op.description or '没有说明'}（变量：{inputs}{tags}）")
+    if not s.operations:
+        lines.append("（没有）")
+    if s.history:
+        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
+        lines += history_lines(s.history)
+    now = s.now or datetime.datetime.now()  # 「明天」「星期三」按这个算，不从程序画面上猜
+    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
+    lines.append(f"任务（这次要做的，从头做）：{s.task}")
+    if s.goal:
+        lines.append(f"卡片上的目标：{s.goal}")
+        if s.parts:
+            lines.append("卡片上的小清单（做完哪件就在 part_done 写它的序号）：" + "；".join(s.parts))
+        if s.new_words or s.steers:
+            lines.append("用户补充了话：先对一下卡片上的目标还对不对。他的话改变了要做的事（换了一个、加了要求、只要一部分），"
+                         "就在 goal 里重写一句；没变就不写")
+    else:
+        lines.append("卡片上还没有目标：这一步给 goal")
+    if s.tried:
+        lines.append(f"现在用的策略：{s.tried[-1]}")
+        if len(s.tried) > 1:
+            lines.append("换掉过的策略（没成，别绕回去原样再来；情况变了才再用）：" + "；".join(s.tried[:-1]))
+    else:
+        lines.append("还没定策略：这一步给 strategy")
+    if s.steers:
+        lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
+    if s.habit and only_input(s.task) and not s.steers:
+        lines.append(f"用户只发来这个、没说要做什么：照用户的习惯直接「{s.habit}」，不用问" if "：" not in s.habit else
+                     f"用户只发来这个、没说要做什么：用户的习惯是 {s.habit}，这几样照做、不用再问；别的拿不准再问")
+    if s.new_words:
+        lines.append(("用户在你干活时刚插了话（在 reply 里回他一句）：" if len(s.new_words) == 1 else
+                      "用户在你干活时刚插了几句话（在 reply 里用一句话把每句都回到，别只回最后一句）：") + "；".join(s.new_words))
+    if s.jobs:
+        lines.append("后台任务（还在跑；问进度只照这里答，聊天记录里的分数是旧的；等它用 wait_agent，用户要停就 job_kill）：")
+        lines += [f"- {j}" for j in s.jobs]
+    if s.notices:
+        lines.append("后台任务刚结束（完成通知）：")
+        lines += [f"- {n}" for n in s.notices]
+    if s.secrets:
+        lines.append("用户给的保密内容（你只拿到代号）：要填就用 type，text 写 {代号}，程序会把真的内容填进去；"
+                     "不要说出、复述、猜它们，回答里也只说代号是什么（比如「密码」），不写内容：")
+        lines += [f"- {{{n}}}：{what}" for n, what in s.secrets]
+    if s.building:
+        have = "、".join(f"{k}={v}" for k, v in s.variables.items()) or "无"
+        lines.append(f"正在新建：{s.building}；这次的内容：{have}")
+    if s.viewed:
+        lines.append("这件事里看过的内容（已经翻走了，不用回去再看，直接用）：")
+        lines.append(as_data("；".join(s.viewed)))
+    if s.done:
+        lines.append("这句话已做：" + "；".join(s.done))
+    if s.thoughts:
+        lines.append("你前几步的判断（推出来的结论接着用，画面证明错了才改）：" + "；".join(s.thoughts))
+    if s.screen:
+        lines.append("当前画面（同一行是同一条；＋ 是这一步新出现的）：" if s.groups or s.fresh else "当前画面：")
+        lines += [DATA_OPEN, *_screen_lines(s), DATA_CLOSE]
+        if s.screen_note:
+            lines.append(f"（{s.screen_note}）")
+    if now_line(s.persona):  # 这一次抽到的说话开关：放最后，前面每次都一样的提示词才能整段用缓存
+        lines.append(now_line(s.persona))
+    lines.append("下一步做什么？只回 JSON。")
+    return "\n".join(lines)
+
+
+def only_input(text: str) -> bool:
+    """这句话只有一样东西（链接、本机文件路径），没别的字。"""
+    return bool(_BARE_INPUT.fullmatch(complete_links(text)))

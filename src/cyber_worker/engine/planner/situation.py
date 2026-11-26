@@ -1,0 +1,78 @@
+"""规划器的输入输出：这一步的情况（Situation）、模型的决定（Decision）、被硬规矩拦下（Rejected）。"""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass, field
+
+from cyber_worker.engine import grit as effort
+from cyber_worker.engine.ports.platform import Operation
+
+STRATEGY_MAX = 12  # 策略名最多几个字（模型报的办法名，卡片上悬停看得到）
+
+
+@dataclass(frozen=True)
+class Situation:
+    """问模型时它能看到的全部。只放必要的内容：画面只给控件和文字，不给整段聊天记录。"""
+
+    task: str
+    operations: tuple[Operation, ...] = ()
+    building: str | None = None  # 正在新建的流程名
+    variables: dict[str, str] = field(default_factory=dict)  # 正在新建的流程的变量 → 这次的内容
+    done: tuple[str, ...] = ()  # 已经做过的步骤（含失败的）
+    viewed: tuple[str, ...] = ()  # 这件事里看过、现在不在画面上的内容：翻走的也不用回头看
+    screen: tuple[tuple[str, str], ...] = ()  # 当前画面：（编号, 文字）
+    screen_note: str = ""  # 当前画面没列全时的说明
+    groups: dict = field(default_factory=dict)  # 编号 → 第几组（同一条帖子、同一行）
+    fresh: frozenset = frozenset()  # 这一步新出现的编号（上一步没有）
+    thoughts: tuple[str, ...] = ()  # 前几步自己想的（推出的结论）：不然每步从头推，推着推着忘了
+    history: tuple[tuple[str, str], ...] = ()  # 之前的对话：（用户说的, 助手回的），最近几轮
+    steers: tuple[str, ...] = ()  # 用户在这件事做到一半时补充的话、回答的问题
+    new_words: tuple[str, ...] = ()  # 这一步刚收到、还没回的插话：要在 reply 里回一句
+    jobs: tuple[str, ...] = ()  # 还在跑的后台任务，一个一行（编号、在干什么、进度）
+    notices: tuple[str, ...] = ()  # 刚结束的后台任务的完成通知
+    skills: tuple[str, ...] = ()  # 用到的技能，从上到下：大类、具体程序、经验
+    allowed_tools: tuple[str, ...] = ()  # 技能里 allowed-tools 给了的工具（SKILL_TOOLS 里的名字）
+    # 技能目录：能用 use_skill 加载的每一项（名字, 中文名, 管什么, 它给的工具）；loaded：这一步已经在手上的技能
+    catalog: tuple[tuple[str, str, str, tuple[str, ...]], ...] = ()
+    loaded: tuple[str, ...] = ()
+    tolerant: bool = False  # 这一类错了能重来（技能的「出错代价」）：少想，快速决定
+    turn_based: bool = False  # 不赶时间（回合制、轮流）：错了能重来也照常想
+    memory: tuple[str, ...] = ()  # 用户以前说过的、以后用得上的事
+    persona: str = ""  # 用户设定的个性
+    model: str = ""  # 设置 › 模型服务 里接的模型（问到时照实说）
+    grit: int = effort.DEFAULT  # 用户设定的勤奋（1–10）：出错后自己试几次才问
+    now: datetime.datetime | None = None  # 现在几点（测试用；None = 真的现在）
+    habit: str = ""  # 这种情况（只发来一个链接这类）用户连着几次都选的那项：照做，不再问
+    schedules: tuple[tuple[int, str], ...] = ()  # 已有的定时任务：（编号, 一行说明），改、停、删时用编号
+    actions: tuple[tuple[str, str, str], ...] = ()  # 软件操作清单：（名字, 说明, 风险档 change / delete / send），app_do 用
+    videos: tuple[str, ...] = ()  # 分析过的视频（名字：一句话）：用户提到的人和事先对一下是不是在说其中一个
+    shown: tuple[str, ...] = ()  # 最近给用户看过的卡片，一张一行（只放名称）：用户只看得到回答和卡片
+    lists: tuple[str, ...] = ()  # 最近抓到的清单（web_list），一份一段：追问「下第 3 个」「下他的」从这里拿链接
+    secrets: tuple[tuple[str, str], ...] = ()  # 用户给的保密内容：（代号, 是什么、能在哪填），真值不给模型
+    goal: str = ""  # 卡片上现在写的任务目标（objective）：空 = 还没定，这一步要给 goal
+    parts: tuple[str, ...] = ()  # 卡片上的小清单，每件一行「序号. 内容」，做完的标「（已做完）」
+    tried: tuple[str, ...] = ()  # 这件事里用过的策略，按先后，每行「名字（为什么换掉）」；最后一行是现在用的
+
+
+@dataclass(frozen=True)
+class Decision:
+    think: str
+    tool: str
+    args: dict
+    note: str = ""  # 模型记下来以后要用的内容：画面翻走就看不到了
+    reply: str = ""  # 用户干活时插了话：回他的一句（冒在头顶的气泡里）
+    goal: str = ""  # 这件事的一句目标（objective）：第一步定，用户改了要求时重写；空 = 不变
+    parts: tuple[str, ...] = ()  # 用户一句话里明确给的几件事（checklist）：只在第一步给
+    part_done: int | None = None  # 小清单里刚做完第几件（从 1 数）
+    strategy: str = ""  # 这一步用的策略（整体的办法，不是下一步）；和现在的一样或空 = 没换
+
+
+class Rejected(ValueError):
+    """模型的回答不能执行。message 会原样告诉模型，让它换一个。"""
+
+
+def strategy(raw: dict) -> str:
+    """模型报的策略名：一行、去引号、截到 STRATEGY_MAX 字。"""
+    text = " ".join(str(raw.get("strategy") or "").split()).strip("「」“”\"'《》 。")
+    return text if len(text) <= STRATEGY_MAX else text[:STRATEGY_MAX - 1] + "…"

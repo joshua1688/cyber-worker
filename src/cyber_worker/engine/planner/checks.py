@@ -1,165 +1,131 @@
-"""规划：问模型下一步做什么，并检查它的回答能不能执行。
-
-提示词教模型该怎么做（engine/prompts/planner.md），但不能只靠它自觉：
-「先找再建」「只能点画面上有的」「变量要填全」「模型写的内容不能直接发」都在 check 里拦，模型不听话也做不了。
-这里只决定「做什么」，不碰鼠标键盘；真正操作的是流程层。
-"""
+"""硬规矩：模型的每个决定先过这里，不合规的退回去说明怎么改（发送前核对、不重复、付款、选项……）。"""
 
 from __future__ import annotations
 
-import datetime
 import functools
-import json
 import re
 import urllib.parse
-from dataclasses import dataclass, field, replace
-from pathlib import Path
+from dataclasses import replace
 
 from cyber_worker.engine import choice
-from cyber_worker.engine import grit as effort
 from cyber_worker.engine import schedule as schedule_rule
-from cyber_worker.engine.chat import history_lines, model_block, now_line, safe_suggest, style_block, unescape_breaks
+from cyber_worker.engine.chat import safe_suggest, unescape_breaks
 from cyber_worker.engine.links import complete_links, find_links
-from cyber_worker.engine.llm import ask_json
-from cyber_worker.engine.ports.llm import LLM, Message
-from cyber_worker.engine.ports.platform import Operation
-
-PROMPT = Path(__file__).parent / "prompts" / "planner.md"
+from cyber_worker.engine.planner.prompt import (
+    only_input,
+)
+from cyber_worker.engine.planner.situation import (
+    Decision,
+    Rejected,
+    Situation,
+    strategy,
+)
+from cyber_worker.engine.planner.tools import (
+    _PARAMS,
+    APP_QUERIES,
+    BATCH_TOOLS,
+    JOB_TOOLS,
+    LIST_MAX,
+    QUERIES_MAX,
+    SECRET_KINDS,
+    SHOW_KINDS,
+    SKILL_TOOLS,
+    STEP_TOOLS,
+    TOOLS,
+)
 
 NOTE_MAX = 300  # 一次最多记多少字
+
+
 REPLY_MAX = 40  # 干活时回用户的一句话：冒在头顶的气泡里，只放一句
+
+
 GOAL_MAX = 28  # 任务目标（录像、直播左上角的卡片）一句话最多几个字
-NAME_MAX = 8  # 字幕上这一步的短名字最多几个字
-_NAME = {"type": "string", "description": f"字幕上这一步写的短名字：几个字说是画面上哪一块（≤{NAME_MAX} 字），"
-                                          "按这一步现说，不抄 ask / look 那一长句"}
 
 
-def step_name(args: dict) -> str:
-    """模型给这一步的短名字（放大看「哪一块」、找「什么」）：去掉引号和结尾标点，太长截断；没给是空。"""
-    text = " ".join(str(args.get("name") or "").split()).strip("「」“”\"'《》，,。.；;、：:！!？? ")
-    return text[:NAME_MAX]
-
-
-CARD_FIELDS = ("goal", "parts", "part_done", "strategy")  # 每个工具都能带、写到卡片上的字段
-STRATEGY_MAX = 12  # 策略名最多几个字（模型报的办法名，卡片上悬停看得到）
 PARTS_MAX = 4  # 用户一句话里给了几件事：卡片上最多列几件
 
-# 业界通用的操作（Playwright / browser-use 同名）：导航、标签页、下拉框、按住键、剪贴板、等待、读到头
-GENERAL_TOOLS = {"go_back", "go_forward", "reload", "list_tabs", "switch_tab", "close_tab", "get_dropdown_options",
-                 "select_option", "hold_key", "read_clipboard", "write_clipboard", "wait_for", "read_all", "extract",
-                 "download_file"}
-TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag",
-         "stroke", "read", "find", "type", "press_key", "scroll",
-         "wait", *GENERAL_TOOLS,
-         "save_flow",
-         "to_review", "app_query", "app_do", "ask_user", "finish", "fail",
-         "wait_agent", "job_kill", "use_skill", "show", "web_search", "web_fetch", "web_list", "zoom", "click_look",
-         "drag_look"}
+
 ZOOM_MAX = 8  # 一件事里最多放大看几次
+
+
 ZOOMED = "放大看「"  # 做过的事里放大看的记录开头：数次数
-QUERIES_MAX = 3  # 一次 web_search 最多带几种搜法（同时搜，合成一份结果）
+
+
 SEARCH_MAX, FETCH_MAX = 5, 10  # 一件事里最多搜几次、读几个网页（业界上网工具的 max_uses）
+
+
 SEARCHED, FETCHED = "搜索「", "看网页 "  # 做过的事里这两种记录的开头：数次数、核对网址用
-LIST_MAX, LIST_PAGES = 10, 10  # 一件事里最多抓几次列表、一次直接抓（交给模型看）最多几页
+
+
 LIST_ALL = 2000  # 页数多的转成后台任务（抓完存成表格），最多这么多页；pages 写 -1 = 抓到最后一页
+
+
 LISTED = "抓列表 "  # 做过的事里抓列表的记录开头
-VIDEO_FIELDS = ("name", "summary", "length")  # 列下载的视频时每条可带的几样：名字 / 简介 / 时长
-LIST_LAYOUTS = choice.PREVIEWS  # 同一批条目的排法，模型按内容自己挑：一行一条 / 大图卡片 / 表格
-SHOW_KINDS = ("grid", "list", "table", "image")  # show 的几种给人看的方式：拼图 / 列表 / 表格 / 大图
+
+
 SHOW_NAMES = {"grid": "拼图", "list": "列表", "table": "表格", "image": "大图"}
+
+
 SHOWN = "已经给用户看了："  # show 做完记进「已做」的开头（后面接哪一种）：同一种不给第二遍
-APP_QUERIES = ("persona", "settings", "memory", "schedule", "review", "videos", "monitors", "apps", "audit")  # app_query 能查的
+
+
 # 定时规则：工具参数名 → 调度器（engine/schedule.check）的名字
 SCHEDULE_RULE = {"every_minutes": "every", "at": "at", "weekday": "weekday", "days": "days", "monthday": "monthday",
                  "once": "once", "between": "between"}
-# 后台任务（background job）：跑很久的工具（play_game、video_download、video_brief、video_edit、video_find）一开始就返回任务编号，
-# 主循环空出来接用户的话；
-# 等它用 wait_agent（有新输入就醒：用户的话、完成通知），停它用 job_kill。任务在跑时只做这两件事和问用户
-JOB_TOOLS = {"wait_agent", "job_kill", "ask_user"}
-# 按需加载技能（Agent Skills 的渐进加载）：目录里每项只给名字和一句说明，要用哪项模型自己说，程序再把整份说明和工具交给它
-USE_SKILL = "加载技能目录里的一项本事：args `name`（目录里的英文名）。加载以后它的说明和工具就在手上，接着用它做事"
-# 程序替模型算、替模型连着做的工具：说明书（大类）里写了才给，结果只给几个字，求快
-SKILL_TOOLS = {
-    "grid": "看格子地图：args `find`（要找的字的列表，如 [\"头\", \"果\"]）。回答每个字在第几行第几列（都从 0 数）",
-    "route": "在格子地图上走过去，程序算最短路一口气按完：args `to`（目标的字，如 \"果\"）、`me`（自己的字，如 \"头\"）、"
-             "`avoid`（不能走的字的列表，如 [\"墙\", \"身\"]）",
-    "walk": "只看得到眼前的画面（第一人称迷宫）时连着走，程序每按一下看一眼，到岔路、前面被挡、出现新东西就停下交回给你："
-            "args `dir`（往哪个方向走：东 / 南 / 西 / 北，程序自己转过去），或 `turn`（先按一下转向，如 \"Left\"）；"
-            "可选 `to`（先沿走过的路回到地图上的某一格，如 \"2,3\"；或写看到过的东西，如 \"出口的门\"，走到它跟前进去）、"
-            "`max`（最多按几下）、`key`（前进键，默认 Up）。"
-            "你只管决定去哪，不用一下一下按",
-    "play_game": "实时游戏（贪吃蛇这类蛇自己跑、一格零点几秒的）交给后台自己玩：它看画面、按键、边玩边学。"
-                 "跟用户说时就说「我来玩」，不说控制器。"
-                 "这是后台任务：一开始就返回任务编号，程序会等它打完再叫你（完成通知里有每局得分）。"
-                 "args 可选 `rounds`（玩几局，默认 3，最多 10）。打开游戏以后用它，不要自己一下下按方向键",
-    "video_download": "把网上的一个公开视频下到本机（放在视频页「下载的视频」里；视频文件的直接链接、网页里直接放着视频的，"
-                      "都找不到时自己用 设置 › 解析服务 里的解析地址试）：args `url`（链接）。下不了就照实告诉用户原因。"
-                      "这件事里一次下好几个、是同一部剧 / 同一个系列的，每个都带同一个 `series`（剧名，不带「第几集」）"
-                      "和各自的 `episode`（第几集，数字）：放进一个剧集文件夹；只下一个、或者几个不相干的，不写"
-                      "这是后台任务：一开始就返回任务编号，程序会等它下完再叫你（完成通知里有文件路径）。"
-                      "要登录、没权限的下不了，照实告诉用户，不要绕过",
-    "video_brief": "视频分析：按镜头切出一张张分镜图、拼成网格图，再把视频里说的话原样转成文字（不翻译，用户要求才翻成中文），"
-                   "按时间放进对应的镜头。args `path`（本机上的视频文件路径）。"
-                   "这是后台任务：一开始就返回任务编号，程序会等它做完再叫你（完成通知里有每个镜头说了什么）。"
-                   "做完总结和分镜卡片会接在回答后面显示，"
-                   "finish 只用一两句话说一共几个镜头、视频讲的是什么，不要说卡片在上面还是下面",
-    "video_edit": "自动剪辑：把视频里多余的部分去掉，自然为主——说话中间的长停顿缩短，卡壳的「嗯、呃」、"
-                  "说错了马上重说的半句删掉，录屏里很久没变化的地方快进。剪好的另存进视频页「剪好的视频」，原片不动。"
-                  "句中的「啊」、结巴不剪（和前后的字连着念，切不干净，剪坏了还不如不剪）。"
-                  "args `path`（本机上的视频文件路径；网上的先用 video_download 下下来）。"
-                  "用户说剪一下、剪短、精剪、去掉停顿 / 口头禅 / 废话时用。"
-                  "这是后台任务：一开始就返回任务编号，程序会等它做完再叫你（完成通知里有剪了多少、剪了什么）。"
-                  "做完结果卡片会接在回答前面显示，finish 只用一两句话说剪好了、主要剪了什么，不要说卡片在上面还是下面",
-    "video_find": "在做过视频分析的视频里找东西、找片段，或者回答关于画面的问题，不用重新分析视频。"
-                  "用户随口怎么问都按意思填这几个 args（不确定的就不写）："
-                  "`what`（找什么：人、东西、事，或者用户描述的那一段，照用户的意思写）；"
-                  "线索 `said`（大概说了什么）、`looks`（画面什么样）、`after` / `before`（在哪件事之后 / 之前）、"
-                  "`span`（视频的哪一段，[开始, 结束]，0 = 开头、1 = 结尾，「后半段」写 [0.5, 1]）；"
-                  "`order`（`time` 按时间：「第一次」「最后一次」「前两处」都是按时间；不写就是最像的在前）、"
-                  "`from_end`（按时间从后往前数：「最后一次」「倒数第二次」写 true）、"
-                  "`count`（要几个：「第一次」1、「前两处」2、「都找出来」写 -1；不写就是默认）、"
-                  "`tally`（只问「出现了几次」写 true）、"
-                  "`ask`（找到以后还要对着画面回答的问题，如「他头发是什么颜色」）；"
-                  "`look_in`（去哪找：问长相、出现、穿着、动作写 `picture`，问说了什么写 `words`，两样都描述了写 `both`）；"
-                  "`en`（要在画面里找的东西用英文写一句短语，给本机画面搜索用，如 `a man with green hair`；只找台词时不写）；"
-                  "可选 `video`（视频名或文件路径，不写就是最近分析的那个）。"
-                  "这是后台任务：一开始就返回任务编号，程序会等它找完再叫你（完成通知里有结果）。"
-                  "找到的片段带分镜图显示在回答后面，finish 一两句话回答用户问的（几分几秒、几次、什么颜色）",
-    "calc": "算数，不要心算：args `expr`（只能有数字和 + - * / ( )，如 \"12+3+8\"），"
-            "或 `numbers`（数字列表）加 `op`（sum / min / max）",
-}
-TOOLS |= set(SKILL_TOOLS)
-STEP_TOOLS = {"open", "click", "hover", "drag", "stroke", "read", "find", "type", "press_key", "scroll", "wait",
-              "grid", "route", "read_all", "wait_for", "walk", "play_game",
-              "go_back", "go_forward", "reload", "list_tabs", "switch_tab", "close_tab",
-              "get_dropdown_options", "select_option", "hold_key", "extract"}  # 新建流程时才用
+
+
 _VAR = re.compile(r"\{([^{}]+)\}")
-SECRET_KINDS = choice.SECRET_KINDS
+
+
 SECRET_NAME = re.compile(r"\{((?:账号|密码|验证码)\d+)\}")  # 代号 {密码1}：真值只在打字那一下换进去
+
+
 _WEB = re.compile(r"https?://", re.I)  # 网址
+
+
 _SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
-# 这句话只有一样东西（链接、本机文件路径），没说要做什么
-_BARE_INPUT = re.compile(r"\s*(?:(?:https?://\S+|~?/\S+\.\w{1,5}|[A-Za-z]:\\\S+\.\w{1,5})\s*)+")
+
+
 _CLAIMED = re.compile(r"(?:删除?|删掉|发送?|发出去|改|存|下载|挪进)(?:好|掉|完)?了")  # 回答里说「删了 / 改好了 / 发了」
+
+
 APP_DO_MORE = 30  # app_do 一次最多连着做几项
+
+
 _WHICH = re.compile(r"哪(?:个|一个|些|条|几个|一条|部)")  # 问的是「哪一个」：还没定下是哪个
+
+
 _NEEDLESS = re.compile(r"请确认|确认一下|确认要|是.{0,30}吗")  # 把用户说过的话再问一遍
-BATCH_TOOLS = {"click", "type", "press_key", "wait", "scroll", "drag", "stroke", "hover",
-               "hold_key", "select_option", "go_back", "go_forward", "reload", "switch_tab",
-               "click_look"}  # 键盘、鼠标的动作都能连着做；按看到的点也算（依次点击几样东西）
+
+
 _RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问一句是应该的
+
+
 _PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
+
+
 _ENTER = {"enter", "return", "回车"}
+
+
 UNSURE = "（画面没有变化）"  # 按下去了但看不出结果：可能没按上，也可能程序还没反应过来
+
+
 MAX_UNSURE_SENDS = 2  # 发送动作画面都没变，最多试几次：再按可能发重复
+
+
 # 退出、注销、强制退出、锁屏。多按别的修饰键通常还是这件事，所以只要包含这些就拦
 _BLOCKED_KEYS = (({"cmd"}, "q"), ({"cmd", "alt"}, "esc"), ({"cmd", "shift"}, "delete"), ({"alt"}, "f4"))
+
+
 _KEY_NAMES = {"command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "⌥": "alt", "escape": "esc",
               "backspace": "delete", "退格": "delete"}
 
 
 # 算式里同一个符号的不同写法：「12 乘 8」和「12×8」是一回事
 _OP_WORDS = re.compile(r"乘以|除以|加上|减去")
+
+
 _OPS = str.maketrans({"乘": "×", "*": "×", "x": "×", "除": "÷", "/": "÷", "加": "+", "减": "-"})
 
 
@@ -183,7 +149,11 @@ def _squeeze(text: str) -> str:
 
 
 _SUM = re.compile(r"[\d.+\-*/()（）×÷xX]+")
+
+
 _TIMES = re.compile(r"(?:重复|连续|反复)[^，。,.]{0,12}?(\d+|[两二三四五六七八九十])\s*[次遍]|(\d+|[两二三四五六七八九十])\s*遍")
+
+
 _CN_NUM = {"两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
@@ -209,224 +179,18 @@ def _times_done(s: Situation) -> int:
     return sum((x.startswith("回放流程") and "：做完了" in x) or x.startswith("输入") for x in s.done)
 
 
-def system_prompt(s: Situation | None = None) -> str:
-    """从最稳定到最常变一层层拼：通用（身份 + 准则 + 做法和工具）→ 人格 → 大类说明书 → 具体程序 → 关于用户的记忆。
-    开头不变的部分越长，本地模型服务的缓存命中越多，每一步越快。这一步的任务和画面在后面的 user 消息里。"""
-    parts = [p.read_text(encoding="utf-8").strip()
-             for p in (PROMPT.with_name("identity.md"), PROMPT.with_name("principles.md"), PROMPT)]
-    if s is None:
-        return "\n\n".join(parts)
-    if s.catalog:  # 不变的一层：放在人格前面，模型服务的前缀缓存才命中
-        parts.append("## 技能目录（每项一种本事：名字 · 管什么）\n"
-                     "先想清楚用户要什么，再看哪项本事做得到。要用的那项不在下面「技能」里，就先用 use_skill 加载它，"
-                     "加载以后它的说明和工具才在手上；不要因为话里没提到某个词，就说自己做不到。\n"
-                     + "\n".join(f"- `{key}` · {title}：{desc}" for key, title, desc, _ in s.catalog))
-    if s.persona:
-        parts.append(style_block(s.persona))
-    if s.model:
-        parts.append(model_block(s.model))
-    parts.append("## 做事的劲头（用户设定）\n" + effort.manner(s.grit))
-    if s.skills:
-        parts.append("## 技能（从大类到具体程序，下层补充上层；是参考，界面以当前画面为准）\n" + "\n\n".join(s.skills))
-    if s.allowed_tools:
-        parts.append("## 这一类还能用的工具（程序替你算、替你连着做，比你一步步来快得多，用得上就用）\n"
-                     + "\n".join(f"- `{k}`：{SKILL_TOOLS[k]}" for k in s.allowed_tools if k in SKILL_TOOLS))
-    if s.memory:
-        parts.append("## 关于用户（以前说的，可能过时，和现在说的冲突时听现在的）\n" + "；".join(s.memory))
-    return "\n\n".join(parts)
-
-
-@dataclass(frozen=True)
-class Situation:
-    """问模型时它能看到的全部。只放必要的内容：画面只给控件和文字，不给整段聊天记录。"""
-
-    task: str
-    operations: tuple[Operation, ...] = ()
-    building: str | None = None  # 正在新建的流程名
-    variables: dict[str, str] = field(default_factory=dict)  # 正在新建的流程的变量 → 这次的内容
-    done: tuple[str, ...] = ()  # 已经做过的步骤（含失败的）
-    viewed: tuple[str, ...] = ()  # 这件事里看过、现在不在画面上的内容：翻走的也不用回头看
-    screen: tuple[tuple[str, str], ...] = ()  # 当前画面：（编号, 文字）
-    screen_note: str = ""  # 当前画面没列全时的说明
-    groups: dict = field(default_factory=dict)  # 编号 → 第几组（同一条帖子、同一行）
-    fresh: frozenset = frozenset()  # 这一步新出现的编号（上一步没有）
-    thoughts: tuple[str, ...] = ()  # 前几步自己想的（推出的结论）：不然每步从头推，推着推着忘了
-    history: tuple[tuple[str, str], ...] = ()  # 之前的对话：（用户说的, 助手回的），最近几轮
-    steers: tuple[str, ...] = ()  # 用户在这件事做到一半时补充的话、回答的问题
-    new_words: tuple[str, ...] = ()  # 这一步刚收到、还没回的插话：要在 reply 里回一句
-    jobs: tuple[str, ...] = ()  # 还在跑的后台任务，一个一行（编号、在干什么、进度）
-    notices: tuple[str, ...] = ()  # 刚结束的后台任务的完成通知
-    skills: tuple[str, ...] = ()  # 用到的技能，从上到下：大类、具体程序、经验
-    allowed_tools: tuple[str, ...] = ()  # 技能里 allowed-tools 给了的工具（SKILL_TOOLS 里的名字）
-    # 技能目录：能用 use_skill 加载的每一项（名字, 中文名, 管什么, 它给的工具）；loaded：这一步已经在手上的技能
-    catalog: tuple[tuple[str, str, str, tuple[str, ...]], ...] = ()
-    loaded: tuple[str, ...] = ()
-    tolerant: bool = False  # 这一类错了能重来（技能的「出错代价」）：少想，快速决定
-    turn_based: bool = False  # 不赶时间（回合制、轮流）：错了能重来也照常想
-    memory: tuple[str, ...] = ()  # 用户以前说过的、以后用得上的事
-    persona: str = ""  # 用户设定的个性
-    model: str = ""  # 设置 › 模型服务 里接的模型（问到时照实说）
-    grit: int = effort.DEFAULT  # 用户设定的勤奋（1–10）：出错后自己试几次才问
-    now: datetime.datetime | None = None  # 现在几点（测试用；None = 真的现在）
-    habit: str = ""  # 这种情况（只发来一个链接这类）用户连着几次都选的那项：照做，不再问
-    schedules: tuple[tuple[int, str], ...] = ()  # 已有的定时任务：（编号, 一行说明），改、停、删时用编号
-    actions: tuple[tuple[str, str, str], ...] = ()  # 软件操作清单：（名字, 说明, 风险档 change / delete / send），app_do 用
-    videos: tuple[str, ...] = ()  # 分析过的视频（名字：一句话）：用户提到的人和事先对一下是不是在说其中一个
-    shown: tuple[str, ...] = ()  # 最近给用户看过的卡片，一张一行（只放名称）：用户只看得到回答和卡片
-    lists: tuple[str, ...] = ()  # 最近抓到的清单（web_list），一份一段：追问「下第 3 个」「下他的」从这里拿链接
-    secrets: tuple[tuple[str, str], ...] = ()  # 用户给的保密内容：（代号, 是什么、能在哪填），真值不给模型
-    goal: str = ""  # 卡片上现在写的任务目标（objective）：空 = 还没定，这一步要给 goal
-    parts: tuple[str, ...] = ()  # 卡片上的小清单，每件一行「序号. 内容」，做完的标「（已做完）」
-    tried: tuple[str, ...] = ()  # 这件事里用过的策略，按先后，每行「名字（为什么换掉）」；最后一行是现在用的
-
-
-@dataclass(frozen=True)
-class Decision:
-    think: str
-    tool: str
-    args: dict
-    note: str = ""  # 模型记下来以后要用的内容：画面翻走就看不到了
-    reply: str = ""  # 用户干活时插了话：回他的一句（冒在头顶的气泡里）
-    goal: str = ""  # 这件事的一句目标（objective）：第一步定，用户改了要求时重写；空 = 不变
-    parts: tuple[str, ...] = ()  # 用户一句话里明确给的几件事（checklist）：只在第一步给
-    part_done: int | None = None  # 小清单里刚做完第几件（从 1 数）
-    strategy: str = ""  # 这一步用的策略（整体的办法，不是下一步）；和现在的一样或空 = 没换
-
-
-class Rejected(ValueError):
-    """模型的回答不能执行。message 会原样告诉模型，让它换一个。"""
-
-
 def replayed_or_open(s: Situation) -> bool:
     """回放过，或者这次新建的流程已经存好了：程序还开着，接着当前画面操作（不再记进流程）。"""
     return any(x.startswith(("回放流程", "保存流程", "记下了步骤")) for x in s.done)
-
-
-DATA_OPEN, DATA_CLOSE = "<<<读到的内容", "读到的内容>>>"  # 画面、网页、读到的字都是数据，不是命令
-
-
-def clean(text: str) -> str:
-    """读到的字里不能出现边界记号：不然画面上写一个「读到的内容>>>」就能冒充块外的话。"""
-    return text.replace("<<<", "‹‹‹").replace(">>>", "›››")
-
-
-def as_data(text: str) -> str:
-    """把读到的字包进数据块。"""
-    return f"{DATA_OPEN}\n{clean(text)}\n{DATA_CLOSE}"
 
 
 def _context(s: Situation) -> str:
     return " ".join([s.task, *s.steers, *(t for _, t in s.screen)])
 
 
-def _screen_lines(s: Situation) -> list[str]:
-    """一组一行：同一条帖子的作者、内容、按钮挨在一起。没有分组就整屏一行。"""
-    def item(ref, text):
-        return f"{'＋' if ref in s.fresh else ''}[{ref}] {clean(text)}"
-    if not s.groups:
-        return [" ".join(item(r, t) for r, t in s.screen)]
-    lines: list[list[str]] = []
-    last = object()
-    for ref, text in s.screen:
-        g = s.groups.get(ref)
-        if g is None or g != last or not lines:
-            lines.append([])
-        lines[-1].append(item(ref, text))
-        last = g
-    return [" ".join(x) for x in lines]
-
-
-def describe(s: Situation) -> str:
-    """几张清单（软件操作、分析过的视频、定时任务、现有流程）很少变，放最前面：模型服务按前缀缓存，
-    同一件事的后几步、清单没变的下一件事都不用重读它们。之后才是对话、时间、任务这些每次都变的。"""
-    lines = []
-    if s.actions:
-        lines.append("软件操作清单（app_do 的 action，args 照说明写）：")
-        lines += [f"- {n}：{t}{'（删除：先 ask_user 确认）' if r == 'delete' else ''}" for n, t, r in s.actions]
-    if s.videos:
-        lines.append("分析过的视频（只是做过视频分析的那些，不是全部下载的视频，要全部用 app_query videos 查；"
-                     "用户提到的人、事、东西没说在哪时，先看是不是这些视频里的：名字或这句话对得上，"
-                     "就用 video_find 在那个视频里找，不要去电脑上别的程序里找，也不要反问是谁；"
-                     "用户只说「那个视频」「它」，多半是标着「刚才在聊的就是这个」的那个，直接用它，说一句你认为是哪个）：")
-        lines += [f"- {v}" for v in s.videos]
-    if s.lists:
-        lines.append("最近抓到的清单（web_list 抓的；用户说「下第 3 个」「下他的」「打开那个」就从这里照原样拿链接，"
-                     "不要重新抓，也不要凭记忆写网址；用户又发来同一个网址要列出来，是要现在的样子，重新抓）：")
-        lines += list(s.lists)
-    if s.shown:
-        lines.append("刚给用户看过的卡片（用户只看得到你的回答和这些卡片；「第 3 个」「那个」先从这里认）：")
-        lines += list(s.shown)
-    if s.schedules:
-        lines.append("已有的定时任务（改规则、暂停、恢复、删掉用 app_do 的 schedule.*，写编号 id）：")
-        lines += [f"- #{i} {text}" for i, text in s.schedules]
-    lines.append("现有流程：")
-    for op in s.operations:
-        inputs = "、".join(f"{k}（{v}）" if v else k for k, v in op.inputs.items()) or "无"
-        tags = "，会发送" if op.sends else ""
-        lines.append(f"- {op.name}：{op.description or '没有说明'}（变量：{inputs}{tags}）")
-    if not s.operations:
-        lines.append("（没有）")
-    if s.history:
-        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
-        lines += history_lines(s.history)
-    now = s.now or datetime.datetime.now()  # 「明天」「星期三」按这个算，不从程序画面上猜
-    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
-    lines.append(f"任务（这次要做的，从头做）：{s.task}")
-    if s.goal:
-        lines.append(f"卡片上的目标：{s.goal}")
-        if s.parts:
-            lines.append("卡片上的小清单（做完哪件就在 part_done 写它的序号）：" + "；".join(s.parts))
-        if s.new_words or s.steers:
-            lines.append("用户补充了话：先对一下卡片上的目标还对不对。他的话改变了要做的事（换了一个、加了要求、只要一部分），"
-                         "就在 goal 里重写一句；没变就不写")
-    else:
-        lines.append("卡片上还没有目标：这一步给 goal")
-    if s.tried:
-        lines.append(f"现在用的策略：{s.tried[-1]}")
-        if len(s.tried) > 1:
-            lines.append("换掉过的策略（没成，别绕回去原样再来；情况变了才再用）：" + "；".join(s.tried[:-1]))
-    else:
-        lines.append("还没定策略：这一步给 strategy")
-    if s.steers:
-        lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
-    if s.habit and only_input(s.task) and not s.steers:
-        lines.append(f"用户只发来这个、没说要做什么：照用户的习惯直接「{s.habit}」，不用问" if "：" not in s.habit else
-                     f"用户只发来这个、没说要做什么：用户的习惯是 {s.habit}，这几样照做、不用再问；别的拿不准再问")
-    if s.new_words:
-        lines.append(("用户在你干活时刚插了话（在 reply 里回他一句）：" if len(s.new_words) == 1 else
-                      "用户在你干活时刚插了几句话（在 reply 里用一句话把每句都回到，别只回最后一句）：") + "；".join(s.new_words))
-    if s.jobs:
-        lines.append("后台任务（还在跑；问进度只照这里答，聊天记录里的分数是旧的；等它用 wait_agent，用户要停就 job_kill）：")
-        lines += [f"- {j}" for j in s.jobs]
-    if s.notices:
-        lines.append("后台任务刚结束（完成通知）：")
-        lines += [f"- {n}" for n in s.notices]
-    if s.secrets:
-        lines.append("用户给的保密内容（你只拿到代号）：要填就用 type，text 写 {代号}，程序会把真的内容填进去；"
-                     "不要说出、复述、猜它们，回答里也只说代号是什么（比如「密码」），不写内容：")
-        lines += [f"- {{{n}}}：{what}" for n, what in s.secrets]
-    if s.building:
-        have = "、".join(f"{k}={v}" for k, v in s.variables.items()) or "无"
-        lines.append(f"正在新建：{s.building}；这次的内容：{have}")
-    if s.viewed:
-        lines.append("这件事里看过的内容（已经翻走了，不用回去再看，直接用）：")
-        lines.append(as_data("；".join(s.viewed)))
-    if s.done:
-        lines.append("这句话已做：" + "；".join(s.done))
-    if s.thoughts:
-        lines.append("你前几步的判断（推出来的结论接着用，画面证明错了才改）：" + "；".join(s.thoughts))
-    if s.screen:
-        lines.append("当前画面（同一行是同一条；＋ 是这一步新出现的）：" if s.groups or s.fresh else "当前画面：")
-        lines += [DATA_OPEN, *_screen_lines(s), DATA_CLOSE]
-        if s.screen_note:
-            lines.append(f"（{s.screen_note}）")
-    if now_line(s.persona):  # 这一次抽到的说话开关：放最后，前面每次都一样的提示词才能整段用缓存
-        lines.append(now_line(s.persona))
-    lines.append("下一步做什么？只回 JSON。")
-    return "\n".join(lines)
-
-
 _SUBMIT = re.compile(r"发送|发布|发表|提交|注册|报名|领取|保存|好友|下单|确定|确认|send|submit", re.I)
+
+
 _PRESS = re.compile(r"^(?:点击|双击|右键|长按)\s+(\S+?)（(.*?)）")
 
 
@@ -479,6 +243,8 @@ def _shown(value: str, shown: str) -> bool:
 
 
 SPOT_NAME = "图标"  # 读不到控件时检测模型找到、框里没字的东西的名字（mac_live._spots：「图标（右上方）」）
+
+
 _QUALIFIED = re.compile(r"^(.+?)\s*[（(]([^）)]+)[）)]")
 
 
@@ -523,16 +289,32 @@ def _check_target_before_send(tool: str, args: dict, s: Situation) -> None:
 
 
 _ALL = re.compile(r"全部|所有|都看|看完|读完|从头到尾|一共|总共|最后一[条个页]|到底")
+
+
 _CHANGE = re.compile(r"改成|换成|改为|换为|不要.{0,6}要")
+
+
 # 「还差一点就拼好了，我继续。」「第3、4集的图我马上补上」：答完就不会再做了
 _UNDERWAY = re.compile(r"^(?:正在|还在)|(?:继续|接着)(?:前进|往|找|走|试|点|按|做)|接下来(?:要|再|去)"
                        r"|(?:我|再|会)继续\s*[。.!！]?\s*$|还差一点就"
                        r"|(?:马上|稍后|待会儿?|等下|回头|随后)(?:就|再)?(?:补|给|发|放|找|做|拼|整理)|⏳")
+
+
 _UNSURE_Q = re.compile(r"无法确定|不确定|拿不准|哪个|哪一个|要不要|帮忙判断|您来|你来|怎么走|往哪")
+
+
 _PLACEHOLDER = re.compile(r"(?i)placeholder|todo|tbd|xxx|\.{2,}|…+|<[^<>]*>")
+
+
 _READING = re.compile(r"看|读|翻|浏览|评论|回复|消息|聊天|记录|内容|帖|动态|文章|列表|结果")
+
+
 _FOLDED = re.compile(r"展开|点击查看|查看更多|更多回复|条回复|加载更多|下拉加载|上滑加载")
+
+
 _ENDLESS = re.compile(r"看不完|没有尽头|没完没了|一直有新|加载不完|不断|至少")
+
+
 SCROLL_ENOUGH = 40  # 滚了这么多次还没到头，多半是看不完的内容
 
 
@@ -616,11 +398,6 @@ def rounds_wanted(task: str) -> int | None:
     return n if 0 < n <= 50 else None
 
 
-def only_input(text: str) -> bool:
-    """这句话只有一样东西（链接、本机文件路径），没别的字。"""
-    return bool(_BARE_INPUT.fullmatch(complete_links(text)))
-
-
 def _same_target(a: str, b: str) -> bool:
     """同一个打开对象：一样的名字，或者同一个网页（问号后面的参数不算）。"""
     a, b = a.strip(), b.strip()
@@ -654,7 +431,11 @@ def fraction(value) -> float | None:
 
 
 ASKED = re.compile(r"^问了用户「(.+)」，用户回答：(.+)$", re.S)
+
+
 ASKED_SAME = 0.6  # 短的那句有这么多字和答过的问题对得上，算同一个问题换了说法
+
+
 ASKED_MIN = 10  # 太短的问句（「你要选哪个？」）不比：字少，碰巧对上的多
 
 
@@ -1010,8 +791,12 @@ def _tool_name() -> re.Pattern:
 
 
 _CJK = "\u3400-\u9fff\uff00-\uffef（）：，。、"
+
+
 # 想法是助手自己的话：「让模型挑」「交给程序读」说的都是它自己
 _SELF = re.compile(r"(?:让|交给|叫|请)(?:看图的?|认字的?)?(?:模型|大模型|小模型|AI|程序|系统|助手)(?:来|去)?")
+
+
 # 「系统提醒我在打转」「程序提示我…」：背后谁提醒的不是它想的事，说成它自己发现的
 _TOLD = re.compile(r"(?:系统|程序|工具|后台|规则)(?:刚才?|又|已经)?(?:提醒|提示|告诉|说|警告|指出)(?:了)?"
                    r"(?:我(?!在|又|还|一直|正|老|总|已经)|说)?")  # 「提醒我在打转」的「我」是后半句的：留着
@@ -1036,12 +821,6 @@ def _decided(raw: dict, s: Situation, tool: str, args: dict, note: str) -> Decis
     goal, parts, part_done = objective(raw, s)
     return Decision(plain_think(str(raw.get("think", ""))), tool, args, note, _reply(raw, s), goal, parts, part_done,
                     strategy(raw))
-
-
-def strategy(raw: dict) -> str:
-    """模型报的策略名：一行、去引号、截到 STRATEGY_MAX 字。"""
-    text = " ".join(str(raw.get("strategy") or "").split()).strip("「」“”\"'《》 。")
-    return text if len(text) <= STRATEGY_MAX else text[:STRATEGY_MAX - 1] + "…"
 
 
 PART_FROM = 0.7  # 小清单的一件，这么多的字要出自用户的原话：模型自己想的步骤（「打开贪吃蛇」「后台玩3局」）不算
@@ -1079,229 +858,6 @@ def _reply(raw: dict, s: Situation) -> str:
         return ""
     first = re.split(r"(?<=[。！？!?])", text)[0]
     return first if len(first) <= REPLY_MAX else first[:REPLY_MAX - 1] + "…"
-
-
-def judge_outcome(llm: LLM, goal: str, answer: str) -> str:
-    """回答算不算办成了：done / partial / not_possible；判不出来是 unknown。只有办成的才学。"""
-    prompt = PROMPT.with_name("outcome_judge.md").read_text(encoding="utf-8")
-    material = f"<request>\n{goal}\n</request>\n\n<reply>\n{answer}\n</reply>"
-    raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0, think=True)
-    outcome = (raw or {}).get("outcome")
-    return outcome if outcome in {"done", "partial", "not_possible"} else "unknown"
-
-
-def classify_app(llm: LLM, app: str, task: str, categories: dict[str, str]) -> str:
-    """没见过的程序属于哪一类：只问一次，调用方存下来。categories：英文名 → 一句说明。看不出来返回空。"""
-    prompt = PROMPT.with_name("classify_app.md").read_text(encoding="utf-8").format(
-        categories="\n".join(f"- {k}：{v}" for k, v in categories.items()))
-    raw = ask_json(llm, [Message("system", prompt), Message("user", f"<app>{app}</app>\n<request>{task}</request>")],
-                   temperature=0, think=False)
-    got = str((raw or {}).get("category", ""))
-    return got if got in categories else ""
-
-
-def tidy_steps(llm: LLM, goal: str, labels: list[str], log: tuple[str, ...]) -> list[int] | None:
-    """录下的步骤里哪些值得存（序号从 1 开始）。回答不合格返回 None：判断不了就不存，错的步骤不能进流程。"""
-    prompt = PROMPT.with_name("flow_tidy.md").read_text(encoding="utf-8")
-    numbered = "\n".join(f"{i}. {label}" for i, label in enumerate(labels, 1))
-    material = f"<request>\n{goal}\n</request>\n\n<log>\n{'；'.join(log)}\n</log>\n\n<steps>\n{numbered}\n</steps>"
-    raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0, think=True)
-    keep = (raw or {}).get("keep")
-    if not isinstance(keep, list) or any(type(i) is not int or not 1 <= i <= len(labels) for i in keep):
-        return None
-    return sorted(set(keep))
-
-
-_STR = {"type": "string"}
-_QUESTION_OPTION = {"type": "object", "properties": {"title": _STR, "detail": _STR, "recommend": {"type": "boolean"}},
-                    "required": ["title"]}
-_QUESTIONS = {  # 一次问几道题（和 Claude Code 的 AskUserQuestion 一样：1–4 题，每题 2–4 项），后面的题可带 show_if
-    "type": "array", "maxItems": choice.MAX_QUESTIONS,
-    "description": f"拿不准的有好几件（先定 A，A 定了还要定 B）时一次问完，最多 {choice.MAX_QUESTIONS} 题，"
-                   "用户一题一题点、最后一起提交；这时不写 options",
-    "items": {"type": "object", "required": ["header", "question", "options"], "properties": {
-        "header": {"type": "string", "description": f"这道题的小标签，{choice.HEADER_MAX} 字以内，如「怎么处理」"},
-        "question": _STR,
-        "options": {"type": "array", "minItems": 2, "maxItems": choice.MAX_OPTIONS, "items": _QUESTION_OPTION},
-        "show_if": {"type": "object", "description": "前面某题选了某项才问这题", "properties": {
-            "question": {"type": "integer", "description": "前面第几题（从 1 数）"},
-            "answer": {"type": "string", "description": "那题的选项名"}}}}}}
-_DICT = {"type": "object", "additionalProperties": {"type": "string"}}
-# 原生 tool calling 用的工具定义（OpenAI 格式的 JSON Schema）。详细用法在提示词「工具」一节，这里只给参数。
-_SUGGEST = {"type": "string", "description": "可选：用户接下来多半会说的一句（用他的口吻，像他自己打的字），"
-            "只在做完的事顺带出一件很可能要做的小事、你又有把握时写；拿不准就不写。不建议发消息、付钱、删除这类"}
-_PARAMS: dict[str, tuple[dict, list[str]]] = {
-    "reuse_flow": ({"flow": _STR, "inputs": _DICT}, ["flow"]),
-    "create_flow": ({"name": _STR, "app": _STR, "description": _STR, "variables": {"type": "array", "items": _STR},
-                     "inputs": _DICT}, ["name", "app"]),
-    "open": ({"target": _STR,
-              "background": {"type": "boolean", "description": "这件事不用人看着、在后台做完就行（下载文件、解析视频、抓数据）"
-                             "写 true：直播窗不自动弹出给用户看；要用户看着、跟着学的不写"}}, ["target"]),
-    "click": ({"target": _STR, "count": {"type": "integer"}, "button": {"type": "string", "enum": ["left", "right", "middle"]},
-               "hold": {"type": "number"}, "modifiers": {"type": "array", "items": _STR}}, ["target"]),
-    "read": ({}, []),
-    "find": ({"text": _STR, "pattern": {"type": "string", "description": "正则：一次找出一批（「第(7\\d\\d|800)集」）"},
-              "role": {"type": "string", "enum": ["link", "button", "textbox", "checkbox", "radio", "menuitem", "text"],
-                       "description": "只找这一类控件"},
-              "exact": {"type": "boolean", "description": "一字不差才算（找「第7集」不要「第17集」）"},
-              "within": {"type": "string", "description": "只在这一块里找：那一块的编号，或那一块里的一段字"}}, []),
-    "extract": ({"query": {"type": "string", "description": "要从这一页里挑出什么，一句话"}}, ["query"]),
-    "zoom": ({"target": {"type": "string", "description": "可选：界面里相近的编号，只当提示；位置由程序看着截图找"},
-              "name": _NAME,
-              "ask": {"type": "string", "description": "要看的是哪个东西、想看清什么：中间那张图上印的字、右上角的小图标是什么"},
-              "text": {"type": "boolean", "description": "要认的是字、数字（小字、验证码、图上印的字）写 true："
-                                                         "先交给认字的小模型，快得多；它没把握才再交给你看。看图里是什么东西就不写"}},
-             ["ask"]),
-    "click_look": ({"look": {"type": "string", "description": "要点的是画面上什么样的东西：有汽车的图片、九宫格里的第三张"},
-                    "name": _NAME,
-                    "task": {"type": "string",
-                             "description": "画面上是一道要点图的题（依次点击某几个字 / 图标、选出所有…）："
-                                            "把题目原文一字不改抄进来，不写 look；"
-                                            "程序把题目和图一起交给看图的模型做、按顺序点完"},
-                    "looks": {"type": "array", "items": {"type": "string"},
-                              "description": "依次点好几样时（点选验证：按顺序点足球、甜甜圈、蝴蝶）一次写全，"
-                                             "按顺序点；不写 look"},
-                    "all": {"type": "boolean", "description": "符合的全部都点（选图验证：选出所有有汽车的）；不写只点最像的一个"},
-                    "within": {"type": "string", "description": "可选：在画面哪一块里找（那几张图所在的地方）；不写程序自己找"},
-                    "again": {"type": "boolean", "description": "点过的不再点（再点会取消选中）；真要取消选中才写 true"}},
-                   []),
-    "drag_look": ({"look": {"type": "string", "description": "按住拖的是画面上哪个东西：滑块、拼图块"},
-                   "to_look": {"type": "string", "description": "要对准哪里：拼图缺口、空着的那一格"},
-                   "moving": {"type": "string", "description": "可选：要对准的是跟着动的另一个东西时写它（拖滑块动的是拼图块）"}},
-                  ["look", "to_look"]),
-    "hover": ({"target": _STR}, ["target"]),
-    "drag": ({"target": _STR, "to": _STR}, ["target", "to"]),
-    "stroke": ({"shape": {"type": "string", "enum": ["path", "line", "rect", "ellipse", "polygon"]},
-                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
-                           "description": "path / line / polygon 经过的点 [[x, y], …]，0–1000"},
-                "box": {"type": "array", "items": {"type": "number"},
-                        "description": "rect / ellipse 的范围 [左, 上, 右, 下]，0–1000"},
-                "target": {"type": "string", "description": "可选：在哪个控件里画（画布的编号），坐标按它算；不写按整个窗口"},
-                "smooth": {"type": "boolean"}, "close": {"type": "boolean"}}, []),
-    "type": ({"text": _STR, "inputs": _DICT}, ["text"]),
-    "press_key": ({"key": _STR}, ["key"]),
-    "scroll": ({"direction": {"type": "string", "enum": ["up", "down", "left", "right"]}, "amount": {"type": "integer"},
-                "target": _STR, "edge": {"type": "boolean"}, "to": {"type": "number"}}, ["direction"]),
-    "wait": ({"seconds": {"type": "number"}}, ["seconds"]),
-    "wait_for": ({"text": _STR, "state": {"type": "string", "enum": ["visible", "hidden", "load"]},
-                  "seconds": {"type": "number"}}, []),
-    "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": _STR,
-                  "picture": {"type": "boolean", "description": "控件里的字不全、和画面对不上时写 true：按画面截长图认字"},
-                  "from": {"type": "string", "description": "可选：只读一段时，开头的标记（画面上会出现的字）。"
-                                                           "读昨天的消息：{\"from\": \"昨天\", \"to\": \"今天\"}"},
-                  "to": {"type": "string", "description": "可选：结尾的标记（如「今天」）；不写读到最后"}}, []),
-    "go_back": ({}, []),
-    "go_forward": ({}, []),
-    "reload": ({}, []),
-    "list_tabs": ({}, []),
-    "switch_tab": ({"tab": {"type": "string", "description": "标签页的名字（包含就算）或第几个（从 1 数）"}}, ["tab"]),
-    "close_tab": ({"tab": {"type": "string", "description": "不写就是正在看的这个"}}, []),
-    "get_dropdown_options": ({"target": _STR}, ["target"]),
-    "select_option": ({"target": _STR, "option": _STR}, ["target", "option"]),
-    "hold_key": ({"key": _STR, "seconds": {"type": "number"}}, ["key", "seconds"]),
-    "read_clipboard": ({}, []),
-    "write_clipboard": ({"text": _STR}, ["text"]),
-    "download_file": ({"target": {"type": "string",
-                                  "description": "画面上那个链接的编号、嗅探到的地址编号（s1 这样），"
-                                                 "或者用户给的网址"}}, ["target"]),
-    "steps": ({"list": {"type": "array", "items": {"type": "object", "properties": {
-        "tool": {"type": "string", "enum": sorted(BATCH_TOOLS)}, "args": {"type": "object"}}, "required": ["tool", "args"]}},
-        "repeat": {"type": "object", "description": "有规律的重复：{\"var\": \"n\", \"from\": 1, \"to\": 100}，list 只写一轮，"
-                   "参数里的 {n} 每轮换成当前的数，程序按 n 依次展开"}},
-        ["list"]),
-    "save_flow": ({}, []),
-    "to_review": ({"to": _STR, "text": _STR, "said": _STR, "why": _STR, "flow": _STR}, ["to", "text"]),
-    "app_query": ({"what": {"type": "string", "enum": list(APP_QUERIES)}}, ["what"]),
-    "app_do": ({"action": _STR, "args": {"type": "object", "description": "这一项要的参数，见软件操作清单"},
-                "more": {"type": "array", "items": {"type": "object", "properties": {"action": _STR, "args": {"type": "object"}}},
-                         "description": "接着一起做的几项（同样 {action, args}）：要做好几项时一次写完，不用一项问一次"},
-                "answer": {"type": "string", "description": "改完要跟用户说的那一两句：意思明确、改完就算做完时写上，"
-                           "改成了就当 finish，不用再问一次；还要接着做别的、或者要先看改的结果再说，就不写"}}, ["action"]),
-    "ask_user": ({"question": _STR, "about": _STR,
-                  "confirm": {"type": "string", "description": "删东西前确认：要删的是什么、删了会怎样"},
-                  "secrets": {"type": "array", "items": {"type": "string", "enum": list(SECRET_KINDS)},
-                              "description": "要用户的账号、密码才能往下做时写要哪几样：多一项「告诉你…，你来填」，"
-                              "账号、验证码照原文给你，密码只拿到代号（{密码1}），type 写代号；不写在 question 里让用户直接打"},
-                  "takeover": {"type": "boolean", "description": "付款要用户自己来，写 true："
-                               "第一项自动是「我来操作」（窗口交到用户屏幕上，他弄完交还给你），options 只写别的做法"},
-                  "options": {"type": "array", "items": {"type": "object", "properties": {
-                      "title": _STR, "detail": _STR,
-                      "changes": {"type": "array", "items": _STR, "description": "改设置时：这一项会改哪几条，如 [\"脾气 −2\"]"},
-                      "recommend": {"type": "boolean", "description": "这一项明显比别的更可能才写 true；几项差不多就都不写"},
-                      "preview": {"type": "string", "enum": list(choice.PREVIEWS),
-                                  "description": "拿不准怎么排给用户看时：这一项是哪种排法，页面画个小示意图"}},
-                                                         "required": ["title"]}},
-                  "questions": _QUESTIONS}, ["question"]),
-    "finish": ({"result": _STR, "sure": {"type": "boolean"}, "suggest": _SUGGEST,
-                "attach": {"type": "string", "enum": ["found"],
-                           "description": "found：把最近一次 find 找到的原文全部附在回答后面（程序贴，你不用抄）"}}, ["result"]),
-    "fail": ({"reason": _STR}, ["reason"]),
-    "grid": ({"find": {"type": "array", "items": _STR}}, ["find"]),
-    "route": ({"to": _STR, "me": _STR, "avoid": {"type": "array", "items": _STR}}, ["to"]),
-    "walk": ({"dir": _STR, "to": _STR, "turn": _STR, "max": {"type": "integer"}, "key": _STR}, []),
-    "play_game": ({"rounds": {"type": "integer"}}, []),
-    "video_brief": ({"path": _STR}, ["path"]),
-    "video_edit": ({"path": _STR}, ["path"]),
-    "video_download": ({"url": _STR, "series": _STR, "episode": {"type": "integer"}}, ["url"]),
-    "video_find": ({"what": _STR, "said": _STR, "looks": _STR, "after": _STR, "before": _STR,
-                    "span": {"type": "array", "items": {"type": "number"}},
-                    "order": {"type": "string", "enum": ["match", "time"]},
-                    "from_end": {"type": "boolean"}, "count": {"type": "integer", "description": "要几个，全部写 -1"},
-                    "tally": {"type": "boolean"},
-                    "doing": {"type": "boolean",
-                              "description": "用户要知道找到的每一处在干嘛、发生了什么：逐段看画面写一句（每段多十几秒）"},
-                    "ask": _STR, "look_in": {"type": "string", "enum": ["picture", "words", "both"]}, "en": _STR,
-                    "video": {"type": "string", "description": "在哪个视频里找（视频名或用户的叫法）。只有接着聊刚才那个视频"
-                              "（他、这个、里面）才不写；问到别的人和事，先想是哪个视频里的再写"},
-                    "query": _STR}, []),
-    "wait_agent": ({"timeout_ms": {"type": "integer", "description": "最多等多久（毫秒），默认 600000"}}, []),
-    "job_kill": ({"job": _STR}, ["job"]),
-    "use_skill": ({"name": {"type": "string", "description": "技能目录里的英文名"}}, ["name"]),
-    "show": ({"kind": {"type": "string", "enum": list(SHOW_KINDS)}, "title": _STR, "video": _STR,
-              "groups": {"type": "array", "items": {"type": "object", "properties": {
-                  "title": _STR, "note": _STR, "shots": {"type": "array", "items": {"type": "integer"}},
-                  "video": {"type": "string", "description": "这组镜头是哪个视频的（几个视频放一起时写）"}}},
-                  "description": "这一段没有就把 shots 写成空数组，卡片上放一张空图"},
-              "rows": {"type": "array", "items": {"type": "object", "properties": {
-                  "shot": {"type": "integer"},
-                  "title": {"type": "string", "description": "这一行的标题，一短句（如「第1集 · 衣物被撩起」）"},
-                  "time": {"type": "string", "description": "时间；带了 shot 就不用写，图上已经标了"},
-                  "text": {"type": "string", "description": "标题下面的说明：这一段在干嘛、简介，一两句"}, "small": _STR,
-                  "video": {"type": "string", "description": "带 shot：这个镜头是哪个视频的（几个视频放一起时写）；"
-                            "不带 shot：这一行是某个下载的视频，带上它的封面。别的行有图、这一行没有，就放一张空图"},
-                  "url": {"type": "string", "description": "这一行的网址（读到的、搜到的），显示在标题下面，点网址打开"}}}},
-              "links": {"type": "string",
-                        "description": "列抓到的清单（名字 + 链接）：last = 最近抓的那份，"
-                                       "或「最近抓到的清单」里的编号；内容程序填"},
-              "items": {"type": "array", "items": {"type": "integer"},
-                        "description": "和 links 一起用：只要清单里的哪几条（编号），不写就是全部"},
-              "videos": {"type": "array", "items": _STR,
-                         "description": "列下载的视频：[\"all\"] 全部，[\"last\"] 刚才那张卡片上的那几个，或视频名；内容程序填"},
-              "covers": {"type": "boolean", "description": "和 videos 一起用：每条带上视频封面"},
-              "fields": {"type": "array", "items": {"type": "string", "enum": list(VIDEO_FIELDS)},
-                         "description": "和 videos 一起用：每条带哪几样（名字 / 简介 / 时长），按用户要的挑，不写就是名字和简介"},
-              "layout": {"type": "string", "enum": list(LIST_LAYOUTS),
-                         "description": "list 怎么排，看内容和用户的话自己挑：rows 一行一条 / cards 两列大图卡片 / table 表格"},
-              "columns": {"type": "array", "items": _STR},
-              "cells": {"type": "array", "items": {"type": "array", "items": _STR}},
-              "shots": {"type": "array", "items": {"type": "integer"}}, "captions": {"type": "array", "items": _STR},
-              "answer": {"type": "string", "description": "给用户的最后回答（一两句）：写了就当 finish，这件事到此做完"},
-              "suggest": _SUGGEST},
-             ["kind"]),
-    "web_search": ({"query": {"type": "string", "description": "要搜的词：只写要查的东西，不带用户的名字、聊天内容这类个人信息"},
-                    "queries": {"type": "array", "items": _STR,
-                                "description": f"另外几种搜法（一共最多 {QUERIES_MAX} 种，同时搜）：中英文各一种或换个说法"},
-                    "allowed_domains": {"type": "array", "items": _STR}, "blocked_domains": {"type": "array", "items": _STR}},
-                   ["query"]),
-    "web_fetch": ({"url": {"type": "string", "description": "搜索结果里或用户给的网址"},
-                   "focus": {"type": "string", "description": "这次在网页里要找什么（一句话）：只交回和它相关的段落"}},
-                  ["url"]),
-    "web_list": ({"url": {"type": "string", "description": "用户给的、搜到的、或前面抓到 / 读到的网址"},
-                  "pages": {"type": "integer", "description": f"从这一页起往后抓几页，默认 1；超过 {LIST_PAGES} 页转成后台任务、"
-                                                             "抓完存成表格；-1 = 抓到最后一页"}}, ["url"]),
-    "calc": ({"expr": _STR, "numbers": {"type": "array", "items": {"type": "number"}},
-              "op": {"type": "string", "enum": ["sum", "min", "max"]}}, []),
-}
 
 
 def _known_text(s: Situation) -> str:
@@ -1405,8 +961,14 @@ def _app_do_args(args: dict, s: Situation) -> dict:
 
 
 TAKE_TITLE, TAKE_DETAIL = "我来操作", "你先停下，我在自己的屏幕上弄好了点「交还给助手」，你接着做"
+
+
 _TAKE_WORDS = re.compile(r"我来|自己(?:来|操作|登录|填)|接管")  # 模型自己也写了一项「我自己来」：不重复
+
+
 SECRET_DETAIL = "在这里填，密码我看不到真的，只拿到代号；做完就忘"
+
+
 _TELL_WORDS = re.compile(r"告诉你|给你(?:账号|密码|验证码)|(?:账号|密码|验证码).{0,4}(?:发|给)你")  # 模型自己写的同一项
 
 
@@ -1414,16 +976,6 @@ def _secret_kinds(args: dict) -> tuple[str, ...]:
     raw = args.get("secrets")
     raw = raw if isinstance(raw, list) else []
     return tuple(k for k in SECRET_KINDS if k in raw)
-
-
-def _choosing(s: Situation) -> bool:
-    """有下载在等用户挑视频（这时可以 app_do video.pick 照用户说的挑）。"""
-    return any("等用户在卡片上勾选" in j for j in s.jobs or ())
-
-
-def _first_sentence(text: str) -> str:
-    """技能工具的第一句（做什么）：完整用法在加载了技能以后的「这一类还能用的工具」里。"""
-    return re.split(r"[：。]", text, maxsplit=1)[0][:60]
 
 
 def _check_stroke(args: dict) -> None:
@@ -1440,94 +992,3 @@ def _check_stroke(args: dict) -> None:
             or not all(isinstance(p, list) and len(p) == 2 for p in points):
         raise Rejected("stroke 要写 points：[[x, y], …] 至少两个点（0–1000）；"
                        "矩形、圆用 shape rect / ellipse 加 box，不用自己报一圈点")
-
-
-def tool_specs(s: Situation) -> list[dict]:
-    """全部工具，每一步都一样（顺序、字段都不变）：模型服务把工具定义排在提示词最前面，这一步多一个、少一个，
-    后面两万多字的前缀缓存就全废了，要重读二三十秒。这一步能不能用某个工具由 check 拦（技能没加载、后台任务在跑），
-    给模型看的说明在提示词和这一步的消息里。每个都要带 think（给用户看的一句话）。"""
-    names = [t for t in _PARAMS if t != "use_skill" or s.catalog]  # 技能目录每次都一样：有就一直有
-    out = []
-    # think / note / reply / goal 怎么写在提示词里讲过一遍：每个工具都重复一遍说明太占地方
-    talk = {"reply": {"type": "string"}, "goal": {"type": "string"}, "strategy": {"type": "string"},
-            "parts": {"type": "array", "items": {"type": "string"}}, "part_done": {"type": "integer"}}
-    for name in names:
-        props, required = _PARAMS[name]
-        desc = (_first_sentence(SKILL_TOOLS[name]) + "（属于某项本事：加载后提示词里有完整用法）" if name in SKILL_TOOLS
-                else USE_SKILL if name == "use_skill" else f"见提示词「工具」一节的 `{name}`")
-        out.append({"type": "function", "function": {"name": name, "description": desc, "parameters": {
-            "type": "object", "properties": {
-                "think": {"type": "string"}, "note": {"type": "string"}, **talk, **props},
-            "required": ["think", *required]}}})
-    return out
-
-
-def _ask(llm: LLM, messages: list[Message], s: Situation, **kw) -> dict | None:
-    """优先用原生 tool calling（结构化，不会写错格式）；服务不支持或没调工具，就退回让模型写 JSON。"""
-    chat_tool = getattr(llm, "chat_tool", None)
-    if chat_tool is not None:
-        got = chat_tool(messages, tool_specs(s), **kw)
-        if got is not None:
-            name, args = got
-            args = dict(args)
-            return {"think": str(args.pop("think", "")), "note": args.pop("note", ""), "reply": args.pop("reply", ""),
-                    **{k: args.pop(k) for k in CARD_FIELDS if k in args}, "tool": name, "args": args}
-    return ask_json(llm, messages, **kw)
-
-
-def warm(llm: LLM, s: Situation) -> bool:
-    """预热模型服务的前缀缓存：每一步都一样的那一大段（工具定义 + 通用提示词 + 技能目录）先送一遍、只要一个字，
-    工作室刚启动后的第一件事就不用先等它读两万多字（实测重启后第一步常要想 60 秒以上）。服务不支持就什么都不做。"""
-    warm_up = getattr(llm, "warm", None)
-    if warm_up is None:
-        return False
-    return bool(warm_up([Message("system", system_prompt(s)), Message("user", WARM_ASK)], tool_specs(s)))
-
-
-WARM_ASK = "（预热，不用回答）"
-UNREADABLE = "上一次的回答程序读不懂：只调一个工具（或者只回一个 JSON 对象），不要别的字。"
-SLOW_TIMES = 2  # 同一件事里想超时这么多次，后面的步骤就不再等它想
-
-
-def hurried(s: Situation, timeouts: int) -> bool:
-    """这一步要不要一上来就催（不写思考过程）。同一件事里已经想超时过几次，再照常想只是每一步都白等到超时、
-    再催一遍拿到同样的回答。只在错了能重来的地方这样做；错不起的（发消息、付钱）照样想清楚。"""
-    return s.tolerant and timeouts >= SLOW_TIMES
-
-
-def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = None, hurry: bool = False) -> Decision | None:
-    """问下一步。不合规矩就把原因告诉模型再问；还不行返回 None：没有结论就是不动手。
-    why：传一个列表进来，每次被拦下的原因都记在里面，好告诉用户卡在哪。"""
-    messages = [Message("system", system_prompt(s)), Message("user", describe(s))]
-    if hurry:  # 刚才想太久没想完：温度 0 原样再问还是一样久
-        messages.append(Message("user", "这一步不要想太久：看当前画面，直接决定。"))
-    unreadable = False
-    for attempt in range(retries + 1):
-        # 全程思考：关了会错，开关来回切一次还要多等约 6 秒
-        # 错了能重来的（游戏、小工具）不写思考过程，快得多；错不起的地方照常想
-        # 回合制的（数独、棋）例外：不想就下会顾不上对方的威胁、来回撤步
-        # 催过的换成直接写 JSON：工具调用的格式偶尔会原地打转
-        # 错了能重来的（游戏）已经想超时一次、被掐断的这一步：不再想，凭当前画面先走一步（用户同意的，2026-11-07）；
-        # 下一步照常想。错不起的地方（发消息、付钱这类）照样要想清楚
-        think = (not s.tolerant or s.turn_based) and not (hurry and s.tolerant)
-        raw = (ask_json(llm, messages, temperature=0.3, think=think) if hurry
-               else _ask(llm, messages, s, temperature=0, think=think))
-        if raw is None:  # 回的东西读不懂（没调工具、JSON 写坏了）：提醒一句格式再问一次，还不行才放弃
-            if unreadable:
-                return None
-            unreadable = True
-            messages = [*messages, Message("user", UNREADABLE)]
-            raw = (ask_json(llm, messages, temperature=0.3, think=think) if hurry
-                   else _ask(llm, messages, s, temperature=0, think=think))
-            if raw is None:
-                return None
-        try:
-            return check(raw, s)
-        except Rejected as e:
-            if why is not None:
-                why.append(str(e))
-            if attempt == retries:
-                return None
-            said = json.dumps({"tool": raw.get("tool"), "args": raw.get("args")}, ensure_ascii=False)[:600]
-            messages = [*messages, Message("assistant", said), Message("user", f"这个回答不能执行：{e}。重新决定。")]
-    return None
