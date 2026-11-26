@@ -24,6 +24,8 @@ import numpy as np
 from . import appearance_prior, grid_sim, lookahead, motion_model
 from .grid_sim import DELTA, Enemy, World
 
+SPOT: dict = {}  # 最近一次高光发生在哪：{"t": 时刻, "at": (x, y) 整个窗口里的 0–1}；play 报给工作室
+
 SHAPES = ["square", "circle", "diamond", "cross", "ring", "triangle"]
 KINDS = ["wall", "me", "coin", "chase", "patrol", "fall", "lane", "turret", "bullet", "warn", "hot", "pit", "spike", "wave", "arc", "homing", "emitter"]
 
@@ -460,6 +462,14 @@ class EntityModel:
         self.best_before, self._best_said = best_before, False
         self._chain, self._last_gain, self._sizes = 0, None, []
 
+    def _spot(self):
+        """高光发生在哪：「我」（头）此刻在整个窗口里的位置（0–1），给直播画面在那里闪一下。看不出来就不记。"""
+        head, c, box, full = (getattr(self, k, None) for k in ("head", "cell", "box", "full"))
+        if head is None or not c or box is None or full is None:
+            return
+        h, w = full.shape[:2]
+        SPOT.update(t=time.monotonic(), at=(round((box[0] + (head[0] + 0.5) * c) / w, 4), round((box[1] + (head[1] + 0.5) * c) / h, 4)))
+
     def _highlights(self, score, d=0.0):
         """分数涨了以后的高光时刻（直播字幕按人格加口气）：这一趟第一次得分、破纪录、一次大爆发、连着得分（每次都紧挨着上一次，连到 3、5、8… 档才算）。
         先数连拿（纪录「最多连拿」每一分都要算），再挑一句说：开张 > 破纪录 > 连着得分。"""
@@ -469,6 +479,7 @@ class EntityModel:
         if self._chain >= STREAK_TIERS[0]:
             self.max_streak = max(getattr(self, "max_streak", 0), self._chain)
         b = getattr(self, "best_before", None)
+        self._spot()
         if not getattr(self, "_first_said", False):
             self._first_said = True
             self.note(f"高光：开张（现在 {score:g}）")

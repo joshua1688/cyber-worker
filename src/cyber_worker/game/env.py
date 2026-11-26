@@ -123,6 +123,7 @@ class GameWindow:
 
     def key_down(self, name):
         Quartz.CGEventPostToPid(self.pid, Quartz.CGEventCreateKeyboardEvent(None, KEYCODE[name.lower()], True))
+        pressed(name)
 
     def key_up(self, name):
         Quartz.CGEventPostToPid(self.pid, Quartz.CGEventCreateKeyboardEvent(None, KEYCODE[name.lower()], False))
@@ -131,6 +132,18 @@ class GameWindow:
         code = KEYCODE[name.lower()]
         for down in (True, False):
             Quartz.CGEventPostToPid(self.pid, Quartz.CGEventCreateKeyboardEvent(None, code, down))
+        pressed(name)
+
+
+KEY_EVENTS = "CW_KEY_EVENTS"  # 工作室启动时设上：每按一个键告诉它一声（直播、录像按键出声）
+
+
+def pressed(name: str) -> None:
+    """按了一个键：工作室启动的才报（单独跑实验时不往输出里塞）。和 play.EVENT 同一种行。"""
+    if os.environ.get(KEY_EVENTS):
+        import sys
+        sys.stdout.write("@cw " + json.dumps({"key": str(name)}) + "\n")
+        sys.stdout.flush()
 
 
 def play_area(rgb):

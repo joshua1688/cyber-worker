@@ -587,11 +587,18 @@ class GameAgent:
 
         def work():
             seen = 0.0
+            changed = getattr(self.slow, "changed", None)            # 工作室分来的画面带「哪几块变了」：按区域订阅
+            mark = self.slow.change_mark() if changed else 0
             while not getattr(self, "_hud_stop", False):
                 f, t = self.slow.newer(seen, timeout=0.5)
                 if t <= seen:
                     continue
                 seen = t
+                if changed and self.hud.lines and not self.hud.need_locate:
+                    mark, hit = changed(mark, [(b[0], b[1], b[2] - b[0], b[3] - b[1]) for b in (ln.box for ln in self.hud.lines)])
+                    if not hit:                                    # 分数那几行没变：不用再认
+                        self.measure_reward(f)
+                        continue
                 r = self.hud.update(f)
                 sc = self.hud.get("score")
                 if sc is not None:
@@ -686,7 +693,8 @@ class GameAgent:
         self.say(f"游戏区域 {self.box}")
         info = self.known_rules(rgb)
         if info:
-            self.say(f"记得这个游戏怎么玩：{info.get('genre')}，目标：{info.get('goal')}")
+            goal = info.get("goal")  # 存下的开局观察可能没写目标：不写「目标：None」
+            self.say(f"记得这个游戏怎么玩：{info.get('genre')}，目标：{goal}" if goal else "记得这个游戏怎么玩")
         else:
             self.say("开局：请模型看懂玩法")
             self.thinking("open", True, stop=True)

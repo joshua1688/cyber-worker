@@ -10,10 +10,13 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 
+from cyber_worker.game import entity_model
 from cyber_worker.game.plain import tagged
 
 EVENT = "@cw "
+SPOT_FRESH = 1.0  # 高光的位置记下后这么多秒内说的那句才带上
 ROUND = re.compile(r"^第 (\d+) 局(?:结束)?：(?:走了 \d+ 步，)?得分 (-?\d+)")
 TELL = "停下不玩了，告诉用户："
 KEEP_LOGS = 20  # 留最近几次的完整输出
@@ -81,6 +84,8 @@ def main(argv: list[str]) -> int:
     def said(text: str) -> None:
         say(text)
         if got := tagged(text):  # 大白话；得分 / 输了这些场合带上 moment 和精简版，页面按人格加口气
+            if got.get("moment") and (spot := entity_model.SPOT) and time.monotonic() - spot["t"] < SPOT_FRESH:
+                got = {**got, "at": list(spot["at"])}  # 高光在窗口里的位置：直播画面在那里闪一下
             emit(**got)
         if m := ROUND.match(text):
             emit(round=int(m.group(1)), score=int(m.group(2)))
