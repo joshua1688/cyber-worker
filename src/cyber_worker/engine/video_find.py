@@ -25,7 +25,6 @@ from PIL import Image
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
-from cyber_worker.flow.vision.grid_image import compose
 
 PROMPT = Path(__file__).parent / "prompts" / "video_find.md"
 BATCH_CHARS = 16000  # 台词一次给模型看这么多字（按字数切批：一个长镜头的话可能就有几千字）
@@ -190,11 +189,14 @@ def embed_shots(shots: list[dict], read: Callable[[str], bytes | None], embed) -
 def find(llm: LLM, query: Query | str, shots: list[dict], grids: list[str], read: Callable[[str], bytes | None],
          progress: Callable[[float, str], None] = lambda pct, stage: None,
          stop: Callable[[], bool] = lambda: False, vectors: dict[int, np.ndarray] | None = None, embed=None,
-         found: dict | None = None, context: str = "") -> Result:
+         found: dict | None = None, context: str = "", compose: Callable[..., Image.Image] | None = None) -> Result:
     """shots：brief.json 的 shots（按时间，画面切回来的行 repeat）；grids：网格图路径；read(路径) → 图片字节。
     vectors + embed：每个镜头的画面向量和图文向量模型（有就先用它挑候选，大模型只看候选拼的一张网格；没有就一张张看网格图）。
     found：这个视频里找全过的 {找什么: 全部镜头}（调用方留着）：接着问同一个（第一次在哪、列个表、给我看看）直接从里面挑，
-    不重找，几秒就答、前后一致；这次找全了也存进去。"""
+    不重找，几秒就答、前后一致；这次找全了也存进去。
+    compose：把几张镜头图拼成一张带镜头号的网格图（flow/vision/grid_image.compose，接线时给）；用 embed 挑候选时要有。"""
+    if embed is not None and compose is None:
+        raise ValueError("用 embed 挑候选要给 compose（拼候选网格图）")
     q = Query(what=query) if isinstance(query, str) else query
     system = Message("system", PROMPT.read_text(encoding="utf-8"))
     rows = merge_cutbacks(shots)
@@ -227,7 +229,7 @@ def find(llm: LLM, query: Query | str, shots: list[dict], grids: list[str], read
                 else sorted(hits, key=lambda h: (-h.score, h.start)))
         progress(0.9, "")
     else:
-        hits = _locate(llm, system, q, rows, valid, grids, read, progress, stop, vectors, embed)
+        hits = _locate(llm, system, q, rows, valid, grids, read, progress, stop, vectors, embed, compose)
         if stop():
             return Result()
         if found is not None and (q.tally or q.count < 0) and not (q.after or q.before) and q.span == (0.0, 1.0):
@@ -249,7 +251,8 @@ def find(llm: LLM, query: Query | str, shots: list[dict], grids: list[str], read
 
 def _locate(llm: LLM, system: Message, q: Query, rows: dict[int, dict], valid: set[int], grids: list[str],
             read: Callable[[str], bytes | None], progress: Callable[[float, str], None],
-            stop: Callable[[], bool], vectors: dict[int, np.ndarray] | None = None, embed=None) -> list[Hit]:
+            stop: Callable[[], bool], vectors: dict[int, np.ndarray] | None = None, embed=None,
+            compose: Callable[..., Image.Image] | None = None) -> list[Hit]:
     """召回 + 核对，按 q 要的顺序排好（不截取）。"""
     found: dict[int, float] = {}
 

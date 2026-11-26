@@ -3,6 +3,7 @@ import json
 
 from cyber_worker.engine import video_find
 from cyber_worker.engine.ports.llm import Message
+from cyber_worker.flow.vision.grid_image import compose
 
 SHOTS = [{"index": n, "start": n * 10.0, "end": n * 10.0 + 10, "image": f"shots/shot{n:02d}.jpg",
           "text": "我们到山顶了" if n == 5 else ("" if n % 2 else "随便聊聊")} for n in range(1, 21)]
@@ -163,12 +164,12 @@ def test_picture_vectors_pick_candidates_and_one_grid_is_enough():
     llm = GridLLM()
     q = video_find.Query.of({"what": "绿头发的男人", "en": "a man with green hair", "order": "time", "count": 1,
                              "look_in": "picture"})
-    got = video_find.find(llm, q, SHOTS, ["grid.jpg", "grid-2.jpg"], lambda p: _JPG, vectors=vectors, embed=fe)
+    got = video_find.find(llm, q, SHOTS, ["grid.jpg", "grid-2.jpg"], lambda p: _JPG, vectors=vectors, embed=fe, compose=compose)
     assert [h.shot for h in got.hits] == [3]
     kinds = [k for k, _ in llm.asked]
     assert kinds.count("pick") == 1 and "grid" not in kinds    # 一张候选网格，不再一张张看网格图
     got = video_find.find(GridLLM(), video_find.Query.of({**q.__dict__, "span": list(q.span), "tally": True}),
-                          SHOTS, [], lambda p: _JPG, vectors=vectors, embed=fe)
+                          SHOTS, [], lambda p: _JPG, vectors=vectors, embed=fe, compose=compose)
     assert got.total == 3
 
 
@@ -191,7 +192,7 @@ def test_all_hits_are_listed_by_time_and_grouped_into_appearances():
     vectors = {r["index"]: fe.vec(r["index"]) for r in SHOTS if not r.get("repeat")}
     got = video_find.find(GridLLM(), video_find.Query.of({"what": "绿头发", "en": "green hair", "tally": True,
                                                           "look_in": "picture"}), SHOTS, [], lambda p: _JPG,
-                          vectors=vectors, embed=fe)
+                          vectors=vectors, embed=fe, compose=compose)
     assert got.total == 3 and [h.shot for h in got.hits] == [3, 9, 15]   # 都列出来，按时间
 
 
@@ -201,12 +202,12 @@ def test_a_full_search_is_reused_for_follow_ups_without_asking_again():
     found, llm = {}, GridLLM()
     base = {"what": "绿头发", "en": "green hair", "look_in": "picture"}
     got = video_find.find(llm, video_find.Query.of({**base, "tally": True}), SHOTS, [], lambda p: _JPG,
-                          vectors=vectors, embed=fe, found=found)
+                          vectors=vectors, embed=fe, found=found, compose=compose)
     asked = len(llm.asked)
     first = video_find.find(llm, video_find.Query.of({**base, "order": "time", "count": 1}), SHOTS, [], lambda p: _JPG,
-                            vectors=vectors, embed=fe, found=found)
+                            vectors=vectors, embed=fe, found=found, compose=compose)
     last = video_find.find(llm, video_find.Query.of({**base, "order": "time", "from_end": True}), SHOTS, [],
-                           lambda p: _JPG, vectors=vectors, embed=fe, found=found)
+                           lambda p: _JPG, vectors=vectors, embed=fe, found=found, compose=compose)
     assert got.total == 3 and [h.shot for h in first.hits] == [3] and [h.shot for h in last.hits] == [15]
     assert len(llm.asked) == asked                                  # 接着问：一次模型都没问
 

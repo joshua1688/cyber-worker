@@ -29,6 +29,7 @@ from cyber_worker.flow.live import LiveRunner
 from cyber_worker.flow.media import browser_downloads, headless, library, page_list, page_read, parse_service
 from cyber_worker.flow.runner import Cancelled
 from cyber_worker.flow.schema import Flow
+from cyber_worker.flow.vision import grid_image
 from cyber_worker.infra import models
 from cyber_worker.infra.llm import providers
 from cyber_worker.infra.vision import clip, dino
@@ -404,7 +405,8 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         app.llm, said, names, lyrics, shots)
     api.state.studio.live.find_moment = (  # 在分析过的视频里找片段
         lambda query, shots, grids, read, progress, stop, vectors=None, found=None, context="": video_find.find(
-            app.llm, query, shots, grids, read, progress, stop, vectors, api.state.studio.live.embed, found, context))
+            app.llm, query, shots, grids, read, progress, stop, vectors, api.state.studio.live.embed, found, context,
+            grid_image.compose))
     shelf = models.Shelf(app.config.paths.user_data / "models")  # 本机小模型：用到时先问用户，再下
     api.state.studio.live.models = api.state.studio.models = shelf  # 设置 › 功能组件也看这一个
     api.state.studio.live.make_embed = lambda: clip.Clip(models.folder(shelf.root, "clip"))
