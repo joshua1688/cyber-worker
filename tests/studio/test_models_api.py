@@ -96,9 +96,9 @@ def test_unknown_feature(client):  # noqa: F811
 def test_stickers_ask_to_download_only_once(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from cyber_worker.studio import server
-    monkeypatch.setattr(server, "offered", lambda emoji: True)
-    kit = server._StickerKit(SimpleNamespace(user_data=tmp_path, persona_store=None))
+    from cyber_worker.studio.wiring import stickers
+    monkeypatch.setattr(stickers, "offered", lambda emoji: True)
+    kit = stickers._StickerKit(SimpleNamespace(user_data=tmp_path, persona_store=None))
     assert not kit.ask_first()  # 没有表情包库：不问
     (tmp_path / "stickers").mkdir()
     (tmp_path / "stickers" / "index.json").write_text("[]")
