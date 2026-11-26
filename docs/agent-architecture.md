@@ -1,7 +1,7 @@
 # 助手智能体的代码结构（拆分设计，2026-11-26 草案）
 
 > 状态：**2026-11-26 第一轮做完**：后端（flow/agent、engine/planner、flow/io/mac、studio/wiring）、前端（css、editor、persona、assistant 改成 ES 模块）、测试、游戏包都拆到 1000 行以内，守门名单清空。
-> 2026-11-27 第二步：控制类工具（交差、放弃、提问、送审、流程、打开、看卡片）进了注册表（`flow/agent/context.TaskState` / `Turn`）；交差前核对是 `guards/finish.before_finish`；其余守卫收成 `guards/chain.Guards`（after_look / before_act / advice 三个钩子）；`planner/checks.py` 的 check 按工具组拆进 `engine/planner/tools/<组>.py`（参数写法登记进 `FORM`，各组规矩登记进 `RULES`）。还没做：工具改用 ToolContext、不碰 LiveRunner 内部（工具组仍是 LiveRunner 的 mixin）。
+> 2026-11-27 第二步：控制类工具（交差、放弃、提问、送审、流程、打开、看卡片）进了注册表（`flow/agent/context.TaskState` / `Turn`）；交差前核对是 `guards/finish.before_finish`；其余守卫收成 `guards/chain.Guards`（after_look / before_act / advice 三个钩子）；`planner/checks.py` 的 check 按工具组拆进 `engine/planner/tools/<组>.py`（参数写法登记进 `FORM`，各组规矩登记进 `RULES`）。工具改用 ToolContext、不碰 LiveRunner 内部：不专门做（工具组仍是 LiveRunner 的 mixin），以后改到哪个工具顺手改哪个。
 > 不改的：`engine` / `flow` / `adapters` / `infra` / `studio` 五层和依赖方向，`bootstrap.py` 是唯一接线点。
 
 ## 为什么要拆
