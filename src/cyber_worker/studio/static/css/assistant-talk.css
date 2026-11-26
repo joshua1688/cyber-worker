@@ -1,0 +1,21 @@
+/* 干活时把玩、插话、排队 */
+
+/* 干活时被把玩：气泡冒在头像正上方，尖角对着头像（位置由 Greet.tease 算） */
+.greet-bubble.greet-tease { z-index: 170; transform-origin: calc(100% - var(--tip, 22px)) 100%; }
+.greet-bubble.greet-tease, .greet-bubble.assist-mine { border-radius: 10px; }  /* 圆角收小：一个字时不像一滴水 */
+.greet-bubble.greet-tease::after, .greet-bubble.assist-mine::after { right: var(--tip, 22px); width: var(--tip-size, 10px); height: var(--tip-size, 10px); bottom: calc(var(--tip-size, 10px) * -.6); }  /* 小气泡配小尖角 */
+/* 干活时插话：你的话冒在输入框上方（几秒后收走），它的回答冒在头像上；链里记一行灰字 */
+.greet-bubble.assist-mine { z-index: 170; right: auto; cursor: default; transform-origin: calc(100% - var(--tip, 22px)) 100%; background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.greet-bubble.assist-mine::after { right: var(--tip, 22px); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.assist-node.talk .assist-step { color: var(--text-3); font-size: 12px; }
+.assist-node.talk .mark { color: var(--text-3); }
+.assist-node.talk .mark .icon { width: 11px; height: 11px; }
+
+/* 被把玩第三档（化神、飞升）闪身躲开时，消失和现身的地方各亮一下 */
+.greet-dodge { position: fixed; z-index: 171; pointer-events: none; color: var(--gold); font-size: 20px; line-height: 1; opacity: 0; }
+
+/* 它还在想怎么回上一句时你又说的话：照常是你的气泡，下面写「排队中」，轮到了就去掉 */
+.assist-queued { align-self: flex-end; margin: -4px 2px 4px; color: var(--text-3); font-size: 12px; }
+
+/* 思考链里照流程做的那一行：前面一个回放小图标 */
+.assist-think .think-ic { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; }

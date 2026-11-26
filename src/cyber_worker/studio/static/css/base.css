@@ -1,0 +1,305 @@
+/* 赛博打工人 Studio（cyber-worker）
+ * 设计：中性灰底 + 单一强调色，细边框、少阴影；亮 / 暗两套变量，组件只引用变量。
+ */
+
+:root {
+  --bg: #f8f6f1;
+  --surface: #fffdf9;
+  --surface-2: #f2efe8;
+  --pip-off: #e3ddd1;  /* 个性条空着的格子：浅色背景上要看得出来 */
+  --hover: #ece8df;
+  --border: #e6e1d7;
+  --border-strong: #d4cdc0;
+  --seg-on: #fffdf9;  /* 切换按钮选中的那一块：浅色主题是白块 */
+  --text: #211d16;
+  --text-2: #5f584b;
+  --text-3: #928a7b;
+  --accent: #0f9f77;
+  --accent-hover: #0c8a67;
+  --accent-soft: rgba(15, 159, 119, .1);
+  --accent-fg: #ffffff;
+  --danger: #e5484d;
+  --danger-hover: #cf3b40;
+  --danger-soft: rgba(229, 72, 77, .1);
+  --warn: #c2780a;
+  --warn-soft: rgba(245, 165, 36, .14);
+  --info: #2f6fe4;
+  --info-soft: rgba(47, 111, 228, .1);
+  --orange: #e2731b;
+  --orange-soft: rgba(226, 115, 27, .11);
+  --violet: #7c4ddb;
+  --teal: #12857f;
+  --teal-soft: rgba(18, 133, 127, .1);
+  --violet-soft: rgba(124, 77, 219, .1);
+  --canvas-bg: #ece8df;
+  --mask: rgba(15, 17, 21, .55);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow: 0 8px 24px rgba(16, 24, 40, .1), 0 2px 6px rgba(16, 24, 40, .06);
+  --radius: 8px;
+  --radius-lg: 12px;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0e0f11;
+  --surface: #16171a;
+  --surface-2: #1c1e22;
+  --pip-off: #1c1e22;
+  --hover: #222429;
+  --border: #26292e;
+  --border-strong: #353940;
+  --seg-on: #303339;  /* 深色主题是更亮的灰，和顶部导航选中一个思路 */
+  --text: #ececf0;
+  --text-2: #a4a8b3;
+  --text-3: #6d7280;
+  --accent: #2fc98e;
+  --accent-hover: #46d79f;
+  --accent-soft: rgba(47, 201, 142, .13);
+  --accent-fg: #06130e;
+  --danger: #f2555a;
+  --danger-hover: #ff6b70;
+  --danger-soft: rgba(242, 85, 90, .14);
+  --warn: #f5b13d;
+  --warn-soft: rgba(245, 177, 61, .14);
+  --info: #5b9bff;
+  --info-soft: rgba(91, 155, 255, .14);
+  --orange: #f28b3c;
+  --orange-soft: rgba(242, 139, 60, .14);
+  --violet: #b48cff;
+  --teal: #2bb8b0;
+  --teal-soft: rgba(43, 184, 176, .14);
+  --violet-soft: rgba(180, 140, 255, .14);
+  --canvas-bg: #0a0b0d;
+  --mask: rgba(0, 0, 0, .66);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow: 0 10px 30px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+/* 全局滚动条：细条、圆头、没有底槽，颜色跟主题走（照「换形象」的头像列表做的）。Chrome / Firefox 认前两行，Safari 认 ::-webkit-scrollbar。
+   平时看不见，滚动时才出现，停下一会儿淡出（系统自带滚动条的通行做法）：common.js 给正在滚的那一块加 .is-scrolling。
+   位置一直留着，只是颜色透明，所以出现和消失都不会挤动内容。--sb 登记成颜色才能渐变；每个元素自己定值，里面嵌套的滚动区不跟着亮 */
+@property --sb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+* { --sb: transparent; scrollbar-width: thin; scrollbar-color: var(--sb) transparent; transition: --sb .45s; }
+.is-scrolling { --sb: var(--border-strong); transition: --sb .1s; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--sb); }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+}
+/* 选中文字：全站和人格「边界」里打字选中的颜色一样（主色 35%，字不变色）；
+   你说的话本身是绿气泡，选中改成同一个绿加深、白字（不然选中了看不出来） */
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.assist-you::selection, .assist-you *::selection { background: color-mix(in srgb, var(--accent) 45%, #000); color: #fff; }
+[hidden] { display: none !important; }
+.muted { color: var(--text-3); }
+.grow { flex: 1; }
+kbd {
+  font: 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 2px 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  color: var(--text-2);
+  background: var(--surface);
+}
+
+/* ---------- 图标 ---------- */
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  vertical-align: -3px;
+}
+.icon.fill { fill: currentColor; stroke: none; }
+.icon.lg { width: 20px; height: 20px; }
+
+/* ---------- 按钮 / 表单 ---------- */
+button, select, input, textarea { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: background .12s, border-color .12s, color .12s;
+}
+.btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
+.btn:focus-visible, .icon-btn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn:disabled, .icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
+.btn.danger-ghost { color: var(--danger); }
+.btn.danger-ghost:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+.btn.ghost:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
+.btn.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.icon-btn.on { background: var(--accent-soft); color: var(--accent); }
+.icon-btn.armed, .icon-btn.armed:hover:not(:disabled) { width: auto; padding: 0 10px; background: var(--danger); color: #fff; font-size: 12px; white-space: nowrap; }
+
+.split { display: inline-flex; position: relative; }
+.split > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split > .btn:nth-child(2) { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding: 0 7px; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+.kbd-in { margin-left: 2px; font-size: 10.5px; padding: 1px 4px; border-bottom-width: 1px; opacity: .85; }
+.tour-pop kbd, .steps-guide kbd { font-size: 11px; }
+.btn.recording { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+.btn.recording .rec-dot { border-radius: 2px; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.input, select.input, textarea.input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  min-width: 0;
+  transition: border-color .12s, box-shadow .12s;
+}
+textarea.input { height: auto; padding: 8px 10px; resize: vertical; width: 100%; line-height: 1.5; }
+.input:hover { border-color: var(--border-strong); }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input[type="number"].input { width: 96px; }
+input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.seg button {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.seg button:hover:not(:disabled) { color: var(--text); }
+.seg button.on { background: var(--seg-on); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }  /* 全站的切换：选中的是中性色亮块，和顶部导航协调 */
+.seg button:disabled { opacity: .4; cursor: not-allowed; }
+#win-seg button { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+/* 品牌：🤖 + 字标 + 产品标签，作为一个整体；右边一条细竖线把品牌和导航分开 */
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 14px;
+  margin-right: 2px;
+  border-right: 1px solid var(--border);
+  text-decoration: none;
+  color: var(--text);
+}
+.wordmark {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: .02em;  /* 中文粗体略放开一点更透气；英文才收紧 */
+  line-height: 1;
+}
+.brand-tag {
+  height: 20px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: .02em;
+}
+/* logo 就是 🤖 字符本身，用系统 emoji 字体画：和 GitHub、Notepad++ 里看到的一样 */
+.logo-mark {
+  font: 26px/1 "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+}
+.nav { display: flex; gap: 2px; }
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  text-decoration: none;
+  font-weight: 500;
+}
+.nav a:hover { background: var(--hover); color: var(--text); }
+.nav a.active { background: var(--surface-2); color: var(--text); }
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+.status-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.status-pill.busy { color: var(--warn); background: var(--warn-soft); }
+.status-pill.busy::before { background: var(--warn); animation: pulse 1s infinite; }
+.status-pill.rec { color: var(--danger); background: var(--danger-soft); }
+.status-pill.rec::before { background: var(--danger); animation: pulse 1s infinite; }

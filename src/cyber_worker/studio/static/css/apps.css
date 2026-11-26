@@ -1,0 +1,237 @@
+/* 应用页、自动运行、模型服务设置 */
+
+/* ---------- 应用页：应用总览（每个应用一张卡片）/ 应用首页（它的流程一张张卡片） ---------- */
+.apps-page { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 44px 28px 56px; }  /* 滚动条那一列一直留着：内容少不能滚时（切到只有一张卡片的标签）宽度不变，页面不跳 */
+/* 内容居中、限宽：宽屏上不铺满，两边留白 */
+.apps-inner { width: 100%; max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.apps-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.apps-head h1 { margin: 0; font-size: 26px; }
+.apps-head p { margin: 4px 0 0; font-size: 13px; }
+/* 页头只有主按钮 + ⋯（导出、删除收在 ⋯ 里，⋯ 放最后）；两个一样高，⋯ 是正方形 */
+.apps-head > .btn, .apps-head .more-group > .btn { height: 36px; }
+.apps-head .more-group > .btn { width: 36px; padding: 0; justify-content: center; }
+.apps-head .btn.primary { font-weight: 600; }
+.mp-avatar.lg { width: 44px; height: 44px; border-radius: 12px; font-size: 18px; }
+.crumbs { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-3); }
+.crumbs a { color: var(--text-2); text-decoration: none; }
+.crumbs a:hover { color: var(--text); }
+.app-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .app-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .app-grid { grid-template-columns: minmax(0, 1fr); } }
+.app-card { min-height: 156px; box-sizing: border-box; border-radius: 16px; }
+.app-card-flows { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-3); }
+.flow-tag { max-width: 136px; padding: 3px 10px; border-radius: 7px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-tag.t1 { background: var(--violet-soft); color: var(--violet); }
+.flow-tag.t2 { background: var(--teal-soft); color: var(--teal); }
+.flow-tag.t3 { background: var(--info-soft); color: var(--info); }
+.flow-tag.t4 { background: var(--orange-soft); color: var(--orange); }
+.flow-tag.more { padding-inline: 4px; color: var(--text-3); }
+.app-card, .flow-card {
+  display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 14px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none;
+  transition: border-color .12s, box-shadow .12s;
+}
+.app-card:hover, .flow-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+.app-card-head { display: flex; align-items: center; gap: 12px; }
+.app-card-head b { display: block; font-size: 16px; }
+.app-card-head small { display: block; font-size: 12px; color: var(--text-2); }
+.app-card-foot { display: flex; justify-content: space-between; margin-top: auto; font-size: 12px; }
+.small { font-size: 12px; line-height: 1.6; }
+.ok-text { color: var(--accent); }
+.bad-text { color: var(--danger); }
+/* 「新建应用」：和应用卡片一样大的虚线卡片，排在网格最后 */
+.app-card.app-new {
+  align-items: center; justify-content: center; gap: 8px; text-align: center;
+  background: transparent; border-style: dashed; border-color: var(--border-strong); color: var(--text-2);
+}
+.app-card.app-new:hover { border-color: var(--accent); box-shadow: none; }
+.app-card.app-new b { font-size: 14px; color: var(--text); }
+.app-card.app-new small { font-size: 12px; }
+.app-new-ico {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.center { text-align: center; }
+.apps-tools { display: flex; align-items: center; gap: 10px; }
+/* 应用首页右上角的「⋯」：删除这个应用 */
+.more-group { position: relative; }
+.app-menu { right: 0; left: auto; width: 200px; padding: 6px; }
+
+/* 带放大镜的搜索框（应用页） */
+.find-box {
+  display: flex; align-items: center; gap: 8px; width: 260px; height: 34px; box-sizing: border-box; padding: 0 10px;
+  border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+}
+.find-box:focus-within { border-color: var(--accent); }
+.find-box .icon { width: 15px; height: 15px; flex: none; }
+.find-box input { flex: 1; min-width: 0; border: none; outline: none; background: none; font: inherit; font-size: 13px; color: var(--text); }
+.flow-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.flow-card { gap: 10px; padding: 16px; }
+/* 同一行的卡片一样高：内容在上，按钮压到底部，几张卡片的按钮对齐 */
+.flow-main { flex: 1; }
+.flow-card { cursor: pointer; }
+.flow-name { font-size: 15px; font-weight: 600; color: var(--text); text-decoration: none; }
+.flow-desc-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.flow-desc-row .flow-desc { min-width: 0; }
+/* 名字、说明旁的小铅笔：鼠标移到卡片上才出现，点了原地编辑 */
+.pencil {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; padding: 0;
+  border: none; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; opacity: 0;
+}
+.pencil .icon { width: 14px; height: 14px; }
+.flow-card:hover .pencil, .pencil:focus-visible { opacity: 1; }
+.pencil:hover { background: var(--hover); color: var(--text); }
+.inline-edit { height: 30px; flex: 1; min-width: 0; font-size: 13px; }
+.inline-edit.name { font-size: 15px; font-weight: 600; max-width: 260px; }
+.flow-actions { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
+.flow-card.bad { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.flow-main { display: flex; flex-direction: column; gap: 8px; color: inherit; text-decoration: none; }
+.flow-title { display: flex; align-items: center; gap: 8px; }
+.flow-desc { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-desc-row { min-height: 24px; }
+/* 没有说明：平时什么都不显示，鼠标移到卡片上才出现「＋ 加一句说明」 */
+.add-desc {
+  padding: 0; border: none; background: none; font: inherit; font-size: 12px; color: var(--text-3);
+  cursor: pointer; opacity: 0;
+}
+.flow-card:hover .add-desc, .add-desc:focus-visible { opacity: 1; }
+.add-desc:hover { color: var(--accent); }
+.flow-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); }
+.run-state { font-size: 12px; white-space: nowrap; }
+.run-state.ok { color: var(--accent); }
+.run-state.bad { color: var(--danger); }
+.run-state.none, .run-state.stop { color: var(--text-3); }
+.flow-fail { font-size: 12px; color: var(--danger); text-decoration: none; }
+.flow-fail:hover { text-decoration: underline; }
+.flow-actions { display: flex; gap: 8px; }
+a.btn { text-decoration: none; }  /* 跳页面的按钮用 <a>，长得和按钮一样 */
+
+/* ---------------- 自动运行（应用页卡片） ---------------- */
+.badge.watch { background: var(--teal-soft); color: var(--teal); border: 0; font: inherit; font-size: 12px; }
+.badge.watch .icon { width: 12px; height: 12px; }
+.flow-meta .badge { margin-left: 8px; }
+.flow-card.auto { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
+
+/* ---------------- 选项卡片、示意小图（「监控」步骤和它下面的自动运行） ---------------- */
+
+/* 顶部「在盯 N 个」 */
+.watch-pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; margin-right: 6px;
+  border: 0; border-radius: 14px; background: var(--teal-soft); color: var(--teal); font: inherit; font-size: 12px; cursor: pointer;
+}
+.watch-pill .icon { width: 14px; height: 14px; }
+.watch-pill.paused { background: var(--surface-2); color: var(--text-3); }
+.watch-pill[hidden] { display: none; }
+/* 选项右边的小图：一看就知道这个选项说的是什么（小窗口、高亮的一行、红点、虚线框…） */
+.mini { flex: none; position: relative; width: 120px; height: 80px; border-radius: 8px; overflow: hidden;
+  background: var(--canvas-bg); box-shadow: inset 0 0 0 1px var(--border); }
+.mini i, .mini b { font-style: normal; }
+.mini-win { position: absolute; inset: 7px; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 5px; background: var(--surface); box-shadow: 0 0 0 1px var(--border-strong); }
+.mini-win.live { inset: 10px 10px 18px 24px; box-shadow: 0 0 0 2px var(--teal); }
+.mini-title { flex: none; height: 9px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.mini-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; padding: 5px 6px; }
+.mini-body.end { justify-content: flex-end; }
+.mini-line { display: block; flex: none; height: 6px; border-radius: 3px; background: var(--text-3); opacity: .55; }
+.mini-line.me { align-self: flex-end; background: var(--accent); opacity: .45; }
+.mini-row { display: flex; align-items: center; gap: 4px; padding: 2px 3px; border-radius: 3px; }
+.mini-row .mini-line { flex: 1; }
+.mini-av { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); opacity: .7; }
+.mini-badge { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); outline: 2px dashed var(--orange); outline-offset: 2px; }
+.mini-input { flex: none; margin-top: auto; height: 9px; border-radius: 3px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.mini-frame { position: absolute; border: 2px dashed var(--teal); background: var(--teal-soft); border-radius: 4px; }
+.mini-ptr { position: absolute; width: 13px; height: 15px; fill: var(--text); stroke: var(--surface); stroke-width: 1.2; stroke-linejoin: round; }
+.mini-ico { position: absolute; left: 6px; bottom: 4px; display: flex; color: var(--teal); }
+.mini-ico svg { width: 14px; height: 14px; }
+.mini-ico.big { inset: 0; align-items: center; justify-content: center; }
+.mini-ico.big svg { width: 38px; height: 38px; }
+.chip-x { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--text-2); cursor: pointer; }
+.chip-x:hover { background: var(--hover); color: var(--text); }
+.chip-x svg { width: 10px; height: 10px; }
+.read-blocks li.text { white-space: pre-line; }
+/* 谁说了什么：名字在上、内容在下 */
+.read-blocks li.said { flex-direction: column; gap: 2px; }
+.read-blocks li.said .text { white-space: pre-line; }
+.read-blocks li.said .image { color: var(--text-3); }
+.read-blocks .who, .auto-new .who { font-weight: 600; color: var(--text); }
+@media (max-width: 560px) {
+  .mini { width: 96px; height: 64px; }
+}
+
+
+
+/* ---------------- 自动运行（流程设置、运行页） ---------------- */
+.warn-text { color: var(--orange); }
+.auto-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.auto-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.auto-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.auto-status .dot.on { background: var(--accent); }
+.auto-status .dot.busy { background: var(--orange); }
+.auto-filter { align-self: flex-start; flex-wrap: wrap; }
+.auto-runs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.auto-run { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2);
+  border: 1px solid transparent; font-size: 12.5px; }
+.auto-run[data-shot] { cursor: pointer; }
+.auto-run[data-shot]:hover { border-color: var(--border-strong); }
+.auto-run.fresh { border-color: var(--teal); }
+.auto-run-head { display: flex; align-items: center; gap: 8px; }
+.auto-new { display: flex; flex-direction: column; gap: 4px; }
+.auto-new span { padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); white-space: pre-line; }
+
+/* 「监控」步骤下面的自动运行开关：一行，图标、名字、现在的情况、开关 */
+.auto-bar { margin-top: 16px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-lg);
+  background: var(--surface-2); border: 1px solid var(--border); transition: border-color .15s, background .15s; }
+.auto-bar.on { background: var(--teal-soft); border-color: color-mix(in srgb, var(--teal) 55%, var(--border)); }
+.auto-ico { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--surface); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--border); }
+.auto-bar.on .auto-ico { color: var(--teal); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 40%, transparent); }
+.auto-ico .icon { width: 17px; height: 17px; }
+.auto-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.auto-title b { font-size: 13.5px; }
+.auto-title small { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.auto-bar.on .auto-title small { color: var(--teal); }
+.input.num { width: 70px; height: 28px; }
+/* 已设置：青色对着画面上的监控区域框，橙色对着画面上的触发区域框：颜色、虚线边和图标都跟画面上的框一样 */
+.state-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px dashed currentColor; font-size: 12.5px; }
+.state-chip .icon { width: 13px; height: 13px; }
+.state-chip .chip-x { margin-right: -4px; color: inherit; opacity: .7; }
+.state-chip.area { color: var(--teal); background: var(--teal-soft); }
+.state-chip.sig { color: var(--orange); background: var(--orange-soft); padding-right: 6px; }
+
+/* 新手引导里的小示意图：一行几张，下面一个字 */
+.tour-pic { display: flex; justify-content: center; gap: 10px; margin: 12px 0 2px; }
+.tour-pic figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.tour-pic .mini { width: 96px; height: 64px; }
+.tour-pic .mini > * { zoom: .8; }
+.tour-pic figcaption { font-size: 12px; color: var(--text-2); }
+.tour-pic .good figcaption { color: var(--accent); }
+.tour-pic .bad figcaption { color: var(--danger); }
+.mini-row.me .mini-line { background: var(--teal); }
+.mini-row.ring { box-shadow: 0 0 0 1.5px var(--orange); border-radius: 3px; }
+
+/* 设置 › 模型服务：服务商（带官方 logo）、地址或密钥、模型，都是一列往下 */
+.llm { display: grid; gap: 16px; max-width: 520px; }
+.llm-f { display: grid; gap: 6px; }
+.llm-f > label { font-size: 13px; color: var(--text-2); display: flex; gap: 8px; align-items: baseline; }
+.llm-f > label a { color: var(--accent); font-size: 12px; text-decoration: none; }
+.llm-f > label a:hover { text-decoration: underline; }
+.llm-f > .input { height: 34px; width: 100%; box-sizing: border-box; }
+.llm .dd-trigger { height: 36px; }
+.llm .dd-trigger:disabled { cursor: default; opacity: .6; }
+.llm .dd-pop { right: 0; min-width: 0; max-height: min(420px, 60vh); }
+.llm-group { padding: 8px 10px 4px; font-size: 11px; color: var(--text-3); }
+.llm .prov-logo { width: 22px; height: 22px; flex: none !important; padding: 0; display: grid; place-items: center; border-radius: 6px;
+  background: #fff; border: 1px solid var(--border); }
+.llm .prov-logo img { width: 16px; height: 16px; display: block; }
+.llm .prov-logo.plain { background: var(--surface-2); color: var(--text-2); }
+.llm .prov-logo.plain svg { width: 15px; height: 15px; }
+.prov-name { display: flex; flex-direction: column; align-items: flex-start !important; gap: 1px !important; }
+.prov-name small { color: var(--text-3); font-size: 11px; }
+.llm .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+.llm-stat { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+.llm-stat.ok { color: var(--accent); }
+.llm-stat.ok::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.llm-stat.bad { color: var(--danger); }
+.llm-stat .icon { width: 14px; height: 14px; }

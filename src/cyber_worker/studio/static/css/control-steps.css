@@ -1,0 +1,40 @@
+/* 控制步骤、添加菜单的分组 */
+
+/* 控制步骤：里面的步骤往里缩，竖线连着；面板就是一句话，点带虚线的词改 */
+.step.in, .step-else { margin-left: calc(var(--d) * 26px); }
+.step.in::after, .step-else.in::after { content: ""; position: absolute; left: -1px; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.step.in.d2::after, .step-else.d2::after { left: -27px; width: 27px; background: linear-gradient(var(--border), var(--border)) left / 1px 100% no-repeat, linear-gradient(var(--border), var(--border)) right / 1px 100% no-repeat; }
+.step-else { position: relative; padding: 5px 8px 3px 44px; font-size: 12px; color: var(--text-3); list-style: none; }
+.step-fold { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.step-fold:hover { background: var(--hover); color: var(--text); }
+.step-fold .icon { width: 14px; height: 14px; transition: transform .12s; }
+.step-fold.closed .icon { transform: rotate(-90deg); }
+.ctl-say { font-size: 15px; line-height: 2.25; color: var(--text-2); margin: 6px 0 2px; }
+.ctl-tok { position: relative; display: inline-block; margin: 0 3px; padding: 0 0 1px; border: 0; border-bottom: 1px dashed var(--border-strong); background: none; color: var(--text); font: inherit; line-height: 1.5; cursor: pointer; }
+.ctl-tok:hover { border-bottom-style: solid; }
+.ctl-tok.key { color: var(--violet); border-bottom-color: var(--violet); }
+.ctl-tok.empty { color: var(--text-3); }
+.ctl-input { margin: 0 3px; padding: 0 2px; width: 12em; max-width: 100%; border: 0; border-bottom: 1px solid var(--violet); border-radius: 0; background: none; color: var(--violet); font: inherit; outline: none; }
+.ctl-input.num { width: 3.2em; text-align: center; }
+.ctl-dd { position: relative; display: inline-block; }
+.ctl-dd .dd-pop { min-width: 160px; line-height: 1.5; z-index: 5; }
+.ctl-now { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12.5px; color: var(--text-3); }
+.ctl-now i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.ctl-now.no i { background: var(--text-3); }
+.ctl-now b { font-weight: 500; color: var(--text-2); }
+.ctl-pick { margin-top: 6px; }
+/* 缩进和折叠按钮占了地方：控制步骤和里面的步骤，右边的按钮平时不占位，摘要写不下就换行 */
+.step.in .grip, .step.ctl .grip { display: none; }
+.step.in:not(:hover):not(.selected) .step-more, .step.ctl:not(:hover):not(.selected) .step-more { display: none; }
+.step.in .summary, .step.ctl .summary { white-space: normal; overflow: visible; }
+/* 添加步骤的菜单：折叠的组。收起时右边是组里步骤的小图标 */
+.fold-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.fold-head:hover, .fold-head:focus-visible { background: var(--hover); outline: none; }
+.fold-head b { font-weight: 500; }
+.fold-tail { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-3); }
+.fold-tail > .icon { width: 14px; height: 14px; transform: rotate(-90deg); }
+.fold-head.open .fold-tail > .icon { transform: none; }
+.fold-mini { display: flex; align-items: center; gap: 6px; }
+.fold-mini .icon { width: 14px; height: 14px; opacity: .85; }
+.fold-body { padding-bottom: 4px; }
+.fold-body .add-item { padding-left: 22px; }
