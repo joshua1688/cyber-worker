@@ -4,7 +4,7 @@
   外壳 链接 最多等几秒 脚本路径 → 每行一个 JSON：脚本 report() 的对象；网页标题变了再给一行 {"title"}。
 macOS 外壳是 studio/cover/headless.swift，编到 user_data/bin，路径经环境变量 ENV 交给下载子进程。
 Windows 外壳（WebView2）还没写：没有外壳时 available() 是 False，调用方自己退一步。
-只读公开网页：不带登录状态，不点按钮、不填表、不出声。
+公开网页：不带登录状态、不出声；一般只看，解析网页（parse_service.filled）会填链接、点「解析」。
 """
 from __future__ import annotations
 

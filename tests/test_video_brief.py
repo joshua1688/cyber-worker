@@ -86,7 +86,7 @@ def test_each_sentence_goes_to_the_shot_it_starts_in():
     from cyber_worker.flow.media.video_brief import assign
     shots = [Shot(1, 0, 3), Shot(2, 3, 7), Shot(3, 7, 9)]
     segs = [Segment(0.1, 1, "大家好，"), Segment(2.9, 4, "今天做红烧肉，"), Segment(3.2, 6, "先切肉。"), Segment(8, 9, "好了。")]
-    assert assign(shots, segs) == [["大家好，", "今天做红烧肉，"], ["先切肉。"], ["好了。"]]
+    assert [[x.text for x in g] for g in assign(shots, segs)] == [["大家好，", "今天做红烧肉，"], ["先切肉。"], ["好了。"]]
 
 
 def _video(path, colors, seconds_each=1.5, fps=20):
@@ -250,7 +250,7 @@ def test_video_summary_handles_cut_backs_even_at_the_end():
 
 def test_job_progress_lines_for_download_and_analysis():
     from cyber_worker.flow.live import job_progress
-    assert job_progress({"got": 24 << 20, "total": 53 << 20, "eta": 12}) == {"pct": 45, "text": "24 / 53 MB · 还要 12 秒"}
+    assert job_progress({"got": 24 << 20, "total": 53 << 20, "eta": 12}) == {"pct": 45, "text": "24 MB / 53 MB · 还要 12 秒"}
     assert job_progress({"got": 5 << 20, "total": 0, "eta": None}) == {"pct": None, "text": "5 MB"}
     assert job_progress({"pct": 62, "stage": "转文字", "eta": 61}) == {"pct": 62, "text": "正在转文字 · 还要 2 分钟"}
 
@@ -270,3 +270,21 @@ def test_analysis_meter_weights_shots_speech_and_finish():
     no_speech = Meter(lambda **kw: said.append(kw["progress"]), speech=False, clock=lambda: 0.0)
     no_speech.set("shots", 1.0, force=True)
     assert said[-1]["pct"] == round(0.6 / 0.7 * 90)
+
+
+def test_a_shot_is_split_by_speaker_and_marked_with_language_only():
+    """只写人说的话：不标情绪、不标背景音乐这类声音；不是主语种的句子标语种。"""
+    from cyber_worker.flow.media.video_brief import said_text, turns_of
+    said = [Segment(0.5, 2, "你好，", speaker=1, lang="中文"), Segment(2, 3, "吃了吗？", speaker=1, lang="中文"),
+            Segment(4, 5, "Yes.", speaker=2, lang="英文")]
+    turns = turns_of(said, "中文")
+    assert [(t["who"], t["text"], t["lang"]) for t in turns] == [(1, "你好，吃了吗？", ""), (2, "Yes.", "英文")]
+    assert said_text(turns) == "说话人1：你好，吃了吗？ 说话人2（英文）：Yes."
+    assert "张总（英文）：Yes." in said_text(turns_of(said, "中文", {"2": "张总"}))   # 认出名字的用名字
+    assert said_text(turns_of([Segment(0, 1, "好。")], "")) == "好。"          # 没分说话人：不写「说话人N」
+
+
+def test_model_tags_become_plain_words_and_music_junk_is_not_speech():
+    from cyber_worker.infra.speech.sense_voice import LANGS, junk, tag
+    assert tag("<|en|>", LANGS) == "英文" and tag("<|nospeech|>", LANGS) == "" and tag("", LANGS) == ""
+    assert junk("The.") and junk("。") and not junk("好的。")

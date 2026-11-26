@@ -45,7 +45,6 @@ CHOOSE = 3            # 退出码：网页里有好几个视频，等用户挑
 SNIFF_DIR = ".sniff"  # 挑视频用的缩略图放在视频目录下这个文件夹里
 CHUNK = 1 << 20
 TIMEOUT = 30
-TITLE_MAX = 60
 PAGE_MAX = 4 << 20         # 网页最多读这么多
 PROGRESS_EVERY = 1.0       # 进度最多每秒报一次
 MEDIA_EXT = (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".flv")
@@ -104,7 +103,7 @@ def link_key(url: str) -> str:
 def downloaded(folder: Path, url: str) -> tuple[Path, dict] | None:
     """这个链接之前下过、文件还在：(视频文件, 它的 .json)；没有 → None。"""
     key = link_key(url)
-    for meta_file in folder.glob(f"*/{library.INFO}") if folder.is_dir() else ():
+    for meta_file in (f / library.INFO for f in library.folders(folder) if (f / library.INFO).is_file()):  # 剧集里的各集也算
         try:
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -117,9 +116,7 @@ def downloaded(folder: Path, url: str) -> tuple[Path, dict] | None:
     return None
 
 
-def safe_name(title: str) -> str:
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "").strip(" .")
-    return re.sub(r"\s+", " ", name)[:TITLE_MAX] or "视频"
+safe_name = library.safe_name
 
 
 # 起名（同浏览器、下载工具的顺序）：服务器给的文件名（Content-Disposition）→ 网页标题 → 链接里有意义的名字
@@ -184,13 +181,31 @@ def _file_first(urls: list[str]) -> str | None:
 
 
 def page_media(html: str, base: str) -> list[str]:
-    """网页源码里的视频文件地址（og:video、<video>/<source> 的 src、写在脚本里的地址），按出现顺序、去重。"""
+    """网页源码里的视频文件地址（og:video、<video>/<source> 的 src、写在脚本里的地址），按出现顺序、去重。
+    播放页常把地址 base64 编码后写在脚本里（var url = "aHR0cHM6…"）：解得开、解出来是视频地址的也算。"""
     out: list[str] = []
-    for m in _PAGE_MEDIA.finditer(html.replace("\\/", "/")):  # 脚本里的 JSON 常把 / 写成 \/
+    text = html.replace("\\/", "/")  # 脚本里的 JSON 常把 / 写成 \/
+    for m in _PAGE_MEDIA.finditer(text + "".join(f'\n"{u}"' for u in _decoded(text))):  # 解开的地址按写在引号里的认
         raw = next(g for g in m.groups() if g)
         url = urllib.parse.urljoin(base, raw.replace("&amp;", "&"))
         if url.startswith(("http://", "https://")) and url not in out:
             out.append(url)
+    return out
+
+
+_B64 = re.compile(r"[\"'](aHR0c[A-Za-z0-9+/_-]{20,}={0,2})[\"']")  # 引号里、以「http」编码开头的 base64
+
+
+def _decoded(text: str) -> list[str]:
+    """网页里 base64 编码的地址解开（只解以 http 开头的，解不开、不是字的跳过）。"""
+    import base64
+    out = []
+    for m in _B64.finditer(text):
+        raw = m.group(1).replace("-", "+").replace("_", "/")
+        try:
+            out.append(base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
     return out
 
 
@@ -342,8 +357,8 @@ class Fetcher:
         speed = (got - g0) / (now - t0) if now > t0 else 0
         eta = round((total - got) / speed) if total and speed > 0 else None
         self.say(progress={"got": got, "total": total, "eta": eta})
-        mb = got / (1 << 20)
-        self.say(step=f"下载视频 {got * 100 // total}%（{mb:.0f} MB）" if total else f"下载视频（{mb:.0f} MB）")
+        done = library.size_text(got)
+        self.say(step=f"下载视频 {got * 100 // total}%（{done}）" if total else f"下载视频（{done}）")
 
     def _served_name(self, url: str) -> str:
         """服务器在 Content-Disposition 里给的文件名（只问响应头，不下内容）。"""
@@ -386,12 +401,13 @@ class Fetcher:
         ext = Path(path).suffix.lower() if path.lower().endswith(MEDIA_EXT) else ".mp4"  # m3u8 封装成 mp4
         folder = library.folder_for(self.out_dir, stem)  # 每个视频一个文件夹，文件夹名就是视频名
         folder.mkdir(parents=True, exist_ok=True)
-        got = download_direct(url, folder / f"{stem}{ext}", self.progress)
+        # 文件跟文件夹同名（同名的文件夹有 -2）：一个名字只认一个视频
+        got = download_direct(url, folder / f"{folder.name}{ext}", self.progress)
         title = lookup.result() if lookup else ""
         if title and safe_name(title) != stem:  # 下完再用网页标题起名（解析服务给的名字常是 player 之类）：文件夹和视频一起改
             named = library.folder_for(self.out_dir, safe_name(title))
             folder.rename(named)
-            got = (named / got.name).replace(named / f"{safe_name(title)}{got.suffix}")
+            got = (named / got.name).replace(named / f"{named.name}{got.suffix}")
         return got
 
     def _sniffed(self, url: str, urls: list[str] | None = None) -> str | None:
@@ -416,8 +432,14 @@ class Fetcher:
         services = [r["url"] for r in parse_service.load(self.services)] if self.services else []
         if not services:
             raise ValueError(ADD_SERVICE_TEXT)
-        pick, heights = parse_service.best(url, services, self.say)
+        checks: list[str] = []
+        said: list[str] = []
+        pick, heights = parse_service.best(url, services, self.say, checks, said)
         parse_service.remember(self.services, heights)
+        if pick is None and said and not checks:  # 解析网站自己说了为什么没解出来（次数用完、链接不对）
+            raise ValueError("；".join(said))
+        if pick is None and checks:  # 只有被人机验证挡住的：说清楚是哪个解析网页，助手换浏览器打开
+            raise ValueError(f"{parse_service.HUMAN_CHECK}：{checks[0]}")
         if pick is None:
             raise ValueError(NOT_FOUND_TEXT)
         self.title = self.title or pick.title

@@ -12,10 +12,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from cyber_worker.flow import run_trace
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/recordings")
-SIDECARS = (".json", ".jpg")
+SIDECARS = (".json", ".jpg", *run_trace.SIDECARS)  # 元数据、封面、过程记录
 
 
 def root_of(request: Request) -> Path:
@@ -42,7 +43,9 @@ def _item(root: Path, video: Path) -> dict:
             "seconds": meta.get("seconds"),
             "started": meta.get("started"), "reason": meta.get("reason"), "marks": meta.get("marks", []),
             "partial": bool(meta.get("partial")), "height": meta.get("height"), "width": meta.get("width"),
-            "thumb": video.with_suffix(".jpg").exists(), "bytes": video.stat().st_size}
+            "thumb": video.with_suffix(".jpg").exists(), "bytes": video.stat().st_size,
+            "trace": video.with_suffix(run_trace.TRACE).exists(),
+            "path": str(video)}  # 本机文件位置：「自动剪辑」把它交给助手，标题可能本身像一句命令
 
 
 LIVE_GRACE = 60  # 标着 partial 的录像这么多秒内写过：还在录
@@ -69,7 +72,7 @@ def list_recordings(request: Request):
             items += [_item(root, v) for v in day.glob("*.mp4") if _listed(v)]
     items.sort(key=lambda x: (x["day"], x["started"] or ""), reverse=True)
     rec = studio(request).app.config.recording
-    return {"items": items, "games": sorted({x["game"] for x in items}), "keep_days": rec.keep_days, "enabled": rec.enabled}
+    return {"items": items, "games": sorted({x["game"] for x in items}), "enabled": rec.enabled}
 
 
 @router.get("/video/{rid:path}")
@@ -83,6 +86,24 @@ def thumb(request: Request, rid: str):
     if not jpg.exists():
         raise HTTPException(404, "没有缩略图")
     return FileResponse(jpg, media_type="image/jpeg")
+
+
+@router.get("/trace/{rid:path}")
+def trace(request: Request, rid: str):
+    """这段录像的过程记录：你的原话、每一步怎么想的、做了什么、用了多久。"""
+    got = run_trace.load(_resolve(request, rid))
+    if got is None:
+        raise HTTPException(404, "这段录像没有过程记录（是加上这个功能以前录的）")
+    return got
+
+
+@router.get("/prompts/{rid:path}")
+def prompts(request: Request, rid: str, step: int):
+    """调试模式记下的：第 step 步发给模型的完整内容和模型原话。"""
+    got = run_trace.prompts_of(_resolve(request, rid), step)
+    if got is None:
+        raise HTTPException(404, "这一步没记完整内容：要先在 设置 › 通用 › 开发者 打开「调试模式」，之后录的才有")
+    return {"exchanges": got}
 
 
 @router.delete("/{rid:path}")
@@ -103,6 +124,22 @@ def reveal(path: Path) -> None:
         subprocess.Popen(["explorer", str(path)] if path.is_dir() else ["explorer", f"/select,{path}"])
     else:
         subprocess.Popen(["xdg-open", str(path if path.is_dir() else path.parent)])
+
+
+def open_default(path: Path) -> None:
+    """用系统给这类文件设的默认程序打开（macOS 一般是「预览」，Windows 一般是「照片」）。"""
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    elif sys.platform == "win32":
+        import os
+        os.startfile(str(path))
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+def downloads_dir() -> Path:
+    """用户的「下载」文件夹（macOS / Windows 都是 主目录/Downloads）。"""
+    return Path.home() / "Downloads"
 
 
 class RevealBody(BaseModel):

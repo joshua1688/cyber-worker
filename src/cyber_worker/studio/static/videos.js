@@ -3,12 +3,16 @@
 // 下载的视频能在文件夹中显示、删除。文件都在项目的 user_data 里（videos/、recordings/、exports/）。
 "use strict";
 
-const R = { items: [], games: [], keepDays: 7, enabled: true, game: "", open: null,
-            videos: [], queue: [], pop: false, failed: new Set() };
+const R = { items: [], games: [], enabled: true, game: "", open: null,
+            videos: [], queue: [], pop: false, failed: new Set(), series: "",  // series：点开的那部剧（剧集文件夹名）
+            edits: [],  // 剪好的视频（助手自动剪辑的结果，user_data/edits）
+            tab: (() => { try { const t = localStorage.getItem("cw.videoTab"); return t === "rec" || t === "cut" ? t : "dl"; } catch { return "dl"; } })() };
+// 三个标签：下载的视频（dl）/ 助手的录像（rec）/ 剪好的视频（cut），一次只看一块；记住上次看的那个
 
 const enc = (id) => id.split("/").map(encodeURIComponent).join("/");
-const videoUrl = (it) => (it.dl ? `/api/videos/file/${enc(it.id)}` : `/api/recordings/video/${enc(it.id)}`);
-const thumbUrl = (it) => (it.dl ? `/api/videos/thumb/${enc(it.id)}` : `/api/recordings/thumb/${enc(it.id)}`);
+const videoUrl = (it) => (it.cut ? `/api/edits/file/${enc(it.id)}` : it.dl ? `/api/videos/file/${enc(it.id)}` : `/api/recordings/video/${enc(it.id)}`);
+// 换过封面的带上换的时间：同一个地址浏览器会用缓存里的旧图
+const thumbUrl = (it) => (it.cut ? `/api/edits/thumb/${enc(it.id)}` : it.dl ? `/api/videos/thumb/${enc(it.id)}${it.cover_at ? `?v=${it.cover_at}` : ""}` : `/api/recordings/thumb/${enc(it.id)}`);
 const ACTIVE = new Set(["queued", "running", "choose"]);
 
 const clock = (sec) => clockText(Math.round(sec || 0));
@@ -21,14 +25,7 @@ function size(bytes) {
 const totalSize = (list) => size(list.reduce((n, it) => n + (it.bytes || 0), 0));
 // 清晰度按标准档位说（视频平台的叫法）：取短边和「长边 × 9/16」里大的那个，再归到最近的档位。
 // 竖屏 1080×1920 是 1080p；宽银幕 1280×590 按宽度算是 720p，不是 590p
-const TIERS = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
-const resOf = (it) => {
-  const w = it.width || 0, h = it.height || 0;
-  const line = Math.max(Math.min(w || h, h || w), Math.max(w, h) * 9 / 16);
-  if (!line) return "";
-  const tier = TIERS.reduce((best, t) => (Math.abs(t - line) < Math.abs(best - line) ? t : best));
-  return `${tier}p`;
-};
+const resOf = (it) => resLabel(it.width, it.height);
 
 function dayLabel(day) {
   const d = new Date(`${day}T00:00:00`), now = new Date();
@@ -44,22 +41,73 @@ const titleOf = (it) => (it.dl ? it.title : it.round == null ? `${it.title || it
 const fullTitle = (it) => (it.dl || it.round == null ? titleOf(it) : `${it.game} · ${titleOf(it)}`);
 
 async function load() {
-  const [r, v] = await Promise.all([api("GET", "/api/recordings"), api("GET", "/api/videos")]);
-  Object.assign(R, { items: r.items, games: r.games, keepDays: r.keep_days, enabled: r.enabled,
-                     videos: v.items.map((x) => ({ ...x, dl: true })) });
+  const [r, v, c] = await Promise.all([api("GET", "/api/recordings"), api("GET", "/api/videos"),
+                                       api("GET", "/api/edits").catch(() => ({ items: [] }))]);
+  Object.assign(R, { items: r.items, games: r.games, enabled: r.enabled,
+                     videos: v.items.map((x) => ({ ...x, dl: true })),
+                     edits: c.items.map((x) => ({ ...x, dl: true, cut: true })) });
   takeQueue(v.queue);
   if (R.game && !R.games.includes(R.game)) R.game = "";
   render();
 }
 
-// 卡片：清晰度是缩略图右上角的角标、时长在右下角；下面一行左边时间、右边大小
+// 卡片：清晰度是缩略图右上角的角标、时长在右下角；下面一行左边时间、右边大小。
+// 剪好的视频：时长是剪后的，下面一行左边「原片 9:43 · 剪掉 6 分 25 秒」
 function card(it, title) {
-  const res = resOf(it), part = watchedPart(it);
-  return `<button type="button" class="vid-card" data-open="${escapeHtml(it.id)}" data-dl="${it.dl ? 1 : ""}">
+  const res = it.cut ? "" : resOf(it), part = watchedPart(it);
+  const line = it.cut ? `<span class="vid-from">原片 ${clock(it.source_seconds)} · <em>剪掉 ${spanText(Math.max(0, Math.round(it.source_seconds || 0) - Math.round(it.seconds || 0)))}</em></span>`
+    : `<span>${whenOf(it)}</span>`;
+  return `<button type="button" class="vid-card" data-open="${escapeHtml(it.id)}" data-dl="${it.dl ? 1 : ""}" data-cut="${it.cut ? 1 : ""}">
       <span class="vid-thumb">${it.thumb ? `<img src="${thumbUrl(it)}" alt="" loading="lazy">` : ""}
         ${res ? `<span class="vid-res">${res}</span>` : ""}<span class="vid-dur">${clock(it.seconds)}</span>${part ? `<span class="vid-prog"><i style="width:${(part * 100).toFixed(1)}%"></i></span>` : ""}</span>
-      <span class="vid-meta"><b title="${escapeHtml(title)}">${escapeHtml(title)}</b><span class="vid-line"><span>${whenOf(it)}</span><span class="vid-size">${size(it.bytes)}</span></span></span>
+      <span class="vid-meta"><b title="${escapeHtml(title)}">${escapeHtml(title)}</b><span class="vid-line">${line}<span class="vid-size">${size(it.bytes)}</span></span></span>
     </button>`;
+}
+
+// ---------------- 剧集：一次抓了好几个的放在一个剧集文件夹里，视频页上叠成一张卡片，点开是各集 ----------------
+const natural = (a, b) => a.localeCompare(b, "zh", { numeric: true });
+// 下载的视频按剧集分组：单个视频一项，一部剧一项（放在它最新那一集的位置）
+function shelves() {
+  const out = [], seen = new Map();
+  for (const it of R.videos) {
+    if (!it.series) { out.push({ it }); continue; }
+    let s = seen.get(it.series);
+    if (!s) seen.set(it.series, s = { name: it.series, title: it.series_title || it.series, eps: [] }), out.push(s);
+    s.eps.push(it);
+  }
+  for (const s of seen.values()) s.eps.sort((a, b) => natural(a.id, b.id));
+  return out;
+}
+// 剧里的一集叫什么：去掉前面的剧名（「山野厨房 第2集」→「第2集」）
+const epName = (s, it) => it.title.startsWith(s.title) && it.title.length > s.title.length ? it.title.slice(s.title.length).trim() : it.title;
+// 看到哪一集：最近看过的那集；看完了就是下一集。都没看过 = 第一集（fresh）
+function nowEp(s) {
+  const watched = s.eps.map((it) => [it, watchOf(it)]).filter(([, w]) => w).sort((a, b) => b[1].at - a[1].at);
+  if (!watched.length) return { it: s.eps[0], fresh: true };
+  const [it, w] = watched[0], next = s.eps[s.eps.indexOf(it) + 1];
+  return w.done && next ? { it: next, fresh: false } : { it, fresh: false };
+}
+function seriesCard(s) {
+  const { it, fresh } = nowEp(s), part = watchedPart(it), res = resOf(s.eps[0]);
+  return `<button type="button" class="vid-card vid-stack" data-series="${escapeHtml(s.name)}">
+      <span class="vid-thumb">${s.eps[0].thumb ? `<img src="${thumbUrl(s.eps[0])}" alt="" loading="lazy">` : ""}
+        ${res ? `<span class="vid-res">${res}</span>` : ""}<span class="vid-count">${icon("layers")}${s.eps.length} 集</span>
+        ${part ? `<span class="vid-prog"><i style="width:${(part * 100).toFixed(1)}%"></i></span>` : ""}</span>
+      <span class="vid-meta"><b title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</b><span class="vid-line">
+        <span>${fresh ? whenOf(s.eps[s.eps.length - 1]) : `看到${escapeHtml(epName(s, it))}`}</span><span class="vid-size">${totalSize(s.eps)}</span></span></span>
+    </button>`;
+}
+// 点开的一部剧：一行「下载的视频 › 剧名 ｜ [N 集] [多大] [看到第几集]」，右边绿色「继续看」；点「下载的视频」回去。
+// 看到第几集的胶囊是绿的（和卡片进度条、继续看同一个绿），没看过就没有这一个。下面每集一张卡片
+function seriesView(s) {
+  const { it, fresh } = nowEp(s), ep = escapeHtml(epName(s, it));
+  const chips = [`${s.eps.length} 集`, totalSize(s.eps)].map((x) => `<span>${x}</span>`).join("")
+    + (fresh ? "" : `<span class="on">看到${ep}</span>`);
+  return `<div class="vid-crumb"><button type="button" class="vid-up" data-act="series-back">下载的视频</button>
+      <span class="vid-sep">${icon("chevron")}</span><h2 title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</h2>
+      <span class="vid-bar-sep"></span><span class="vid-chips">${chips}</span><span class="grow"></span>
+      <button type="button" class="btn primary vid-cont" data-open="${escapeHtml(it.id)}" data-dl="1">${icon("play")}${fresh ? `从${ep}开始看` : `继续看${ep}`}</button></div>
+    <div class="vid-grid">${s.eps.map((x) => card(x, epName(s, x))).join("")}</div>`;
 }
 
 function render() {
@@ -70,18 +118,31 @@ function render() {
     </div>` : "";
   const empty = `<div class="vid-empty">${icon("video")}<b>还没有视频</b>
       <p class="muted">${R.enabled ? "点右上角「下载视频」贴个链接；助手干活时也会自动录下来" : "点右上角「下载视频」贴个链接；自动录像关着，在 设置 › 录像与直播 里打开"}</p></div>`;
-  const downloads = R.videos.length ? `<div class="vid-sec"><h2>下载的视频</h2><small>${R.videos.length} 个 · ${totalSize(R.videos)}</small></div>
-      <div class="vid-grid">${R.videos.map((it) => card(it, it.title)).join("")}</div>` : "";
-  const recordings = R.items.length ? `<div class="vid-sec"><h2>助手的录像</h2><small>保留 ${R.keepDays} 天 · 共 ${totalSize(R.items)}</small></div>
-      ${chips}
+  const shelf = shelves(), open = shelf.find((x) => x.eps && x.name === R.series);
+  if (!open) R.series = "";  // 那部剧没了（删光了、挪走了）：回到列表
+  const none = (what) => `<div class="vid-empty">${icon("video")}<b>${what}</b></div>`;
+  const downloads = R.videos.length ? `<div class="vid-grid">${shelf.map((x) => (x.eps ? seriesCard(x) : card(x.it, x.it.title))).join("")}</div>`
+    : none("还没有下载的视频，点右上角「下载视频」贴个链接");
+  const recordings = R.items.length ? `${chips}
       ${days.map((day) => `<section class="vid-day"><h3>${dayLabel(day)}</h3><div class="vid-grid">
         ${shown.filter((it) => it.day === day).map((it) => card(it, R.games.length > 1 && !R.game ? fullTitle(it) : titleOf(it))).join("")}
-      </div></section>`).join("")}` : "";
+      </div></section>`).join("")}` : none(R.enabled ? "还没有录像，助手干活时会自动录下来" : "还没有录像：自动录像关着，在 设置 › 录像与直播 里打开");
+  const tab = R.tab === "rec" || R.tab === "cut" ? R.tab : "dl";
+  const meta = tab === "dl" ? `${shelf.length} 个 · 共 ${totalSize(R.videos)}` : tab === "cut" ? `${R.edits.length} 个 · 共 ${totalSize(R.edits)}`
+    : `${R.items.length} 个 · 共 ${totalSize(R.items)}`;
+  const edited = R.edits.length ? `<div class="vid-grid">${R.edits.map((it) => card(it, it.title)).join("")}</div>`
+    : none("还没有剪好的视频。跟助手说「把某个视频自动剪一下」，或者在视频的 ⋯ 里点「自动剪辑」，剪好的放在这里");
+  const tabs = `<div class="vid-tabs"><div class="show-tabs" role="tablist" aria-label="看哪一块">
+      ${[["dl", "下载的视频"], ["rec", "助手的录像"], ["cut", "剪好的视频"]].map(([k, t]) => `<button type="button" role="tab"
+        data-tab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${t}</button>`).join("")}</div>
+      <span class="vid-meta">${meta}</span></div>`;
+  // 点进一部剧：页面上只有这部剧的各集，标签收起（顶上一行「下载的视频 › 剧名」回去）
+  const content = open ? seriesView(open) : tabs + (tab === "dl" ? downloads : tab === "cut" ? edited : recordings);
   $("#vid-main").innerHTML = `<div class="apps-inner">
-    <div class="apps-head"><div><h1>视频</h1><p class="muted">下载的视频和助手干活的录像</p></div><span class="grow"></span>
+    <div class="apps-head"><div><h1>视频</h1></div><span class="grow"></span>
       <span class="dl-wrap"><button type="button" class="btn primary dl-open" data-act="dl-open">${dlFace()}<span class="dl-fill" aria-hidden="true">${dlFace()}</span></button>
         <div class="dl-pop" id="dl-pop" ${R.pop ? "" : "hidden"}></div></span></div>
-    ${downloads || recordings ? downloads + recordings : empty}
+    ${R.videos.length || R.items.length || R.edits.length ? content : empty}
   </div>`;
   hydrateIcons($("#vid-main"));
   renderPop(true);
@@ -99,7 +160,8 @@ function dlButton(active) {
   // 同时下好几个：按正在下的加起来算（知道大小的那几个），和浏览器同时下几个文件一样
   const sized = active.filter((q) => q.status === "running" && q.total);
   const total = sized.reduce((n, q) => n + q.total, 0);
-  let going = active.length > 0, p = total ? Math.min(1, sized.reduce((n, q) => n + q.got, 0) / total) : 0;
+  // 真在下（有字节进来）才动：还在网页里找视频、等你挑、排着队的都不算
+  let going = active.some((q) => q.status === "running" && q.got > 0), p = total ? Math.min(1, sized.reduce((n, q) => n + q.got, 0) / total) : 0;
   if (!going && dlWas && R.queue.some((q) => q.status === "done")) {  // 刚下完：满格留一下
     clearTimeout(dlHold);
     dlHold = setTimeout(() => { dlHold = null; dlButton(R.queue.filter((q) => ACTIVE.has(q.status))); }, DONE_HOLD);
@@ -124,26 +186,25 @@ function takeQueue(queue) {
 }
 
 // 网页里有好几个视频、等你挑：这一项换成勾选列表（默认勾上第一个，最长的那个）
-function pickOf(q) { return (R.picks ||= {})[q.id] ||= new Set([0]); }
+function pickOf(q) { return (R.picks ||= {})[q.id] ||= PickList.all(pickData(q)); }
 const pickData = (q) => ({ title: q.page_title, page: q.url, items: q.choices });
 
 function statusRow(q) {
   if (q.status === "choose") return `<div class="dl-pick" data-pick-id="${q.id}">${PickList.html(pickData(q), pickOf(q))}</div>`;
   const pct = q.total ? Math.floor((100 * q.got) / q.total) : 0;
   const eta = q.speed > 0 && q.total ? Math.max(1, Math.round((q.total - q.got) / q.speed)) : 0;
-  const st = q.status === "done" ? `<span class="dl-st ok">${icon("check")}</span>`
-    : q.status === "running" ? `<span class="dl-st ring" style="--p:${pct}%"><span>${pct}%</span></span>`
-    : q.status === "failed" ? `<span class="dl-st bad">${icon("alert")}</span>`
-    : q.status === "stopped" ? `<span class="dl-st wait">${icon("stop")}</span>`
-    : `<span class="dl-st wait">${icon("clock")}</span>`;
+  // 一行的样子同聊天里的下载卡片：左边是文件类型的小方块，在下的那一行整行就是进度条
   const who = q.by === "assistant" ? "助手下的" : "";  // 在聊天里叫助手下的：这里一样看得到、停得了
-  const sub = q.status === "done" ? [who, q.host, clock(q.seconds), q.height ? `${q.height}p` : ""]
-    : q.status === "running" ? [who, q.host, q.total ? `${size(q.got)} / ${size(q.total)}` : q.got ? size(q.got) : q.stage || "连接中", eta ? `还要 ${eta < 60 ? `${eta} 秒` : `${Math.round(eta / 60)} 分钟`}` : ""]
-    : q.status === "failed" ? [q.error] : q.status === "stopped" ? [who, q.host, "已停下"] : [who, q.host, "排队中"];
+  const sizes = q.total ? `${size(q.got)} / ${size(q.total)}` : q.got ? size(q.got) : q.stage || "连接中";
+  const left = eta ? `还要 ${eta < 60 ? `${eta} 秒` : `${Math.round(eta / 60)} 分钟`}` : "";
+  const sub = q.status === "done" ? escapeHtml([who, q.host, clock(q.seconds), q.height ? `${q.height}p` : ""].filter(Boolean).join(" · "))
+    : q.status === "running" ? (q.total ? `<b>${pct}%</b> · ` : "") + escapeHtml([who, sizes, left].filter(Boolean).join(" · "))
+    : q.status === "failed" ? `<span class="bad">${escapeHtml(q.error || "没下成")}</span>`
+    : escapeHtml([who, q.host, q.status === "stopped" ? "已停下" : "排队中"].filter(Boolean).join(" · "));
   const act = ACTIVE.has(q.status) ? `<button type="button" class="dl-act" data-stop="${q.id}" title="${q.status === "running" ? "停下" : "移除"}">${icon(q.status === "running" ? "stop" : "x")}</button>`
     : q.status === "done" ? `<button type="button" class="dl-act" data-reveal="${escapeHtml(q.file)}" title="在文件夹中显示">${icon("folder")}</button>` : "";
-  return `<div class="dl-it"><span class="dl-lead">${st}</span><div class="dl-n"><b title="${escapeHtml(q.url)}">${escapeHtml(q.name)}</b>
-      <small>${escapeHtml(sub.filter(Boolean).join(" · "))}</small></div>${act ? `<div class="dl-acts">${act}</div>` : ""}${q.status === "done" ? `<span class="dl-ok">下好了</span>` : ""}</div>`;
+  return `<div class="dl-it${q.status === "running" ? " going" : ""}" style="--p:${pct}%"><span class="dl-lead"><span class="dl-ft">MP4</span></span><div class="dl-n"><b title="${escapeHtml(q.url)}">${escapeHtml(q.name)}</b>
+      <small>${sub}</small></div>${act ? `<div class="dl-acts">${act}</div>` : ""}${q.status === "done" ? `<span class="dl-ok">下好了</span>` : ""}</div>`;
 }
 
 function recentRow(it) {
@@ -231,7 +292,7 @@ function marksHtml(it) {
 // 看到哪（视频平台的续播）：每个视频一条 {t 看到第几秒, d 总长, at}，存在这个浏览器里。
 // 看了不到 MIN_WATCH 秒不记；看到 DONE_AT 以后算看完（卡片满条，下次从头放）
 const WATCH_KEY = "cw.watch", MIN_WATCH = 10, DONE_AT = 0.95, WATCH_MAX = 500, SAVE_EVERY = 5;
-const watchKey = (it) => `${it.dl ? "v" : "r"}:${it.id}`;
+const watchKey = (it) => `${it.cut ? "c" : it.dl ? "v" : "r"}:${it.id}`;
 function watchedAll() {
   try { return JSON.parse(localStorage.getItem(WATCH_KEY)) || {}; } catch { return {}; }
 }
@@ -259,8 +320,129 @@ function savedVolume() {
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const SKIP = 5;  // ← → 一次跳几秒
 
-function openPlayer(it) {
+// 剧集里的下一集（不是剧集里的、已经是最后一集 = null）
+function nextEp(it) {
+  const s = it.dl && it.series ? shelves().find((x) => x.eps && x.name === it.series) : null;
+  return s ? s.eps[s.eps.indexOf(it) + 1] || null : null;
+}
+
+// ---------------- 过程记录（助手录像右边一栏） ----------------
+
+// 一件事做到哪一步：你的原话、插的话、每一步想了什么 / 做了什么 / 用了几秒，播到哪一步亮到哪一步，点一步跳过去。
+// 录像开始前（后台搜索、读网页，没有画面）单独一组，没有时间点。调试模式录的还能看每一步发给模型的完整内容。
+const TRACE_W = 340;
+function traceSide(dlg, it, v) {
+  const aside = document.createElement("aside");
+  aside.className = "tr";
+  aside.innerHTML = `<div class="tr-h">过程</div>`;
+  const body = dlg.querySelector(".vid-body"), wrap = document.createElement("div");
+  wrap.className = "tr-wrap";
+  body.before(wrap);
+  wrap.append(body, aside);
+  dlg.classList.add("traced");
+  const fitHeight = () => { aside.style.height = `${body.getBoundingClientRect().height}px`; };
+  new ResizeObserver(fitHeight).observe(body);
+  let tr = null, open = -1, cur = -2;
+  const secs = (x) => (x == null ? "—" : `${Math.round(x)} 秒`);
+  const total = (s) => (s.think_s || 0) + (s.act_s || 0);
+  const rate = (v) => (v == null ? "<b>—</b>" : `<b>${v}</b> tok/s`);
+  const more = (s, i) => `<div class="tr-more">想了 <b>${secs(s.think_s)}</b> · 动手 <b>${secs(s.act_s)}</b>
+    <br>读提示 ${rate(s.pre)} · 出字 ${rate(s.dec)}
+    ${s.prompts ? `<button type="button" class="tr-link" data-prompts="${i}">看发给模型的完整内容 ›</button>` : ""}</div>`;
+  const row = (s, i) => `<div class="tr-row${s.t == null ? " pre" : ""}${s.ok ? "" : " bad"}${i === open ? " open" : ""}" data-i="${i}" role="button" tabindex="0">
+    <span class="tm">${s.t == null ? "" : clock(s.t)}</span><span class="dd">${escapeHtml(s.did)}</span><span class="sec">${secs(total(s))}</span>
+    ${s.think ? `<span class="th">${escapeHtml(s.think)}</span>` : ""}${i === open ? more(s, i) : ""}</div>`;
+  const list = () => {
+    let h = "", before = false;
+    tr.steps.forEach((s, i) => {
+      if (s.t == null && !before && i === 0) { h += `<div class="tr-sep">录像开始前（在后台做的）</div>`; before = true; }
+      if (s.t != null && before) { h += `<div class="tr-sep">录像里</div>`; before = false; }
+      h += row(s, i);
+    });
+    return h;
+  };
+  const sum = () => { const t = tr.steps.reduce((a, s) => a + total(s), 0); return `${tr.steps.length} 步 · ${t >= 60 ? `${Math.floor(t / 60)} 分 ` : ""}${Math.round(t % 60)} 秒`; };
+  const draw = () => {
+    const talk = tr.talk.map((x) => `<div class="tr-talk"><em>${x.q ? "回答它的问题" : "做到一半插了一句"}</em><span>${escapeHtml(x.text)}</span></div>`).join("");
+    aside.innerHTML = `<div class="tr-h">过程<small>${sum()}</small></div><div class="tr-ask">${escapeHtml(tr.text)}</div>${talk}
+      <div class="tr-list">${list()}</div>${tr.answer ? `<div class="tr-ans"><b>${tr.status === "failed" ? "没做成" : "回答"}</b>${escapeHtml(tr.answer)}</div>` : ""}`;
+    cur = -2;
+    mark(true);
+  };
+  // 播到哪一步：最后一个开始时间不晚于现在的那步亮，自动滚到中间；进度条上那道刻度也亮
+  const mark = (scroll) => {
+    if (!tr) return;
+    const now = v.currentTime;
+    const at = tr.steps.reduce((k, s, i) => (s.t != null && s.t <= now + 0.05 ? i : k), -1);
+    if (at === cur) return;
+    cur = at;
+    aside.querySelectorAll(".tr-row").forEach((r) => r.classList.toggle("on", Number(r.dataset.i) === at));
+    dlg.querySelectorAll(".tr-tick").forEach((t) => t.classList.toggle("on", Number(t.dataset.i) === at));
+    const l = aside.querySelector(".tr-list"), on = aside.querySelector(".tr-row.on");
+    if (l && on && (scroll || !l.matches(":hover"))) l.scrollTo({ top: on.offsetTop - l.offsetTop - l.clientHeight / 2 + on.offsetHeight / 2, behavior: scroll ? "auto" : "smooth" });
+  };
+  const ticks = () => {
+    const dur = v.duration || it.seconds || 0, track = dlg.querySelector(".vid-track");
+    track.querySelectorAll(".tr-tick").forEach((t) => t.remove());
+    if (!dur) return;
+    tr.steps.forEach((s, i) => {
+      if (s.t == null || s.t > dur) return;
+      const t = document.createElement("i");
+      t.className = "tr-tick";
+      t.dataset.i = i;
+      t.style.left = `${(100 * s.t / dur).toFixed(2)}%`;
+      track.append(t);
+    });
+    cur = -2; mark(false);
+  };
+  // 调试模式记下的：这一步发给模型的全文和模型回的原话（一步里问了几次就有几份）
+  const textOf = (c) => (Array.isArray(c) ? c.map((p) => (p.type === "text" ? p.text : "[图片]")).join("\n") : String(c ?? ""));
+  const showPrompts = async (i) => {
+    const s = tr.steps[i];
+    aside.innerHTML = `<div class="tr-back"><button type="button" class="icon-btn" data-back title="回到过程">‹</button>第 ${i + 1} 步 · ${escapeHtml(s.did)}</div><div class="tr-code">正在读取…</div>`;
+    let got;
+    try { got = await api("GET", `/api/recordings/prompts/${enc(it.id)}?step=${i}`); } catch (e) { aside.querySelector(".tr-code").textContent = e.message; return; }
+    const asks = got.exchanges || [];
+    const sent = asks.map((x, k) => `${asks.length > 1 ? `━━ 第 ${k + 1} 次问 ━━\n` : ""}${(x.messages || []).map((m) => `# ${m.role}\n${textOf(m.content)}`).join("\n\n")}`).join("\n\n");
+    const said = asks.map((x, k) => `${asks.length > 1 ? `━━ 第 ${k + 1} 次问 ━━\n` : ""}${x.reply || ""}${(x.calls || []).length ? `\n\n${JSON.stringify(x.calls, null, 1)}` : ""}`).join("\n\n");
+    const tokens = asks.reduce((a, x) => a + (x.stats?.prompt || 0) + (x.stats?.cached || 0), 0);
+    const tab = (k) => {
+      aside.querySelectorAll(".tr-tabs button").forEach((b, n) => b.classList.toggle("on", n === k));
+      aside.querySelector(".tr-code").textContent = k ? said : sent;
+    };
+    aside.querySelector(".tr-back").insertAdjacentHTML("afterend", `<div class="tr-tabs"><button type="button" class="on">发给模型的</button><button type="button">模型回的</button>${tokens ? `<small>${tokens.toLocaleString()} 词元</small>` : ""}</div>`);
+    aside.querySelectorAll(".tr-tabs button").forEach((b, n) => b.addEventListener("click", () => tab(n)));
+    tab(0);
+  };
+  aside.addEventListener("click", (e) => {
+    if (e.target.closest("[data-back]")) { draw(); return; }
+    const p = e.target.closest("[data-prompts]");
+    if (p) { showPrompts(Number(p.dataset.prompts)); return; }
+    const r = e.target.closest(".tr-row");
+    if (!r || e.target.closest(".tr-more")) return;
+    const i = Number(r.dataset.i), s = tr.steps[i];
+    open = open === i ? -1 : i;  // 点一下展开这一步的用时，再点收起
+    if (s.t != null) { v.currentTime = s.t; v.play(); }
+    draw();
+  });
+  aside.addEventListener("keydown", (e) => {
+    const r = e.target.closest?.(".tr-row");
+    if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); r.click(); }
+  });
+  ["timeupdate", "seeked"].forEach((t) => v.addEventListener(t, () => mark(false)));
+  v.addEventListener("loadedmetadata", () => tr && ticks());
+  api("GET", `/api/recordings/trace/${enc(it.id)}`).then((got) => {
+    tr = got;
+    draw();
+    if (v.duration) ticks();
+  }).catch(() => { aside.innerHTML = `<div class="tr-h">过程</div><p class="tr-none">读不到这段录像的过程记录。</p>`; });
+  fitHeight();
+}
+
+// at：从第几秒开始放（图片查看器的「从这里开始播放」），不给就接着上次看到的地方
+function openPlayer(it, at) {
   closeDialogs();
+  let nx = nextEp(it), shelf = nx ? shelves().find((x) => x.eps && x.name === it.series) : null;
   R.open = it;
   const dlg = document.createElement("dialog");
   dlg.className = "vid-dialog play";
@@ -271,25 +453,29 @@ function openPlayer(it) {
       ${it.dl ? "" : `<button type="button" class="btn primary" data-act="share">分享</button>`}
       <span class="vid-more-wrap"><button type="button" class="icon-btn" data-act="more" title="更多" aria-haspopup="menu">${icon("more")}</button>
         <div class="menu vid-menu" role="menu" hidden>
+          ${it.cut ? `<button type="button" role="menuitem" data-act="review">核对剪了哪里</button>`
+    : `<button type="button" role="menuitem" data-act="autocut">自动剪辑</button>`}
           <button type="button" role="menuitem" data-act="reveal">在文件夹中显示</button>
-          ${it.dl ? `<button type="button" role="menuitem" data-act="rename">重命名</button>` : ""}
+          ${it.dl && !it.cut ? `<button type="button" role="menuitem" data-act="rename">重命名</button>` : ""}
           <button type="button" role="menuitem" data-act="delete" class="danger">删除</button>
         </div></span>
       <button type="button" class="icon-btn" data-act="close" title="关闭 (Esc)">${icon("x")}</button></div>
     <div class="vid-body"><div class="vid-stage"><video src="${videoUrl(it)}" autoplay playsinline></video><span class="vid-flash" hidden></span><span class="vid-resume" hidden></span></div>
     <div class="vid-bar">
-      <button type="button" class="icon-btn" data-act="play" title="播放 / 暂停（空格）">${icon("pause")}</button>
+      <button type="button" class="icon-btn" data-act="play" title="播放 / 暂停（空格）">${icon("pause-solid")}</button>
+      ${nx ? `<button type="button" class="icon-btn" data-act="next" title="下一集：${escapeHtml(epName(shelf, nx))}（Shift + N）">${icon("next-solid")}</button>` : ""}
       <div class="vid-track" data-act="track"><i class="vid-fill"></i>${it.dl ? "" : marksHtml(it)}</div>
       <span class="vid-time">0:00 / ${clock(it.seconds)}</span>
       <span class="vid-rate-wrap"><button type="button" class="vid-rate" data-act="rate" title="倍速（< >）" aria-haspopup="menu">1×</button>
         <div class="menu vid-menu vid-rates" role="menu" hidden>${RATES.map((r) =>
           `<button type="button" role="menuitemradio" data-rate="${r}">${r}×</button>`).join("")}</div></span>
-      <span class="vid-vol"><button type="button" class="icon-btn" data-act="mute" title="静音（M），↑ ↓ 或在画面上滚动调音量">${icon("volume")}</button>
+      <span class="vid-vol"><button type="button" class="icon-btn" data-act="mute" title="静音（M），↑ ↓ 或在画面上滚动调音量">${icon("volume-solid")}</button>
         <span class="vid-vpop"><span class="vid-vbox"><b class="vid-vnum">100</b><span class="vid-vtrack" data-act="volume"><i></i><b></b></span></span></span></span>
       <button type="button" class="icon-btn" data-act="full" title="全屏（F）">${icon("fullscreen")}</button>
     </div></div>`;
   document.body.append(dlg);
   hydrateIcons(dlg);
+  if (!it.dl && !it.cut && it.trace) traceSide(dlg, it, dlg.querySelector("video"));  // 助手的录像：右边一栏它这次是怎么做的
   const v = dlg.querySelector("video"), menu = dlg.querySelector(".vid-menu"), rates = dlg.querySelector(".vid-rates");
   // 倍速：选过的记住，下次打开还是这个速度
   const setRate = (r) => {
@@ -327,7 +513,7 @@ function openPlayer(it) {
     const pct = v.muted ? 0 : Math.round(v.volume * 100);
     dlg.querySelector(".vid-vnum").textContent = pct;
     vtrack.style.setProperty("--v", `${pct}%`);
-    dlg.querySelector("[data-act=mute]").innerHTML = icon(pct === 0 ? "volume-off" : pct < 50 ? "volume-low" : "volume");
+    dlg.querySelector("[data-act=mute]").innerHTML = icon(pct === 0 ? "volume-off-solid" : pct < 50 ? "volume-low-solid" : "volume-solid");
     try { localStorage.setItem("cw.videoVolume", String(v.volume)); localStorage.setItem("cw.videoMuted", v.muted ? "1" : "0"); } catch {}
   };
   const setVolume = (x) => { v.volume = Math.min(1, Math.max(0, Math.round(x * 100) / 100)); v.muted = v.volume === 0; };
@@ -366,14 +552,16 @@ function openPlayer(it) {
   const resume = dlg.querySelector(".vid-resume");
   let resumeTimer = 0, savedAt = 0;
   const save = () => { if (v.duration) remember(it, v.currentTime, v.duration); savedAt = v.currentTime; };
-  v.addEventListener("loadedmetadata", () => {
+  const resumeAt = () => {
+    if (at != null) { v.currentTime = Math.min(at, v.duration || at); return; }
     const w = watchOf(it);
     if (!w || w.done || w.t >= v.duration * DONE_AT) return;
     v.currentTime = w.t;
     resume.innerHTML = `已从 ${clock(w.t)} 继续<button type="button" data-act="restart">从头看</button>`;
     resume.hidden = false;
     resumeTimer = setTimeout(() => { resume.hidden = true; }, 5000);
-  }, { once: true });
+  };
+  v.addEventListener("loadedmetadata", resumeAt, { once: true });
   v.addEventListener("timeupdate", () => { if (Math.abs(v.currentTime - savedAt) >= SAVE_EVERY) save(); });
   v.addEventListener("pause", save);
   v.addEventListener("ended", save);
@@ -381,7 +569,7 @@ function openPlayer(it) {
     const dur = v.duration || it.seconds || 0;
     dlg.querySelector(".vid-fill").style.width = `${dur ? (100 * v.currentTime / dur).toFixed(2) : 0}%`;
     dlg.querySelector(".vid-time").textContent = `${clock(v.currentTime)} / ${clock(dur)}`;
-    dlg.querySelector("[data-act=play]").innerHTML = icon(v.paused ? "play" : "pause");
+    dlg.querySelector("[data-act=play]").innerHTML = icon(v.paused ? "play-solid" : "pause-solid");
   };
   ["timeupdate", "play", "pause", "loadedmetadata"].forEach((t) => v.addEventListener(t, sync));
   v.addEventListener("loadedmetadata", () => fit(v.videoWidth, v.videoHeight));
@@ -389,6 +577,28 @@ function openPlayer(it) {
   // 全屏：画面 + 进度条（vid-body；对话框本身不能全屏）铺满屏幕；双击画面、F 键、按钮都行，Esc 退出
   const stageBox = dlg.querySelector(".vid-body");
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : stageBox.requestFullscreen())?.catch?.(() => {});
+  // 下一集：就在这个播放器里换片子（不关窗口，全屏也不退出）；这一集的进度先记下，下一集接着它自己上次看到的地方
+  const goNext = () => {
+    if (!nx) return;
+    save();
+    clearTimeout(resumeTimer);
+    resume.hidden = true;
+    const name = epName(shelf, nx);
+    it = nx; at = undefined; savedAt = 0;
+    nx = nextEp(it); shelf = nx ? shelves().find((x) => x.eps && x.name === it.series) : null;
+    R.open = it;
+    const head = dlg.querySelector(".vid-head b");
+    head.textContent = head.title = fullTitle(it);
+    if (it.width > 0 && it.height > 0) fit(it.width, it.height); else fit(16, 9);
+    const btn = dlg.querySelector("[data-act=next]");
+    if (nx) btn.title = `下一集：${epName(shelf, nx)}（Shift + N）`; else btn.remove();
+    dlg.querySelector(".vid-fill").style.width = "0%";
+    dlg.querySelector(".vid-time").textContent = `0:00 / ${clock(it.seconds)}`;
+    v.addEventListener("loadedmetadata", resumeAt, { once: true });
+    v.src = videoUrl(it);
+    v.play().catch(() => {});
+    say(name);
+  };
   const fullIcon = () => { dlg.querySelector("[data-act=full]").innerHTML = icon(document.fullscreenElement ? "minimize" : "fullscreen"); };
   dlg.addEventListener("fullscreenchange", fullIcon);
   v.addEventListener("dblclick", full);
@@ -398,14 +608,21 @@ function openPlayer(it) {
     if (e.key === " ") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
     if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); full(); }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "N" && e.shiftKey && nx) { e.preventDefault(); goNext(); }
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); skip(e.key === "ArrowLeft" ? -SKIP : SKIP); }
     if (e.key === "<" || e.key === ">") { e.preventDefault(); step(e.key === "<" ? -1 : 1); }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); nudge(e.key === "ArrowUp" ? 1 : -1); }
     if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMute(); }
   };
+  // 空格在按钮上是松开时才按下去：也拦住，免得点过的按钮被空格再按一次
+  const onKeyUp = (e) => { if (dlg.open && e.key === " " && !e.target.closest?.("input")) e.preventDefault(); };
   document.addEventListener("keydown", onKey);
+  document.addEventListener("keyup", onKeyUp);
+  // 焦点留在画面上（同视频平台的播放器）：鼠标点按钮不把焦点拿走，按键时就不会冒出按钮、窗口的焦点框
+  dlg.addEventListener("mousedown", (e) => { if (e.target.closest("button") && !e.target.closest("input")) e.preventDefault(); });
   dlg.addEventListener("close", () => {
     document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keyup", onKeyUp);
     save();
     clearTimeout(resumeTimer);
     if (document.fullscreenElement === stageBox) document.exitFullscreen().catch(() => {});
@@ -435,19 +652,26 @@ function openPlayer(it) {
       v.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (v.duration || it.seconds || 0);
     }
     if (act === "close") dlg.close();
+    if (act === "next") goNext();
     if (act === "full") full();
     if (act === "share") { dlg.close(); openShare(it); }
-    const base = it.dl ? "/api/videos" : "/api/recordings";
+    const base = it.cut ? "/api/edits" : it.dl ? "/api/videos" : "/api/recordings";
+    // 自动剪辑：替你跟助手说一句，剪的过程和结果在聊天里；剪好的放进「剪好的视频」。
+    // 说文件位置不说标题：录像的标题是当时任务的原话（「打开 http://…」），模型会当成要做的事
+    if (act === "autocut") { menu.hidden = true; dlg.close(); window.Assistant?.say(it.path ? `把这个视频自动剪一下：${it.path}` : `把「${fullTitle(it)}」自动剪一下`); }
+    if (act === "review") { menu.hidden = true; dlg.close(); window.EditReview?.open(it.id); }
     if (act === "reveal") { menu.hidden = true; attempt(() => api("POST", `${base}/reveal`, { id: it.id })); }
     if (act === "rename") { menu.hidden = true; renameIn(dlg, it, v); }
     if (act === "delete") confirmClick(e.target.closest("button"), "确认删除？", async () => {
       await attempt(() => api("DELETE", `${base}/${enc(it.id)}`));
       dlg.close();
-      toast(it.dl ? "已删除这个视频" : "已删除这段录像");
+      toast(it.cut ? "已删除剪好的视频（原片没动）" : it.dl ? "已删除这个视频" : "已删除这段录像");
       attempt(load);
     });
   });
   dlg.showModal();
+  stageBox.tabIndex = -1;  // 打开时焦点放在画面上，不落到第一个按钮（⋯）上
+  stageBox.focus({ preventScroll: true });
 }
 
 // 改名：标题原地变成输入框，回车或点别处保存，Esc 取消；文件夹、文件一起改，看到哪的记录、正在放的位置都接上
@@ -563,15 +787,24 @@ $("#vid-main").addEventListener("click", (e) => {
     return;
   }
   if (act === "dl-go") return startDownload(oneLink($("#dl-text")?.value));
+  if (act === "series-back") { R.series = ""; return render(); }
+  const sb = e.target.closest("[data-series]");
+  if (sb) { R.series = sb.dataset.series; render(); return scrollTo({ top: 0 }); }
   if (act === "dl-stop-all") return attempt(() => api("POST", "/api/videos/stop", {}));
   if (b?.dataset.stop) return attempt(() => api("POST", "/api/videos/stop", { id: b.dataset.stop }));
   if (b?.dataset.again) return startDownload([b.dataset.again]);
   if (b?.dataset.reveal) return attempt(() => api("POST", "/api/videos/reveal", { id: b.dataset.reveal }));
+  const t = e.target.closest("[data-tab]");
+  if (t) {
+    R.tab = t.dataset.tab;
+    try { localStorage.setItem("cw.videoTab", R.tab); } catch { /* 记不住：下次默认看下载的视频 */ }
+    return render();
+  }
   const g = e.target.closest("[data-game]");
   if (g) { R.game = g.dataset.game; return render(); }
   const card = e.target.closest("[data-open]");
   if (card) {
-    const it = (card.dataset.dl ? R.videos : R.items).find((x) => x.id === card.dataset.open);
+    const it = (card.dataset.cut ? R.edits : card.dataset.dl ? R.videos : R.items).find((x) => x.id === card.dataset.open);
     if (it) openPlayer(it);
   }
 });
@@ -583,15 +816,53 @@ $("#vid-main").addEventListener("keydown", (e) => {
     startDownload(oneLink(e.target.value));
   }
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && R.pop && !$("dialog[open]")) openPop(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || $("dialog[open]") || document.querySelector(".va-lb")) return;
+  if (R.pop) openPop(false);
+  else if (R.series) { R.series = ""; render(); }  // 剧里：Esc 回到列表
+});
 document.addEventListener("click", (e) => { if (R.pop && clickedOutside(e, ".dl-wrap")) openPop(false); });
 
 connectEvents((ev) => {
   if (ev.type === "settings") { Settings.applyRemote(ev); attempt(load); }
   if (ev.type === "recording_saved") attempt(load);
   if (ev.type === "video_queue") attempt(refreshVideos);
+  if (ev.type === "edits") attempt(load);  // 助手剪好了一个：「剪好的视频」里马上有
 });
 
 $("#btn-tour").addEventListener("click", () => toast("右上角「下载视频」贴链接就能下；点一个视频就能播放，录像还能分享带水印的片段", "info"));
 
-attempt(load);
+// 从某个视频文件夹的某一秒开始放：图片查看器在视频页直接发事件，在别的页面跳过来带 ?play=文件夹&t=秒
+function playFolder(folder, at) {
+  const it = R.videos.find((x) => x.id.startsWith(`${folder}/`));
+  if (it) openPlayer(it, at); else toast("这个视频不在视频库里了，可能已经删掉", true);
+}
+addEventListener("cw:play", (e) => playFolder(e.detail.folder, e.detail.at));
+// 剪好的视频：切到「剪好的视频」标签并打开它（聊天卡片的「看剪后的」在视频页直接发事件，别的页面跳过来带 ?edit=）
+function playEdit(id) {
+  R.tab = "cut";
+  try { localStorage.setItem("cw.videoTab", "cut"); } catch { /* 记不住就算了 */ }
+  render();
+  const it = R.edits.find((x) => x.id === id);
+  if (it) openPlayer(it, 0); else toast("这个剪好的视频不在了，可能已经删掉", true);
+}
+addEventListener("cw:play-edit", (e) => attempt(async () => { await load(); playEdit(e.detail.id); }));
+
+attempt(async () => {
+  await load();
+  const q = new URLSearchParams(location.search);
+  if (["dl", "rec", "cut"].includes(q.get("tab"))) {  // 别处点「去视频页看」：直接到那个标签（不管上次停在哪个）
+    R.tab = q.get("tab");
+    try { localStorage.setItem("cw.videoTab", R.tab); } catch { /* 记不住就算了 */ }
+    history.replaceState(null, "", location.pathname);
+    render();
+  }
+  if (q.has("edit")) {  // 聊天里自动剪辑卡片的「看剪后的」：切到「剪好的视频」并打开它
+    history.replaceState(null, "", location.pathname);
+    playEdit(q.get("edit"));
+    return;
+  }
+  if (!q.has("play")) return;
+  history.replaceState(null, "", location.pathname);
+  playFolder(q.get("play"), Number(q.get("t")) || 0);
+});

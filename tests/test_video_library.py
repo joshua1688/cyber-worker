@@ -1,5 +1,6 @@
 """视频库：每个视频一个文件夹（英文固定名）；以前平铺的搬过去，brief.json 里的路径跟着改。"""
 import json
+from pathlib import Path
 
 from cyber_worker.flow.media import library
 
@@ -78,3 +79,110 @@ def test_videos_are_found_by_what_they_are_about(tmp_path):
 def test_a_transcript_of_noise_is_spotted():
     assert library.speech_poor({"shots": [{"text": "The.The.The.你。The。The.The.The.The."}]})
     assert not library.speech_poor({"shots": [{"text": "今天我准备去练臀，因为屁股太扁了"}, {"text": "这个动作太轻松了"}]})
+
+
+def test_a_second_video_with_the_same_name_gets_a_file_named_like_its_folder(tmp_path):
+    import json
+
+    from cyber_worker.flow.media import library
+    for name, file in (("徒步 (2)", "徒步 (2).mp4"), ("徒步 (2)-2", "徒步 (2).mp4")):   # 以前：第二个文件还叫原名
+        d = tmp_path / name
+        d.mkdir()
+        (d / file).write_bytes(b"x")
+        (d / "info.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "徒步 (2)-2" / "brief.json").write_text(
+        json.dumps({"video": str(tmp_path / "徒步 (2)-2" / "徒步 (2).mp4")}), encoding="utf-8")
+    library.migrate(tmp_path)
+    assert sorted(v.stem for v in library.videos(tmp_path)) == ["徒步 (2)", "徒步 (2)-2"]   # 一个名字认一个视频
+    brief = json.loads((tmp_path / "徒步 (2)-2" / "brief.json").read_text(encoding="utf-8"))
+    assert brief["video"].endswith("徒步 (2)-2/徒步 (2)-2.mp4")
+
+
+def test_resolution_label_follows_the_short_side_like_video_sites():
+    from cyber_worker.flow.media.library import res_label
+    assert res_label(402, 720) == "360p"      # 竖屏：看短边，不是高
+    assert res_label(1920, 1080) == "1080p" and res_label(1080, 1920) == "1080p"
+    assert res_label(1280, 590) == "720p"     # 太扁的宽屏按长边 16:9 折算
+    assert res_label(0, 0) == ""
+
+
+def _video(folder: Path, title: str = "") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{folder.name}.mp4").write_bytes(b"x")
+    (folder / "info.json").write_text(json.dumps({"title": title or folder.name}, ensure_ascii=False))
+    return folder / f"{folder.name}.mp4"
+
+
+def test_series_folders_hold_episodes_like_single_videos(tmp_path):
+    single = _video(tmp_path / "周末徒步")
+    series = library.make_series(tmp_path, "山野厨房", "山野厨房")
+    ep = _video(series / "山野厨房 第01集")
+    assert set(library.videos(tmp_path)) == {single, ep}
+    assert library.in_library(tmp_path, ep) and library.in_library(tmp_path, single)
+    assert not library.in_library(tmp_path, tmp_path / "山野厨房" / "x" / "y" / "z.mp4")
+    assert library.video_id(ep) == "山野厨房/山野厨房 第01集/山野厨房 第01集.mp4"
+    assert library.video_id(single) == "周末徒步/周末徒步.mp4"
+    assert library.series_of(ep) == series and library.series_of(single) is None
+    assert library.make_series(tmp_path, "周末徒步", "周末徒步").name == "周末徒步-2"   # 同名的是单个视频：不往里塞
+    renamed = library.rename(tmp_path, ep, "山野厨房 第02集", "山野厨房 第2集")       # 剧集里改名：还在剧集里
+    assert renamed.parent.parent == series
+    back = library.move_to(renamed, tmp_path)                                        # 拿出来单放：挪空的剧集文件夹删掉
+    assert back.parent.parent == tmp_path and not series.exists()
+
+
+def test_old_numbered_picks_are_grouped_into_a_series(tmp_path, monkeypatch):
+    for n in (1, 2, 3):
+        _video(tmp_path / f"臨時夫妻 第1-3集 ({n})")
+    _video(tmp_path / "别的 (1)")                                                    # 只有一个：不算一部剧
+    (tmp_path / "臨時夫妻 第1-3集 (2)" / "brief.json").write_text(json.dumps(
+        {"video": str(tmp_path / "臨時夫妻 第1-3集 (2)" / "臨時夫妻 第1-3集 (2).mp4")}, ensure_ascii=False))
+    monkeypatch.chdir(tmp_path.parent)                                               # 工作室给的是相对路径
+    assert library.group_numbered(Path(tmp_path.name)) == 3
+    series = tmp_path / "臨時夫妻"
+    assert library.series_title(series) == "臨時夫妻"
+    assert sorted(d.name for d in series.iterdir() if d.is_dir()) == ["臨時夫妻 第01集", "臨時夫妻 第02集", "臨時夫妻 第03集"]
+    ep2 = series / "臨時夫妻 第02集"
+    assert json.loads((ep2 / "brief.json").read_text())["video"] == str(ep2 / "臨時夫妻 第02集.mp4")
+    assert json.loads((ep2 / "info.json").read_text())["title"] == "臨時夫妻 第2集"
+    assert (tmp_path / "别的 (1)").is_dir()
+    assert library.series_name("【短剧】临时夫妻 第1-4集") == "临时夫妻"
+    assert library.series_name("纪录片（全12集）") == "纪录片"
+
+
+def test_series_names_drop_category_tags_and_status(tmp_path):
+    assert library.series_name("【華語成人AI-短劇】帶著女友被路人幹 [完結]") == "帶著女友被路人幹"
+    assert library.series_name("[字幕组]【纪录片】山野厨房 · 四季的餐桌 [完结] 第1-6集") == "山野厨房 · 四季的餐桌"
+    assert library.series_name("海贼王 更新中") == "海贼王" and library.series_name("剧名（全集）") == "剧名"
+    for keep in ("The END", "名字 (2024)", "「小白」的故事", "【只有标签】"):          # 名字的一部分、只有标签的：不动
+        assert library.series_name(keep) == keep
+
+
+def test_an_old_series_title_is_tidied_with_its_episodes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path.parent)
+    root = Path(tmp_path.name)
+    old = "【短剧】山野厨房 [完结]"
+    series = library.make_series(root, old, old)
+    ep = _video(series / f"{old} 第01集", f"{old} 第1集")
+    (ep.parent / "brief.json").write_text(json.dumps({"video": str(ep.resolve())}, ensure_ascii=False))
+    assert library.tidy_series(root) == 1
+    new = tmp_path / "山野厨房"
+    assert not (tmp_path / old).exists() and library.series_title(new) == "山野厨房"
+    folder = new / "山野厨房 第01集"
+    assert (folder / "山野厨房 第01集.mp4").exists()
+    assert json.loads((folder / "info.json").read_text())["title"] == "山野厨房 第1集"
+    assert json.loads((folder / "brief.json").read_text())["video"] == str(folder / "山野厨房 第01集.mp4")
+    assert library.tidy_series(root) == 0                                              # 改过的不再动
+
+
+def test_a_video_is_found_by_a_name_copied_with_different_quotes(tmp_path):
+    """模型抄名字时把 ’ 写成 '、没抄后面的 #话题：照样认回视频库里那一个；对上好几个就不猜。"""
+    from cyber_worker.flow.media import library
+    folder = tmp_path / "日常vlog 叫我去喝酒就Let’s go#已喝不欠"
+    folder.mkdir()
+    video = folder / f"{folder.name}.mp4"
+    video.write_bytes(b"x")
+    (folder / "info.json").write_text("{}")
+    assert library.by_name(tmp_path, "日常vlog 叫我去喝酒就Let's go#已喝不欠") == video
+    assert library.by_name(tmp_path, f"/somewhere/{folder.name.replace('’', chr(39))}.mp4") == video
+    assert library.by_name(tmp_path, "日常vlog 叫我去喝酒就Let's go") == video
+    assert library.by_name(tmp_path, "日常") is None

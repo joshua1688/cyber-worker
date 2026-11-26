@@ -2,7 +2,9 @@
 
 一个解析地址收一个视频链接，回一个视频文件地址：
   - 地址里有 {url} 就把编码后的链接填进去，没有就接在末尾（`https://parse.example.com/api?url=` + 链接）；
-  - 回来的可以是视频本身（跳转到视频文件）、带视频地址的 JSON，或放着视频的网页，三种都认。
+  - 回来的可以是视频本身（跳转到视频文件）、带视频地址的 JSON，或放着视频的网页，三种都认；
+  - 地址既没有 {url}、也不以 = 结尾的，是要填链接、点按钮的解析网页：在后台网页里自动填表、点「解析」（fill.js），
+    看点了以后出来的视频地址（sniff.js 报的、结果区的下载链接）。
 
 下载时（video_fetch 子进程里）所有地址一起解析：每个解出来的视频只读开头一小段，测连接时间（到第一个字节的毫秒数），
 用 PyAV 读分辨率；先挑最清楚的（按短边），一样清楚挑连接最快的。每个地址这次解出的清晰度记下来，设置页显示「上次解出」。
@@ -24,6 +26,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +34,31 @@ FILE = "parse_services.json"
 ENV = "CW_PARSE_FILE"          # 下载子进程从这里找解析地址列表
 CHECK_TIMEOUT = 8              # 设置页检测：连不上 8 秒就说
 PARSE_TIMEOUT = 20             # 下载时一个地址最多等这么久
+PLAY_WAIT = 12.0               # 源码里读不出时，播放页在后台网页里最多跑这么久
+PLAY_SETTLE = 2.0              # 播放器加载了视频以后这么久没有新的就收
+FILL_WAIT = 30.0               # 解析网页：填表、点解析、等结果，最多这么久
+FILL_SETTLE = 3.0              # 点了以后出来视频地址，这么久没有新的就收
+PROBE_FILLED = 8               # 点出来的地址读开头看是不是视频、多清楚，一个最多等这么久
+FILL_PROBES = 8                # 最多看几个（文件在前，再 m3u8，再没扩展名的链接）
+FILL_SCRIPT = Path(__file__).with_name("fill.js")
+NO_RESULT = 12.0               # 点了解析以后这么久还没出视频地址：不再等满 FILL_WAIT，看是不是被人机验证挡了
+HUMAN_CHECK = "解析网站要人机验证，后台过不去"  # 交给助手时它认这句话，换浏览器打开（验证那一步请用户来）
+
+
+class PageSaid(Exception):
+    """解析网页点了以后没出视频，只弹了一句提示（次数用完、链接不对）：原样报给用户。"""
+
+    def __init__(self, page: str, said: str):
+        super().__init__(f"解析网站（{page}）说：{said}")
+        self.page, self.said = page, said
+
+
+class HumanCheck(Exception):
+    """解析网页点了以后被人机验证挡住（后台网页里过不去）：page 是那个解析网页。"""
+
+    def __init__(self, page: str):
+        super().__init__(f"{HUMAN_CHECK}：{page}")
+        self.page = page
 PROBE_BYTES = 1 << 20          # 读视频开头这么多字节来测速度、读分辨率
 URL_MAX = 500
 _LOCK = threading.Lock()
@@ -176,9 +204,71 @@ def _json_media(data, is_media: Callable[[str], bool]) -> str | None:
     return min(found, key=lambda f: f[0])[1] if found else None
 
 
+def is_page(service: str) -> bool:
+    """解析服务是一个要填链接、点按钮的网页（不是「地址后面接上链接」的接口）：没写 {url}，也不以 = 结尾。"""
+    return "{url}" not in service and not service.rstrip().endswith("=")
+
+
+def filled(service: str, link: str, wait: float = FILL_WAIT) -> str | None:
+    """解析网页在后台网页里自动填表：把链接填进输入框、点「解析」，看点了以后出来的视频地址（sniff.js 报的、
+    结果区的下载链接），挑最清楚的那个。这个平台没有后台网页、没找到输入框 → None；
+    点了以后没出地址、网页上有人机验证 → HumanCheck（交给助手换浏览器打开）。"""
+    from cyber_worker.flow.media import headless, hls, sniff
+    from cyber_worker.flow.media.video_fetch import is_media_url
+    if not sniff.available():
+        return None
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as script:
+        script.write(f"window.__cwFill = {json.dumps(link)};\n{FILL_SCRIPT.read_text(encoding='utf-8')}\n"
+                     f"{sniff.SCRIPT.read_text(encoding='utf-8')}")
+    found: list[str] = []
+    went, last, check, lib, said = None, None, "", "", ""
+    said_at: float | None = None
+    try:
+        with closing(headless.run(service, Path(script.name), wait)) as rows:
+            for row in rows:
+                if found and last is not None and time.monotonic() - last >= FILL_SETTLE:
+                    break
+                if not found and went is not None and time.monotonic() - went >= NO_RESULT:
+                    break
+                if not found and said_at is not None and time.monotonic() - said_at >= FILL_SETTLE:
+                    break  # 网站说了原因，又没出地址：不用等满
+                if row is None:
+                    continue
+                if row.get("fill_failed"):
+                    return None
+                check = check or str(row.get("check") or "")
+                lib = lib or str(row.get("check_lib") or "")
+                if went is not None and row.get("said"):
+                    said, said_at = str(row["said"]), time.monotonic()  # 以最后一句为准
+                if row.get("filled"):
+                    went = time.monotonic()  # 点之前加载的（网页自己的背景视频、广告）不算
+                elif went is not None and row.get("url") and row["url"] not in found and row["url"] != link:
+                    found.append(str(row["url"]))
+                    last = time.monotonic()
+    finally:
+        Path(script.name).unlink(missing_ok=True)
+    files = [u for u in found if is_media_url(u) and not hls.is_hls(u)]
+    order = (files + [u for u in found if hls.is_hls(u)] + [u for u in found if not is_media_url(u)])[:FILL_PROBES]
+    if not order:
+        if went is not None and check:  # 真看到了验证框 / 滑块
+            raise HumanCheck(service)
+        if went is not None and said:  # 网站自己说了为什么（次数用完、链接不对）：照实说，不换浏览器白跑一趟
+            raise PageSaid(service, said)
+        if went is not None and lib:  # 什么都没弹，网页带着验证脚本：多半是它不声不响挡了
+            raise HumanCheck(service)
+        return None
+    with ThreadPoolExecutor(max_workers=len(order)) as pool:  # 好几个清晰度一起列出来：都读开头，挑最清楚的
+        probes = list(pool.map(lambda u: probe(u, timeout=PROBE_FILLED), order))
+    got = [(p, k, u) for k, (u, p) in enumerate(zip(order, probes, strict=True)) if p is not None]
+    return max(got, key=lambda x: (x[0].short, x[0].pixels, x[0].bitrate, -x[1]))[2] if got else None
+
+
 def ask(service: str, link: str, timeout: float = PARSE_TIMEOUT) -> tuple[str, str] | None:
-    """问一个解析地址：(视频文件地址, 标题)；解不出来 → None。"""
+    """问一个解析地址：(视频文件地址, 标题)；解不出来 → None。解析网页（要填链接点按钮）在后台自动填表。"""
     from cyber_worker.flow.media.video_fetch import PAGE_MAX, is_media_url, page_media, title_of
+    if is_page(service):
+        media = filled(service, link)
+        return (media, "") if media else None
     req = urllib.request.Request(_fill(service, link), headers={"User-Agent": _ua()})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -194,7 +284,23 @@ def ask(service: str, link: str, timeout: float = PARSE_TIMEOUT) -> tuple[str, s
     except ValueError:
         media = next((u for u in page_media(body, final) if is_media_url(u)), None)
         title = title_of(body)
+        if not media:  # 源码里读不出（地址被脚本加密、拼出来）：让播放页在后台网页里跑一遍，看播放器真正加载了哪个
+            media = played(final)
     return (media, title) if media else None
+
+
+def played(page: str, wait: float = PLAY_WAIT) -> str | None:
+    """解析服务的播放页在后台网页里跑起来以后，播放器加载的视频地址（文件优先，再 m3u8）；这个平台没有后台网页就 None。"""
+    from cyber_worker.flow.media import hls, sniff
+    from cyber_worker.flow.media.video_fetch import is_media_url
+    if not sniff.available():
+        return None
+    try:
+        found, _title = sniff.collect(page, wait=wait, settle=PLAY_SETTLE)
+    except (OSError, ValueError):
+        return None
+    urls = [f.url for f in sniff.usable(found) if is_media_url(f.url)]
+    return next((u for u in urls if not hls.is_hls(u)), urls[0] if urls else None)
 
 
 def probe(media: str, timeout: float = PARSE_TIMEOUT) -> Probe | None:
@@ -283,10 +389,21 @@ def _picture_remote(media: str, timeout: float) -> tuple[int, int, float]:
         return 0, 0, 0.0
 
 
-def best(link: str, services: list[str], say=lambda **kw: None) -> tuple[Candidate | None, dict[str, int]]:
-    """所有解析地址一起解析，按 Candidate.rank 挑最清楚的（短边 → 总像素 → 码率 → 连接快）。返回 (选中的, 每个地址解出的短边)。"""
+def best(link: str, services: list[str], say=lambda **kw: None,
+         checks: list[str] | None = None, said: list[str] | None = None) -> tuple[Candidate | None, dict[str, int]]:
+    """所有解析地址一起解析，按 Candidate.rank 挑最清楚的（短边 → 总像素 → 码率 → 连接快）。返回 (选中的, 每个地址解出的短边)。
+    被人机验证挡住的解析网页记进 checks，网站自己说了原因的记进 said。"""
     def one(service: str) -> Candidate | None:
-        got = ask(service, link)
+        try:
+            got = ask(service, link)
+        except HumanCheck as e:
+            if checks is not None:
+                checks.append(e.page)
+            return None
+        except PageSaid as e:
+            if said is not None:
+                said.append(str(e))
+            return None
         if not got:
             return None
         p = probe(got[0])

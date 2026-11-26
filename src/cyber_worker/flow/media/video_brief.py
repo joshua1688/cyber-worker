@@ -41,10 +41,17 @@ class Brief:
     grids: list[str] = field(default_factory=list)
     transcript: str = ""                                  # 文字稿文件
     speech: bool = False                                  # 有没有识别到说话
+    audio: list[dict] = field(default_factory=list)       # 一句句话和没人说话的声音（Segment 的字段）：按台词再核对说话人时用
+    speakers: dict = field(default_factory=dict)          # 认出名字的说话人：{"2": "张总"}；没认出的叫「说话人N」
+
+
+_SAY = threading.Lock()  # 转文字的线程也会报（台词先交出去）：一行一行地写，不交错
 
 
 def _say(**kw) -> None:
-    print(EVENT + json.dumps(kw, ensure_ascii=False), flush=True)
+    line = EVENT + json.dumps(kw, ensure_ascii=False)
+    with _SAY:
+        print(line, flush=True)
 
 
 def _frames(path: Path):
@@ -110,18 +117,66 @@ def audio_of(path: Path, rate: int) -> np.ndarray | None:
     return np.concatenate(parts) if parts else None
 
 
-def assign(shots: list[Shot], segments: list[Segment]) -> list[list[str]]:
+def assign(shots: list[Shot], segments: list[Segment]) -> list[list[Segment]]:
     """每句话按开始时间放进它所在的分镜（按 shots 的顺序，一个分镜一组）。"""
     starts = [s.start for s in shots]
-    out: list[list[str]] = [[] for _ in shots]
+    out: list[list[Segment]] = [[] for _ in shots]
     for seg in segments:
-        out[max(0, bisect_right(starts, seg.start) - 1)].append(seg.text)
+        if seg.text:
+            out[max(0, bisect_right(starts, seg.start) - 1)].append(seg)
     return out
 
 
 def spoken(shot: Shot, segments: list[Segment]) -> bool:
     """这个镜头里有没有人在说话（哪怕那句话是上一个镜头开始说的）。"""
-    return any(seg.start < shot.end and seg.end > shot.start for seg in segments)
+    return any(seg.text and seg.start < shot.end and seg.end > shot.start for seg in segments)
+
+
+def speaker_label(who: int, names: dict | None = None) -> str:
+    """说话人的叫法：认出名字用名字，没有就「说话人N」（转写工具的通用写法）。"""
+    names = names or {}
+    return str(names.get(str(who)) or names.get(who) or f"说话人{who}")
+
+
+def turns_of(said: list[Segment], main_lang: str, names: dict | None = None) -> list[dict]:
+    """一个镜头里的话按说话人切成几段（换人就是下一段），不是主语种时带上语种。"""
+    out: list[dict] = []
+    for x in said:
+        if out and out[-1]["who"] == x.speaker:
+            out[-1]["parts"].append(x)
+        else:
+            out.append({"who": x.speaker, "parts": [x]})
+    turns = []
+    for t in out:
+        parts = t["parts"]
+        langs = {p.lang for p in parts if p.lang and p.lang != main_lang}
+        turns.append({"who": t["who"], "name": speaker_label(t["who"], names) if t["who"] else "",
+                      "text": "".join(p.text for p in parts),
+                      "lang": next(iter(langs)) if len(langs) == 1 else ""})
+    return turns
+
+
+def turn_line(t: dict) -> str:
+    """「张总（英文）：……」「说话人1：……」：没分说话人就不写，主语种不加括号。"""
+    tags = t.get("lang") or ""
+    head = (t.get("name") or speaker_label(t["who"]) if t.get("who") else "") + (f"（{tags}）" if tags else "")
+    return f"{head}：{t['text']}" if t.get("who") else f"{head}{t['text']}"
+
+
+def said_text(turns: list[dict]) -> str:
+    """一个镜头的那段话（给人看、给模型看都是它）：几个人的话接着写。"""
+    return " ".join(turn_line(t) for t in turns)
+
+
+def fill(rows: list[dict], segments: list[Segment], names: dict | None = None) -> None:
+    """按一句句话写好每个镜头的那段话（text / turns / continued）；说话人改过以后再调一次就跟着变。"""
+    shots = [Shot(r["index"], r["start"], r["end"]) for r in rows]
+    langs = [x.lang for x in segments if x.text and x.lang]
+    main_lang = max(set(langs), key=langs.count) if langs else ""
+    for r, shot, said in zip(rows, shots, assign(shots, segments), strict=True):
+        turns = turns_of(said, main_lang, names)
+        r.update(text=said_text(turns), turns=turns, continued=not said and spoken(shot, segments))
+        r.pop("sounds", None)
 
 
 def clock(t: float) -> str:
@@ -142,7 +197,8 @@ def transcript_md(title: str, rows: list[dict], speech: bool) -> str:
         else:
             same = "，同一个镜头接着拍" if r.get("part", 0) > 1 else ""
             lines.append(f"## 镜头 {r['index']}（{span}{same}）")
-        lines.append(r["text"] or ("（接上一段）" if r.get("continued") else "（没有说话）"))
+        quiet = "（接上一段）" if r.get("continued") else "（没有说话）"
+        lines.append(r["text"] or quiet)
         lines.append("")
     return "\n".join(lines)
 
@@ -201,6 +257,8 @@ def make(video: Path, out: Path, stt: SpeechToText | None, say=lambda **kw: None
     meter = Meter(say, stt is not None)
     pool = ThreadPoolExecutor(1, thread_name_prefix="speech")
     heard = pool.submit(transcribe, video, stt, lambda f: meter.set("speech", f)) if stt is not None else None
+    if heard is not None:  # 文字一转完就交出去：按台词核对说话人和切分镜同时做，不用等画面
+        heard.add_done_callback(lambda f: f.exception() is None and say(heard=[asdict(x) for x in f.result()]))
 
     def frames():
         for t, img in _frames(video):
@@ -239,14 +297,13 @@ def make(video: Path, out: Path, stt: SpeechToText | None, say=lambda **kw: None
     if heard is not None:
         meter.set("speech", 1.0)
     meter.set("finish", 0.9, "整理文字稿", force=True)
-    lines = assign(shots, segments)
     rows = [{"index": s.index, "start": round(s.start, 2), "end": round(s.end, 2), "image": str(path_of.get(s.index, "")),
-             "text": "".join(said), "continued": not said and spoken(s, segments), "take": s.take, "part": s.part,
-             "repeat": s.repeat}
-            for s, said in zip(shots, lines, strict=True)]
+             "take": s.take, "part": s.part, "repeat": s.repeat} for s in shots]
+    fill(rows, segments)
     script = out / library.TRANSCRIPT
-    script.write_text(transcript_md(video.stem, rows, bool(segments)), encoding="utf-8")
-    brief = Brief(str(video), round(seconds, 2), rows, grids, str(script), bool(segments))
+    talk = any(x.text for x in segments)
+    script.write_text(transcript_md(video.stem, rows, talk), encoding="utf-8")
+    brief = Brief(str(video), round(seconds, 2), rows, grids, str(script), talk, [asdict(x) for x in segments])
     (out / library.BRIEF).write_text(json.dumps(asdict(brief), ensure_ascii=False, indent=1), encoding="utf-8")
     return brief
 

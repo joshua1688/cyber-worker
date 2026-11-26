@@ -15,7 +15,11 @@ import numpy as np
 class Segment:
     start: float      # 秒
     end: float        # 秒
-    text: str
+    text: str         # 人说的话（台词）
+    speaker: int = 0  # 第几个声音（按音色分，从 1 数，按第一次出现排）；0 = 没分（模型没下、只有一个人）
+    lang: str = ""    # 语种（中文 / 英文 / 粤语 / 日语 / 韩语）
+    sure: bool = True # 听音色归到这个人拿得准；拿不准的（太短、和别人也像）可以再按台词核对
+    pitch: float = 0.0  # 这句话的音高（基频 Hz，有声部分的中位数）；0 = 没量（没分说话人、量不出来）
 
 
 class SpeechUnavailable(RuntimeError):

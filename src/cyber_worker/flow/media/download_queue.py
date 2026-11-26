@@ -23,6 +23,8 @@ from contextlib import suppress
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from cyber_worker.flow.media import library
+
 EVENT = "@cw "
 FETCH_CMD = ["-m", "cyber_worker.flow.media.video_fetch"]
 ACTIVE = ("queued", "running", "choose")
@@ -46,6 +48,8 @@ class Item:
     by: str = "page"            # 谁下的：page 视频页 / assistant 助手
     referer: str = ""           # 从网页里找到的视频：下载时带上原网页
     hint: str = ""              # 起名用的网页标题（挑好的视频）
+    group: str = ""             # 同一个网页一起挑中的几项：同一个记号（助手等它们一起下完）
+    series: str = ""            # 一次抓了好几个：放进这个剧集文件夹（videos 下面的文件夹名），每个一个小文件夹
     choices: list = field(default_factory=list)  # 等用户挑的视频（sniff.Candidate.public()）
     page_title: str = ""        # 那个网页的标题（挑视频时显示）
     stage: str = ""             # 还没有字节数时在做什么（正在找视频）
@@ -96,15 +100,18 @@ class DownloadQueue:
         self.on_change()
         return [i.public() for i in added]
 
-    def follow(self, url: str, by: str = "assistant") -> Item:
-        """下这个链接，返回那一项（列表清掉了也照样能看它的结果）；已经在下或在排队就跟着那一项，不再下一份。"""
+    def follow(self, url: str, by: str = "assistant", series: str = "", episode: int = 0) -> Item:
+        """下这个链接，返回那一项（列表清掉了也照样能看它的结果）；已经在下或在排队就跟着那一项，不再下一份。
+        series：同一部剧一次下好几个，放进这个剧集文件夹（没有就建），episode 是第几集（起名「剧名 第01集」）。"""
         url = url.strip()
         with self._lock:
             have = next((i for i in self.items if i.url == url and i.status in ACTIVE), None)
             if have is None:
                 if not any(i.status in ACTIVE for i in self.items):
                     self.items = []
-                have = Item(url, by=by)
+                name = library.series_name(series) if series else ""
+                folder = library.make_series(self.out_dir, library.safe_name(name), name).name if name else ""
+                have = Item(url, by=by, series=folder, hint=f"{name} 第{episode:02d}集" if name and episode > 0 else "")
                 self.items.append(have)
                 self._kick()
         self.on_change()
@@ -120,11 +127,19 @@ class DownloadQueue:
             if not chosen:
                 raise ValueError("先勾一个要下的视频")
             page, title = item.url, item.page_title
+            # 挑了几个 = 一次抓了好几个：放进一个剧集文件夹（名字是网页标题去掉「第1-4集」），按卡片上的编号叫「剧名 第01集」
+            series = library.series_name(title or "网页视频") if len(chosen) > 1 else ""
+            width = max(2, len(str(len(item.choices))))
+            names = {c["url"]: (f"{series} 第{item.choices.index(c) + 1:0{width}d}集" if series else title) for c in chosen}
+            if series:
+                item.series = library.make_series(self.out_dir, library.safe_name(series), series).name
             first, *rest = chosen
-            item.url, item.referer, item.hint = first["url"], first.get("referer") or page, title
+            item.url, item.referer, item.hint = first["url"], first.get("referer") or page, names[first["url"]]
+            item.group = item.id
             item.status, item.choices, item.error = "queued", [], ""
             at = self.items.index(item) + 1
-            more = [Item(c["url"], by=item.by, referer=c.get("referer") or page, hint=title) for c in rest]
+            more = [Item(c["url"], by=item.by, referer=c.get("referer") or page, hint=names[c["url"]], group=item.id,
+                         series=item.series) for c in rest]
             self.items[at:at] = more
             self._kick()
         self.on_change()
@@ -175,7 +190,8 @@ class DownloadQueue:
     def _fetch(self, item: Item) -> None:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         extra = [*(["--referer", item.referer] if item.referer else []), *(["--title", item.hint] if item.hint else [])]
-        proc = subprocess.Popen([*self.cmd, item.url, str(self.out_dir), *extra],
+        out = self.out_dir / item.series if item.series else self.out_dir  # 剧集里的一集：下进剧集文件夹
+        proc = subprocess.Popen([*self.cmd, item.url, str(out), *extra],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, bufsize=1, start_new_session=True, env=self.env)
         item._proc = proc
@@ -195,7 +211,7 @@ class DownloadQueue:
                 self._progress(item, int(p.get("got") or 0), int(p.get("total") or 0))
             elif d := ev.get("done"):
                 p = Path(d["path"])
-                item.file, item.title = f"{p.parent.name}/{p.name}", d.get("title") or ""  # 视频编号：文件夹/文件名
+                item.file, item.title = library.video_id(p), d.get("title") or ""  # 视频编号：相对视频库
                 item.seconds, item.height = float(d.get("seconds") or 0), int(d.get("height") or 0)
                 item.got = item.total = int(d.get("bytes") or 0)
                 item._done = d

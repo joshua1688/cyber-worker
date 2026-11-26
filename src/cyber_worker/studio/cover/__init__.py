@@ -4,6 +4,8 @@
   单独的桌面空间，那时后台打开的程序读不到窗口，助手搬不动它；盖满屏幕的普通窗口没有这个问题。
 - 直播场景窗口（scene.swift）：放在一块专用虚拟屏上的只读页面（同 OBS 的浏览器源），录像和推流抓这块屏。
 - 后台网页（headless.swift）：macOS 外壳，看不见的网页里跑共用脚本（找视频 sniff.js、读标题 page_title.js），按行报回来。
+- 助手的浏览器（browser.swift）：助手打开网页用的独立浏览器（不碰用户的浏览器，每次全新）。界面（标签条、地址栏）
+  是各平台共用的 browser/chrome.html，外壳只管窗口和每个标签页的网页组件。
 """
 
 from __future__ import annotations
@@ -33,11 +35,14 @@ class Helper:
     exe: str
     bundle: str
     title: str
+    resources: tuple[Path, ...] = ()  # 一起放进 Contents/Resources 的文件（各平台共用的网页界面）
 
 
 COVER = Helper(HERE / "cover.swift", "赛博打工人全屏.app", "cover", "com.cyberworker.cover", "赛博打工人全屏")
 SCENE = Helper(HERE / "scene.swift", "赛博打工人直播画面.app", "scene", "com.cyberworker.scene", "赛博打工人直播画面")
 HEADLESS = Helper(HERE / "headless.swift", headless.APP, headless.EXE, "com.cyberworker.headless", "赛博打工人后台网页")
+BROWSER = Helper(HERE / "browser.swift", "赛博打工人浏览器.app", "browser", "com.cyberworker.browser", "赛博打工人浏览器",
+                 (HERE / "browser" / "chrome.html", HERE.parent.parent / "flow" / "media" / "sniff.js"))
 
 _building = threading.Lock()
 
@@ -47,7 +52,11 @@ def app_path(user_data: Path, helper: Helper = COVER) -> Path:
 
 
 def _source_hash(helper: Helper) -> str:
-    return hashlib.sha256(helper.source.read_bytes()).hexdigest()[:16]
+    """源码和要放进去的文件一起算：哪个变了都重编。"""
+    h = hashlib.sha256(helper.source.read_bytes())
+    for f in helper.resources:
+        h.update(f.read_bytes())
+    return h.hexdigest()[:16]
 
 
 def _plist(helper: Helper) -> bytes:
@@ -85,6 +94,10 @@ def install(user_data: Path, helper: Helper = COVER) -> bool:
                 subprocess.run(["swiftc", "-O", str(helper.source), "-o", str(app / "Contents/MacOS" / helper.exe)],
                                capture_output=True, timeout=COMPILE_TIMEOUT, check=True)
                 (app / "Contents/Info.plist").write_bytes(_plist(helper))
+                if helper.resources:
+                    (app / "Contents/Resources").mkdir()
+                    for f in helper.resources:
+                        shutil.copyfile(f, app / "Contents/Resources" / f.name)
                 subprocess.run(["codesign", "--force", "--sign", "-", str(app)],
                                capture_output=True, timeout=60, check=True)
                 if dest.exists():
@@ -113,8 +126,19 @@ def open_cover(user_data: Path, url: str, storage: dict[str, str]) -> bool:
     return True
 
 
+def cover_open(user_data: Path) -> bool:
+    """全屏窗口还开着没有（用 open 打开的，工作室手里没有它的进程：按可执行文件的路径找）。"""
+    if sys.platform != "darwin":
+        return False
+    exe = app_path(user_data) / "Contents/MacOS" / COVER.exe
+    try:
+        return subprocess.run(["pgrep", "-f", str(exe)], capture_output=True, timeout=3).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def install_all(user_data: Path) -> None:
-    for helper in (COVER, SCENE, HEADLESS):
+    for helper in (COVER, SCENE, HEADLESS, BROWSER):
         install(user_data, helper)
 
 

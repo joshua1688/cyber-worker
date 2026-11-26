@@ -1,0 +1,142 @@
+<!doctype html>
+<!--
+助手浏览器的界面（browser chrome）：标签条 + 工具栏（后退 / 前进 / 刷新、地址栏、「助手」标）。
+各平台共用这一份（macOS WKWebView、Windows WebView2），平台外壳只负责窗口、每个标签页的网页组件，和下面的消息。
+
+界面 → 外壳：post({op, ...})
+  ready                  界面加载好了（外壳随后发一次 state）
+  go {url}               当前标签页打开网址（网址由这里整理好：补 https://、不像网址的当搜索）
+  back / forward / reload / stop
+  new                    新标签页（空白）
+  select {tab} / close {tab}
+  handback               你操作完了，交还给助手（外壳去通知工作室）
+外壳 → 界面：CW.state({tabs: [{id, title, url, loading}], active, canBack, canForward})
+            CW.lent(true|false)  窗口交给你操作了（「助手」标换成「你在操作」+「交还给助手」）/ 交还了
+外壳在页面地址上带 ?os=mac|win：留出系统窗口按钮的位置（macOS 左上红绿灯，Windows 右上最小化 / 关闭）。
+-->
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+:root { --strip: #dee1e6; --tab: #fff; --tab-hover: #e8eaed; --bar: #fff; --field: #f1f3f4; --text: #1f1f1f; --text-2: #5f6368;
+  --line: #c4c7c5; --accent: #0f9f77; --accent-soft: rgba(15, 159, 119, .12); --focus: #1a73e8;
+  --font: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --strip: #202124; --tab: #35363a; --tab-hover: #2a2b2e; --bar: #35363a; --field: #202124;
+  --text: #e8eaed; --text-2: #9aa0a6; --line: #5f6368; --accent: #2fc98e; --accent-soft: rgba(47, 201, 142, .16); --focus: #8ab4f8;
+  color-scheme: dark; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--strip); color: var(--text); font: 12px/1 var(--font);
+  user-select: none; -webkit-user-select: none; cursor: default; }
+/* 标签条 */
+.strip { display: flex; align-items: flex-end; height: 38px; padding: 0 8px; gap: 0; }
+body.mac .strip { padding-left: 80px; }
+body.win .strip { padding-right: 140px; }
+.tab { position: relative; flex: 0 1 220px; min-width: 48px; height: 32px; display: flex; align-items: center; gap: 8px;
+  padding: 0 8px 0 12px; border-radius: 9px 9px 0 0; color: var(--text-2); }
+.tab:hover { background: var(--tab-hover); }
+.tab.on { background: var(--tab); color: var(--text); }
+.tab + .tab:not(.on)::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 1px; background: var(--line); }
+.tab.on + .tab::before, .tab:hover + .tab::before { display: none; }
+.tab .sel { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
+.tab .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab .spin { width: 12px; height: 12px; flex: none; border: 2px solid var(--line); border-top-color: var(--focus); border-radius: 50%;
+  animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.tab .dot { width: 12px; height: 12px; flex: none; border-radius: 3px; background: var(--line); opacity: .6; }
+.tab .x { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: none;
+  color: var(--text-2); font-size: 14px; line-height: 1; padding: 0; }
+.tab .x:hover { background: var(--tab-hover); color: var(--text); }
+.plus { flex: none; width: 28px; height: 28px; margin: 0 0 2px 4px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: none; color: var(--text-2); font-size: 18px; }
+.plus:hover { background: var(--tab-hover); }
+/* 工具栏 */
+.bar { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.bar button.i { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text); padding: 0; }
+.bar button.i:hover:not(:disabled) { background: var(--tab-hover); }
+.bar button.i:disabled { opacity: .35; }
+.bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.omni { flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; gap: 8px; margin: 0 6px; padding: 0 14px;
+  border-radius: 15px; background: var(--field); border: 1px solid transparent; }
+.omni:focus-within { background: var(--bar); border-color: var(--focus); }
+.omni svg { width: 13px; height: 13px; flex: none; color: var(--text-2); }
+.omni input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: 13.5px var(--font); user-select: text; -webkit-user-select: text; }
+.badge { flex: none; display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; margin-left: 2px; border-radius: 12px;
+  background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
+.badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.lent { background: rgba(245, 158, 11, .18); color: #f59e0b; }
+.give { flex: none; height: 26px; margin-left: 6px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--accent);
+  color: #06130e; font: 600 12px var(--font); }
+.give[hidden] { display: none; }
+</style></head>
+<body>
+<div class="strip" id="strip" role="tablist" aria-label="标签页"></div>
+<div class="bar">
+  <button class="i" id="back" title="后退" aria-label="后退"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button class="i" id="forward" title="前进" aria-label="前进"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <button class="i" id="reload" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>
+  <label class="omni"><svg viewBox="0 0 24 24" id="lock"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+    <input id="addr" aria-label="地址和搜索" placeholder="输入网址或搜索" spellcheck="false" autocomplete="off"></label>
+  <span class="badge" id="badge" title="助手自己的浏览器：每次都是全新的，不碰你的浏览器"><i></i><span id="who">助手</span></span>
+  <button class="give" id="give" hidden>交还给助手</button>
+</div>
+<script>
+"use strict";
+const SEARCH = "https://duckduckgo.com/?q=";
+const os = new URLSearchParams(location.search).get("os") || "";
+document.body.classList.add(os);
+const post = (msg) => {  // 各平台外壳的消息通道（和找视频的脚本同一套）
+  try { if (window.webkit) return window.webkit.messageHandlers.cw.postMessage(msg); } catch (e) {}
+  try { if (window.chrome && chrome.webview) return chrome.webview.postMessage(msg); } catch (e) {}
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let S = { tabs: [], active: null, canBack: false, canForward: false }, loading = false;
+
+// 地址栏里写的：像网址的补上 https://，不像网址的（有空格、没有点）当搜索
+function toUrl(text) {
+  const t = text.trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^(about|data):/i.test(t)) return t;
+  if (!/\s/.test(t) && (/^[^/]+\.[^/]{2,}/.test(t) || /^localhost(:\d+)?/.test(t))) return "https://" + t;
+  return SEARCH + encodeURIComponent(t);
+}
+
+function render() {
+  // 标签页本身是按钮，关闭的 × 放在它旁边：× 套在标签页里时，辅助功能「按标签页」会按到里面第一个按钮，把它关掉
+  const tabs = S.tabs.map((t) => `<div class="tab ${t.id === S.active ? "on" : ""}" role="presentation" title="${esc(t.title || t.url)}">
+      <button class="sel" role="tab" aria-selected="${t.id === S.active}" data-tab="${esc(t.id)}">${t.loading ? '<span class="spin"></span>' : '<span class="dot"></span>'}
+      <span class="t">${esc(t.title || t.url || "新标签页")}</span></button><button class="x" data-close="${esc(t.id)}" aria-label="关闭标签页">×</button></div>`).join("");
+  $("strip").innerHTML = tabs + '<button class="plus" id="new" title="新标签页" aria-label="新标签页">+</button>';
+  $("back").disabled = !S.canBack;
+  $("forward").disabled = !S.canForward;
+  const cur = S.tabs.find((t) => t.id === S.active);
+  if (document.activeElement !== $("addr")) $("addr").value = cur && !/^about:/.test(cur.url) ? cur.url : "";
+  $("lock").style.visibility = cur && cur.url.startsWith("https://") ? "visible" : "hidden";
+  loading = !!(cur && cur.loading);
+  $("reload").setAttribute("aria-label", loading ? "停止" : "刷新");
+  $("reload").title = loading ? "停止" : "刷新";
+  $("reload").innerHTML = loading ? '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>';
+}
+
+window.CW = { state(s) { S = s; render(); }, focusAddress() { $("addr").focus(); $("addr").select(); },
+  lent(on) { $("badge").classList.toggle("lent", on); $("who").textContent = on ? "你在操作" : "助手"; $("give").hidden = !on; } };
+
+document.addEventListener("click", (e) => {
+  const x = e.target.closest("[data-close]");
+  if (x) { e.stopPropagation(); return post({ op: "close", tab: x.dataset.close }); }
+  const tab = e.target.closest("[data-tab]");
+  if (tab) return post({ op: "select", tab: tab.dataset.tab });
+  if (e.target.closest("#new")) return post({ op: "new" });
+  if (e.target.closest("#back")) return post({ op: "back" });
+  if (e.target.closest("#forward")) return post({ op: "forward" });
+  if (e.target.closest("#reload")) return post({ op: loading ? "stop" : "reload" });
+  if (e.target.closest("#give")) return post({ op: "handback" });
+});
+$("addr").addEventListener("focus", () => $("addr").select());
+$("addr").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing && $("addr").value.trim()) { post({ op: "go", url: toUrl($("addr").value) }); $("addr").blur(); }
+  if (e.key === "Escape") { $("addr").blur(); render(); }
+});
+render();
+post({ op: "ready" });
+</script>
+</body></html>

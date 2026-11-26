@@ -42,3 +42,28 @@ def test_a_shell_that_hangs_is_stopped_at_the_deadline(tmp_path):
     t = time.monotonic()
     assert [r for r in headless.run("https://example.com/v", sniff.SCRIPT, 0.5, shell) if r] == []
     assert time.monotonic() - t < 0.5 + headless.SPARE + 1
+
+
+def test_several_videos_are_numbered_by_where_they_sit_on_the_page(tmp_path, monkeypatch):
+    """一部剧四集各在一个播放器（子页面）里：先加载出来的、长的都不算第一个，页面上第一个播放器才是第一集。"""
+    top = "https://example.com/show"
+    frames = [f"https://player.example.com/e/{k}" for k in ("ep1", "ep2", "ep3", "ep4")]
+    rows = [{"layout": frames, "page": top}]
+    for k in (4, 1, 3, 2):                                                      # 加载出来的先后是乱的
+        rows.append({"url": f"https://cdn.example.com/v/{k}.mp4", "how": "net", "page": frames[k - 1] + "/"})
+    found, _ = sniff.collect(top, path=_shell(tmp_path, rows), wait=3, settle=0.3)
+    length = {1: 250.4, 2: 226.7, 3: 242.4, 4: 252.5}                            # 第四集最长，第一、四集只差 2 秒
+    monkeypatch.setattr(sniff, "describe", lambda f, d: sniff.Candidate(
+        f.url, f.page, length[int(f.url[-5])], 1280, 720, 1, False, "", f.order))
+    got = sniff.candidates(found, tmp_path / "thumbs")
+    assert [c.url[-5] for c in got] == ["1", "2", "3", "4"]
+
+
+def test_same_player_near_same_length_is_one_video_in_two_qualities(tmp_path, monkeypatch):
+    found = [sniff.Found("https://cdn.example.com/a-720.mp4", "https://p/e/1", "net", (0, 0)),
+             sniff.Found("https://cdn.example.com/a-1080.mp4", "https://p/e/1", "net", (0, 1)),
+             sniff.Found("https://cdn.example.com/b.mp4", "https://p/e/2", "net", (1, 0))]
+    monkeypatch.setattr(sniff, "describe", lambda f, d: sniff.Candidate(
+        f.url, f.page, 100.0, 1920 if "1080" in f.url else 1280, 1080 if "1080" in f.url else 720, 1, False, "", f.order))
+    assert [c.url for c in sniff.candidates(found, tmp_path / "t")] == ["https://cdn.example.com/a-1080.mp4",
+                                                                         "https://cdn.example.com/b.mp4"]

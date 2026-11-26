@@ -15,7 +15,7 @@ from cyber_worker.flow.media.cover import shot_cover
 from cyber_worker.flow.media.download_queue import DownloadQueue
 from cyber_worker.flow.media.library import MEDIA_EXT
 from cyber_worker.studio.routes.edit import studio
-from cyber_worker.studio.routes.recordings import reveal
+from cyber_worker.studio.routes.recordings import downloads_dir, open_default, reveal
 
 router = APIRouter(prefix="/api/videos")
 
@@ -40,7 +40,7 @@ def queue_of(request: Request) -> DownloadQueue:
 def _resolve(request: Request, name: str) -> Path:
     root = root_of(request).resolve()
     path = (root / name).resolve()
-    if path.parent.parent != root or path.suffix.lower() not in MEDIA_EXT or not path.exists():
+    if not library.in_library(root, path) or path.suffix.lower() not in MEDIA_EXT or not path.exists():
         raise HTTPException(404, "这个视频不在了，可能已经删掉")
     return path
 
@@ -61,10 +61,13 @@ def _item(video: Path) -> dict:
     except (OSError, ValueError):
         meta = {}
     shots = shots_of(video)
-    return {"id": f"{video.parent.name}/{video.name}", "title": meta.get("title") or video.stem, "url": meta.get("url") or "",
+    series = library.series_of(video)
+    return {"id": library.video_id(video), "title": meta.get("title") or video.stem, "url": meta.get("url") or "",
+            "series": series.name if series else "", "series_title": library.series_title(series) if series else "",
             "seconds": meta.get("seconds"), "height": meta.get("height"), "width": meta.get("width"),
             "at": meta.get("at") or "", "bytes": video.stat().st_size, "thumb": library.cover_of(video).exists() or shots > 0,
-            "shots": shots}
+            "shots": shots, "path": str(video),
+            "cover_at": int(library.cover_of(video).stat().st_mtime) if library.picked_cover(video) else 0}
 
 
 @router.get("")
@@ -154,6 +157,8 @@ def brief_image(request: Request, rel: str):
 def thumb(request: Request, name: str):
     """封面：拆过分镜的用第一个有画面的分镜图，否则用下载时存的 cover.jpg。"""
     video = _resolve(request, name)
+    if library.picked_cover(video):
+        return FileResponse(library.cover_of(video), media_type="image/jpeg")
     shot = shot_cover(video.parent)
     if shot is not None:
         return FileResponse(shot, media_type="image/jpeg")
@@ -177,7 +182,7 @@ def rename(request: Request, name: str, body: RenameBody):
     except ValueError as e:
         raise HTTPException(409 if "下载" in str(e) else 400, str(e)) from e
     studio(request).hub.publish({"type": "video_queue"})  # 别的页面跟着刷新
-    return {"id": f"{new.parent.name}/{new.name}", "title": title}
+    return {"id": library.video_id(new), "title": title}
 
 
 def rename_video(root: Path, video: Path, title: str) -> Path:
@@ -198,19 +203,23 @@ def delete(request: Request, name: str):
     return {"ok": True}
 
 
-def remove_video(video: Path) -> None:
-    """删一个下载的视频和它的一切（页面的删除、助手的 video.delete 都走这里）：整个文件夹挪进废纸篓。"""
-    library.trash(video.parent)
+def remove_video(video: Path) -> Path | None:
+    """删一个下载的视频和它的一切（页面的删除、助手的 video.delete 都走这里）：整个文件夹挪进废纸篓。
+    返回它在废纸篓里的位置（撤销用；没有废纸篓、直接删了 = None）。"""
+    return library.trash(video.parent)
 
 
 class RevealBody(BaseModel):
     id: str | None = None   # 空 = 打开「下载的视频」文件夹
     folder: str | None = None  # 视频分析的结果文件夹（相对视频文件夹）
+    file: str | None = None    # 视频文件夹里的一个文件（分镜图、网格图）：在文件夹里选中它
 
 
 @router.post("/reveal")
 def reveal_route(request: Request, body: RevealBody):
-    if body.folder:
+    if body.file:
+        reveal(_image(request, body.file))
+    elif body.folder:
         path = _inside(request, body.folder)
         if not path.is_dir():
             raise HTTPException(404, "这个文件夹不在了，可能已经删掉")
@@ -222,3 +231,78 @@ def reveal_route(request: Request, body: RevealBody):
         root.mkdir(parents=True, exist_ok=True)
         reveal(root)
     return {"ok": True}
+
+
+def _image(request: Request, rel: str) -> Path:
+    """视频文件夹里的一张图（分镜图、网格图）。"""
+    path = _inside(request, rel)
+    if not path.is_file() or path.suffix.lower() not in IMAGE_EXT:
+        raise HTTPException(404, "这张图不在了，可能已经删掉")
+    return path
+
+
+def _video_of(request: Request, rel: str) -> Path:
+    """一张图所在的视频：视频库里「名字/……」那个文件夹里的视频文件。"""
+    root = root_of(request).resolve()
+    parts = Path(rel).parts
+    folder = root / parts[0] if parts else root
+    if parts[1:] and library.is_series(folder):  # 剧集里的一集：再往里一层
+        folder = folder / parts[1]
+    video = library.video_in(folder)
+    if video is None:
+        raise HTTPException(404, "这个视频不在视频库里了，可能已经删掉")
+    return video
+
+
+class FileBody(BaseModel):
+    file: str
+
+
+@router.post("/open-file")
+def open_file(request: Request, body: FileBody):
+    """用默认程序打开一张图（图片查看器的「用默认程序打开」）。"""
+    open_default(_image(request, body.file))
+    return {"ok": True}
+
+
+@router.post("/cover")
+def set_cover(request: Request, body: FileBody):
+    """把一张分镜图设为视频封面。"""
+    image = _image(request, body.file)
+    library.set_cover(_video_of(request, body.file), image)
+    studio(request).hub.publish({"type": "video_queue"})  # 视频页的卡片跟着换
+    return {"ok": True}
+
+
+class SaveItem(BaseModel):
+    file: str
+    name: str  # 存出来叫什么（不带扩展名）
+
+
+class SaveBody(BaseModel):
+    items: list[SaveItem]
+
+
+@router.post("/save-copy")
+def save_copy(request: Request, body: SaveBody):
+    """把几张图另存一份到「下载」文件夹；重名的加 -2、-3。返回存下的文件名。"""
+    import shutil
+
+    from cyber_worker.flow.media.video_fetch import safe_name
+    out = downloads_dir()
+    sources = [_image(request, it.file) for it in body.items]
+    saved = []
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        for src, it in zip(sources, body.items, strict=True):
+            stem = safe_name(it.name) or src.stem
+            dest = out / f"{stem}{src.suffix}"
+            k = 2
+            while dest.exists():
+                dest = out / f"{stem}-{k}{src.suffix}"
+                k += 1
+            shutil.copyfile(src, dest)
+            saved.append(dest.name)
+    except PermissionError as e:
+        raise HTTPException(403, "没有权限写「下载」文件夹：在系统的隐私设置里允许本程序访问「下载」文件夹") from e
+    return {"saved": saved}

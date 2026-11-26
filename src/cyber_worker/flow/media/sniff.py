@@ -7,7 +7,8 @@
 
   collect：在后台网页里跑脚本，收集地址（最多等 WAIT 秒；找到以后 SETTLE 秒没有新的就收）；
   find：去掉 HLS 的分片、DASH（.mpd，还下不了）、重复的；每个读出时长、清晰度、大小，截一张缩略图（PyAV）；
-        短于 MIN_SECONDS 的（广告、片头）不要；时长差不多的算同一个视频的几种清晰度，留最清楚的；长的排前面。
+        短于 MIN_SECONDS 的（广告、片头）不要；同一个播放器里时长差不多的算同一个视频的几种清晰度，留最清楚的；
+        按网页上的先后排（一部剧的几集：页面上第一个就是第一集），不按谁先加载出来、也不按长短。
 """
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ class Found:
     url: str
     page: str    # 在哪一层网页找到的（下载时当 Referer）
     how: str     # net：网络请求；tag：<video> 的地址；og：og:video；page：写在网页里的（播放器设置、属性、参数）
+    order: tuple = ()  # 在网页上的位置：(第几个播放器, 里面第几个, …, 找到的先后)；排序用
 
 
 @dataclass
@@ -51,6 +53,7 @@ class Candidate:
     bytes: int     # 大概多大（不知道 = 0）
     hls: bool
     thumb: str = ""  # 缩略图文件名（在 thumb_dir 里）
+    order: tuple = ()  # 在网页上的位置（Found.order）
 
     def public(self) -> dict:
         return asdict(self)
@@ -63,6 +66,7 @@ def available(path: str | None = None) -> bool:
 def collect(url: str, path: str | None = None, wait: float = WAIT, settle: float = SETTLE) -> tuple[list[Found], str]:
     """在后台网页里跑找视频的脚本：（找到的地址, 网页标题）。这个平台没有后台网页就是空的。"""
     found: dict[str, Found] = {}
+    layouts: dict[str, list[str]] = {}  # 每一层网页里的播放器，按页面上的先后
     title, last = "", None
     with closing(headless.run(url, SCRIPT, wait, path)) as rows:
         for row in rows:
@@ -70,12 +74,41 @@ def collect(url: str, path: str | None = None, wait: float = WAIT, settle: float
                 break
             if row is None:
                 continue
-            if row.get("url") and row["url"] not in found:
+            if isinstance(row.get("layout"), list) and row.get("page"):
+                layouts[str(row["page"])] = [str(x) for x in row["layout"]]
+            elif row.get("url") and row["url"] not in found:
                 found[row["url"]] = Found(row["url"], row.get("page") or url, row.get("how") or "")
                 last = time.monotonic()
             elif row.get("title"):
                 title = str(row["title"])
-    return list(found.values()), title
+    out = list(found.values())
+    for k, f in enumerate(out):
+        f.order = (*place(f.page, f.url, layouts), k)
+    return out, title
+
+
+BEYOND = 10**6  # 在页面上找不到位置的：排在找得到的后面
+
+
+def _same(url: str) -> str:
+    """比地址用：不管 http / https、结尾的斜杠。"""
+    u = urllib.parse.urlparse(url)
+    return (u.netloc + u.path).rstrip("/") + (f"?{u.query}" if u.query else "")
+
+
+def place(page: str, url: str, layouts: dict[str, list[str]]) -> tuple:
+    """一个视频地址在最外层网页上的位置：它所在的那层网页在上一层里是第几个播放器，一层层往外数，最后是它在自己那层里第几个。
+    不在任何一层的列表里 = 最外层（空）。"""
+    def frame_at(p: str, depth: int) -> tuple:
+        if depth > 5:
+            return ()
+        for parent, items in layouts.items():
+            keys = [_same(x) for x in items]
+            if _same(p) in keys and _same(parent) != _same(p):
+                return (*frame_at(parent, depth + 1), keys.index(_same(p)))
+        return ()
+    own = [_same(x) for x in layouts.get(page, [])]
+    return (*frame_at(page, 0), own.index(_same(url)) if _same(url) in own else BEYOND)
 
 
 def _kind(url: str) -> str:
@@ -158,7 +191,7 @@ def describe(f: Found, thumb_dir: Path) -> Candidate | None:
     except Exception:  # noqa: BLE001 —— 打不开就不列
         return None
     size = int(bandwidth * seconds / 8) if is_hls else _size(f.url, f.page)
-    return Candidate(f.url, f.page, round(seconds, 1), w, h, size, is_hls, thumb.name if ok else "")
+    return Candidate(f.url, f.page, round(seconds, 1), w, h, size, is_hls, thumb.name if ok else "", f.order)
 
 
 def find(url: str, thumb_dir: Path, path: str | None = None, say=lambda **kw: None) -> tuple[list[Candidate], str]:
@@ -168,20 +201,23 @@ def find(url: str, thumb_dir: Path, path: str | None = None, say=lambda **kw: No
 
 
 def candidates(found: list[Found], thumb_dir: Path, say=lambda **kw: None) -> list[Candidate]:
-    """一堆视频地址 → 能挑的视频：去掉分片、短片，同一个视频的几种清晰度留最清楚的，长的在前。"""
+    """一堆视频地址 → 能挑的视频：去掉分片、短片，同一个视频的几种清晰度留最清楚的，按网页上的先后排。
+    没有位置的（读网页源码找到的）照给进来的先后。"""
     picks = usable(found)
     if not picks:
         return []
     thumb_dir.mkdir(parents=True, exist_ok=True)
     _prune(thumb_dir)
-    say(step=f"找到 {len(picks)} 个视频地址，正在看清楚")
+    say(step=f"找到 {len(picks)} 个视频，正在读取每个视频的时长和清晰度")
     with ThreadPoolExecutor(max_workers=min(6, len(picks))) as pool:
         got = [c for c in pool.map(lambda f: describe(f, thumb_dir), picks) if c and c.seconds >= MIN_SECONDS]
     kept: list[Candidate] = []
-    for c in sorted(got, key=lambda c: (-min(c.width, c.height), -c.bytes)):  # 同一个视频：留最清楚的
-        if not any(abs(c.seconds - k.seconds) <= SAME_SECONDS for k in kept):
+    # 同一个视频的几种清晰度：同一个播放器（同一层网页）里时长差不多的，留最清楚的；不同播放器里长度相近的是不同的几集
+    for c in sorted(got, key=lambda c: (-min(c.width, c.height), -c.bytes)):
+        if not any(abs(c.seconds - k.seconds) <= SAME_SECONDS and c.referer == k.referer for k in kept):
             kept.append(c)
-    return sorted(kept, key=lambda c: -c.seconds)
+    first = {id(c): k for k, c in enumerate(got)}
+    return sorted(kept, key=lambda c: (c.order or (BEYOND,), first[id(c)]))
 
 
 def _prune(folder: Path, age: float = 86400) -> None:

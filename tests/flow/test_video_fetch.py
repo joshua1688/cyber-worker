@@ -377,7 +377,9 @@ def test_a_page_with_several_videos_waits_for_a_pick_then_downloads_the_chosen(t
         "        {'url': 'https://x/a.mp4', 'referer': url, 'seconds': 40},\n"
         "        {'url': 'https://x/b.m3u8', 'referer': url, 'seconds': 30}]})\n"
         "    sys.exit(3)\n"
-        "assert sys.argv[3:] == ['--referer', 'https://x/page', '--title', '周末徒步专题'], sys.argv\n"
+        "assert sys.argv[3:5] == ['--referer', 'https://x/page'], sys.argv\n"
+        "assert sys.argv[5:] in (['--title', '周末徒步专题 第01集'], ['--title', '周末徒步专题 第02集']), sys.argv\n"
+        "assert out.endswith('/周末徒步专题'), out\n"
         "say(done={'path': out + '/' + url[-5:] + '/v.mp4', 'title': 'v', 'seconds': 40, 'height': 720, 'bytes': 9})\n")
     q = DownloadQueue(tmp_path, cmd=[sys.executable, str(fake)])
     item = q.follow("https://x/page", by="page")
@@ -389,3 +391,88 @@ def test_a_page_with_several_videos_waits_for_a_pick_then_downloads_the_chosen(t
     while any(i.status != "done" for i in q.items) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert [(i.url, i.status) for i in q.items] == [("https://x/a.mp4", "done"), ("https://x/b.m3u8", "done")]
+    assert (tmp_path / "周末徒步专题" / "series.json").is_file()   # 一次抓了两个：放进一个剧集文件夹
+    assert [i.file for i in q.items] == ["周末徒步专题/a.mp4/v.mp4", "周末徒步专题/.m3u8/v.mp4"]
+
+
+def test_several_videos_picked_from_one_page_get_their_own_names(tmp_path):
+    import sys
+
+    from cyber_worker.flow.media.download_queue import DownloadQueue, Item
+    q = DownloadQueue(tmp_path, cmd=[sys.executable, "-c", "import time; time.sleep(30)"])
+    page = Item("https://x/page", status="choose", page_title="徒步记录 第1-3集",
+                choices=[{"url": "https://x/1.mp4"}, {"url": "https://x/2.mp4"}, {"url": "https://x/3.mp4"}])
+    q.items.append(page)
+    q.pick(page.id, ["https://x/1.mp4", "https://x/3.mp4"])
+    picked = [i for i in q.items if i.group == page.id]
+    assert [i.hint for i in picked] == ["徒步记录 第01集", "徒步记录 第03集"]   # 按卡片编号起名，剧名去掉「第1-3集」
+    assert {i.series for i in picked} == {"徒步记录"}
+    q.stop()
+
+
+def test_page_media_reads_addresses_written_in_base64():
+    """播放页把视频地址 base64 编码后写在脚本里：解得开、是视频地址的也找得到；不是地址的长串不管。"""
+    import base64
+
+    from cyber_worker.flow.media.video_fetch import page_media
+    hidden = base64.b64encode(b"https://cdn.example.com/v/1-192.mp4?e=abc&deadline=1").decode()
+    noise = base64.b64encode(b"https://example.com/about").decode()
+    html = f'<script>var raw = "{hidden}"; var other = "{noise}"; var x = "aHR0cHM6bm90LWJhc2U2NCEhIQ";</script>'
+    assert page_media(html, "https://parse.example.com/") == ["https://cdn.example.com/v/1-192.mp4?e=abc&deadline=1"]
+
+
+def test_a_player_page_hiding_the_address_is_played_in_the_background_page(tmp_path, server):
+    """解析服务回的播放页源码里读不出地址（脚本拼出来的）：让它在后台网页里跑一遍，用播放器真正加载的那个。"""
+    from unittest import mock
+
+    from cyber_worker.flow.media import parse_service as ps
+    (tmp_path / "player.html").write_text('<html><title>player</title><script>var u = ["h","ttps://x/v.mp4"].join("")</script></html>')
+    seen = []
+    with mock.patch.object(ps, "played", lambda page: seen.append(page) or "https://cdn.example.com/v.mp4"):
+        assert ps.ask(f"{server}/player.html?u=", "https://site/v") == ("https://cdn.example.com/v.mp4", "player")
+    assert seen and seen[0].startswith(f"{server}/player.html")
+    with mock.patch.object(ps, "played", lambda page: None):
+        assert ps.ask(f"{server}/player.html?u=", "https://site/v") is None
+
+
+def test_a_parse_page_is_filled_in_the_background_and_only_links_after_the_click_count(monkeypatch):
+    """要填链接、点按钮的解析网页：后台网页填表、点「解析」，点之前加载的（背景视频）不算，挑读得出画面的那个。"""
+    from cyber_worker.flow.media import headless, parse_service, sniff
+    assert parse_service.is_page("https://parse.example.com/")
+    assert not parse_service.is_page("https://parse.example.com/api?url=") and not parse_service.is_page("https://p.example.com/{url}")
+    rows = [{"url": "https://cdn.example.com/bg.mp4", "how": "net"}, None, {"filled": True, "button": "解析"},
+            {"url": "https://www.example.com/app.exe", "how": "link"}, {"url": "https://cdn.example.com/v.mp4", "how": "net"}]
+    monkeypatch.setattr(sniff, "available", lambda: True)
+    monkeypatch.setattr(headless, "run", lambda url, script, wait, path=None: (r for r in rows))
+    monkeypatch.setattr(parse_service, "probe", lambda u, timeout=0: parse_service.Probe(720, 50, 1280 * 720, 0)
+                        if u.endswith("v.mp4") else None)
+    assert parse_service.filled("https://parse.example.com/", "https://v.example.com/1") == "https://cdn.example.com/v.mp4"
+    rows[:] = [{"fill_failed": "没找到能填链接的输入框"}]
+    assert parse_service.filled("https://parse.example.com/", "https://v.example.com/1") is None
+
+
+def test_a_parse_page_blocked_by_a_human_check_is_handed_on(monkeypatch):
+    """点了解析没出地址、网页上有人机验证：不算「没找到」，报是哪个解析网页挡了，助手换浏览器去做（验证交给用户）。"""
+    from cyber_worker.flow import live
+    from cyber_worker.flow.media import headless, parse_service, sniff
+    rows = [{"check_lib": "https://www.example.com/js/captcha.min.js"}, {"filled": True, "button": "解析"}]
+    monkeypatch.setattr(sniff, "available", lambda: True)
+    monkeypatch.setattr(headless, "run", lambda url, script, wait, path=None: (r for r in rows))
+    checks: list[str] = []
+    pick, _ = parse_service.best("https://v.example.com/1", ["https://parse.example.com/"], checks=checks)
+    assert pick is None and checks == ["https://parse.example.com/"]
+    rows[:] = [{"filled": True, "button": "解析"}]  # 没有人机验证的迹象：就是没找到
+    assert parse_service.filled("https://parse.example.com/", "https://v.example.com/1") is None
+    assert live.HUMAN_CHECK == parse_service.HUMAN_CHECK
+
+
+def test_what_a_parse_page_says_is_reported_instead_of_guessing_a_human_check(monkeypatch):
+    """点了以后网站弹了一句「次数用完」：照实报，不当成人机验证（网页带着验证脚本也一样）。"""
+    from cyber_worker.flow.media import headless, parse_service, sniff
+    rows = [{"check_lib": "https://www.example.com/js/captcha.min.js"}, {"filled": True, "button": "解析"},
+            {"said": "每日免费次数已用完"}]
+    monkeypatch.setattr(sniff, "available", lambda: True)
+    monkeypatch.setattr(headless, "run", lambda url, script, wait, path=None: (r for r in rows))
+    checks, said = [], []
+    parse_service.best("https://v.example.com/1", ["https://parse.example.com/"], checks=checks, said=said)
+    assert checks == [] and said == ["解析网站（https://parse.example.com/）说：每日免费次数已用完"]

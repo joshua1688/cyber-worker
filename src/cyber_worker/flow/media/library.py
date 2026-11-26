@@ -16,13 +16,16 @@ migrate() 把以前平铺的（名字.mp4 / 名字.json / 名字.jpg / 名字-�
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 
 MEDIA_EXT = (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".flv")
 COVER, INFO, TRANSCRIPT, BRIEF, SHOTS = "cover.jpg", "info.json", "transcript.md", "brief.json", "shots"
+SERIES = "series.json"  # 剧集文件夹（一次抓了好几个）：{title}；里面每集一个视频文件夹，结构和单个视频一样
 GRID = "grid"  # grid.jpg；多张是 grid-1.jpg、grid-2.jpg……
 VECTORS = "vectors.npz"  # 每个镜头的画面向量（按文字找图、按图找图用）：shots = 镜头号，vectors = 向量
 SUMMARY = "summary.json"  # 视频分析写的总结：{overall, parts: [{from, to, text, start, end}]}
@@ -35,12 +38,39 @@ GENERIC_NAMES = {"index", "playlist", "master", "main", "manifest", "chunklist",
 _FALLBACK = re.compile(r"^\S+ \d{4}-\d{2}-\d{2} \d{2}\.\d{2}(?:-\d+)?$")  # 起不出名字时的「网站名 下载时间」
 
 
+TITLE_MAX = 60  # 文件夹 / 文件名最多几个字
+
+
+
+def size_text(n: int | float) -> str:
+    """文件大小给人看：满 1 GB 按 GB（一位小数），满 1 MB 按整数 MB，再小按 KB（和视频页一样）。"""
+    n = max(0, int(n or 0))
+    if n >= 1 << 30:
+        return f"{n / (1 << 30):.1f} GB"
+    if n >= 1 << 20:
+        return f"{round(n / (1 << 20))} MB"
+    return f"{max(1, round(n / 1024))} KB"
+
+def safe_name(title: str) -> str:
+    """能当文件夹名、文件名的名字：系统不许的字符换成空格。"""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "").strip(" .")
+    return re.sub(r"\s+", " ", name)[:TITLE_MAX] or "视频"
+
+
 def grid_name(i: int, count: int) -> str:
     return f"{GRID}-{i}.jpg" if count > 1 else f"{GRID}.jpg"
 
 
 def shot_name(index: int, width: int) -> str:
     return f"shot{index:0{width}d}.jpg"
+
+
+EDITS = "edits"  # 剪好的视频：user_data/edits/<名字>/（<名字>.mp4、cover.jpg、edit.json、info.json），和下载的视频分开放
+
+
+def edits_root(video_dir: Path) -> Path:
+    """剪好的视频放哪：视频库旁边的 edits/。"""
+    return Path(video_dir).parent / EDITS
 
 
 def folder_for(root: Path, stem: str) -> Path:
@@ -54,8 +84,9 @@ def folder_for(root: Path, stem: str) -> Path:
 def rename(root: Path, video: Path, stem: str, title: str) -> Path:
     """改视频名：文件夹、视频文件一起改（同名的已经有了就加 -2），info.json 的标题、brief.json 里记的路径跟着改。
     返回新的视频路径。"""
+    video = video.resolve()  # brief.json 里记的是绝对路径：相对路径对不上
     old = video.parent
-    folder = old if stem == old.name else folder_for(root, stem)
+    folder = old if stem == old.name else folder_for(old.parent, stem)  # 剧集里的就在剧集里改
     if folder != old:
         old.rename(folder)
     new = folder / f"{folder.name}{video.suffix}"
@@ -96,6 +127,18 @@ def _repath(file: Path, swaps: dict[str, str]) -> None:
     file.write_text(json.dumps(moved(data), ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+RES_TIERS = (144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)  # 清晰度档位（和视频页 common.js resLabel 一样）
+
+
+def res_label(width: int | float, height: int | float) -> str:
+    """几 p：按短边（竖屏视频也一样），宽屏太扁的按长边的 16:9 折算，取最近的标准档位。402×720 → 360p。"""
+    w, h = float(width or 0), float(height or 0)
+    line = max(min(w or h, h or w), max(w, h) * 9 / 16)
+    if not line:
+        return ""
+    return f"{min(RES_TIERS, key=lambda t: abs(t - line))}p"
+
+
 def video_in(folder: Path) -> Path | None:
     """文件夹里的视频文件（没下完的 .part 不算）。"""
     if not folder.is_dir():
@@ -103,11 +146,155 @@ def video_in(folder: Path) -> Path | None:
     return next((p for p in sorted(folder.iterdir()) if p.suffix.lower() in MEDIA_EXT and p.is_file()), None)
 
 
-def videos(root: Path) -> list[Path]:
-    """视频库里下好的视频（有 info.json 的），新的在前。"""
+def is_series(folder: Path) -> bool:
+    return (folder / SERIES).is_file()
+
+
+def folders(root: Path) -> list[Path]:
+    """视频库里的视频文件夹：videos 下面一层的单个视频，加上剧集文件夹里的各集。"""
     if not root.is_dir():
         return []
-    out = [v for d in root.iterdir() if d.is_dir() and (d / INFO).exists() and (v := video_in(d)) is not None]
+    out: list[Path] = []
+    for d in sorted(root.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        if is_series(d):
+            out += [e for e in sorted(d.iterdir()) if e.is_dir() and not e.name.startswith(".")]
+        else:
+            out.append(d)
+    return out
+
+
+def briefs(root: Path) -> list[Path]:
+    """做过视频分析的 brief.json（单个视频和剧集里的各集）。"""
+    return [f / BRIEF for f in folders(root) if (f / BRIEF).is_file()]
+
+
+def series_of(video: Path) -> Path | None:
+    """这个视频所在的剧集文件夹；单个视频 = None。"""
+    up = video.parent.parent
+    return up if is_series(up) else None
+
+
+def series_title(folder: Path) -> str:
+    return str((load_json(folder, SERIES) or {}).get("title") or folder.name)
+
+
+_RANGE = re.compile(r"\s*[（(]?(?:第\s*\d+\s*[-~～–—至到]\s*\d+\s*[集话話期]|全\s*\d+\s*[集话話期])[）)]?\s*$")
+
+
+# 剧名前后的标签（影音库识别片名的通行做法）：开头方括号里的分类 / 来源（【华语短剧】[字幕组]），
+# 末尾的连载状态（[完結]、（全集）、更新中）。中间的括号是名字的一部分，不动
+_LEAD_TAG = re.compile(r"^\s*(?:【[^】]{1,30}】|\[[^\]]{1,30}\]|〖[^〗]{1,30}〗)\s*")
+_STATUS_CJK = r"(?:已?完[結结]|全集|大[結结]局|更新中|[連连]載中|[連连]载中)"
+_TAIL_TAG = re.compile(rf"\s*(?:[\[【（(〖]\s*(?:{_STATUS_CJK}|END|Fin)\s*[\]】）)〗]|[-–—·]?\s*{_STATUS_CJK})\s*$", re.I)
+
+
+def series_name(title: str) -> str:
+    """一部剧的名字：网页标题去掉开头的分类标签、末尾的「第1-4集」「全12集」和连载状态（[完結]、更新中）。
+    去完是空的就用原来的。"""
+    name = title.strip()
+    for _ in range(4):  # 几个标签叠在一起（【分类】[字幕组]剧名 [完結] 第1-4集）：一层层去
+        cut = _TAIL_TAG.sub("", _RANGE.sub("", _LEAD_TAG.sub("", name))).strip()
+        if cut == name or not cut:
+            break
+        name = cut
+    return name or title.strip()
+
+
+def retitle_series(root: Path, series: Path, title: str) -> Path:
+    """改一部剧的名字：剧集文件夹、series.json，和各集名字里带着的旧剧名（「旧剧名 第01集」→「新剧名 第01集」）。
+    返回新的剧集文件夹。"""
+    old = series_title(series)
+    folder = series if safe_name(title) == series.name else make_series(root, safe_name(title), title)
+    for ep in sorted(d for d in series.iterdir() if d.is_dir()) if folder != series else []:
+        if (video := video_in(ep)) is not None:
+            move_to(video, folder)
+    save_json(folder, SERIES, {**(load_json(folder, SERIES) or {}), "title": title})
+    for ep in sorted(d for d in folder.iterdir() if d.is_dir()):
+        video, shown = video_in(ep), str((load_json(ep, INFO) or {}).get("title") or ep.name)
+        if video is None or old == title or not ep.name.startswith(safe_name(old)):
+            continue
+        rest = ep.name[len(safe_name(old)):].strip()  # 「第01集」
+        rest_shown = shown[len(old):].strip() if shown.startswith(old) else rest
+        rename(root, video, safe_name(f"{title} {rest}"), f"{title} {rest_shown}".strip())
+    return folder
+
+
+def tidy_series(root: Path) -> int:
+    """已有的剧名里还带着分类标签、连载状态的：照 series_name 改干净（以前起名的规则没去这些）。返回改了几部。"""
+    done = 0
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        if d.is_dir() and is_series(d) and (clean := series_name(series_title(d))) != series_title(d):
+            try:
+                retitle_series(root, d, clean)
+                done += 1
+            except OSError:
+                continue
+    return done
+
+
+def make_series(root: Path, stem: str, title: str) -> Path:
+    """建（或接着用）一个剧集文件夹：同名的剧接着用，同名的是单个视频就加 -2。"""
+    path, n = root / stem, 2
+    while path.exists() and not is_series(path):
+        path, n = root / f"{stem}-{n}", n + 1
+    path.mkdir(parents=True, exist_ok=True)
+    if not is_series(path):
+        save_json(path, SERIES, {"title": title})
+    return path
+
+
+def move_to(video: Path, parent: Path) -> Path:
+    """把一个视频的整个文件夹挪到 parent 下（剧集文件夹，或 videos 本身 = 拿出来单放）；同名的加 -2。
+    brief.json 里记的路径跟着改，挪空了的剧集文件夹删掉。返回新的视频路径。"""
+    video, parent = video.resolve(), parent.resolve()  # brief.json 里记的是绝对路径：相对路径对不上
+    old = video.parent
+    if old.parent == parent:
+        return video
+    folder = folder_for(parent, old.name)
+    shutil.move(str(old), str(folder))
+    new = folder / f"{folder.name}{video.suffix}"
+    if new.name != video.name:
+        (folder / video.name).rename(new)
+    if (folder / BRIEF).exists():
+        _repath(folder / BRIEF, {str(old / video.name): str(new), str(old): str(folder)})
+    left = old.parent
+    if is_series(left) and not any(d.is_dir() for d in left.iterdir()):
+        shutil.rmtree(left, ignore_errors=True)
+    return new
+
+
+def video_id(video: Path) -> str:
+    """视频编号：相对视频库的路径（「名字/名字.mp4」，剧集里的是「剧名/那一集/文件」）。"""
+    return "/".join(video.parts[-3 if series_of(video) else -2:])
+
+
+PREFIX_MIN = 6  # 名字只写了前半截时，至少这么多个字才认
+_LOOSE = re.compile(r"[\W_]+", re.UNICODE)  # 比名字时不看的：标点、引号、撇号、空白（’ 和 ' 算一样）
+
+
+def loose(text: str) -> str:
+    """比视频名用：NFKC、大小写不分，只留字和数字（模型抄名字时常把 ’ 写成 '、全角写成半角）。"""
+    return _LOOSE.sub("", unicodedata.normalize("NFKC", text).casefold())
+
+
+def by_name(root: Path, name: str) -> Path | None:
+    """按名字找视频库里的视频（写的是完整路径也只看最后的文件名）：名字只差标点、引号的也算，只写了前半截也算；
+    正好一个对上才给。"""
+    want = loose(Path(name).stem if Path(name).suffix else Path(name).name)
+    if not want:
+        return None
+    names = [(v, loose(v.stem)) for v in videos(root)]
+    hits = [v for v, n in names if n == want]
+    if not hits and len(want) >= PREFIX_MIN:  # 只写了前半截（标题后面的 #话题 没抄）
+        hits = [v for v, n in names if n.startswith(want)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def videos(root: Path) -> list[Path]:
+    """视频库里下好的视频（有 info.json 的），新的在前。"""
+    out = [v for d in folders(root) if (d / INFO).exists() and (v := video_in(d)) is not None]
     return sorted(out, key=lambda v: (v.parent / INFO).stat().st_mtime, reverse=True)
 
 
@@ -119,12 +306,33 @@ def cover_of(video: Path) -> Path:
     return video.parent / COVER
 
 
-def in_library(root: Path, video: Path) -> bool:
-    """这个视频是视频库里的（videos/名字/名字.mp4），不是别处的。"""
+def picked_cover(video: Path) -> bool:
+    """封面是用户自己挑的（图片查看器的「设为视频封面」）：优先于自动挑的分镜图。"""
     try:
-        return video.resolve().parent.parent == root.resolve()
+        return bool(json.loads(info_of(video).read_text(encoding="utf-8")).get("cover_picked")) and cover_of(video).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def set_cover(video: Path, image: Path) -> None:
+    """把一张图设为视频封面：存成 cover.jpg，info.json 记下是挑过的。"""
+    from PIL import Image
+    with Image.open(image) as im:
+        im.convert("RGB").save(cover_of(video), "JPEG", quality=90)
+    info_file = info_of(video)
+    was = info_file.stat() if info_file.exists() else None
+    save_json(video.parent, INFO, (load_json(video.parent, INFO) or {}) | {"cover_picked": True})
+    if was is not None:  # 列表按 info.json 的时间排：换封面不该把视频挪到最前面
+        os.utime(info_file, ns=(was.st_atime_ns, was.st_mtime_ns))
+
+
+def in_library(root: Path, video: Path) -> bool:
+    """这个视频是视频库里的（videos/名字/名字.mp4，或剧集里的 videos/剧名/名字/名字.mp4），不是别处的。"""
+    try:
+        folder, base = video.resolve().parent, root.resolve()
     except OSError:
         return False
+    return folder.parent == base or (folder.parent.parent == base and is_series(folder.parent))
 
 
 def brief_dir(root: Path, video: Path) -> Path:
@@ -204,7 +412,7 @@ def by_content(root: Path, words: str) -> list[Path]:
     want = words.strip()
     if not want:
         return []
-    return [b.parent for b in sorted(root.glob(f"*/{BRIEF}"), key=lambda f: f.stat().st_mtime, reverse=True)
+    return [b.parent for b in sorted(briefs(root), key=lambda f: f.stat().st_mtime, reverse=True)
             if want in words_of(b.parent)]
 
 
@@ -228,8 +436,8 @@ def to_trash() -> bool:
     return sys.platform == "darwin" and (Path.home() / ".Trash").is_dir()
 
 
-def trash(path: Path) -> None:
-    """删掉：Mac 上挪进废纸篓（删错了还能捡回来），别处直接删。"""
+def trash(path: Path) -> Path | None:
+    """删掉：Mac 上挪进废纸篓（删错了还能捡回来），返回它在废纸篓里的位置（撤销用）；别处直接删，返回 None。"""
     bin_ = Path.home() / ".Trash"
     if to_trash():
         target, n = bin_ / path.name, 2
@@ -237,13 +445,25 @@ def trash(path: Path) -> None:
             target, n = bin_ / f"{path.name} {n}", n + 1
         try:
             shutil.move(str(path), str(target))
-            return
+            return target
         except OSError:
             pass
     if path.is_dir():
         shutil.rmtree(path, ignore_errors=True)
     else:
         path.unlink(missing_ok=True)
+    return None
+
+
+def untrash(binned: Path, back: Path) -> Path:
+    """撤销删除：从废纸篓挪回原来的地方（那里又有了同名的就加 -2）。废纸篓里已经没有了抛 FileNotFoundError。"""
+    if not binned.exists():
+        raise FileNotFoundError("废纸篓里已经没有它了（可能清空过），找不回来了")
+    to = back if not back.exists() else folder_for(back.parent, back.name)
+    shutil.move(str(binned), str(to))
+    if to != back and (to / BRIEF).exists():
+        _repath(to / BRIEF, {str(back): str(to)})
+    return to
 
 
 # ---------- 以前的平铺结构 → 每个视频一个文件夹 ----------
@@ -322,4 +542,51 @@ def migrate(root: Path) -> int:
                 shutil.move(str(root / f"{part.name}.json"), str(folder / f"{part.name}.json"))
         except OSError:
             continue
+    for folder in sorted(d for d in root.iterdir() if d.is_dir() and (d / INFO).exists()):
+        video = video_in(folder)  # 以前同名的第二个：文件夹加了 -2，文件还叫原名，两个视频叫同一个名字
+        if video is not None and video.stem != folder.name:
+            new = folder / f"{folder.name}{video.suffix}"
+            try:
+                video.rename(new)
+            except OSError:
+                continue
+            if (folder / BRIEF).exists():
+                _repath(folder / BRIEF, {str(video): str(new)})
     return moved
+
+
+_NUMBERED = re.compile(r"^(.+?) \((\d+)\)$")
+
+
+def group_numbered(root: Path) -> int:
+    """以前一次挑了好几个下的视频（「标题 (1)」「标题 (2)」……，同一个标题至少两个）归进一个剧集文件夹，
+    各集叫「剧名 第01集」。返回归了几个。"""
+    groups: dict[str, list[tuple[int, Path]]] = {}
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        if d.is_dir() and not is_series(d) and (m := _NUMBERED.match(d.name)) and (video := video_in(d)) is not None:
+            groups.setdefault(m[1], []).append((int(m[2]), video))
+    moved = 0
+    for title, eps in groups.items():
+        if len(eps) < 2:
+            continue
+        name = series_name(title)
+        try:
+            series = make_series(root, name, name)
+            width = max(2, len(str(max(n for n, _ in eps))))
+            for n, video in sorted(eps):
+                new = move_to(video, series)
+                stem = f"{name} 第{n:0{width}d}集"
+                rename(root, new, stem, f"{name} 第{n}集")
+                moved += 1
+        except OSError:
+            continue
+    return moved
+
+
+def title_of(video: Path) -> str:
+    """剪好的视频叫什么：助手的录像用录像的名字（旁边同名的 .json），别的视频用文件名（下载的视频文件名就是标题）。"""
+    try:
+        title = str(json.loads(video.with_suffix(".json").read_text(encoding="utf-8")).get("title") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        title = ""
+    return title or video.stem
