@@ -39,6 +39,36 @@ def source_rate(container, stream) -> int:
     return int(min(MAX_RATE, max(MIN_RATE, rate * RATE_MARGIN)))
 
 
+def stretch(x: np.ndarray, tempo: float) -> np.ndarray:
+    """变速不变调（时间伸缩，FFmpeg atempo）：立体声 int16 → 变成 1/tempo 长。"""
+    import av
+    from av.filter import Graph
+    g = Graph()
+    src = g.add_abuffer(format="s16", sample_rate=AUDIO_RATE, layout="stereo", time_base=f"1/{AUDIO_RATE}")
+    at, sink = g.add("atempo", f"{tempo:.4f}"), g.add("abuffersink")
+    src.link_to(at)
+    at.link_to(sink)
+    g.configure()
+    out, pts = [], 0
+
+    def drain() -> None:
+        while True:
+            try:
+                out.append(g.pull().to_ndarray().reshape(-1, 2))
+            except (av.BlockingIOError, av.EOFError):
+                return
+    for i in range(0, len(x), 4096):
+        c = np.ascontiguousarray(x[i:i + 4096])
+        f = av.AudioFrame.from_ndarray(c.reshape(1, -1), format="s16", layout="stereo")
+        f.sample_rate, f.pts = AUDIO_RATE, pts
+        pts += len(c)
+        g.push(f)
+        drain()
+    g.push(None)
+    drain()
+    return np.concatenate(out) if out else np.zeros((0, 2), np.int16)
+
+
 def render(video: Path, plan: Plan, out: Path, progress: Callable[[float], None] | None = None,
            cover: Path | None = None) -> float:
     """出片到 out；cover 给了就把剪后第一帧存成封面。返回剪后的秒数。"""
@@ -62,6 +92,8 @@ def render(video: Path, plan: Plan, out: Path, progress: Callable[[float], None]
         total = plan.kept or 1.0
         w = VideoWriter(str(out), VideoSpec(vs.width, vs.height, fps=fps, bitrate=source_rate(src, vs)), audio=raw is not None)
         n, due, cur, pend, apos = 0, 0.0, None, None, 0  # pend：上一帧的声音，看到下一帧是不是换段了再写（换段要给它尾巴淡出）
+        sound = raw  # 这一段的声音从哪取：原速段 = 原片的；整体加速的段 = 这一段伸缩过的
+        voiced = [plan.voiced(a) for a, _, _ in segs]
         try:
             for f in src.decode(vs):
                 if f.pts is None:
@@ -70,8 +102,8 @@ def render(video: Path, plan: Plan, out: Path, progress: Callable[[float], None]
                 i = seg_of(t)
                 if i is None:
                     continue
-                a, _, speed = segs[i]
-                if speed > 1:  # 快进：按倍速隔帧取
+                a, b, speed = segs[i]
+                if speed > 1:  # 快进、整体加速：按倍速隔帧取
                     if i != cur:
                         due = a
                     if t < due:
@@ -89,10 +121,13 @@ def render(video: Path, plan: Plan, out: Path, progress: Callable[[float], None]
                     continue
                 if new_seg:  # 每段开头按这一帧的时间对一次位置；段内一帧接一帧往后取
                     apos = round(t * AUDIO_RATE)
-                if speed > 1:
+                    sound = raw
+                    if voiced[i] and speed > 1:  # 整体加速：这一段的声音先伸缩好，从头取
+                        sound, apos = stretch(raw[apos:round(b * AUDIO_RATE)], speed), 0
+                if not voiced[i]:  # 快进：静音
                     c = np.zeros((per, 2), np.float32)
                 else:
-                    c = raw[apos:apos + per].astype(np.float32)
+                    c = sound[apos:apos + per].astype(np.float32)
                     if len(c) < per:
                         c = np.pad(c, ((0, per - len(c)), (0, 0)))
                 apos += per

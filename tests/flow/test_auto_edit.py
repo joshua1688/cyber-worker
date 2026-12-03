@@ -157,3 +157,107 @@ def test_edit_card_and_recording_lookup(tmp_path):
     assert found == rec / "打开ht-194807.mp4"
     assert recording_named(tmp_path / "recordings", "家庭群") is None
 
+
+
+def test_spoken_cuts_only_remove_what_was_said():
+    p = plan.only_cuts(100.0, [Cut(80.0, 100.0, "manual", ""), Cut(10.0, 20.0, "manual", "")])
+    assert p.spans == [[0.0, 10.0], [20.0, 80.0]] and p.ff == []
+    assert [r["kind"] for r in p.removed] == ["manual", "manual"] and abs(p.kept - 70) < 1e-6
+
+
+def test_spoken_cut_inside_a_fast_forward_is_not_played_fast():
+    db = flat_db(30)
+    db[:] = -60
+    p = plan.decide(db, HOP, no_picture(30), [], [Cut(10.0, 20.0, "manual", "")], 30.0)
+    assert p.ff and not any(a < 15.0 < b for a, b, _ in p.ff)
+    assert not any(a < 15.0 < b for a, b in p.spans)
+
+
+def test_cut_flags_are_parsed():
+    from cyber_worker.flow.media.auto_edit.__main__ import parse_cut
+    assert parse_cut("80-end") == (80.0, None) and parse_cut("12.5-30") == (12.5, 30.0)
+
+
+def test_condense_drops_least_important_sentences_first_and_keeps_the_edges():
+    from cyber_worker.flow.media.auto_edit import condense
+    sentences = [{"start": i * 10.0, "end": i * 10.0 + 9, "text": f"这是视频里的第{i}句话"} for i in range(10)]
+    p = plan.Plan(100.0, [[0.0, 100.0]])
+    marks = [(5, ""), (5, ""), (1, "重复"), (4, ""), (2, "跑题"), (3, ""), (1, "举例"), (5, ""), (5, ""), (5, "")]
+    cuts = condense.choose(p, sentences, marks, 70.0)
+    dropped = {round(c.start + plan.CUT_LEAD) // 10 for c in cuts}
+    assert dropped == {2, 4, 6} and all(c.kind == condense.KIND for c in cuts)
+    assert cuts[0].text.startswith("重复 · ")
+    assert condense.tempo_for(75, 70) == round(75 / 70, 3) and condense.tempo_for(70.5, 70) == 1.0
+    assert condense.tempo_for(200, 70) == condense.TEMPO_MAX
+    sentences[2]["text"] = "这个行业。"  # 太短的不单独删：可能是后一句断出来的主语
+    dropped = {round(c.start + plan.CUT_LEAD) // 10 for c in condense.choose(p, sentences, marks, 70.0)}
+    assert 2 not in dropped
+
+
+def test_tempo_speeds_up_kept_spans_and_keeps_the_sound_length_in_step(tmp_path):
+    import av
+
+    from cyber_worker.flow.broadcast.encoder import AUDIO_RATE, VideoSpec, VideoWriter
+    from cyber_worker.flow.media.auto_edit import render
+    src = tmp_path / "src.mp4"
+    w = VideoWriter(str(src), VideoSpec(64, 64, fps=30), audio=True)
+    tone = (np.sin(np.arange(AUDIO_RATE // 30) / AUDIO_RATE * 2 * np.pi * 440) * 8000).astype(np.int16)
+    for i in range(30 * 4):
+        w.write(np.full((64, 64, 3), i % 255, np.uint8))
+        w.write_audio(np.stack([tone, tone], axis=1))
+    w.close()
+    p = plan.Plan(4.0, [[0.0, 4.0]], tempo=1.25)
+    assert abs(p.kept - 3.2) < 1e-6 and abs(p.out_time(2.0) - 1.6) < 1e-6
+    seconds = render.render(src, p, tmp_path / "fast.mp4")
+    assert abs(seconds - 3.2) < 0.1
+    with av.open(str(tmp_path / "fast.mp4")) as c:
+        assert abs(float(c.duration / 1e6) - 3.2) < 0.2
+    long = (np.sin(np.arange(AUDIO_RATE) / AUDIO_RATE * 2 * np.pi * 440) * 8000).astype(np.int16)
+    y = render.stretch(np.stack([long, long], axis=1), 1.25)
+    assert abs(len(y) - AUDIO_RATE / 1.25) < AUDIO_RATE * 0.02
+    peak = np.argmax(np.abs(np.fft.rfft(y[:AUDIO_RATE // 2, 0].astype(float)))) * 2
+    assert abs(peak - 440) < 5  # 变速不变调
+
+
+def test_condense_joins_clauses_into_whole_sentences():
+    from cyber_worker.flow.media.auto_edit import condense
+    got = condense.units([{"start": 0.0, "end": 1.0, "text": "为什么用 Opus 5."}, {"start": 1.1, "end": 1.5, "text": "5，"},
+                          {"start": 1.6, "end": 3.0, "text": "因为它好用。"}, {"start": 3.1, "end": 4.0, "text": "这是下一句，"},
+                          {"start": 5.0, "end": 6.0, "text": "停了很久"}])
+    assert [u["text"] for u in got] == ["为什么用 Opus 5.5，因为它好用。", "这是下一句，", "停了很久"]
+
+
+def test_condense_joins_a_few_stranded_words_to_the_sentence_before():
+    from cyber_worker.flow.media.auto_edit import condense
+    got = condense.units([{"start": 0.0, "end": 2.0, "text": "其实把他们开掉是对他们最好的。"},
+                          {"start": 3.0, "end": 3.5, "text": "帮助。"},
+                          {"start": 4.5, "end": 6.0, "text": "或者是做他们最好的福报。"}])
+    assert [u["text"] for u in got] == ["其实把他们开掉是对他们最好的。帮助。", "或者是做他们最好的福报。"]
+    assert got[0]["end"] == 3.5
+
+
+def test_flash_frames_between_two_cuts_are_removed():
+    p = plan.only_cuts(10.0, [Cut(2.0, 4.0, "manual", ""), Cut(4.05, 6.0, "manual", "")])
+    assert p.spans == [[0.0, 2.0], [6.0, 10.0]]
+
+
+def test_quicken_fast_forwards_only_the_silent_parts_to_meet_a_ceiling():
+    from cyber_worker.flow.media.auto_edit import condense
+    p = plan.Plan(duration=100.0, spans=[[0.0, 100.0]])
+    talk = [{"start": 10.0, "end": 20.0, "text": "说话"}]
+    got = condense.quicken(p, talk, 60.0)
+    assert round(got.kept, 1) <= 60.0
+    voiced = [s for s in got.spans if s[0] < 20.0 and s[1] > 10.0]
+    assert voiced and all(s[0] <= 10.0 and s[1] >= 20.0 for s in voiced)  # 说话那段原速留着
+    assert all(k <= condense.QUIET_MAX for _, _, k in got.ff)
+
+
+def test_quicken_stops_at_the_cap_and_choose_with_core_drops_core_sentences():
+    from cyber_worker.flow.media.auto_edit import condense
+    p = condense.quicken(plan.Plan(duration=100.0, spans=[[0.0, 100.0]]), [], 10.0)
+    assert round(p.kept, 1) == round(100 / condense.QUIET_MAX, 1)  # 最多快进到 QUIET_MAX，剩下的交给上层问用户
+    sentences = [{"start": i * 10.0, "end": i * 10.0 + 8, "text": "这是很要紧的一句话"} for i in range(10)]
+    marks = [(5, "")] * 10
+    whole = plan.Plan(duration=100.0, spans=[[0.0, 100.0]])
+    assert condense.choose(whole, sentences, marks, 50.0, slack=0.0) == []  # 都是核心：不删
+    assert condense.choose(whole, sentences, marks, 50.0, slack=0.0, core=True)  # 用户选了硬压：删

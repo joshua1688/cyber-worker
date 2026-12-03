@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +26,7 @@ MIN_BLOB = 6          # 新东西至少多大（比较尺寸下的像素数）
 CELL = 8              # 找「一直在跳」的地方：按 8×8 的小格算
 BUSY_CELL = 0.3       # 一小格在附近多少比例的采样里都在变：算一直在跳
 BUSY_WIN = 10.0       # 看附近多久
+LOOK = 10             # 缩略图：比较尺寸每隔几个像素取一个（48×27）
 BUSY_SPAN = 3         # 一直在跳的东西最多几格宽 / 高（再大就是在打字、在滚动）
 
 
@@ -34,6 +35,8 @@ class Visual:
     ts: np.ndarray       # 每个采样点的时间（秒）
     score: np.ndarray    # 新内容分数（像素数）；0 = 没有新东西
     motion: np.ndarray   # 跟上一帧比动了多少像素（一直在跳的地方不算）
+    # 每个采样点的小缩略图（认「同一个画面又回来了」）
+    look: np.ndarray = field(default_factory=lambda: np.zeros((0, 1, 1), np.int16))
 
 
 def loudness(video: Path) -> np.ndarray:
@@ -125,4 +128,4 @@ def visual(video: Path, progress: Callable[[float], None] | None = None) -> Visu
         m = (new & kept & calm & ~up(hot[i])).astype(np.uint8)
         _, _, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
         score[i] = sum(int(a) for a in st[1:, cv2.CC_STAT_AREA] if a >= MIN_BLOB)
-    return Visual(ts, score, motion)
+    return Visual(ts, score, motion, fs[:, ::LOOK, ::LOOK].copy())

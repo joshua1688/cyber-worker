@@ -23,7 +23,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from cyber_worker.flow.media import library
+from cyber_worker.flow.media import disk, library
 
 EVENT = "@cw "
 FETCH_CMD = ["-m", "cyber_worker.flow.media.video_fetch"]
@@ -54,9 +54,12 @@ class Item:
     page_title: str = ""        # 那个网页的标题（挑视频时显示）
     stage: str = ""             # 还没有字节数时在做什么（正在找视频）
     blocked: bool = False       # 要登录、没权限
+    nospace: int = 0            # 磁盘放不下停了：这个视频多大（字节）；free = 当时磁盘还剩多少
+    free: int = 0
     _done: dict = field(default_factory=dict, repr=False)  # 子进程交回的完整结果（助手拿去告诉模型）
     _proc: subprocess.Popen | None = field(default=None, repr=False)
     _mark: tuple[float, int] = field(default=(0.0, 0), repr=False)
+    _sized: bool = field(default=False, repr=False)  # 知道多大以后看过一次放不放得下
 
     @property
     def name(self) -> str:
@@ -75,8 +78,9 @@ class Item:
 
 class DownloadQueue:
     def __init__(self, out_dir: Path, on_change: Callable[[], None] = lambda: None, cmd: list[str] | None = None,
-                 env: dict[str, str] | None = None):
+                 env: dict[str, str] | None = None, free_space: Callable[[Path], int] = disk.free):
         self.out_dir, self.on_change = out_dir, on_change
+        self.free_space = free_space  # 磁盘还剩多少（测试里换成假的）
         self.env = env  # 子进程的环境变量（带上解析地址列表在哪）；None = 跟工作室一样
         self.cmd = cmd or [sys.executable, *FETCH_CMD]
         self.items: list[Item] = []
@@ -235,6 +239,13 @@ class DownloadQueue:
         if now - t0 >= 1:
             item.speed, item._mark = (got - g0) / (now - t0), (now, got)
         item.got, item.total = got, total
+        if total and not item._sized:
+            item._sized = True
+            left = self.free_space(self.out_dir)
+            if not disk.fits(total - got, left):  # 放不下：现在就停，别写满磁盘；已经下的留着，腾出地方再下接着下
+                item.status, item.nospace, item.free = "failed", total, left
+                item.error = f"电脑磁盘放不下：这个视频约 {total / disk.GB:.1f} GB，磁盘只剩 {left / disk.GB:.1f} GB"
+                _kill(item._proc)
         self.on_change()
 
     def close(self) -> None:

@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,6 +33,7 @@ PAUSE_TO = 0.5              # 过长的停顿缩到多长
 CUT_LEAD = 0.08             # 剪辑点落在下一句开口前多少
 HEAD_KEEP = 0.3             # 片头：开口前留多少
 TAIL_KEEP = 0.6             # 片尾：说完后留多少
+MIN_SPAN = 0.3              # 两刀之间留下的比这短就一起剪掉：只剩一两帧会闪一下（flash frame）
 MIN_PAUSE_CUT = 0.2         # 停顿里能剪掉的不到这么长就不剪
 IDLE_KEEP = 1.5             # 很长的空闲：开头留多久交代
 NEW_BEFORE, NEW_AFTER = 0.25, 0.75  # 新东西出现的那一下前后护住多久
@@ -50,14 +52,19 @@ class Plan:
     spans: list[list[float]]                            # 原速留的段 [开始, 结束]
     ff: list[list[float]] = field(default_factory=list)  # 快进的段 [开始, 结束, 倍速]
     removed: list[dict] = field(default_factory=list)   # 每一处剪了什么：{from, to, kind, text}（核对用）
+    tempo: float = 1.0                                   # 留下的段整体加速（声音保持音调）；1 = 原速
 
     @property
     def kept(self) -> float:
-        return sum(b - a for a, b in self.spans) + sum((b - a) / k for a, b, k in self.ff)
+        return sum(b - a for a, b in self.spans) / self.tempo + sum((b - a) / k for a, b, k in self.ff)
 
     def segments(self) -> list[tuple[float, float, float]]:
-        """按时间排好的 (开始, 结束, 倍速)；原速的倍速是 1。"""
-        return sorted([(a, b, 1.0) for a, b in self.spans] + [(a, b, k) for a, b, k in self.ff])
+        """按时间排好的 (开始, 结束, 倍速)；留下的段倍速是 tempo（有声音），快进段是它自己的倍速（静音）。"""
+        return sorted([(a, b, self.tempo) for a, b in self.spans] + [(a, b, k) for a, b, k in self.ff])
+
+    def voiced(self, a: float) -> bool:
+        """从 a 开始的这段是留下的（有声音），不是快进。"""
+        return any(x == a for x, _ in self.spans)
 
     def out_time(self, t: float) -> float:
         """原片第 t 秒在剪后的视频里是第几秒（落在剪掉的地方就算它后面那一刻）。"""
@@ -72,6 +79,7 @@ class Plan:
 
     def to_json(self) -> dict:
         return {"duration": round(self.duration, 3), "kept": round(self.kept, 3), "spans": self.spans, "ff": self.ff,
+                "tempo": round(self.tempo, 3),
                 "removed": [{**r, "out": round(self.out_time(r["from"]), 2)} for r in self.removed], "fade": FADE}
 
 
@@ -118,7 +126,9 @@ def _talk_gap(a: int, b: int, n: int, hop: float, before: bool, after: bool, sen
     return (c1, c2, kind) if (c2 - c1) * hop >= MIN_PAUSE_CUT else None
 
 
-def decide(db: np.ndarray, hop: float, vis: Visual, sentences: list[dict], cuts: list[Cut], duration: float) -> Plan:
+def decide(db: np.ndarray, hop: float, vis: Visual, sentences: list[dict], cuts: list[Cut], duration: float,
+           loose: float = 0.0) -> Plan:
+    """loose（0–1）：每段空闲原速多留几成（给了目标时长、剪完还短很多时放宽，用够时长，片子更完整）。"""
     n = max(len(db), int(np.ceil(duration / hop)))
     db = np.pad(db, (0, n - len(db)), constant_values=-120.0) if len(db) < n else db
     t = np.arange(n) * hop
@@ -165,7 +175,7 @@ def decide(db: np.ndarray, hop: float, vis: Visual, sentences: list[dict], cuts:
                 talk_cuts.append((c1, c2))
                 removed.append({"from": round(c1 * hop, 3), "to": round(c2 * hop, 3), "kind": kind, "text": ""})
             continue
-        hold, least = IDLE_KEEP, MIN_CUT
+        hold, least = IDLE_KEEP + loose * max(0.0, g - IDLE_KEEP), MIN_CUT
         if g < MIN_CUT or g - hold < least:
             keep[a:b] = True
             continue
@@ -191,6 +201,7 @@ def decide(db: np.ndarray, hop: float, vis: Visual, sentences: list[dict], cuts:
     for c1, c2 in talk_cuts:  # 剪辑点落在下一句开口前，会剪进说话前的那点余量：照剪
         keep[c1:c2] = False
     keep &= ~gone  # 明确要删的：一定删
+    ff = [x for a, b, k in ff for x in _minus([a, b, k], cuts)]  # 快进的那段里有明确要删的：删掉的不快进
     for c in cuts:
         removed.append({"from": c.start, "to": c.end, "kind": c.kind, "text": c.text})
     spans = []
@@ -198,5 +209,69 @@ def decide(db: np.ndarray, hop: float, vis: Visual, sentences: list[dict], cuts:
         lo, hi = round(a * hop, 3), round(min(b * hop, duration), 3)
         if hi > lo:
             spans.append([lo, hi])
+    spans = no_flash(spans)
     removed.sort(key=lambda r: r["from"])
     return Plan(round(duration, 3), spans, ff, removed)
+
+
+def sound_spans(db: np.ndarray, hop: float, pad: float = NEAR_TALK) -> list[tuple[float, float]]:
+    """有声音的时段（说话、点击声、音效……，和 decide 用的同一条线），前后各留 pad。"""
+    if not len(db):
+        return []
+    floor, loud = np.percentile(db, 10), np.percentile(db, 90)
+    sound = db >= max(QUIET_DB, floor + (loud - floor) * VOICE)
+    return [(max(0.0, a * hop - pad), b * hop + pad) for a, b in runs(sound)]
+
+
+def no_flash(spans: list[list[float]]) -> list[list[float]]:
+    """去掉闪帧：两刀之间只剩不到 MIN_SPAN 的一小截，播出来是一闪，和两边的剪掉合成一刀。"""
+    kept = [x for x in spans if x[1] - x[0] >= MIN_SPAN]
+    return kept or spans
+
+
+def _minus(seg: list[float], cuts: list[Cut]) -> list[list[float]]:
+    """[开始, 结束, 倍速] 去掉落在 cuts 里的部分，剩下的几截。"""
+    out = [seg]
+    for c in cuts:
+        nxt = []
+        for a, b, k in out:
+            if c.end <= a or c.start >= b:
+                nxt.append([a, b, k])
+                continue
+            if c.start > a:
+                nxt.append([a, round(c.start, 3), k])
+            if c.end < b:
+                nxt.append([round(c.end, 3), b, k])
+        out = nxt
+    return [x for x in out if x[1] - x[0] > 0.05]
+
+
+def only_cuts(duration: float, cuts: list[Cut]) -> Plan:
+    """只剪指定的几段（口述「1 分 20 秒以后不要」）：别的原样留着，不做自动精剪。"""
+    spans = no_flash([x[:2] for x in _minus([0.0, round(duration, 3), 1.0], cuts)])
+    removed = sorted(({"from": c.start, "to": min(c.end, duration), "kind": c.kind, "text": c.text} for c in cuts),
+                     key=lambda r: r["from"])
+    return Plan(round(duration, 3), spans, [], removed)
+
+
+def speed_up(p: Plan, ranges: Sequence[tuple[float, float]], k: float, kind: str) -> Plan:
+    """留下的段里落在 ranges 的部分改成 k 倍速快进（连着的一串操作快一点播完），记进 removed。"""
+    if k <= 1 or not ranges:
+        return p
+    spans, ff = [], list(p.ff)
+    for a, b in p.spans:
+        at = a
+        for x, y in sorted(ranges):
+            lo, hi = max(at, x), min(b, y)
+            if hi - lo < MIN_SPAN:
+                continue
+            if lo > at:
+                spans.append([at, lo])
+            ff.append([round(lo, 3), round(hi, 3), k])
+            p.removed.append({"from": round(lo, 3), "to": round(hi, 3), "kind": kind, "text": ""})
+            at = hi
+        if b > at:
+            spans.append([at, b])
+    p.spans, p.ff = spans, sorted(ff)
+    p.removed.sort(key=lambda r: r["from"])
+    return p
