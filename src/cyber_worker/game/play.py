@@ -99,5 +99,20 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+def _stopped(signum, _frame) -> None:
+    """被叫停（工作室发 SIGTERM）：先把还按着的键松开再走。"""
+    from . import env
+
+    env.release_all()
+    sys.exit(128 + signum)
+
+
 if __name__ == "__main__":
+    import atexit
+    import signal
+
+    from . import env as _env
+
+    atexit.register(_env.release_all)  # 出错退出也松开
+    signal.signal(signal.SIGTERM, _stopped)
     sys.exit(main(sys.argv[1:]))

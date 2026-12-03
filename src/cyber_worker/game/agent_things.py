@@ -53,7 +53,7 @@ class ThingsMixin:
 
         def ask():
             try:
-                got = llm_label.verbs_for(self.win.app, list(missing))
+                got = llm_label.verbs_for(self.win.program, list(missing))
             except Exception as e:  # 问不到就用「碰到」，不影响玩
                 self.say(f"  配动词没成：{e}")
                 return
@@ -88,7 +88,7 @@ class ThingsMixin:
             self._seen_roles = {}
             self.say("随机换皮测试：不用记忆")
             return
-        roles = self.book().roles(self.win.app)
+        roles = self.book().roles(self.win.program)
         self._seen_roles = {}
         if not roles:
             self.say("这个游戏第一次玩，记忆里没有")
@@ -112,7 +112,7 @@ class ThingsMixin:
         if time.time() - getattr(self, "_synced", 0) < 1.0:
             return
         self._synced = time.time()
-        for key, r in self.book().roles(self.win.app).items():
+        for key, r in self.book().roles(self.win.program).items():
             if r["by"] != "user" or self._seen_roles.get(key) == (r["kind"], r["by"]):
                 continue
             try:
@@ -159,14 +159,14 @@ class ThingsMixin:
                     self.say(f"「{name or said}」你定的是{said}，这次碰的结果像{kind}：按你定的，记一笔对不上")
                 elif said and s not in self.user_set and llm_label.ROLE.get(said) != llm_label.ROLE.get(kind):
                     self.say(f"模型说「{name}」是{said}，亲身碰过是{kind}：按亲身的记")
-                book.learn(self.win.app, repr(s), by="seen", kind=kind, name=name, pic=pics.get(s, ""), touched=touched,
+                book.learn(self.win.program, repr(s), by="seen", kind=kind, name=name, pic=pics.get(s, ""), touched=touched,
                            score=new.get("rew", 0), deaths=int(new.get("kill", 0)), memo=memo, verb=per.verbs.get(s, ""))
                 k["_base"] = {x: y for x, y in memo.items() if isinstance(y, (int, float))}  # 每局都存：下次只加这之后碰的
                 n += 1
             elif said and repr(s) not in getattr(self, "_seen_roles", {}):   # 没碰过、记忆里也没有：先记下模型猜的
-                book.learn(self.win.app, repr(s), by="model", kind=said, name=name, pic=pics.get(s, ""), memo=memo,
+                book.learn(self.win.program, repr(s), by="model", kind=said, name=name, pic=pics.get(s, ""), memo=memo,
                            verb=per.verbs.get(s, ""))
                 self._seen_roles = getattr(self, "_seen_roles", {}) | {repr(s): (said, "model")}  # 下一局不再重记
                 n += 1
         if not quiet:
-            self.say(f"记下 {n} 种东西 → 记忆「{self.win.app}」")
+            self.say(f"记下 {n} 种东西 → 记忆「{self.win.program}」")

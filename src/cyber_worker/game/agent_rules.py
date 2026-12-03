@@ -47,7 +47,7 @@ class RulesMixin:
     # ---- 开局看懂的玩法（类型、键、目标、什么算得分）：存进这个游戏的记忆，下次不用再等模型 ----
     def rules_file(self):
         from .paths import KNOW
-        return KNOW / f"{self.win.app}.observe.json"   # 以游戏名开头：记忆窗口「删除」时一起进回收站
+        return KNOW / f"{self.win.program}.observe.json"   # 以游戏名开头：记忆窗口「删除」时一起进回收站
 
     def known_rules(self, rgb):
         """上次看懂的玩法；窗口大小变了（区域、格子跟着变）或读不出来就当没有。"""

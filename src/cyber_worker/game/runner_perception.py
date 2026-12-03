@@ -5,10 +5,12 @@ import time
 import cv2
 import numpy as np
 
-from . import env
+from . import contingency, env
+from .paths import TMP
 from .thing_memory import FG, HARM_COST
 
 STILL_PX = 30        # 两帧之间变了的像素少于这个算「没动」
+
 
 
 class PerceptionMixin:
@@ -131,6 +133,7 @@ class PerceptionMixin:
             near = rows[np.abs(rows - self.ground) <= 0.5 * self.me_h]
             if len(near):
                 self.floor = int(near.min())     # 它下面的是地面的花纹，碰不到
+        self.frame_w = f.shape[1]                # 缩小后的宽：框（box）是原图像素
         m = cv2.dilate(m, np.ones((3, 3), np.uint8), iterations=2)       # 仙人掌、恐龙这种像素画连成一块
         k, _, st, _ = cv2.connectedComponentsWithStats(m)
         W = f.shape[1]
@@ -144,38 +147,26 @@ class PerceptionMixin:
 
     # ---------------- 认「我」、量前向模型 ----------------
     def find_me(self):
-        """按跳键：往上动得最多的那一块是我。顺便量出跳跃弧线和延迟。"""
+        self.frames.holding = True                 # 量跳跃这段：视口先别重新对位
+        try:
+            return self._find_me()
+        finally:
+            self.frames.holding = False
+
+    def _find_me(self):
+        """按跳键认自己（共用的 contingency.probe：按键后谁的运动跟着变了），顺便量出跳跃弧线和延迟。"""
         time.sleep(0.8)                            # 先等上一跳落地（框区域时按过跳键）：在空中按跳没反应，量出来的延迟会大好几倍
-        f0, _ = self.frame(0.3)
-        before = self.blobs(f0)
-        H = f0.shape[0]
-        left = [b for b in before if b[0] < 0.45 * f0.shape[1] and b[2] >= 12 and b[3] >= 12]   # 我得有个样子：太小的是星星、碎石
-        if not left:
+        got, why = contingency.probe(self.frame, lambda: self.press(self.jump),
+                                     lambda f: [(b, None) for b in self.blobs(f)], (0, -1), after=1.5,
+                                     dump=str(TMP / f"contingency-{time.strftime('%H%M%S')}.json"))
+        if got is None:
+            self.say(f"  认自己：{why}")
             return False
-        t_press = time.time()
-        if not self.press(self.jump):
-            return False
-        track = {i: [] for i in range(len(left))}
-        while time.time() - t_press < 1.5:
-            f, t = self.frame()
-            now = self.blobs(f)
-            for i, b in enumerate(left):          # 每一块：同一列附近、最像它的那块现在在哪
-                near = [c for c in now if abs(c[0] - b[0]) < 15 and abs(c[2] - b[2]) < 20]
-                if near:
-                    c = min(near, key=lambda c: abs(c[1] - b[1]))
-                    lift = b[1] + b[3] - (c[1] + c[3])                   # 离原来的底边抬高了多少
-                    last = track[i][-1][1] if track[i] else 0
-                    if abs(lift - last) < 0.25 * H:                       # 连贯地动：一帧跳一大截的是对错了块
-                        track[i].append((time.time() - t_press, lift))
-        best = max(track, key=lambda i: max([lift for _, lift in track[i]] or [0]))
-        arc = track[best]
+        x, y, w, h = (int(v) for v in got.box)
+        arc = [(t - got.at, float(y + h - (b[1] + b[3]))) for t, b in got.path]   # (按键后几秒, 离原来的底边抬高了多少)
         top = max([lift for _, lift in arc] or [0])
-        if top < 15:
-            return False
-        x, y, w, h = left[best]
         self.me_x, self.me_w, self.me_h, self.ground = x, w, h, y + h
-        up = [t for t, lift in arc if lift > 3]
-        self.latency = up[0] if up else 0.05
+        self.latency = got.latency
         if not 0.0 < self.latency < 0.1:               # 不合常理（一般几十毫秒）：先按 40 毫秒，跳几次自己校准
             self.say(f"  开局量的按键延迟 {self.latency * 1000:.0f} 毫秒不可信，先按 40 毫秒，跳几次再校准")
             self.latency = 0.04
@@ -215,7 +206,7 @@ class PerceptionMixin:
         （上一帧它在右边一点、高度不变）。不动的分数、月亮、星星，地面线下的小石子都不算。"""
         reach = self.ground - self.top - self.me_h - 10          # 跳得再高也够不着的地方不算
         floor = getattr(self, "floor", None)
-        W = self.box[2] - self.box[0]
+        W = getattr(self, "frame_w", None) or self.box[2] - self.box[0]
         out, self.background_cands = [], []
         for b in bs:
             if me is not None and b == me:
@@ -251,7 +242,7 @@ class PerceptionMixin:
         伤害程度低、又没确认过（只是猜的）的，这一局可以试一回：不躲，碰碰看（试了没事就会被纠正成「没用的」）。"""
         out, self.cost = [], {}
         self.mem.frame_sigs = {}
-        W = self.box[2] - self.box[0]
+        W = getattr(self, "frame_w", None) or self.box[2] - self.box[0]
         for b in cands:
             whole = b[0] + b[2] < W - 25 and self.clean(f, b)     # 整个进了画面、截得干净，才认得准样子
             sig, prior = self.mem.sig_of(f, b, whole), self.prior(b)

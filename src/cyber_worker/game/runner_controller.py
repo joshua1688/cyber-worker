@@ -22,12 +22,14 @@ from cyber_worker.game.thing_memory import (
     ThingMemory,
 )
 
-from . import env, view
+from . import affordance, env, view
+from .viewport import Viewport
 
 DEAD_STILL = 0.5     # 画面停住这么多秒 = 这局结束了
 HORIZON = 1.4        # 往前推几秒
 DT = 1 / 60
 PAD = 3              # 包围盒往里缩几像素（像素画的角是空的）
+VIEW_SIDE = 960      # 游戏画面长边最多这么多像素再看（各项像素阈值按这个大小调的；窗口开得大就缩到这么大）
 
 
 def changed(a, b):
@@ -41,6 +43,7 @@ class RunnerController(PerceptionMixin):
         mk, ok = info.get("move_keys") or {}, info.get("other_keys") or {}
         known = set(env.KEYCODE)
         pick = lambda *xs: next((x.lower() for x in xs if x and x.lower() in known), None)
+        self.move_keys = {d: k.lower() for d, k in mk.items() if k}   # 模型猜的方向键：摸键时先试
         self.jump = pick(ok.get("跳"), mk.get("up"), "space")
         self.crouch = pick(mk.get("down"), "down")
         self.restart = pick(ok.get("重来"), self.jump)
@@ -69,7 +72,8 @@ class RunnerController(PerceptionMixin):
         import Quartz
         full = self.win.grab()
         ox, oy = 0, 0
-        area = getattr(self.a, "llm_box", None) or getattr(self, "box", None)   # 只在游戏区域里找：别点到网页上别的「开始」、广告
+        frames = getattr(self, "frames", None)
+        area = getattr(frames, "box", None) or getattr(self.a, "llm_box", None) or getattr(self, "box", None)   # 只在游戏区域里找：别点到网页上别的「开始」、广告
         rgb = full
         if area:
             ox, oy = area[0], area[1]
@@ -163,7 +167,7 @@ class RunnerController(PerceptionMixin):
         if self.box is None:
             return False
         self.say(f"跑酷：游戏区域 {self.box}（{note}）")
-        self.frames = env.stream(self.win, rect=self.box, fps=60)
+        self.frames = Viewport(self.win, self.box, max_side=VIEW_SIDE, say=self.say)
         self.t_seen = 0.0
         self.bg, self.bg_at = None, 0
         return True
@@ -324,10 +328,15 @@ class RunnerController(PerceptionMixin):
         if getattr(self, "start_speed", None):
             self.speed = self.start_speed          # 每局重开都从慢的开始：别沿用上一局最后的快速度（会跳早）
         last_hit = None
+        moved = getattr(self.frames, "changes", 0)
         while True:
+            self.frames.holding = jumped_at is not None     # 在空中：视口先别重新对位，落地再换
             f, t = self.frame()
             if f is None:
                 continue
+            if getattr(self.frames, "changes", 0) != moved:  # 窗口变了、换了区域：和上一帧比没意义
+                moved = self.frames.changes
+                prev_obs, prev_t, still_since, last_f, prev_bs, prev_f = None, None, None, None, [], None
             if last_f is not None and changed(last_f, f) < STILL_PX:
                 still_since = still_since or time.time()
                 if time.time() - still_since > DEAD_STILL:
@@ -470,7 +479,7 @@ class RunnerController(PerceptionMixin):
             game = self.annotate(f, me, obs, air, a)
             panel = getattr(self, "_panel", None)
             if panel is None or panel.shape[0] < game.shape[0] or time.time() - getattr(self, "_panel_t", 0) > 0.5:
-                lines = [f"{getattr(self.win, 'program', self.win.app)}  横版  第 {rnd} 局  活了 {alive:.1f} 秒",
+                lines = [f"{self.win.program}  横版  第 {rnd} 局  活了 {alive:.1f} 秒",
                          f"起跳修正 {self.bias * 1000:+.0f} 毫秒（补速度、延迟量偏的那一点）",
                          f"我 {self.me_w}x{self.me_h}  跳 {self.top:.0f} 像素  在空中 {self.air_time:.2f} 秒",
                          f"障碍 {len(obs)} 个  地面速度 {self.speed or 0:.0f} 像素/秒",
@@ -635,7 +644,7 @@ class RunnerController(PerceptionMixin):
         self.say(f"  学：{how} → 起跳门槛 {old:.2f} → {self.when:.2f} 秒")
 
     def skill_path(self):
-        return KNOW / f"{getattr(self.win, 'program', self.win.app)}.runner.json"
+        return KNOW / f"{self.win.program}.runner.json"
 
     def load_skill(self):
         """上次学到的起跳门槛：接着用，接着调。"""
@@ -667,6 +676,48 @@ class RunnerController(PerceptionMixin):
             return ""
         return txt[:60]
 
+    def discover_keys(self):
+        """验证模型说的键（共用的 affordance：假设 → 验证 → 修正）：先只按它说到的键，看「我」是不是真那样动；
+        说错的再在常用键里找真有这个效果的，改用它。量过的存进这个游戏的键位表，下次不再按。
+        弹起来最高的当跳键、按住变矮的当蹲键；都没量出来就还用模型猜的。"""
+        path = KNOW / f"{self.win.program}.bindings.json"
+        known = affordance.load(path)
+        claims = [affordance.Claim(self.jump, "up")] if self.jump else []
+        claims += [affordance.Claim(k, d) for d, k in self.move_keys.items()
+                   if d in affordance.WANTS and k in env.KEYCODE and affordance.Claim(k, d) not in claims]
+        others = [k for k in affordance.candidates([]) if k in env.KEYCODE]
+        disc = affordance.Discovery(self.frame, lambda f: [(b, None) for b in self.blobs(f)], self.press,
+                                    self.win.key_down, self.win.key_up, say=self.say,
+                                    revive=lambda: self.wait_moving(8))
+        disc.dump_dir = str(TMP / "keys")  # 每一下按键的轨迹：量错了照着查
+        table, verdicts = disc.verify(claims, others, known)
+        for v in verdicts:
+            self.say(f"跑酷：{v.words()}")
+        if table != known:
+            affordance.save(path, table, verdicts)
+        jump, j = affordance.pick(table, "impulse")
+        crouch, c = affordance.pick(table, "shrink")
+        if jump and j is not None:
+            self.jump = jump
+            self.say(f"跑酷：按一下「{jump}」{j.words()}，当跳键")
+        if crouch and c is not None:
+            self.crouch = crouch
+            self.say(f"跑酷：按住「{crouch}」{c.words()}，当蹲键")
+        elif self.crouch and table.get(self.crouch, {}).get("hold") is not None \
+                and table[self.crouch]["hold"].kind == "none":
+            self.say(f"跑酷：按住「{self.crouch}」没反应，这个游戏不能蹲")
+            self.crouch = None
+
+    def meet_me(self):
+        """认出我、量出跳跃；框区域时可能已经撞了，这时按跳键是重开不是跳，多试几次。"""
+        for _ in range(3):
+            if self.find_me():
+                return True
+            self.say("  按跳键没看到谁往上动（多半刚撞了、按的是重开），等一下再试")
+            time.sleep(1.0)
+        self.say("跑酷：按跳键没看到谁往上动，认不出我")
+        return False
+
     def run(self, rounds=3):
         if not self.wait_visible():                    # 一开始就要露出来：被挡住时浏览器会暂停它，框区域、认我都会失败
             self.say("跑酷：游戏窗口一直被挡着，没法开始")
@@ -675,13 +726,8 @@ class RunnerController(PerceptionMixin):
         if not self.start_stream():
             self.say("跑酷：画面上没找到在动的地方，没法开始")
             return []
-        for k in range(3):                         # 框区域时可能已经撞了：这时按跳键是重开不是跳，多试几次
-            if self.find_me():
-                break
-            self.say("  按跳键没看到谁往上动（多半刚撞了、按的是重开），等一下再试")
-            time.sleep(1.0)
-        else:
-            self.say("跑酷：按跳键没看到谁往上动，认不出我")
+        self.discover_keys()
+        if not self.meet_me():
             return []
         self.warm_speed()
         self.mem = ThingMemory(self)
@@ -695,7 +741,9 @@ class RunnerController(PerceptionMixin):
             if not self.wait_visible():
                 self.say("跑酷：游戏窗口一直被挡着，不玩了")
                 break
+            self.a.hook(start=r + 1)
             alive, jumps, how, last = self.play_round()
+            self.a.hook(round=r + 1, score=round(alive), unit="秒")   # 跑酷按坚持了多久算：画面上的分数认不准
             score = self.read_score(last) if last is not None else ""
             self.say(f"第 {r + 1} 局结束：活了 {alive:.1f} 秒，跳了 {jumps} 次，{how}；起跳修正 {self.bias * 1000:+.0f} 毫秒；"
                      f"障碍速度 {self.speed or 0:.0f} 像素/秒；画面上的字：{score}")

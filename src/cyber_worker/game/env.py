@@ -23,6 +23,24 @@ def _core(text):
     return "".join(ch for ch in str(text) if ch.isalnum())[:24]
 
 
+def opens_web_pages(pid: int) -> bool:
+    """这个程序是不是浏览器：系统里登记了能打开网页（https）的程序。不认程序名，换哪个浏览器都一样。"""
+    try:
+        from AppKit import NSURL, NSRunningApplication, NSWorkspace
+
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        url = app.bundleURL() if app is not None else None
+        if url is None:
+            return False
+        handlers = NSWorkspace.sharedWorkspace().URLsForApplicationsToOpenURL_(NSURL.URLWithString_("https://example.com"))
+        return any(str(h.path()) == str(url.path()) for h in handlers or [])
+    except Exception:
+        return False
+
+
+CONTENT_AT = 0.6  # 给网页拿焦点时点在窗口多高的地方（从上往下算）
+
+
 class GameWindow:
     def __init__(self, app):
         self.app = app
@@ -38,12 +56,14 @@ class GameWindow:
                 if w["kCGWindowBounds"]["Height"] > 60 else 0)      # 最大的那个（不是菜单栏那条）
         self.wid, self.pid = w["kCGWindowNumber"], w["kCGWindowOwnerPID"]
         self.title = str(w.get("kCGWindowName") or "")
+        self.web = bool(self.title) and (bool(title) or opens_web_pages(self.pid))  # 浏览器里的网页游戏
+        self.content_focused = False  # 网页内容拿到键盘焦点了没有（focus_content）
 
     @property
     def program(self):
-        """记忆里按哪个名字记：浏览器里的游戏按网页标题里的游戏名（「chrome://dino/ - 恐龙游戏，按空格键…」→「恐龙游戏」），
-        别的程序就是程序名。"""
-        if os.environ.get("RP_TITLE") and self.title:
+        """经验、记忆按哪个名字记（这个游戏的名字）：浏览器里的游戏按网页标题里的游戏名
+        （「chrome://dino/ - 恐龙游戏，按空格键…」→「恐龙游戏」），一个浏览器里的不同游戏各记各的；别的程序就是程序名。"""
+        if self.title and (os.environ.get("RP_TITLE") or opens_web_pages(self.pid)):
             t = self.title.split(" - ")[-1]
             for sep in ("，", ",", "|", "｜", " — "):
                 t = t.split(sep)[0]
@@ -110,29 +130,68 @@ class GameWindow:
         """按键是发给整个程序的，程序会交给它最前面的窗口。一个程序开着好几个窗口（浏览器）时，
         先确认游戏窗口在最前面；不在就把它提上来；还不在就返回 False（别按，按了会打进别的窗口）。"""
         import subprocess
-        if not os.environ.get("RP_TITLE"):
+        if not os.environ.get("RP_TITLE"):  # 工作室交过来的窗口（CW_GAME_PID）：窗口已经是对的，只管网页焦点
+            if self.web and not self.content_focused:
+                self.focus_content()
             return True
         key = _core(self.title.split(" - ")[0])              # 系统那边的标题会多带「 - Google Chrome」；Chrome 还会加引号、🔊：只比文字
         if key and key in _core(self.front_title()):
+            if self.web and not self.content_focused:
+                self.focus_content()
             return True
         word = next((w for w in re.split(r"\s+", self.title) if len(_core(w)) >= 2), key)[:20].replace('"', "")
         subprocess.run(["osascript", "-e", f'tell application "System Events" to perform action "AXRaise" of '
                         f'(first window of process "{self.app}" whose name contains "{_core(word)}")'], capture_output=True, timeout=5)
         time.sleep(0.2)
-        return bool(key) and key in _core(self.front_title())
+        if not (key and key in _core(self.front_title())):
+            return False
+        if self.web:  # 换过窗口：焦点可能又落在地址栏、工具栏上
+            self.focus_content()
+        return True
+
+    def focus_content(self) -> bool:
+        """网页游戏的点击获取焦点（click-to-focus）：按键进的是窗口里有键盘焦点的地方，焦点停在地址栏、工具栏时，
+        空格打进了地址栏，游戏收不到。在网页内容上后台点一下：只发给这个程序（flow/io/mac_post.Gesture），
+        不动你的鼠标，也不把程序换到你的前台。"""
+        from cyber_worker.flow.io.mac_post import Gesture
+        info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, self.wid)
+        if not info:
+            return False
+        b = info[0]["kCGWindowBounds"]
+        x, y = b["X"] + b["Width"] / 2, b["Y"] + b["Height"] * CONTENT_AT  # 偏下：避开顶上的地址栏、工具栏
+        g = Gesture(self.pid, int(self.wid), (float(b["X"]), float(b["Y"])))
+        g.focus()
+        g.prime((x, y))
+        for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+            g.send(kind, (x, y))
+            time.sleep(0.05)
+        self.content_focused = True
+        return True
 
     def key_down(self, name):
         Quartz.CGEventPostToPid(self.pid, Quartz.CGEventCreateKeyboardEvent(None, KEYCODE[name.lower()], True))
+        HELD[(self.pid, name.lower())] = KEYCODE[name.lower()]
         pressed(name)
 
     def key_up(self, name):
         Quartz.CGEventPostToPid(self.pid, Quartz.CGEventCreateKeyboardEvent(None, KEYCODE[name.lower()], False))
+        HELD.pop((self.pid, name.lower()), None)
 
     def key(self, name):
         code = KEYCODE[name.lower()]
         for down in (True, False):
             Quartz.CGEventPostToPid(self.pid, Quartz.CGEventCreateKeyboardEvent(None, code, down))
         pressed(name)
+
+
+HELD: dict[tuple[int, str], int] = {}  # 按下还没松开的键：(程序, 键名) → 键码
+
+
+def release_all() -> None:
+    """把还按着的键全部松开：进程被叫停、出错退出时调用，不然那个键在游戏里一直算按着（再按别的键都没反应）。"""
+    for (pid, _), code in list(HELD.items()):
+        Quartz.CGEventPostToPid(pid, Quartz.CGEventCreateKeyboardEvent(None, code, False))
+    HELD.clear()
 
 
 KEY_EVENTS = "CW_KEY_EVENTS"  # 工作室启动时设上：每按一个键告诉它一声（直播、录像按键出声）
@@ -423,6 +482,15 @@ def shared():
         else:
             _SHARED.append(None)
     return _SHARED[0]
+
+
+def window_size(win) -> tuple[int, int] | None:
+    """窗口现在多大（点）；查不到（窗口没了、不在屏上）返回 None。"""
+    for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, win.wid) or []:
+        if w.get("kCGWindowNumber") == win.wid:
+            b = w["kCGWindowBounds"]
+            return int(b["Width"]), int(b["Height"])
+    return None
 
 
 def stream(win, rect=None, fps=60):

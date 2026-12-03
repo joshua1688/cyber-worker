@@ -6,10 +6,12 @@ import time
 import cv2
 import numpy as np
 
-from . import env
+from . import contingency, env
 from .color_names import color_name
 from .entity_model import primary
 from .grid_sim import DELTA
+from .paths import TMP
+from .viewport import Viewport
 
 LOOK_MATCH = 0.1           # 按样子找「我」：差异（0 = 一模一样）小于这个才算找到
 
@@ -30,13 +32,6 @@ def cell_color(img, cx, cy, size, skip, bgs):
     return None
 
 
-def moved_along(a, b, ex, ey):
-    """两个点之间的位移是不是沿着按键方向、大约一格（8 像素以上，横向几乎不偏）。"""
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    along, side = (dy * ey, dx) if ey else (dx * ex, dy)
-    return along > 8 and abs(side) < 4
-
-
 def grid_edges(a0, a1, center, c, limit):
     """一个方向上的格子线：经过 center 那一格的格子线里，离 a0、a1 最近的两条，不超出画面（0 到 limit）。"""
     phase = (center - c / 2) % c                # 格子线的位置除以一格大小的余数
@@ -53,20 +48,6 @@ def grid_edges(a0, a1, center, c, limit):
 
 class FindMeMixin:
     """GameAgent 的一部分（mixin）：找自己：按键试出画面上哪个是我、我长什么样、等画面变化"""
-
-    def new_front(self, prev, nb):
-        """这一帧新占上的那一块（上一帧是背景、这一帧不是）：中心和主色。没有就 None。"""
-        pal = getattr(self, "bgs", None) or [self.bg]
-        fg = lambda img: np.all([np.abs(img.astype(int) - np.array(b)).sum(2) > 30 for b in pal], axis=0)
-        new = (fg(nb) & ~fg(prev)).astype(np.uint8)
-        k, lab, st, cen = cv2.connectedComponentsWithStats(new)
-        if k <= 1:
-            return None
-        j = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
-        if st[j, cv2.CC_STAT_AREA] < 40:
-            return None
-        vals, n = np.unique(nb[lab == j], axis=0, return_counts=True)
-        return (float(cen[j][0]), float(cen[j][1])), tuple(int(v) for v in vals[n.argmax()])
 
     def snap_box(self):
         """知道一格多大以后，把游戏区域对齐成整数个格子（右下角为准：左上可能有一条网格线被当成了外面）。"""
@@ -87,7 +68,7 @@ class FindMeMixin:
         self.save_grid_picture()
         self.fast.stop()
         self.fast = (env.CroppedFrames(self.slow, self.box) if isinstance(self.slow, env.PolledFrames)
-                     else env.stream(self.win, rect=self.box, fps=60))
+                     else Viewport(self.win, self.box, say=self.say))
         self._used_t = 0.0
 
     def trim_box(self):
@@ -228,7 +209,26 @@ class FindMeMixin:
             time.sleep(0.01)
         return None
 
-    # ---- 控制器验证按键：按一下，看谁跟着拐 ----
+    # ---- 控制器验证按键：按一下，看谁跟着拐（共用的 contingency.probe） ----
+    def frame_now(self):
+        """游戏区画面和它的时间（认自己时用）。"""
+        _, b = self.board()
+        return b, (getattr(self, "_used_t", 0.0) if getattr(self, "fast", None) is not None else time.monotonic())
+
+    def colour_items(self, img):
+        """把画面切成一样样东西：每种颜色（不是底色）连成一块的，(框, 颜色)。"""
+        out = []
+        bgs = getattr(self, "bgs", None) or [self.bg]
+        vals, n = np.unique(img.reshape(-1, 3), axis=0, return_counts=True)
+        for v, k in zip(vals, n, strict=False):
+            if k < 40 or min(np.abs(v.astype(int) - np.array(b)).sum() for b in bgs) < 30:
+                continue
+            c, _, st, _ = cv2.connectedComponentsWithStats(np.all(img == v, axis=2).astype(np.uint8))
+            if c == 2:
+                x, y, w, h = (int(t) for t in st[1, :4])
+                out.append(((x, y, w, h), tuple(int(t) for t in v)))
+        return out
+
     def find_agent(self, cands, restart=True):
         """按键确认哪个是我。restart=False：不按重开（重开会换皮），就在正在进行的这一局里试。"""
         for keys in (cands + cands if restart else cands):   # 每套键试两遍：重来的那一下有时没跟上
@@ -241,67 +241,38 @@ class FindMeMixin:
             self.bgs = env.bg_palette(fresh)
             self.bg = self.bgs[0]
             for d in ["up", "down", "left", "right"]:
-                _, b0 = self.board()
-                b1 = self.wait_change(b0, 0.3)
-                if b1 is None:
-                    b1 = b0                          # 开局停着、等按键才动：直接按键看谁走
-                p0, p1 = self.blobs(b0), self.blobs(b1)
-                ex, ey = DELTA[d]
-                if any(moved_along(p0[c], p1[c], ex, ey) for c in p1 if c in p0):
-                    self.say(f"  [试键] {d}：本来就往这边走，跳过")
-                    continue                         # 本来就在往这个方向动：按了也看不出是不是按键起的作用（主动性检测只认「改变了运动」）
-                b2 = self.wait_change(b1, 0.3)
-                pre1, pre2 = self.new_front(b0, b1), (self.new_front(b1, b2) if b2 is not None else None)
-                if pre1 and pre2 and moved_along(pre1[0], pre2[0], ex, ey):
-                    self.say(f"  [试键] {d}：新占的格子本来就往这边走，跳过")
-                    continue                         # 同色蛇头的情况：新占上的格子本来就在往这边走
-                if b2 is not None:
-                    b1, p1 = b2, self.blobs(b2)
-                self.win.key(keys[d])
-                prev, pprev = b1, p1
-                fronts = []
-                for _ in range(4):                  # 按键以后看接下来几步，有一步朝按的方向走就算
-                    nb = self.wait_change(prev)
-                    if nb is None:
-                        break
-                    pn = self.blobs(nb)
-                    for col in pn:
-                        if col in pprev and col in p0:
-                            dx, dy = pn[col][0] - pprev[col][0], pn[col][1] - pprev[col][1]
-                            along, side = (dy * ey, dx) if ey else (dx * ex, dy)
-                            if along > 8 and abs(side) < 3:
-                                step0 = np.hypot(*(p1[col] - p0[col]))
-                                self.keys, self.me = keys, col
-                                ox, oy = int(pprev[col][0]), int(pprev[col][1])     # 蛇头刚离开的那一格
-                                self.body_col = cell_color(nb, ox, oy, int(round(along)), tuple(col),
-                                                           getattr(self, "bgs", None) or [self.bg])
-                                self.cell = int(round(along))
-                                self.me_at = (self.box[0] + float(pn[col][0]), self.box[1] + float(pn[col][1]))  # 蛇头中心（窗口坐标）：对齐格子用
-                                self.remember_look(nb, pn[col])
-                                if restart:                         # 第一次才测「不按会不会自己跑」；局中重新确认时已经知道了，不能停下来等
-                                    time.sleep(0.2)
-                                    _, q0 = self.board()
-                                    q1 = self.wait_change(q0, 0.8)          # 不按键，看它自己会不会接着跑
-                                    self.auto = step0 > 1 or (q1 is not None and col in self.blobs(q1)
-                                                              and np.hypot(*(self.blobs(q1)[col] - self.blobs(q0).get(col, self.blobs(q1)[col]))) > 8)
-                                self.say(f"控制器验证：按 {keys[d]} 有反应，认出「我」，一格约 {self.cell} 像素，"
-                                         f"{'不按也一直往前跑' if self.auto else '不按就不动'}")
-                                return True
-                    front = self.new_front(prev, nb)
-                    if front and fronts and moved_along(fronts[-1][0], front[0], ex, ey):
-                        col = front[1]                       # 按键以后「新占上的那一块」一直朝按的方向走：那就是我的头（同色的蛇头也认得出）
-                        self.keys, self.me = keys, col
-                        self.body_col = col
-                        self.cell = int(round(abs(front[0][0] - fronts[-1][0][0]) + abs(front[0][1] - fronts[-1][0][1])))
-                        self.me_at = (self.box[0] + float(front[0][0]), self.box[1] + float(front[0][1]))
-                        self.remember_look(nb, front[0])
-                        self.auto = True
-                        self.say(f"控制器验证：按 {keys[d]} 有反应，按「新占上的格子往哪走」认出「我」（头和身子同色），一格约 {self.cell} 像素")
-                        return True
-                    if front:
-                        fronts.append(front)
-                    prev, pprev = nb, pn
-                self.say(f"  [试键] {d}：按 {keys[d]} 以后没看到往这边走（色块 {len(p0)}→{len(pprev)}，"
-                         f"新占格子 {[f[0] for f in fronts]}）")
+                key = keys[d]
+                if restart:  # 上一下按完游戏结束了（撞墙之类），画面停住：先重开，不对着结束画面试键
+                    _, now = self.board()
+                    if self.wait_change(now, 0.4) is None:
+                        self.win.key(self.restart_key)
+                        self.wait_change(now, 1.0)
+                got, why = contingency.probe(self.frame_now, lambda key=key: self.win.key(key), self.colour_items,
+                                             DELTA[d][:2], before=0.3, after=1.0,
+                                             dump=str(TMP / f"probe-{d}.json"))  # 认不出时留下轨迹（调试）
+                if got is None:
+                    self.say(f"  [试键] {d}：按 {key}：{why}")
+                    continue
+                self.take_me(keys, d, got, restart)
+                return True
             self.say(f"  按 {keys} 没反应，换一套试")
         return False
+
+    def take_me(self, keys, d, got, restart):
+        """认出来以后：记下是哪套键、我什么颜色、一格多大、身子什么颜色、长什么样、不按键会不会自己走。"""
+        ex, ey = DELTA[d][:2]
+        centres = [(b[0] + b[2] / 2, b[1] + b[3] / 2) for b in [got.box, *(b for _, b in got.path)]]
+        steps = [abs((q[0] - p[0]) * ex + (q[1] - p[1]) * ey) for p, q in zip(centres, centres[1:], strict=False)]
+        self.keys, self.me = keys, got.tag
+        self.cell = int(round(got.cell or next((a for a in steps if a >= contingency.MIN_PX), max(steps or [8]))))
+        _, nb = self.board()
+        head = centres[-1]
+        left = centres[-2] if len(centres) > 1 else head          # 头刚离开的那一格：身子的颜色
+        bgs = getattr(self, "bgs", None) or [self.bg]
+        self.body_col = cell_color(nb, int(left[0]), int(left[1]), self.cell, tuple(got.tag), bgs) or tuple(got.tag)
+        self.me_at = (self.box[0] + head[0], self.box[1] + head[1])  # 头的中心（窗口坐标）：对齐格子用
+        self.remember_look(nb, head)
+        if restart:                                 # 第一次才定「不按会不会自己跑」；局中重新确认时已经知道了
+            self.auto = got.moving                  # 按键前那一段它自己就在动：不按也会走
+        self.say(f"控制器验证：按 {keys[d]} 有反应（{got.latency * 1000:.0f} 毫秒），认出「我」，一格约 {self.cell} 像素，"
+                 f"{'不按也一直往前跑' if getattr(self, 'auto', False) else '不按就不动'}")

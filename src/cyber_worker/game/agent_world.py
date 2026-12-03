@@ -33,7 +33,7 @@ class WorldModelMixin:
         from . import code_world_model as cwm
         from . import falling_controller as fc
         from . import imagination
-        app = self.win.app
+        app = self.win.program
         self.slow = env.stream(self.win, fps=30)
         self.fast = self.slow
         self.start_hud()
@@ -83,7 +83,7 @@ class WorldModelMixin:
     def start_world_model(self, rgb):
         from . import code_world_model as cwm
         from .replay_buffer import ReplayBuffer
-        app = self.win.app
+        app = self.win.program
         self.replay = None if os.environ.get("RP_NOREPLAY") else ReplayBuffer(app, "grid_move")
         self.wm_proc, self.wm_seen = None, len(self.replay) if self.replay is not None else 0
         if self.replay is None:   # 注意：ReplayBuffer 有长度，空的时候是「假」，只能用 is None 判断
@@ -127,7 +127,7 @@ class WorldModelMixin:
             out = (TMP / "world_model_learn.log").read_text().strip().splitlines()
             self.say(f"世界模型学完：{out[-1] if out else '（没有输出）'}")
             from . import code_world_model as cwm
-            f = cwm.spec_of("grid_move").code_path(self.win.app)
+            f = cwm.spec_of("grid_move").code_path(self.win.program)
             if f.exists():
                 trans = self.replay.load()
                 self.adopt_world_model(f.read_text(), cwm.check(f.read_text(), trans, "grid_move")[0], len(trans))

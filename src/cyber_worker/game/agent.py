@@ -25,6 +25,7 @@ from .color_names import color_name
 from .entity_model import primary
 from .grid_sim import DELTA
 from .state import from_grid
+from .viewport import Viewport
 from .world_model_specs import grid_move as wm
 
 DEBUG = os.environ.get("RP_DEBUG")
@@ -33,7 +34,6 @@ from cyber_worker.game.agent_find import (  # noqa: F401
     FindMeMixin,
     cell_color,
     grid_edges,
-    moved_along,
 )
 from cyber_worker.game.agent_reward import (  # noqa: F401
     MEASURED,
@@ -452,7 +452,7 @@ class GameAgent(RewardMixin, RulesMixin, FindMeMixin, ThingsMixin, WorldModelMix
         """两路持续画面（ScreenCaptureKit）：游戏区 60 帧/秒给控制器；整个窗口 5 帧/秒，只给认分数和模型用。"""
         self.slow = env.stream(self.win, fps=5)
         self.fast = (env.CroppedFrames(self.slow, self.box) if isinstance(self.slow, env.PolledFrames)    # 后备模式：一路截图两边用
-                     else env.stream(self.win, rect=self.box, fps=60))
+                     else Viewport(self.win, self.box, say=self.say))   # 画面大小不变；窗口变了自己重新对位
         self._used_t = 0.0
 
     def stop_capture(self):
@@ -464,6 +464,7 @@ class GameAgent(RewardMixin, RulesMixin, FindMeMixin, ThingsMixin, WorldModelMix
         """等一张比上次用过的更新的游戏区画面。"""
         b, t = self.fast.newer(self._used_t, timeout=0.2)   # 画面不动时系统不发新帧，别干等
         self._used_t = t
+        self.box = getattr(self.fast, "box", self.box)      # 窗口变了、视口换了区域：跟着换
         return b
 
     LATE = 0.06    # 画面过去这么久（秒）还没按键：可能赶不上下一格（一格约 0.15 秒）
@@ -827,7 +828,7 @@ class GameAgent(RewardMixin, RulesMixin, FindMeMixin, ThingsMixin, WorldModelMix
                 per.after(m, None, self.gain, False, 0)
                 if getattr(self, "reward_end", None):        # 画面上出现了过关 / 输了：这一局结束
                     break
-                lines = [f"{self.win.app}   第 {r + 1} 局  走了 {steps} 步  得分 {self.score}",
+                lines = [f"{self.win.program}   第 {r + 1} 局  走了 {steps} 步  得分 {self.score}",
                          f"现在：{self.phase}    记忆：{len(per.labels)} 条规律",
                          "前几局：" + "  ".join(f"{x}分" for x in results[-8:]), ""]
                 if renderer.SHOW and time.time() - getattr(self, "_shown", 0) > 0.3:   # 演示窗口（只在 RP_SHOW 调试时开）慢慢刷，不挡控制器

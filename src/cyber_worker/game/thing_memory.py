@@ -21,7 +21,7 @@ class ThingMemory:
     def __init__(self, ctl):
         import os
         self.ctl, self.on = ctl, not os.environ.get("RP_NOMEM")
-        self.program = getattr(ctl.win, "program", ctl.win.app)
+        self.program = ctl.win.program
         self.roles, self.told, self.synced = {}, {}, 0.0
         self.written, self.pics = set(), {}         # pics：这一回见到的每种样子的截图（并家时要带上）
         self.pending, self.harmless, self.deaths = {}, {}, {}
