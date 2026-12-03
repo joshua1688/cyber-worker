@@ -27,8 +27,8 @@
       <a href="/audit"><i data-icon="audit"></i>审计</a>
     </nav>
     <span class="grow"></span>
-    <button class="icon-btn" id="btn-settings" title="设置"><i data-icon="gear"></i></button>
-    <button class="icon-btn" id="btn-tour" title="新手引导"><i data-icon="help"></i></button>
+    <button class="icon-btn" id="btn-settings" title="设置" data-command="page.open" data-args='{"page":"settings"}'><i data-icon="gear"></i></button>
+    <button class="icon-btn" id="btn-tour" title="新手引导" data-command="page.tour"><i data-icon="help"></i></button>
   </header>
 
   <!-- 应用总览（没带 ?app）或某个应用的首页（?app=qq），由 apps.js 画 -->
@@ -40,6 +40,7 @@
   </div>
 
   <script src="/static/common.js"></script>
+  <script src="/static/stepper.js"></script>
 
   <script src="/static/quips.js"></script>
 

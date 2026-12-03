@@ -42,7 +42,7 @@ function renderHead(m, running) {
   assistHead.className = m ? `assist-head is-me me-l${m.level}` : "assist-head";
   assist.classList.toggle("has-me", !!m);
   const html = m
-    ? `<span class="assist-me">${face(m)}</span><div class="assist-who"><span class="assist-name"><b>${esc(m.name)}</b><span class="assist-realm">${esc(m.realm)}</span></span>${typingNow() ? `<small class="typing">${QUIPS.assistant.statusTyping || "正在输入…"}</small>` : thinkingReply() ? `<small class="typing">${QUIPS.assistant.statusThinking || "思考中…"}</small>` : `<small class="${running ? "busy" : ""}"><i></i>${running ? QUIPS.assistant.statusBusy : QUIPS.assistant.statusIdle}</small>`}</div>`
+    ? `<span class="assist-me">${face(m)}</span><div class="assist-who"><span class="assist-name"><b>${esc(m.name)}</b><span class="assist-realm">${esc(m.realm)}</span></span>${typingNow() ? `<small class="typing">${QUIPS.assistant.statusTyping || "正在输入…"}</small>` : `<small class="${running ? "busy" : ""}"><i></i>${running ? QUIPS.assistant.statusBusy : QUIPS.assistant.statusIdle}</small>`}</div>`
     : `<span class="assist-spark" aria-hidden="true">✦</span>助手`;
   if (html !== S.headHtml || !assistHead.contains(closeBtn)) {  // 没变就不重画：重画会打断头像正在做的小动作
     S.headHtml = html;
@@ -59,10 +59,9 @@ function renderHead(m, running) {
   }
 }
 // 头部状态行：「正在输入…」只在真往外打字（typeChars）和连着发的几条气泡之间（typeGap，像真人：偶尔停一下再出现，typeRest）；
-// 在想怎么回你（还没看出是要干活）是「思考中…」；干活时是「上班中」（具体哪一步聊天里那一行写着）
-const thinkingReply = () => !!S.run && S.run.data?.status === "running" && !doing(S.run.data);
+// 只要在处理你的话（思考中、规划中、操作中）就是「上班中」，具体在做什么聊天里那一行写着；什么都没在做才是「摸鱼中」
 const typingNow = () => !!me() && ((S.typeChars || 0) > 0 || (!S.typeRest && (S.typeGap || 0) > 0));
-export const refreshHead = () => renderHead(me(), !!S.run && doing(S.run.data));
+export const refreshHead = () => renderHead(me(), !!S.run && active(S.run.data));
 setInterval(() => {
   if (!S.open || S.typeRest || S.typeChars || !typingNow() || Math.random() > .12) return;
   S.typeRest = true;
@@ -87,8 +86,8 @@ function syncView() {
   live.hidden = !S.liveOpen;
   chip.hidden = S.liveOpen || !running || !S.run?.data?.live;
   const m = me();
-  const busy = !!S.run && doing(S.run.data);
-  renderHead(m, busy);
+  const busy = !!S.run && doing(S.run.data);  // 右下角亮点：真干活才亮
+  renderHead(m, running);
   // 有角色：干活时圆圈、光环照旧，只把右下角的小点点亮（不写「在干活」）。没角色：还是「正在规划 · N 秒」
   fab.classList.toggle("is-me", !!m);
   fab.classList.toggle("is-busy", running);
@@ -120,21 +119,30 @@ Greet.bind(fab, () => me()?.move ?? 0, (from) => late.enterChat(from));  // 按�
 export const working = () => !!S.run && active(S.run.data);
 fab.addEventListener("click", () => late.enterChat(late.bubbleSpot(), Greet.poke(working())));
 assist.querySelector("[data-close]").addEventListener("click", ((...a) => late.leaveChat(...a)));
-live.querySelector("[data-min]").addEventListener("click", () => { S.liveOpen = false; S.liveClosedByUser = true; late.saveView(); sync(); });
-chip.addEventListener("click", () => { S.liveOpen = true; S.liveClosedByUser = false; late.saveView(); sync(); });
+function showLive(on) { S.liveOpen = on; S.liveClosedByUser = !on; late.saveView(); sync(); }
 // 三格切换：并排小窗 / 居中中窗 / 全屏，现在是哪种就亮哪格
-live.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => {
-  const small = b.dataset.size === "side";
+function setSize(size) {
+  if (S.full) setFull(false);
+  const small = size === "side";
   if (small !== !!S.small) {
     S.small = small;
     S.moved = null;  // 换大小后回到这个大小的默认位置
-    live.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x === b));
+    live.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x.dataset.size === size));
     late.saveView();
   }
+  S.liveOpen = true; S.liveClosedByUser = false;
   if (!S.open) { S.open = true; S.openedAt = Date.now(); late.keepOpen(true); }  // 和全屏一样：切过去就能接着说话
   sync();
   input.focus();
-}));
+}
+// 命令 live.view：按钮（data-command）和助手说的「全屏」「放旁边」「收起」都走这里
+Commands.on("live.view", ({ size }) => {
+  if (size === "side" || size === "center") setSize(size);
+  else if (size === "full") goFull();
+  else if (size === "exit_full") setFull(false);
+  else showLive(size === "show");
+  return "";
+});
 addEventListener("resize", () => { if (S.liveOpen) placeLive(); });
 
 // ---------- 开播：直播窗标题栏的按钮。没填过 stream key 时点它弹出设置面板，填过就直接开播；
@@ -151,6 +159,7 @@ function renderGo() {
   const text = { connecting: "连接中…", live: `直播中 <small>${t}</small>`, reconnecting: `重连中 <small>${t}</small>`,
     switching: `换清晰度 <small>${t}</small>` }[state] || "开播";
   goBtn.classList.toggle("on", goOn());
+  goBtn.dataset.command = goOn() ? "stream.stop" : "stream.start";
   goBtn.querySelector("span").innerHTML = text;
   goBtn.title = goOn() ? "点一下停播" : "开播";
   goBtn.setAttribute("aria-label", goOn() ? "停播" : "开播");
@@ -160,6 +169,7 @@ async function loadGo() {
   renderGo();
   syncGoPoll();
 }
+if (!SCENE) connectEvents((ev) => { if (ev.type === "stream_go") loadGo(); });  // 助手开播 / 停播了：按钮跟上
 function syncGoPoll() {
   const want = goOn();
   if (want && !Go.poll) {
@@ -189,16 +199,16 @@ function goPopHtml() {
   return `<b class="go-title">开播</b>
     <p class="muted">第一次开播填好就行，以后点一下直接开</p>
     <label class="go-label">直播平台</label>
-    <div class="dd"><button type="button" class="dd-trigger" data-go-dd aria-haspopup="listbox" aria-expanded="${Go.ddOpen}">${platLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
+    <div class="dd"><button type="button" class="dd-trigger" data-ui="toggle" data-go-dd aria-haspopup="listbox" aria-expanded="${Go.ddOpen}">${platLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
       <div class="menu dd-pop" role="listbox" ${Go.ddOpen ? "" : "hidden"}>${items}</div></div>
     <div class="go-lh"><label class="go-label" for="go-url">推流地址</label>${get}</div>
     <input class="input" id="go-url" data-go-field="url" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(`例如 ${p.example || p.url}`)}" value="${escapeHtml(url)}">
     <div class="go-lh"><label class="go-label" for="go-key">推流码</label>${get}</div>
     <input class="input" id="go-key" type="password" data-go-field="key" autocomplete="off" placeholder="${c.has_key ? `已填（末尾 ${escapeHtml(c.key_tail || "…")}）` : "粘贴推流码"}" value="${escapeHtml(d.key || "")}">
     <label class="go-label">清晰度</label>
-    <div class="seg go-seg" role="radiogroup" aria-label="清晰度">${c.qualities.map((x) => `<button type="button" data-go-q="${x.id}" class="${x.id === q ? "on" : ""}">${escapeHtml(x.label)}</button>`).join("")}</div>
+    <div class="seg go-seg" role="radiogroup" aria-label="清晰度">${c.qualities.map((x) => `<button type="button" data-ui="pick" data-go-q="${x.id}" class="${x.id === q ? "on" : ""}">${escapeHtml(x.label)}</button>`).join("")}</div>
     <small class="go-note">${escapeHtml(c.qualities.map((x) => `${x.label} ${x.note}`).join(" · "))}</small>
-    <button type="button" class="btn danger go-start" data-go-start ${Go.busy ? "disabled" : ""}>${Go.busy ? "正在开播…" : "开播"}</button>`;
+    <button type="button" class="btn danger go-start" data-command="stream.start" data-go-start ${Go.busy ? "disabled" : ""}>${Go.busy ? "正在开播…" : "开播"}</button>`;
 }
 function renderGoPop() {
   if (!Go.pop) return;
@@ -238,16 +248,27 @@ async function goStart(body) {
   renderGo();
   syncGoPoll();
 }
-goBtn.addEventListener("click", async () => {
-  if (goOn()) {
-    try { Go.cfg = await api("POST", "/api/stream/stop", {}); } catch (err) { toast(err.message, true); }
-    renderGo(); syncGoPoll();
-    return;
+// 开播 / 停播：直播窗上的按钮和弹窗里的「开播」走命令；助手说的「停播」在后台直接做（commands/live.py）
+Commands.on("stream.stop", async () => {
+  Go.cfg = await api("POST", "/api/stream/stop", {});
+  renderGo(); syncGoPoll();
+  return "";
+});
+Commands.on("stream.start", async (args, el) => {
+  if (el?.matches("[data-go-start]")) {  // 弹窗里填好的
+    const d = Go.draft;
+    if (!d.key?.trim() && !Go.cfg.has_key) throw new Error("先填推流码：在直播平台的开播设置里复制");
+    const p = Go.cfg.platforms.find((x) => x.id === d.platform);
+    const url = d.url ?? (p && d.platform !== Go.cfg.platform ? p.url : null);
+    if (!(url ?? Go.cfg.url)?.trim()) throw new Error("先填推流地址：在直播平台的开播设置里复制");
+    await goStart({ platform: d.platform ?? null, quality: d.quality ?? null, url, key: d.key?.trim() || null });
+    return "";
   }
-  if (Go.pop) return closeGoPop();
+  if (Go.pop) { closeGoPop(); return ""; }
   const c = Go.cfg;
-  if (c && c.has_key && c.url) return goStart(null);  // 填过：直接开播
-  openGoPop();
+  if (c && c.has_key && c.url) await goStart(null);  // 填过：直接开播
+  else openGoPop();  // 第一次：先填推流地址和推流码
+  return "";
 });
 function onGoPopClick(e) {
   if (e.target.closest("[data-go-dd]")) { Go.ddOpen = !Go.ddOpen; return renderGoPop(); }
@@ -256,14 +277,6 @@ function onGoPopClick(e) {
   const q = e.target.closest("[data-go-q]");
   if (q) { Go.draft.quality = q.dataset.goQ; return renderGoPop(); }
   if (Go.ddOpen && clickedOutside(e, ".dd-pop")) { Go.ddOpen = false; renderGoPop(); }
-  if (e.target.closest("[data-go-start]")) {
-    const d = Go.draft;
-    if (!d.key?.trim() && !Go.cfg.has_key) { toast("先填推流码：在直播平台的开播设置里复制", true); return; }
-    const p = Go.cfg.platforms.find((x) => x.id === d.platform);
-    const url = d.url ?? (p && d.platform !== Go.cfg.platform ? p.url : null);
-    if (!(url ?? Go.cfg.url)?.trim()) { toast("先填推流地址：在直播平台的开播设置里复制", true); return; }
-    goStart({ platform: d.platform ?? null, quality: d.quality ?? null, url, key: d.key?.trim() || null });
-  }
 }
 addEventListener("pointerdown", (e) => {
   if (Go.pop && !e.composedPath().includes(Go.pop) && !e.composedPath().includes(goBtn)) closeGoPop();
@@ -322,12 +335,16 @@ export function setFull(on) {
 export function setChat(on) {
   if (!S.full || on === S.chat) return;
   S.chat = on;
-  if (on) { S.open = true; S.openedAt = Date.now(); }
+  if (on) {
+    S.open = true; S.openedAt = Date.now();
+    // 聊天拉出来了：头像上冒着的「思考中」、回话和你那句的气泡都收起（接下来的回话在聊天窗里）
+    Greet.unthink(); Greet.hush();
+    document.querySelectorAll(".assist-mine").forEach((n) => n.remove());
+  }
   sync();
   renderCap();
   if (on) { body.scrollTop = body.scrollHeight; input.focus(); } else fsInput.focus();
 }
-live.querySelector("[data-full]").addEventListener("click", goFull);
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.full) setFull(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.full) setFull(false); });
 canvas.addEventListener("click", () => setChat(false));

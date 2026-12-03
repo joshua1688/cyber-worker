@@ -1,6 +1,7 @@
 // 助手自己的浏览器（agent browser）的 macOS 外壳：系统 WebKit（和 Safari 同一个内核）。
 // 界面（标签条、地址栏）是各平台共用的 chrome.html，这里只管窗口、每个标签页一个网页组件，和 chrome.html 开头写的消息。
-// 每次启动都是全新的（网页数据只在内存里：没有上次的网页、登录、记录），助手做完就退出；不碰用户自己的浏览器。
+// 记住登录状态（cookie 等网页数据存在 ~/Library/WebKit/com.cyberworker.browser），不留上次的网页：每次启动从空白页开始，
+// 助手做完就退出；不碰用户自己的浏览器。
 // 网址由工作室用 `open -g -a 本程序 网址` 交过来（application(_:open:)），在新标签页打开（当前是空白页就用它）。
 // 下载（WKDownload）：网页发起的下载（附件、download 属性、本地生成的文件、表单返回的文件）都接住，
 // 每个存进 user_data/downloads/.inbox/<编号>/，开始、进度、完成、失败按行写进 .inbox/events.jsonl，工作室读了再挪到该放的地方。
@@ -45,7 +46,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
   var pending: [URL] = []
   var started = false
   var back: URL?             // 交给你操作时：「交还给助手」访问这个（工作室的接口）
-  let store = WKWebsiteDataStore.nonPersistent()  // 所有标签页共用一份，只在这次运行里
+  let store = WKWebsiteDataStore.default()  // 所有标签页共用一份，存在磁盘上：登录过的下次不用再登
   var fetches: [Fetch] = []
 
   func applicationDidFinishLaunching(_ n: Notification) {

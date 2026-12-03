@@ -54,6 +54,9 @@ const PERSONA_PICKS = {
 const GENDER_PICKS = { 女: ["🤦‍♀️", "💃"], 男: ["🤦‍♂️", "🕺"] };
 const OTHER_GENDER = { 女: ["🕺"], 男: ["💃"] };
 const HOT_PICKS = "😂 😍 😎 😭 😈 💀 👻 🤷 🐶 🐱 🔥";  // 还没有人格（没做测试的老角色）
+// 时间条一格的悬停提示
+const hourTip = (h, on) => `${h}:00–${h + 1}:00 ${on ? "在线" : "不在线"}`;
+
 function recommended(gender, type) {
   const head = GENDER_PICKS[gender] || [];
   const skip = [...head, ...(OTHER_GENDER[gender] || [])];
@@ -171,11 +174,11 @@ function portraitChooser(p) {
   const tabs = ["推荐给你", ...Object.keys(PORTRAIT_LIB)];
   const tab = S.portraitTab;
   const list = tab === "推荐给你" ? recommended(p.gender, p.type) : PORTRAIT_LIB[tab] || [];
-  return `<div class="pn-ptabs">${tabs.map((t) => `<button class="${t === tab ? "on" : ""}" type="button" data-ptab="${t}">${t}</button>`).join("")}</div>
-    <div class="pn-picks">${list.map((e) => `<button class="pn-pick ${p.portrait === e ? "on" : ""}" type="button" data-portrait="${e}"><span>${e}</span></button>`).join("")}</div>`;
+  return `<div class="pn-ptabs">${tabs.map((t) => `<button class="${t === tab ? "on" : ""}" type="button" data-ui="nav" data-ptab="${t}">${t}</button>`).join("")}</div>
+    <div class="pn-picks">${list.map((e) => `<button class="pn-pick ${p.portrait === e ? "on" : ""}" type="button" data-ui="pick" data-portrait="${e}"><span>${e}</span></button>`).join("")}</div>`;
 }
 function picker(list, cur, attr) {
-  return `<div class="pn-picker">${list.map((t) => `<button class="${t === cur ? "on" : ""}" type="button" data-${attr}="${t}">${t}</button>`).join("")}</div>`;
+  return `<div class="pn-picker">${list.map((t) => `<button class="${t === cur ? "on" : ""}" type="button" ${attr.startsWith("set-") ? `data-command="persona.who" data-args='{"field":"${attr.slice(4)}","value":"${t}"}'` : `data-ui="pick"`} data-${attr}="${t}">${t}</button>`).join("")}</div>`;
 }
 function likeOrder(w) {
   const first = [...(LIKES_FIRST[w.gender] || []), ...(LIKES_FIRST[w.age] || [])];
@@ -185,7 +188,7 @@ function likeOrder(w) {
 function addSlot(w, key) {
   return w.adding === key
     ? `<div class="pn-slot blank"><input id="wiz-add" data-key="${key}" maxlength="8" placeholder="写一个" autocomplete="off"></div>`
-    : `<button class="pn-slot blank" type="button" data-wiz-add="${key}"><span>＋</span><small>自定义</small></button>`;
+    : `<button class="pn-slot blank" type="button" data-ui="input" data-wiz-add="${key}"><span>＋</span><small>自定义</small></button>`;
 }
 function wizQuestion(w) {
   const step = STEPS[w.step];
@@ -193,12 +196,12 @@ function wizQuestion(w) {
     <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wiz-gender")}
     <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}`;
   if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ type: Object.keys(w.answers || {}).length ? typeOf(w).code : undefined, portrait: wizPortrait(w), gender: w.gender, age: w.age })}
-    ${wizPortrait(w).startsWith("data:") ? `<button class="btn pn-upload" type="button" data-portrait-undo>取消上传</button>` : ""}`;
-  if (step.kind === "likes") return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-wiz-like="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "likes")}</div>`;
-  if (step.kind === "limits") return `<h1>你的雷区是什么？</h1><h4 class="pn-q-label">不喜欢的事</h4><div class="pn-slots wide">${[...new Set([...NO_CHOICES, ...w.noTopics])].map((t) => `<button class="pn-slot no ${w.noTopics.includes(t) ? "picked" : ""}" type="button" data-wiz-no="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "noTopics")}</div>
+    ${wizPortrait(w).startsWith("data:") ? `<button class="btn pn-upload" type="button" data-ui="pick" data-portrait-undo>取消上传</button>` : ""}`;
+  if (step.kind === "likes") return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-ui="pick" data-wiz-like="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "likes")}</div>`;
+  if (step.kind === "limits") return `<h1>你的雷区是什么？</h1><h4 class="pn-q-label">不喜欢的事</h4><div class="pn-slots wide">${[...new Set([...NO_CHOICES, ...w.noTopics])].map((t) => `<button class="pn-slot no ${w.noTopics.includes(t) ? "picked" : ""}" type="button" data-ui="pick" data-wiz-no="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "noTopics")}</div>
     <input class="pn-name small" id="wiz-people" maxlength="40" placeholder="不喜欢的人，比如：李四（可以不填）" value="${esc(w.people)}" autocomplete="off">`;
   const q = questionOf(w, step.id);
-  return `<h1>${esc(q.q)}</h1><div class="pn-choices">${q.options.map((o, i) => `<button class="pn-choice ${w.answers[step.id] === i ? "on" : ""}" type="button" data-wiz-answer="${i}"><b>${esc(o.tag)}</b><p>${esc(o.text)}</p></button>`).join("")}</div>`;
+  return `<h1>${esc(q.q)}</h1><div class="pn-choices">${q.options.map((o, i) => `<button class="pn-choice ${w.answers[step.id] === i ? "on" : ""}" type="button" data-ui="pick" data-wiz-answer="${i}"><b>${esc(o.tag)}</b><p>${esc(o.text)}</p></button>`).join("")}</div>`;
 }
 // 下一步 / 上一步。贴过自己说的话：「怎么说话」那几题已经看出来了，跳过
 function stepFrom(w, dir) {
@@ -244,7 +247,7 @@ function renderWizard() {
     MAIN.innerHTML = `<div class="pn-wiz">${wizCard({ ...w, name: w.name || "小张" })}<section class="pn-q"><h1>贴几句你平时说过的话</h1>
       <textarea class="pn-paste" id="wiz-paste" rows="5" placeholder="一行一句，比如：&#10;风景不错，哈哈哈&#10;回，周六到">${esc(w.paste)}</textarea>
       <div class="pn-found"><span>看出来了</span>${a.found.map((t) => `<b>${esc(t)}</b>`).join("") || "<em>贴几句就有</em>"}</div>
-      <div class="pn-foot"><button class="btn ghost" type="button" data-wiz-steps>一步步来</button><span class="grow"></span><button class="btn primary" type="button" data-wiz-done ${a.lines ? "" : "disabled"}>就是它</button></div></section></div>`;
+      <div class="pn-foot"><button class="btn ghost" type="button" data-ui="nav" data-wiz-steps>一步步来</button><span class="grow"></span><button class="btn primary" type="button" data-ui="nav" data-wiz-done ${a.lines ? "" : "disabled"}>就是它</button></div></section></div>`;
     document.getElementById("wiz-paste").focus();
     return;
   }
@@ -252,9 +255,9 @@ function renderWizard() {
   const last = w.step === STEPS.length - 1;
   MAIN.innerHTML = `<div class="pn-wiz">${wizCard(w)}<section class="pn-q"><div class="pn-steps"><div class="pn-dots">${GROUPS.map((n, i) => `<span class="${i < at ? "done" : i === at ? "now" : ""}"><i></i>${n}</span>`).join("")}</div><small>第 ${w.step + 1} / ${STEPS.length} 题</small></div>
     ${wizQuestion(w)}
-    <div class="pn-foot">${w.step ? `<button class="btn ghost" type="button" data-wiz-back>上一步</button>` : w.retest ? `<button class="btn ghost" type="button" data-wiz-cancel>${QUIPS.retest.cancel}</button>` : `<a class="btn ghost" href="/apps" data-wiz-skip>以后再说</a>`}<span class="grow"></span>
-      ${w.step ? "" : `<button class="pn-link" type="button" data-wiz-paste>${icon("spark")}贴几句我说过的话，直接填好</button>`}
-      <button class="btn primary" type="button" data-wiz-next ${wizOk(w) ? "" : "disabled"}>${last ? "出鉴定报告" : "下一步"}</button></div></section></div>`;
+    <div class="pn-foot">${w.step ? `<button class="btn ghost" type="button" data-ui="nav" data-wiz-back>上一步</button>` : w.retest ? `<button class="btn ghost" type="button" data-ui="close" data-wiz-cancel>${QUIPS.retest.cancel}</button>` : `<a class="btn ghost" href="/apps" data-wiz-skip>以后再说</a>`}<span class="grow"></span>
+      ${w.step ? "" : `<button class="pn-link" type="button" data-ui="nav" data-wiz-paste>${icon("spark")}贴几句我说过的话，直接填好</button>`}
+      <button class="btn primary" type="button" data-ui="nav" data-wiz-next ${wizOk(w) ? "" : "disabled"}>${last ? "出鉴定报告" : "下一步"}</button></div></section></div>`;
   document.getElementById("wiz-name")?.focus();
   document.getElementById("wiz-add")?.focus();
 }
@@ -363,14 +366,14 @@ function renderProfile(w) {
   MAIN.innerHTML = `<div class="pn-wiz pn-result"><div class="pn-wiz-side"><article class="pn-card ${wizRealm(w).cls} pn-wiz-card">${Growth.portrait(c)}<div class="pn-plate"><span class="pn-realm">${wizRealm(w).label}</span><h1>${esc(c.name)}</h1><span class="pn-title">${esc(titleOf(c))}</span></div></article></div>
     <section class="pn-q"><span class="pn-eyebrow">${esc(rep.head)}</span><h2 class="pn-type">${esc(rep.type)}</h2><p class="pn-summary">${esc(rep.summary)}</p><p class="pn-verdict">${esc(rep.verdict)}</p>
     <div class="pn-report-radar">${radar(c)}</div>
-    <div class="pn-foot"><button class="btn ghost" type="button" data-wiz-edit>${QUIPS.reportNo}</button><span class="grow"></span><button class="btn" type="button" data-share>${icon("spark")}晒一下</button><button class="btn primary" type="button" data-wiz-yes>${QUIPS.reportYes}</button></div></section></div>${S.dialog === "share" ? shareDialog() : ""}`;
+    <div class="pn-foot"><button class="btn ghost" type="button" data-ui="nav" data-wiz-edit>${QUIPS.reportNo}</button><span class="grow"></span><button class="btn" type="button" data-command="persona.share">${icon("spark")}晒一下</button><button class="btn primary" type="button" data-ui="pick" data-wiz-yes>${QUIPS.reportYes}</button></div></section></div>${S.dialog === "share" ? shareDialog() : ""}`;
 }
 function renderReveal() {
   const p = Growth.load();
   const retest = S.wiz?.retest;
   const realm = Growth.realm(p.xp);
   MAIN.innerHTML = `<div class="pn-reveal" style="--music:${Growth.soundSec("born")}s"><span class="pn-eyebrow">${QUIPS.pick(retest ? QUIPS.retest.born : QUIPS.born)}</span><article class="pn-card pn-l${realm.i}">${Growth.portrait(p)}<div class="pn-plate"><span class="pn-realm">${realm.label}</span><h1>${esc(p.name)}</h1><span class="pn-title">${esc(titleOf(p))}</span>${p.likes.length ? `<div class="pn-tags">${p.likes.slice(0, 3).map((t) => `<span>${esc(t)}</span>`).join("")}</div>` : ""}</div></article>
-    <button class="btn primary" type="button" data-wiz-start>${retest ? QUIPS.retest.start : "开始修炼"}</button></div>`;
+    <button class="btn primary" type="button" data-ui="nav" data-wiz-start>${retest ? QUIPS.retest.start : "开始修炼"}</button></div>`;
 }
 // 重测：之前的设定全部清空，从头选；境界和修炼进度不丢。确认之前点取消，什么都不变
 function startRetest() {
@@ -386,7 +389,7 @@ function finishRetest(w) {
 
 /* ---------- 平时：角色卡 + 设定 ---------- */
 function strip(on, cls = "", hours = "") {
-  return `<div class="pn-strip ${cls}" ${hours ? `data-hours="${hours}"` : ""}>${Array.from({ length: 24 }, (_, h) => `<i class="${on.includes(h) ? "on" : ""}" data-h="${h}" data-t="${h}:00–${h + 1}:00"></i>`).join("")}</div>`;
+  return `<div class="pn-strip ${cls}" ${hours ? `data-hours="${hours}"` : ""}>${Array.from({ length: 24 }, (_, h) => `<i class="${on.includes(h) ? "on" : ""}" data-h="${h}" data-tip="${hourTip(h, on.includes(h))}"></i>`).join("")}</div>`;
 }
 // 个性的每一条都是 10 格，每两格一档，右边的字跟着换。没设过的那条（老角色）算中间那档
 const STAT_TIERS = {
@@ -402,7 +405,7 @@ const STAT_ROWS = [["talk", "话量"], ["lively", "活泼"], ["emoji", "表情"]
 const statOf = (p, key) => clamp10(p[key] ?? 5);
 const tierOf = (key, v) => STAT_TIERS[key][Math.ceil(clamp10(v) / 2) - 1];
 function stat(key, name, v) {
-  return `<div class="pn-stat"><b>${name}</b><div class="pn-pips">${Array.from({ length: 10 }, (_, i) => `<button type="button" class="${i < v ? "on" : ""}" data-stat="${key}" data-v="${i + 1}" aria-label="${name} ${i + 1}"></button>`).join("")}</div><span>${tierOf(key, v)}</span></div>`;
+  return `<div class="pn-stat"><b>${name}</b><div class="pn-pips">${Array.from({ length: 10 }, (_, i) => `<button type="button" class="${i < v ? "on" : ""}" data-command="persona.stat" data-args='{"field":"${key}","value":${i + 1}}' aria-label="${name} ${i + 1}"></button>`).join("")}</div><span>${tierOf(key, v)}</span></div>`;
 }
 // 七条个性的属性图：一眼看出它是什么样的人。个性弹窗和鉴定报告共用
 function radar(p) {
@@ -422,34 +425,34 @@ function radar(p) {
 function chips(list, key, total = 5) {
   const items = list.map((t, i) => (S.slotEdit === `${key}#${i}`
     ? `<span class="pn-chip editing"><input id="slot-edit" data-key="${key}" data-i="${i}" maxlength="8" value="${esc(t)}" autocomplete="off"></span>`
-    : `<span class="pn-chip" data-slot-edit="${key}#${i}" title="点一下改"><b>${esc(t)}</b><button type="button" data-remove="${key}" data-i="${i}" aria-label="去掉${esc(t)}">×</button></span>`)).join("");
+    : `<span class="pn-chip" data-slot-edit="${key}#${i}" title="点一下改"><b>${esc(t)}</b><button type="button" data-command="persona.remove" data-args="${esc(JSON.stringify({ field: key, value: t }))}" aria-label="去掉${esc(t)}">×</button></span>`)).join("");
   const add = S.adding === key
     ? `<span class="pn-chip editing"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个" autocomplete="off"></span>`
-    : list.length < total ? `<button class="pn-chip add" type="button" data-adding="${key}">＋ 加一个</button>` : "";
+    : list.length < total ? `<button class="pn-chip add" type="button" data-ui="input" data-adding="${key}">＋ 加一个</button>` : "";
   return `<div class="pn-chips">${items}${add}</div>`;
 }
 function slots(list, key, cls = "", total = 5, custom = false) {
   // 点字就地改（回车或点别处保存，Esc 不改），× 删掉
   const items = list.map((t, i) => (S.slotEdit === `${key}#${i}`
     ? `<div class="pn-slot ${cls} editing"><span>${iconOf(t)}</span><input id="slot-edit" data-key="${key}" data-i="${i}" maxlength="8" value="${esc(t)}" autocomplete="off"></div>`
-    : `<div class="pn-slot ${cls}" data-slot-edit="${key}#${i}" title="点一下改"><span>${iconOf(t)}</span><small>${esc(t)}</small><button type="button" data-remove="${key}" data-i="${i}" aria-label="去掉${esc(t)}">×</button></div>`)).join("");
+    : `<div class="pn-slot ${cls}" data-slot-edit="${key}#${i}" title="点一下改"><span>${iconOf(t)}</span><small>${esc(t)}</small><button type="button" data-command="persona.remove" data-args="${esc(JSON.stringify({ field: key, value: t }))}" aria-label="去掉${esc(t)}">×</button></div>`)).join("");
   const blank = Math.max(1, total - list.length);
   const adding = S.adding === key ? `<div class="pn-slot blank"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个"></div>` : "";
   if (custom) return `<div class="pn-slots">${items}${adding || customSlot(key)}</div>`;
-  return `<div class="pn-slots">${items}${adding}${Array.from({ length: S.adding === key ? blank - 1 : blank }, () => `<button class="pn-slot blank" type="button" data-adding="${key}" aria-label="添加">＋</button>`).join("")}</div>`;
+  return `<div class="pn-slots">${items}${adding}${Array.from({ length: S.adding === key ? blank - 1 : blank }, () => `<button class="pn-slot blank" type="button" data-ui="input" data-adding="${key}" aria-label="添加">＋</button>`).join("")}</div>`;
 }
-const customSlot = (key) => `<button class="pn-slot blank" type="button" data-adding="${key}"><span>＋</span><small>自定义</small></button>`;
+const customSlot = (key) => `<button class="pn-slot blank" type="button" data-ui="input" data-adding="${key}"><span>＋</span><small>自定义</small></button>`;
 // 兴趣：常见的全摆出来，点一下选上、再点取消（和人格测试里一样）；最后一格自定义
 function pickGrid(choices, list, key, cls = "") {
   const all = [...new Set([...choices, ...list])];
-  const cells = all.map((t) => `<button class="pn-slot ${cls} ${list.includes(t) ? "picked" : ""}" type="button" data-toggle="${key}" data-v="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("");
+  const cells = all.map((t) => `<button class="pn-slot ${cls} ${list.includes(t) ? "picked" : ""}" type="button" data-command="persona.${list.includes(t) ? "remove" : "add"}" data-args="${esc(JSON.stringify({ field: key, value: t }))}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("");
   const add = S.adding === key ? `<div class="pn-slot blank"><input id="slot-input" data-add="${key}" maxlength="8" placeholder="写一个"></div>` : customSlot(key);
   return `<div class="pn-slots wide">${cells}${add}</div>`;
 }
 // 边界：平时只看已经设了的；常见的排成一排小标签，点一下加上
 function pickRow(choices, list, key) {
   const left = choices.filter((t) => !list.includes(t));
-  return left.length ? `<div class="pn-chips pn-pickrow"><span>点一下加上：</span>${left.map((t) => `<button class="pn-chip add" type="button" data-pick="${key}" data-v="${esc(t)}">${iconOf(t)} ${esc(t)}</button>`).join("")}</div>` : "";
+  return left.length ? `<div class="pn-chips pn-pickrow"><span>点一下加上：</span>${left.map((t) => `<button class="pn-chip add" type="button" data-command="persona.add" data-args="${esc(JSON.stringify({ field: key, value: t }))}">${iconOf(t)} ${esc(t)}</button>`).join("")}</div>` : "";
 }
 // 熟悉软件的一次性加分：看过引导、建过流程，各发一次修为
 function settleTasks(p) {

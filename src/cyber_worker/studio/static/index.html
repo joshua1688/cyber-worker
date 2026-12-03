@@ -28,16 +28,16 @@
     </nav>
     <span class="grow"></span>
     <span id="status" class="status-pill">空闲</span>
-    <button class="icon-btn" id="btn-settings" title="设置"><i data-icon="gear"></i></button>
-    <button class="icon-btn" id="btn-tour" title="新手引导"><i data-icon="help"></i></button>
-    <button class="btn danger sm" id="btn-panic" title="中止当前动作并清空执行队列"><i data-icon="octagon"></i>急停</button>
+    <button class="icon-btn" id="btn-settings" title="设置" data-command="page.open" data-args='{"page":"settings"}'><i data-icon="gear"></i></button>
+    <button class="icon-btn" id="btn-tour" title="新手引导" data-command="page.tour"><i data-icon="help"></i></button>
+    <button class="btn danger sm" id="btn-panic" data-command="run.panic" title="中止当前动作并清空执行队列"><i data-icon="octagon"></i>急停</button>
   </header>
 
   <div class="subbar">
     <div class="flow-picker" id="flow-picker">
       <a class="mp-back" id="mp-back" href="/apps" title="回到这个应用的首页" aria-label="回到这个应用的首页"><i data-icon="chevron"></i></a>
       <div class="mp" id="mp">
-        <button class="mp-trigger" id="mp-trigger" aria-haspopup="listbox" aria-expanded="false" title="切换流程（Ctrl / ⌘ + K）">
+        <button class="mp-trigger" data-ui="toggle" id="mp-trigger" aria-haspopup="listbox" aria-expanded="false" title="切换流程（Ctrl / ⌘ + K）">
           <span class="mp-avatar" id="mp-avatar"></span>
           <span class="mp-text"><b id="mp-name">还没有流程</b><small id="mp-sub"></small></span>
           <span id="mp-badge"></span>
@@ -51,8 +51,8 @@
           </div>
           <div class="mp-list" id="mp-list" role="listbox" aria-label="流程"></div>
           <div class="mp-foot">
-            <button type="button" id="mp-new"><i data-icon="plus"></i><span>新建流程</span></button>
-            <button type="button" id="mp-import" title="选择 .cwpack 文件；也可以直接把文件拖进页面"><i data-icon="upload"></i><span>导入应用包</span></button>
+            <button type="button" data-ui="nav" id="mp-new"><i data-icon="plus"></i><span>新建流程</span></button>
+            <button type="button" data-ui="input" id="mp-import" title="选择 .cwpack 文件；也可以直接把文件拖进页面"><i data-icon="upload"></i><span>导入应用包</span></button>
           </div>
           <input type="file" id="pack-file" accept=".cwpack" hidden>
         </div>
@@ -62,33 +62,33 @@
     <!-- 主操作：录制 → 空跑 → 执行，任何时候都看得到 -->
     <div class="run-bar" id="run-bar">
       <div class="split" id="record-group">
-        <button class="btn" id="btn-record" title="录制你在目标窗口里的操作"><span class="rec-dot"></span><span>录制</span></button>
-        <button class="btn" id="btn-record-menu" aria-label="录制选项"><i data-icon="chevron"></i></button>
+        <button class="btn" id="btn-record" data-command="editor.record" title="录制你在目标窗口里的操作"><span class="rec-dot"></span><span>录制</span></button>
+        <button class="btn" data-ui="toggle" id="btn-record-menu" aria-label="录制选项"><i data-icon="chevron"></i></button>
         <div class="menu rec-menu" id="record-menu" hidden>
           <div class="menu-title">录制选项</div>
           <label class="menu-row">
             <span class="menu-ico"><i data-icon="clock"></i></span>
             <span class="menu-text"><b>录制延迟</b><small>把操作之间的停顿录成延迟行</small></span>
-            <span class="switch"><input type="checkbox" id="opt-delays" checked><span></span></span>
+            <span class="switch"><input type="checkbox" id="opt-delays" data-command="setting.set" data-args='{"key":"record_delays"}' checked><span></span></span>
           </label>
           <div class="menu-sep"></div>
           <div class="menu-field">
             <b>重新录制时</b>
             <div class="seg seg-full" id="opt-mode" role="radiogroup" aria-label="重新录制时">
-              <button type="button" data-v="replace" class="on">替换旧步骤</button>
-              <button type="button" data-v="append">接在后面</button>
+              <button type="button" data-command="setting.set" data-args='{"key":"record_append","value":false}' data-v="replace" class="on">替换旧步骤</button>
+              <button type="button" data-command="setting.set" data-args='{"key":"record_append","value":true}' data-v="append">接在后面</button>
             </div>
             <small id="opt-mode-hint">旧步骤按 Ctrl+Z 能找回</small>
           </div>
           <div class="menu-sep"></div>
           <div class="menu-foot">
             <span id="rec-menu-hotkey"></span>
-            <button type="button" class="menu-link" id="rec-menu-more">更多设置 ›</button>
+            <button type="button" class="menu-link" id="rec-menu-more" data-ui="nav">更多设置 ›</button>
           </div>
         </div>
       </div>
-      <button class="btn" id="btn-dry" title="完整走一遍，但跳过「发送」"><i data-icon="flask"></i><span>空跑</span></button>
-      <button class="btn primary" id="btn-run" title="真的执行，会发送"><i data-icon="play"></i>执行</button>
+      <button class="btn" id="btn-dry" data-command="editor.dry_run" title="完整走一遍，但跳过「发送」"><i data-icon="flask"></i><span>空跑</span></button>
+      <button class="btn primary" id="btn-run" data-command="editor.run" data-confirm="确认执行（会真的发送）" title="真的执行，会发送"><i data-icon="play"></i>执行</button>
     </div>
   </div>
 
@@ -96,35 +96,35 @@
     <!-- 左：步骤列表 -->
     <section class="card steps-card" id="steps-card">
       <div class="card-head">
-        <input type="checkbox" id="select-all" title="全选" aria-label="全选">
+        <input type="checkbox" data-ui="pick" id="select-all" title="全选" aria-label="全选">
         <span class="total" id="total"></span>
         <span class="grow"></span>
         <div class="add-group" id="add-group">
-          <button class="icon-btn" id="btn-add" aria-haspopup="menu" aria-expanded="false" title="添加一步（加在最后）。要插在某一步前后：右键那一步" aria-label="添加一步"><i data-icon="plus"></i></button>
+          <button class="icon-btn" data-ui="toggle" id="btn-add" aria-haspopup="menu" aria-expanded="false" title="添加一步（加在最后）。要插在某一步前后：右键那一步" aria-label="添加一步"><i data-icon="plus"></i></button>
           <div class="menu add-menu" id="add-menu" role="menu" hidden>
             <div class="menu-title menu-head"><i data-icon="plus"></i>添加到最后</div>
             <div class="menu-group">鼠标</div>
-            <button class="add-item" data-add="click" role="menuitem"><span class="type-ico sm click"><i data-icon="pointer"></i></span><span><b>点击</b><small>点窗口里的某个位置</small></span></button>
-            <button class="add-item" data-add="hover" role="menuitem"><span class="type-ico sm hover"><i data-icon="mouse"></i></span><span><b>悬停</b><small>等资料卡、菜单弹出</small></span></button>
-            <button class="add-item" data-add="drag" role="menuitem"><span class="type-ico sm drag"><i data-icon="move"></i></span><span><b>拖动</b><small>从一处拖到另一处</small></span></button>
-            <button class="add-item" data-add="scroll" role="menuitem"><span class="type-ico sm scroll"><i data-icon="scroll"></i></span><span><b>滚动</b><small>上下、左右</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="click" role="menuitem"><span class="type-ico sm click"><i data-icon="pointer"></i></span><span><b>点击</b><small>点窗口里的某个位置</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="hover" role="menuitem"><span class="type-ico sm hover"><i data-icon="mouse"></i></span><span><b>悬停</b><small>等资料卡、菜单弹出</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="drag" role="menuitem"><span class="type-ico sm drag"><i data-icon="move"></i></span><span><b>拖动</b><small>从一处拖到另一处</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="scroll" role="menuitem"><span class="type-ico sm scroll"><i data-icon="scroll"></i></span><span><b>滚动</b><small>上下、左右</small></span></button>
             <div class="menu-group">键盘</div>
-            <button class="add-item" data-add="type" role="menuitem"><span class="type-ico sm type"><i data-icon="type"></i></span><span><b>输入文本</b><small>可以用变量</small></span></button>
-            <button class="add-item" data-add="key" role="menuitem"><span class="type-ico sm key"><i data-icon="keyboard"></i></span><span><b>按键</b><small>回车、快捷键</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="type" role="menuitem"><span class="type-ico sm type"><i data-icon="type"></i></span><span><b>输入文本</b><small>可以用变量</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="key" role="menuitem"><span class="type-ico sm key"><i data-icon="keyboard"></i></span><span><b>按键</b><small>回车、快捷键</small></span></button>
             <div class="menu-group">等待</div>
-            <button class="add-item" data-add="wait" role="menuitem"><span class="type-ico sm wait"><i data-icon="clock"></i></span><span><b>延迟</b><small>等一段时间</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="wait" role="menuitem"><span class="type-ico sm wait"><i data-icon="clock"></i></span><span><b>延迟</b><small>等一段时间</small></span></button>
             <div class="menu-group">读取</div>
-            <button class="add-item" data-add="read" role="menuitem"><span class="type-ico sm read"><i data-icon="read"></i></span><span><b>监控</b><small>盯着一块区域，读出新出现的内容</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="read" role="menuitem"><span class="type-ico sm read"><i data-icon="read"></i></span><span><b>监控</b><small>盯着一块区域，读出新出现的内容</small></span></button>
             <div class="menu-group">控制</div>
-            <button class="add-item" data-add="if" role="menuitem"><span class="type-ico sm if"><i data-icon="diamond"></i></span><span><b>判断</b><small>满足条件才做这几步</small></span></button>
-            <button class="add-item" data-add="repeat" role="menuitem"><span class="type-ico sm repeat"><i data-icon="loop"></i></span><span><b>重复</b><small>做到该停为止</small></span></button>
-            <button class="add-item" data-add="end" role="menuitem"><span class="type-ico sm end"><i data-icon="stop"></i></span><span><b>结束</b><small>到这里就停下</small></span></button>
-            <button class="add-item" data-add="ai" role="menuitem"><span class="type-ico sm ai"><i data-icon="star4"></i></span><span><b>AI 操作</b><small>AI 看着画面，把这段做完</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="if" role="menuitem"><span class="type-ico sm if"><i data-icon="diamond"></i></span><span><b>判断</b><small>满足条件才做这几步</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="repeat" role="menuitem"><span class="type-ico sm repeat"><i data-icon="loop"></i></span><span><b>重复</b><small>做到该停为止</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="end" role="menuitem"><span class="type-ico sm end"><i data-icon="stop"></i></span><span><b>结束</b><small>到这里就停下</small></span></button>
+            <button class="add-item" data-ui="pick" data-add="ai" role="menuitem"><span class="type-ico sm ai"><i data-icon="star4"></i></span><span><b>AI 操作</b><small>AI 看着画面，把这段做完</small></span></button>
           </div>
         </div>
-        <button class="icon-btn" id="btn-undo" title="撤销 (Ctrl / ⌘ + Z)" aria-label="撤销"><i data-icon="undo"></i></button>
-        <button class="icon-btn" id="btn-redo" title="重做 (Ctrl / ⌘ + Shift + Z)" aria-label="重做"><i data-icon="redo"></i></button>
-        <button class="icon-btn" id="btn-delete" title="删除勾选的步骤 (Delete)" aria-label="删除勾选的步骤"><i data-icon="trash"></i></button>
+        <button class="icon-btn" id="btn-undo" data-command="editor.undo" title="撤销 (Ctrl / ⌘ + Z)" aria-label="撤销"><i data-icon="undo"></i></button>
+        <button class="icon-btn" id="btn-redo" data-command="editor.redo" title="重做 (Ctrl / ⌘ + Shift + Z)" aria-label="重做"><i data-icon="redo"></i></button>
+        <button class="icon-btn" id="btn-delete" data-command="editor.delete_steps" title="删除勾选的步骤 (Delete)" aria-label="删除勾选的步骤"><i data-icon="trash"></i></button>
       </div>
       <div class="scroller" style="flex:1;display:flex;flex-direction:column">
         <ol id="step-list"></ol>
@@ -136,29 +136,29 @@
     <section class="card stage-card" id="stage-card">
       <div class="card-head">
         <div class="seg" id="frame-seg" role="tablist" aria-label="画面">
-          <button data-frame="reference" class="on" title="录制时的画面：选中一步就是那一步动作之前的样子">录制画面</button>
-          <button data-frame="latest" title="最近一次点「截图」截到的画面">当前画面</button>
-          <button data-frame="shot" hidden>运行截图</button>
+          <button data-ui="view" data-frame="reference" class="on" title="录制时的画面：选中一步就是那一步动作之前的样子">录制画面</button>
+          <button data-ui="view" data-frame="latest" title="最近一次点「截图」截到的画面">当前画面</button>
+          <button data-ui="view" data-frame="shot" hidden>运行截图</button>
         </div>
         <div class="seg" id="win-seg" role="tablist" aria-label="窗口" title="画面上显示哪个窗口；选中步骤时自动切到它所在的窗口" hidden></div>
         <span class="grow"></span>
         <span class="muted frame-note" id="frame-note"></span>
         <span class="coord" id="coord"></span>
         <div class="split" id="capture-group">
-          <button class="btn sm" id="btn-capture" title="截一张窗口现在的样子（把目标窗口调到流程的尺寸再截）"><i data-icon="camera"></i>截图</button>
-          <button class="btn sm" id="btn-capture-menu" aria-label="截图选项"><i data-icon="chevron"></i></button>
+          <button class="btn sm" id="btn-capture" data-command="editor.capture" title="截一张窗口现在的样子（把目标窗口调到流程的尺寸再截）"><i data-icon="camera"></i>截图</button>
+          <button class="btn sm" data-ui="toggle" id="btn-capture-menu" aria-label="截图选项"><i data-icon="chevron"></i></button>
           <div class="menu cap-menu" id="capture-menu" hidden>
-            <button type="button" class="menu-row" id="cap-now">
+            <button type="button" class="menu-row" id="cap-now" data-command="editor.capture">
               <span class="menu-ico"><i data-icon="camera"></i></span>
               <span class="menu-text"><b>截一张现在的样子</b><small>切到当前画面</small></span>
             </button>
-            <button type="button" class="menu-row" id="cap-replace" title="先把窗口摆成这一步之前的样子再点">
+            <button type="button" class="menu-row" id="cap-replace" data-command="editor.capture" data-args='{"replace":true}' title="先把窗口摆成这一步之前的样子再点">
               <span class="menu-ico"><i data-icon="image"></i></span>
               <span class="menu-text"><b id="cap-replace-title">替换录制画面</b><small id="cap-replace-hint">录错时用，可撤销</small></span>
             </button>
           </div>
         </div>
-        <button class="btn sm" id="btn-anchor-mode" title="在画面上拖出一块这个页面独有、不会变的区域（标题、名字），程序靠它认出现在在哪个页面"><i data-icon="scan"></i>框锚点</button>
+        <button class="btn sm" id="btn-anchor-mode" data-command="editor.anchor" title="在画面上拖出一块这个页面独有、不会变的区域（标题、名字），程序靠它认出现在在哪个页面"><i data-icon="scan"></i>框锚点</button>
       </div>
       <div class="anchor-bar" id="anchor-bar" hidden>
         <i data-icon="scan"></i>
@@ -167,10 +167,10 @@
         <span id="anchor-form" hidden style="display:flex;gap:8px;align-items:center">
           <input type="text" class="input" id="anchor-page" list="page-names" placeholder="页面名" size="18">
           <datalist id="page-names"></datalist>
-          <button class="btn primary sm" id="anchor-ok">保存锚点</button>
+          <button class="btn primary sm" data-ui="input" id="anchor-ok">保存锚点</button>
         </span>
-        <button class="btn ghost sm" id="anchor-reset" hidden title="不用触发区域了：跟着名字找那一行">重置</button>
-        <button class="btn ghost sm" id="anchor-cancel">取消</button>
+        <button class="btn ghost sm" data-ui="input" id="anchor-reset" hidden title="不用触发区域了：跟着名字找那一行">重置</button>
+        <button class="btn ghost sm" data-ui="close" id="anchor-cancel">取消</button>
       </div>
       <div class="canvas-wrap" id="canvas-area">
         <canvas id="canvas" width="10" height="10"></canvas>
@@ -183,9 +183,9 @@
     <!-- 右：参数面板 -->
     <section class="card panel" id="panel">
       <div class="tabs" role="tablist">
-        <button data-tab="step" id="tab-step" class="on"><i data-icon="sliders"></i>步骤</button>
-        <button data-tab="flow" id="tab-flow"><i data-icon="page"></i>流程设置</button>
-        <button data-tab="run" id="tab-run"><i data-icon="play"></i>运行</button>
+        <button data-ui="nav" data-tab="step" id="tab-step" class="on"><i data-icon="sliders"></i>步骤</button>
+        <button data-ui="nav" data-tab="flow" id="tab-flow"><i data-icon="page"></i>流程设置</button>
+        <button data-ui="nav" data-tab="run" id="tab-run"><i data-icon="play"></i>运行</button>
       </div>
       <div class="scroller" style="flex:1">
         <div class="tab-body" id="pane-step"></div>
@@ -197,7 +197,7 @@
             <span class="run-busy-ico"><i data-icon="clock"></i></span>
             <span class="grow"><b id="run-busy-title">准备开始…</b>
               <small id="run-busy-sub">等你停手 2 秒再开始，免得跟你抢着操作</small></span>
-            <button class="btn sm" id="btn-cancel-run"><i data-icon="x"></i>取消</button>
+            <button class="btn sm" id="btn-cancel-run" data-command="run.panic" data-args='{"cancel":true}'><i data-icon="x"></i>取消</button>
             <span class="run-busy-bar" id="run-busy-bar" hidden><i></i></span>
           </div>
           <div class="callout" id="run-hint">
@@ -217,14 +217,14 @@
         <p>告诉我要操作哪个窗口，其余的都会自动识别。</p>
       </div>
       <div class="dialog-body">
-        <button type="button" class="pick-card" id="win-pick">
+        <button type="button" class="pick-card" data-ui="pick" id="win-pick">
           <span class="pick-ico"><i data-icon="pointer" class="lg"></i></span>
           <span><b id="win-pick-text">点一下目标窗口</b>
             <small id="win-pick-sub">点这里，然后切过去点一下那个窗口（比如聊天窗口）</small></span>
         </button>
         <div class="win-head">
           <span class="muted">或者从打开的窗口里选</span>
-          <button type="button" class="btn ghost sm" id="win-refresh"><i data-icon="refresh"></i>刷新</button>
+          <button type="button" class="btn ghost sm" data-ui="nav" id="win-refresh"><i data-icon="refresh"></i>刷新</button>
         </div>
         <div class="win-list" id="win-list" role="listbox" aria-label="选择窗口"></div>
         <details class="advanced" id="nf-advanced">
@@ -248,8 +248,8 @@
       </div>
       <div class="dialog-foot">
         <span class="muted grow" style="font-size:12px">选中窗口后会直接创建</span>
-        <button class="btn" value="cancel" formnovalidate>取消</button>
-        <button class="btn primary" value="ok" id="nf-create" hidden>创建</button>
+        <button class="btn" data-ui="close" value="cancel" formnovalidate>取消</button>
+        <button class="btn primary" value="ok" data-ui="pick" id="nf-create" hidden>创建</button>
       </div>
     </form>
   </dialog>
@@ -262,6 +262,7 @@
   <div class="menu ctx-menu" id="step-menu" role="menu" hidden></div>
   <div class="menu ctx-menu" id="step-submenu" role="menu" hidden></div>
   <script src="/static/common.js"></script>
+  <script src="/static/stepper.js"></script>
   <script src="/static/quips.js"></script>
   <script src="/static/growth.js"></script>
   <script src="/static/move-sound.js"></script>

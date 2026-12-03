@@ -148,12 +148,17 @@ MAIN.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   const value = !cell.classList.contains("on");
   drag = { key: cell.parentElement.dataset.hours, value };
-  cell.classList.toggle("on", value);
+  setHour(cell, value);
 });
 MAIN.addEventListener("pointerover", (e) => {
   const cell = e.target.closest("[data-hours] i");
-  if (drag && cell && cell.parentElement.dataset.hours === drag.key) cell.classList.toggle("on", drag.value);
+  if (drag && cell && cell.parentElement.dataset.hours === drag.key) setHour(cell, drag.value);
 });
+function setHour(cell, on) {
+  cell.classList.toggle("on", on);
+  cell.dataset.tip = hourTip(+cell.dataset.h, on);
+  Tip.refresh(cell);
+}
 document.addEventListener("pointerup", () => {
   if (!drag) return;
   const key = drag.key;

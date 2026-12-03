@@ -272,3 +272,13 @@ def test_two_flows_with_the_same_name_in_one_app_are_told_apart_by_flow(client):
         reg.run("flow.rename", {"name": "算一下", "title": "算数"})
     reg.run("flow.rename", {"name": "算一下", "flow": "calc-2", "title": "算数"})
     assert "「算数」（flow=calc-2）3 步" in reg.query("apps")
+
+
+def test_buttons_run_server_commands_and_the_catalog_lists_them(client):
+    got = client.get("/api/commands").json()["commands"]
+    assert {"live.view", "stream.stop", "schedule.add"} <= {c["id"] for c in got}
+    assert client.post("/api/commands/run", json={"id": "stream.stop"}).json() == {"say": "现在没在直播"}
+    assert client.post("/api/commands/run", json={"id": "live.take"}).status_code == 409  # 没在干活：不能用，说为什么
+    assert client.post("/api/commands/run", json={"id": "live.view", "args": {"size": "full"}}).status_code == 400
+    assert client.post("/api/commands/run", json={"id": "nope"}).status_code == 404
+    assert client.post("/api/commands/ack", json={"key": "x"}).json() == {"ok": False}

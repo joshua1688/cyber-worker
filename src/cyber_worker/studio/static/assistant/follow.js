@@ -54,6 +54,7 @@ import {
   over,
   placeOver,
 } from "./goal.js";
+import { youSent, youTyped } from "./you_keys.js";
 import {
   CLICK_MS,
   CURSOR,
@@ -280,20 +281,60 @@ function talkFace() {
   if (S.full) return S.chat ? [null, null] : [fsAva, () => setChat(true)];
   return S.open ? [assist.querySelector(".assist-me"), () => {}] : [fab.querySelector(".assist-face"), (spot) => enterChat(spot)];
 }
+// 总管直接回你的一来一回（帮手在干活时说的闲话）：你这句和回的那句进聊天框；全屏、聊天窗收着时回的那句从头像冒出来
+// put：你这句放哪（发送时占的那个位置；录像页接在最后）
+const append = (...nodes) => { body.querySelector(".assist-empty")?.remove(); body.append(...nodes); };
+function chatTurn(text, answer, options, sticker, put = append) {
+  const you = el(`<div class="assist-you"></div>`);
+  you.textContent = text;
+  put(you);
+  const after = { id: "", tail: you };  // 回答紧跟在你这句后面（后面已经有别的了也一样）
+  if (options?.length) { place(choiceBlock(answer, options), after); body.scrollTop = body.scrollHeight; }
+  else if (answer) note(answer, "", after, true, sticker);
+  else stickerAfter(sticker, after, null, true);
+  if (S.full && !S.chat) {
+    const [face, open] = talkFace();
+    const parts = spoken(answer, sticker);
+    if (face) speaking.then(() => Greet.ack(face, face, open, answer, parts));
+  }
+}
+// 全屏时从头像冒的回话：和聊天框里一样分成几条（一条一个气泡，接着说），[表情包] 那个位置放图，没写位置的图放最后
+const STICKER_SLOT = "[表情包]";  // 和 engine/humanize.STICKER_MARK 一样
+function spoken(text, stk) {
+  const src = stk?.src || "", alt = stk?.alt || "";  // alt：图上的字，停多久要算上读它
+  const parts = bubbles(text || "", Infinity).map((t) => (t === STICKER_SLOT ? (src ? { img: src, alt } : null)
+    : { text: t.replace(/^>.*(\n|$)/, "").trim() })).filter((p) => p && (p.img || p.text));
+  if (src && !(text || "").includes(STICKER_SLOT)) parts.push({ img: src, alt });
+  return parts.length ? parts : null;
+}
+// 录像的场景页：你看着这个帮手时说的闲话和总管的回话（记在这件事的 chats 上），照你屏幕上的样子出现；刚打开时已有的不再补
+function sceneChats(run, d) {
+  const got = d.chats || [];
+  const fresh = run.chatted === undefined;
+  const from = fresh ? got.length : run.chatted;
+  run.chatted = got.length;
+  if (fresh || S.sceneMine === false) return;  // 没人报过在看哪个（页面在后台、刚重启）：照样放
+  for (const c of got.slice(from)) {
+    if (!saidHere(c.you) && S.full && !S.chat) mine(c.you);
+    chatTurn(c.you, c.text, c.options, c.sticker);
+  }
+}
 // 模型读到插的话、想好下一步了：头像点一下头，把它回的那句冒在头顶（没回就说「收到」）
 function heard(run, d) {
   // 录像、直播用的场景页：你插的话是在你那一页发送时自己冒的，这里只能从记录里看到，照样冒出来，回的话排在它后面。
   // 刚打开时已经回完（或想完不回）的：你的话和它的回话都不再冒；还没回的照样先冒你的话，
   // 不然录像开始前说的那句没了，只剩它的回话，像它自己冒出来的
   if (SCENE) {
+    sceneChats(run, d);
     const fresh = !run.mined;
     run.mined ||= new Set();
     run.bubbled ||= new Set();
     (d.talk || []).forEach((t, i) => {
-      if (run.mined.has(i) || t.answer) return;
+      if (run.mined.has(i)) return;
       run.mined.add(i);
+      if (t.answer) { saidHere(t.you); saidHere(t.shown); return; }  // 回答它的问题：发出时已经冒过，这里只把记号用掉
       if (fresh && (t.reply || t.settled)) { run.bubbled.add(i); return; }
-      mine(t.shown || t.you);
+      if (!saidHere(t.you) && !saidHere(t.shown)) mine(t.shown || t.you).then(ponder);
     });
   }
   // 排着队的那句被当成了回答（它想完接着问了个问题）：不再是「排队中」
@@ -302,8 +343,14 @@ function heard(run, d) {
     if (at >= 0) { S.queue.splice(at, 1)[0].tag.remove(); run.answered = (run.answered || 0) + 1; }
   });
   let settled = false, replied = false;
+  // 这一页头一回看到这件事（刚开的全屏窗口、刷新过）：之前已经回过的话别处冒过了，不再冒；
+  // 这一页被盖住、看不见时回的：只记下看过，不冒（不然回到这页时又冒一遍）
+  const first = !run.talkSeen;
+  run.talkSeen = true;
+  const unseen = quietPage();
   (d.talk || []).forEach((t, i) => {
     run.bubbled ||= new Set();
+    if (!SCENE && (first || unseen) && (t.reply || t.settled)) { run.bubbled.add(i); return; }
     if (run.bubbled.has(i) || !t.heard || t.answer) return;
     if (!t.reply && !t.settled && active(d)) return;  // 还在想怎么回：后台想完会标 settled
     run.bubbled.add(i);
@@ -313,17 +360,19 @@ function heard(run, d) {
     const who = wkBusy().length >= 2 ? S.workers.find((w) => (w.run?.id || (w.focus && S.run?.id)) === run.id)?.icon : "";
     speaking.then(() => {  // 你的话还没说完，它不抢话
       const [face, open] = talkFace();
-      if (face) Greet.ack(face, face, open, who ? `${who} ${t.reply}` : t.reply);  // 几个帮手在干：开头是哪个帮手
+      const parts = spoken(t.reply, t.sticker);
+      if (parts && who && parts[0].text) parts[0] = { text: `${who} ${parts[0].text}` };  // 几个帮手在干：开头是哪个帮手
+      if (face) Greet.ack(face, face, open, who ? `${who} ${t.reply}` : t.reply, parts);
     });
   });
   // 你又说了、它还没想完的：「思考中」留着；回完上一句还有没想完的，等回的那句念完再冒「思考中」
   const pending = active(d) && (d.talk || []).some((t) => !t.answer && !t.settled && !t.reply);
   if (replied && pending) {
     const said = (d.talk || []).filter((t) => t.reply).pop()?.reply || "";
-    speaking.then(() => setTimeout(ponder, ([...said].length * .05 + .2) * 1000 + REPLY_READ_MS));
+    speaking.then(() => setTimeout(ponder, Greet.speakMs(spoken(said, null) || [{ text: said }])));
   } else if ((settled || !active(d)) && !replied && !pending) speaking.then(() => Greet.unthink());  // 想完了没回话：收掉
 }
-const REPLY_READ_MS = 3000;  // 回的那句念完后留多久（和气泡的 SHOW_MS 一样）
+const quietPage = () => document.hidden || !!S.covered;  // 这一页现在没人看得到
 // 头像上的「思考中」：和窗口里那行一样，字一个个跳、亮光扫过、三个点闪
 function ponder() {
   const [face, open] = talkFace();
@@ -341,6 +390,10 @@ async function start(text, flow = "") {
   const answering = !!S.run && S.run.data?.status === "waiting";
   const answered = answering ? S.run : null;
   if (answered) answered.answered = (answered.answered || 0) + 1;
+  // 它在干活时你说的（插话、闲话）：一发出去你的话就冒，收走后头像上「思考中」，想好了在原处换成回话；录像页同时照着演
+  const early = !answering && !!S.run && active(S.run.data);
+  if (early) { mine(text).then(ponder); said(text); }
+  else if (answering) said(text);  // 回答它的问题：录像页照样冒你的话、响一声回车（不报的话清空输入框会被当成一个个删字）
   heardYou();
   S.sending = true;  // 发出去到显示之间，别让「跟上」抢先显示一遍
   setTimeout(() => { S.sending = false; }, FOLLOW_MS);
@@ -354,7 +407,8 @@ async function start(text, flow = "") {
   } catch (e) { spot.remove(); if (answered) answered.answered--; note("连不上工作室。确认它还开着，再试一次。", "stopped"); return; }
   const j = await r.json().catch(() => ({}));
   if (answered && r.ok && !j.steered) answered.answered--;  // 没当成回答（另开了一件事、排队了）：不算
-  if (r.ok && S.full && !S.chat && !j.steered) mine(text);  // 全屏时聊天窗收着：你说的话从输入框上方冒出来（插话本来就冒）
+  if (r.ok && S.full && !S.chat && !j.steered && !early) mine(text);
+  if (early && !j.steered && !j.answer && !j.sticker) speaking.then(() => Greet.unthink());  // 没回话（另派了、排队了）：「思考中」收掉  // 全屏时聊天窗收着：你说的话从输入框上方冒出来（插话本来就冒）
   if (!r.ok) {
     if (answered) answered.answered--;
     const you = el(`<div class="assist-you"></div>`);
@@ -365,15 +419,8 @@ async function start(text, flow = "") {
     return;
   }
   if (j.answer || j.sticker) {  // 帮手在干活时，助手自己回了一句（闲聊、常识，或者问你交给谁）：照聊天那样进聊天框
-    const you = el(`<div class="assist-you"></div>`);
-    you.textContent = text;
-    put(you);
-    const after = { id: "", tail: you };  // 回答紧跟在你这句后面（后面已经有别的了也一样）
-    if (j.options?.length) { place(choiceBlock(j.answer, j.options), after); body.scrollTop = body.scrollHeight; }
-    else if (j.answer) note(j.answer, "", after, true, j.sticker);
-    else stickerAfter(j.sticker, after, null, true);
+    chatTurn(text, j.answer, j.options, j.sticker, put);
     if (j.suggest) showSuggest(j.suggest);
-    if (S.full && !S.chat) { const [face, open] = talkFace(); if (face) speaking.then(() => Greet.ack(face, face, open, j.answer)); }
     return;
   }
   if (j.queued) {  // 它还在想怎么回上一句：这句照常进聊天记录，标「排队中」，回完上一句接着回它
@@ -387,7 +434,7 @@ async function start(text, flow = "") {
   }
   if (j.steered) spot.remove();  // 插话、回答它的问题：不占这个位置
   if (j.steered && S.run && !answering) {  // 干活时插话：不进聊天记录、不切断思考链，用气泡对话
-    mine(text).then(ponder);  // 不先回「等一下」：你的话收走后头像上「思考中」，想好了在原处换成回的那句（heard）
+    if (!early) mine(text).then(ponder);  // 不先回「等一下」：你的话收走后头像上「思考中」，想好了在原处换成回的那句（heard）
     return;
   }
   if (j.steered && S.run) {  // 回答它问的问题：它没在干活，照常进聊天框
@@ -419,7 +466,7 @@ const follow = () => fetch(`/api/assistant/state${ONLY}`).then((r) => r.json()).
   if (active(run) && !S.sending && S.run?.id !== run.id) { S.open = true; S.openedAt = Date.now(); addRun(run.id, run.text, run); }
   else if (run?.kept && !active(run) && !S.run && !S.ws) {  // 刷新、换页时虚拟显示器还留着：直播窗接着放
     // 只为接着放画面：聊天记录里已经画过它的回答和结果，不再补画一遍（不然「你的回答」和卡片会重复）
-    S.run = { id: run.id, data: run, card: document.createElement("div"), answered: answersOf(run).length, told: true, opsSeen: null };
+    S.run = { id: run.id, data: run, card: document.createElement("div"), answered: answersOf(run).length, told: true, opsSeen: null, hunchShown: true };
     S.liveOpen = !S.liveClosedByUser && room() >= MIN_LIVE_W;
     openStream();
     sync();
@@ -584,23 +631,43 @@ const keepOpen = (on) => { try { sessionStorage.setItem(OPEN_KEY, on ? "1" : "")
 try { if (sessionStorage.getItem(OPEN_KEY)) { S.open = true; S.openedAt = Date.now(); } } catch { /* 同上 */ }
 sync();
 // ---------- 直播场景：你看到的样子（全屏没有、聊天开没开、输入框里的字）报给后台，场景页照着显示 ----------
-const view = { sent: "", timer: 0 };
+const view = { sent: "", timer: 0, said: null };
+const composing = new Set();  // 正在用输入法选字的输入框
+for (const box of [input, fsInput]) {
+  box.addEventListener("compositionstart", () => composing.add(box));
+  box.addEventListener("compositionend", () => composing.delete(box));
+}
+// 它在干活时你刚发出去的一句：录像页当场冒你的气泡、接着「思考中」，不等它想好回话
+function said(text) {
+  view.said = { n: (view.said?.n || 0) + 1, text };
+  reportView();
+}
+// 录像页：这句发出时已经冒过了（后来的插话记录、闲话回话里不再冒一次）
+const saidHere = (text) => !!text && !!S.sceneSaid?.delete(text);
 function reportView() {
-  // 后台标签页、被全屏窗口盖住的这一页都不报：以你正看着的那一页为准（全屏窗口自己会报）
-  if (SCENE || S.covered || (document.hidden && !COVER)) return;
+  // 后台标签页、没在用的另一个窗口、被全屏窗口盖住的这一页都不报：以你正在用的那一页为准（全屏窗口自己会报）
+  if (SCENE || S.covered || (!COVER && (document.hidden || !document.hasFocus()))) return;
   clearTimeout(view.timer);
   view.timer = setTimeout(() => {
     // 直播画面一律是全屏的样子：只有你在全屏里拉出了聊天窗，直播里才拉出来；不在全屏时打的字显示在底下的输入栏
-    const v = JSON.stringify({ full: !!S.full, chat: !!S.full && !!S.chat, draft: (S.full && !S.chat ? fsInput : input).value });
+    // 帮手录像的场景另外看 worker：只有你正看着的那个帮手的录像照你此刻的样子
+    const box = S.full && !S.chat ? fsInput : input;
+    if (composing.has(box)) return;  // 正在选字：等选完（compositionend 会再报）
+    const v = JSON.stringify({ full: !!S.full, chat: !!S.full && !!S.chat, draft: box.value,
+      worker: S.run?.data?.worker || "", said: view.said });
     if (v === view.sent) return;
     view.sent = v;
     fetch("/api/assistant/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: v }).catch(() => {});
   }, 100);
 }
 if (!SCENE) {
-  input.addEventListener("input", reportView);
-  fsInput.addEventListener("input", reportView);
+  // 拼音还没选字时不报（有的输入法先把拼音放进框里）：选完字再报，录像里不出现拼音、不多响一串
+  for (const box of [input, fsInput]) {
+    box.addEventListener("input", (e) => { if (!e.isComposing) reportView(); });
+    box.addEventListener("compositionend", reportView);
+  }
   document.addEventListener("visibilitychange", () => { view.sent = ""; reportView(); });
+  addEventListener("focus", () => { view.sent = ""; reportView(); });  // 换回这一页：马上照它的样子报一次
   afterSync.push(reportView);  // 聊天窗开合、全屏进出都经过 sync
   try {  // 角色、主题这些存在浏览器里：场景页（网页视图，不共用存储）开的时候带上
     const storage = {};
@@ -613,17 +680,35 @@ if (!SCENE) {
 } else {
   const applyView = (v) => {
     if (!v) return;
+    S.sceneMine = !WORKER || !v.worker || v.worker === WORKER;  // 你没在看别的帮手（推流的场景一直跟着你）：不知道在看哪个就当是这个
+    let sent = false;
+    if (S.saidN === undefined) S.saidN = v.said?.n ?? 0;  // 刚打开：记下已经发过的，不补（你这件事里的第一句照样当场冒）
+    else if (v.said && v.said.n !== S.saidN) {  // 你刚发出一句：照你屏幕上的样子冒出来
+      S.saidN = v.said.n;
+      if (S.sceneMine && S.run && active(S.run.data)) {
+        const text = v.said.text, box = S.chat ? input : fsInput;
+        (S.sceneSaid ||= new Set()).add(text);
+        sent = true;
+        youSent(box, text, () => { box.value = ""; syncSend(); mine(text).then(ponder); });  // 没打完的字先打完，再回车冒你的话
+      }
+    }
+    if (WORKER) {  // 帮手录像：你正看着这个帮手时照你的样子（聊天拉没拉出、打的字）；看着别的帮手时收着、空着
+      const mine = S.sceneMine;
+      v = { chat: mine && !!v.chat, draft: mine ? v.draft || "" : "" };
+    }
     if (S.chat !== !!v.chat) setChat(!!v.chat);
     const box = S.chat ? input : fsInput;  // 聊天窗开着：字在聊天窗的输入框里；收着：在底下那条输入栏
-    if (typeof v.draft === "string" && box.value !== v.draft) { box.value = v.draft; (box === input ? fsInput : input).value = ""; syncSend(); }
+    const other = box === input ? fsInput : input;  // 收起的那个输入框不留旧字
+    if (typeof v.draft === "string" && (box.value !== v.draft || other.value)) {
+      other.value = "";
+      if (!sent) youTyped(box, v.draft, syncSend);  // 发出去的那一下：输入框由 youSent 打完字再清空  // 打字照助手打字那样：一个字一个字出来，标签逐字变长
+    }
   };
   input.readOnly = fsInput.readOnly = true;
   goBtn.hidden = true;
   setFull(true);
-  if (!WORKER) {  // 推流的场景照你页面上的样子；帮手录像的场景不跟（聊天收着、输入栏空着）
-    fetch("/api/assistant/view").then((r) => r.json()).then(applyView).catch(() => {});
-    connectEvents((ev) => { if (ev.type === "scene_view") applyView(ev); });
-  }
+  fetch("/api/assistant/view").then((r) => r.json()).then(applyView).catch(() => {});
+  connectEvents((ev) => { if (ev.type === "scene_view") applyView(ev); });
 }
 if (COVER) {
   setFull(true);
@@ -646,6 +731,7 @@ function sayFor(text) {
   start(text);
 }
 window.Assistant = { open: openWith, say: sayFor, sticker };
+Commands.on("assistant.open", ({ hint } = {}) => { openWith(hint); return ""; });
 const params = new URLSearchParams(location.search);
 if (params.has("assistant")) {
   openWith(params.get("assistant"));

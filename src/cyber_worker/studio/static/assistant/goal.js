@@ -20,6 +20,10 @@ const NOTE_W = 250;  // 便签宽
 const WATERMARK = { w: 380, h: 120 };  // 录像右上角的水印：便签、卡片不压它
 const CAP_TOP = 0.76;  // 底部字幕大约从这里往下（画面高的比例）
 const TARGET_IC = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>`;
+// 清单前的小圈：外圈和里面的勾 / 点画在同一张图里，缩放、落在半个像素上也一起动，不会错开（录像里曾偏 1 像素）
+const partMark = (st) => `<svg class="gl-m" viewBox="0 0 16 16" aria-hidden="true">${
+  st === "ok" ? `<circle cx="8" cy="8" r="8" class="f"/><path d="M4.6 8.3l2.3 2.3 4.6-4.9" class="c"/>`
+  : `<circle cx="8" cy="8" r="7.25" class="r"/>${st === "now" ? `<circle cx="8" cy="8" r="3.5" class="f"/>` : ""}`}</svg>`;
 const CHECK_IC = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
 const CROSS_IC = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 const STOP_IC = `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
@@ -104,7 +108,7 @@ export function renderGoal() {
     ? `<span class="gr${flash ? " new" : ""}"${sg.name ? ` title="${esc(sg.name)}"` : ""}>第 ${sg.n} 次尝试</span>` : "";
   const parts = (d.parts || []).length ? `<ul class="gl">${d.parts.map((x, i, all) => {
     const now = !x.done && all.findIndex((y) => !y.done) === i && !ended;
-    return `<li class="${x.done ? "ok" : now ? "now" : ""}"><span class="gl-m">${x.done ? CHECK_IC : now ? "<i></i>" : ""}</span>${esc(x.text)}</li>`;
+    return `<li class="${x.done ? "ok" : now ? "now" : ""}">${partMark(x.done ? "ok" : now ? "now" : "")}${esc(x.text)}</li>`;
   }).join("")}</ul>` : "";
   const bar = p && p.pct != null ? `<div class="gp-bar"><i style="width:${Math.max(0, Math.min(100, ended && st === "done" ? 100 : p.pct))}%"></i></div>` : "";
   // 最底下一行：用的哪个模型，靠右只显示正在进行的那一个速度：读提示时转圈 + prefill，出字时绿点 + decode；

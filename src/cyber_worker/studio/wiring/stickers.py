@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cyber_worker.bootstrap import App
+from cyber_worker.engine import react
 from cyber_worker.engine.stickers import StickerBook, offered
 from cyber_worker.flow.vision import meme_caption
 from cyber_worker.infra import models
@@ -74,6 +75,15 @@ class StickerKit:
         if book is None or not offered(_emoji(self.app)):
             return None
         return book.pool
+
+    def react(self, line: str, said: str, persona: str) -> tuple[str, dict | None]:
+        """助手要说的一句话（不是闲聊的那条路，比如干活时回你插的话）：按「表情」那一档轮到了才问要不要配图，
+        配了就放好位置、后台换字。没轮到、没模型、没库都原样返回。"""
+        find = self.finder()
+        if find is None or self.app.llm is None or not getattr(self.app.llm, "model", ""):
+            return line, None
+        text, pick = react.sticker_for(self.app.llm, line, said, persona, find)
+        return text, (self.send(pick) if pick else None)
 
     def send(self, pick: dict) -> dict:
         """在后台换字，页面去 /api/stickers/made/<key> 取。"""

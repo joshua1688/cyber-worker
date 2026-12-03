@@ -17,15 +17,15 @@ function readFields(s) {
       : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
     : tried ? `<span class="loc-status muted">正在读…</span>` : "";
   const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
-  const seg = (key, items) => `<div class="seg">${items.map(([v, t, off]) => `<button type="button" data-auto-when="${v}"
+  const seg = (key, items) => `<div class="seg">${items.map(([v, t, off]) => `<button type="button" data-ui="input" data-auto-when="${v}"
       class="${a.when === v ? "on" : ""}" ${off ? `disabled title="${off}"` : ""}>${t}</button>`).join("")}</div>`;
   return field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已设置</span>
-        <button type="button" class="btn sm" data-read-region>${icon("scan")}重新框选</button>`,
+        <button type="button" class="btn sm" data-ui="input" data-read-region>${icon("scan")}重新框选</button>`,
       "框住会出新内容的地方，比如聊天区、动态列表、评论区")
     + field("触发方式", seg("when", [["signal", "画面变化"], ["every", "定时"],
         ["live", "实时", readOnlyFlow() ? "" : "需要先点开的流程会动鼠标，不能实时"]]),
       "画面变化：监控区域有变化时识别；定时：按间隔识别；实时：每隔几秒识别一次")
-    + field("", `<button type="button" class="btn sm" data-read-try>${icon("eye")}测试识别</button>
+    + field("", `<button type="button" class="btn sm" data-ui="view" data-read-try>${icon("eye")}测试识别</button>
         ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} ${tried.blocks.some((b) => b.who) ? "条消息" : "段"}</span>` : ""}`)
     + (list ? `<div class="read-preview">${list}</div>` : "");
 }
@@ -39,9 +39,9 @@ function readMore() {
       : a.when === "every" ? ["检查间隔", `每 ${minutes} 分钟`]
       : ["保底检查", `每 ${minutes} 分钟`, "画面一直没有变化时，也按这个间隔识别一次"],
     ...(a.when === "signal" ? [["触发区域", a.signal
-      ? `<span class="state-chip sig" title="画面上橙色虚线框">${icon("pointer")}已设置<button type="button" class="chip-x" data-auto-signal-clear aria-label="不用触发区域了">${icon("x")}</button></span>
-         <button type="button" class="btn sm" data-auto-signal>${icon("pointer")}重新选择</button>`
-      : `<button type="button" class="btn sm" data-auto-signal>${icon("pointer")}在画面上选择</button>`,
+      ? `<span class="state-chip sig" title="画面上橙色虚线框">${icon("pointer")}已设置<button type="button" class="chip-x" data-ui="input" data-ui="input" data-auto-signal-clear aria-label="不用触发区域了">${icon("x")}</button></span>
+         <button type="button" class="btn sm" data-ui="input" data-auto-signal>${icon("pointer")}重新选择</button>`
+      : `<button type="button" class="btn sm" data-ui="input" data-auto-signal>${icon("pointer")}在画面上选择</button>`,
       "可选：新消息提示在固定位置（比如图标上的红点）时设置；不设置就看监控区域"]] : []),
   ];
 }
@@ -122,7 +122,7 @@ function autoSection() {
   return `<div class="auto-bar ${a?.on ? "on" : ""}">
       <span class="auto-ico">${icon("auto")}</span>
       <span class="auto-title"><b>自动运行</b><small>${status}</small></span>
-      <label class="switch" title="${a?.on ? "关掉 = 暂停" : "打开：自己隔一阵去看一次"}"><input type="checkbox" data-auto="on" ${a?.on ? "checked" : ""} ${sends ? "disabled" : ""} aria-label="自动运行"><span></span></label>
+      <label class="switch" title="${a?.on ? "关掉 = 暂停" : "打开：自己隔一阵去看一次"}"><input type="checkbox" data-ui="input" data-auto="on" ${a?.on ? "checked" : ""} ${sends ? "disabled" : ""} aria-label="自动运行"><span></span></label>
     </div>`;
 }
 
@@ -215,9 +215,9 @@ function renderAuto() {
   };
   box.innerHTML = `
     <div class="auto-status"><span class="dot ${st ? "busy" : a.on && !d.paused_all ? "on" : ""}"></span><span class="grow">${status}</span>
-      ${st ? `<button type="button" class="btn sm" data-auto-act="cancel">${icon("x")}取消这次</button>`
-        : `<button type="button" class="btn sm" data-auto-act="read">${icon("eye")}现在读一次</button>`}</div>
-    ${many ? `<div class="seg auto-filter">${[null, ...a.targets].map((t) => `<button type="button" data-auto-show="${escapeHtml(t ?? "")}" class="${show === t ? "on" : ""}">${
+      ${st ? `<button type="button" class="btn sm" data-command="monitor.cancel" data-args="${escapeHtml(JSON.stringify({ flow: S.id }))}">${icon("x")}取消这次</button>`
+        : `<button type="button" class="btn sm" data-command="monitor.read" data-args="${escapeHtml(JSON.stringify({ flow: S.id }))}">${icon("eye")}现在读一次</button>`}</div>
+    ${many ? `<div class="seg auto-filter">${[null, ...a.targets].map((t) => `<button type="button" data-ui="view" data-auto-show="${escapeHtml(t ?? "")}" class="${show === t ? "on" : ""}">${
       t ? `${escapeHtml(t)}${counts[t] ? ` <span class="ok-text">${counts[t]}</span>` : ""}` : "全部"}</button>`).join("")}</div>` : ""}
     ${runs.length ? `<ol class="auto-runs">${runs.map(row).join("")}</ol>`
       : `<p class="muted small">还没读过。${a.on ? "到时间会自己去读，" : ""}也可以点「现在读一次」。</p>`}`;
@@ -225,17 +225,7 @@ function renderAuto() {
 }
 
 $("#auto-box").addEventListener("click", async (e) => {
-  const act = e.target.closest("[data-auto-act]")?.dataset.autoAct;
-  if (act === "read") {
-    if (!(await ensureSaved())) return;
-    const r = await attempt(() => api("POST", `/api/monitors/flow/${S.id}/read`, {}));
-    if (r) toast(r.queued > 1 ? `马上去读这 ${r.queued} 个，等你停手几秒就开始` : "马上去读，等你停手几秒就开始", "info");
-    return;
-  }
-  if (act === "cancel") {
-    await attempt(() => api("POST", `/api/monitors/flow/${S.id}/cancel`, {}));
-    return loadAuto();
-  }
+  if (e.target.closest("[data-command]")) return;
   const f = e.target.closest("[data-auto-show]");
   if (f) {
     S.autoShow = f.dataset.autoShow || null;
@@ -280,3 +270,15 @@ async function autoAssignPage(page) {
   if (await ensureSaved()) toast(`已把「${page}」设为第 ${idx.map((i) => actionNo(S.flow.steps, i)).join("、")} 步的所在页面`);
 }
 
+
+// 现在读一次 / 取消这次：编辑器里点的先存好再读（读的是存下来的流程）
+Commands.on("monitor.read", async (args) => {
+  if (!(await ensureSaved())) return "";
+  toast(await Commands.server("monitor.read", { flow: args.flow || S.id }), "info");
+  return "";
+});
+Commands.on("monitor.cancel", async (args) => {
+  await Commands.server("monitor.cancel", { flow: args.flow || S.id });
+  loadAuto();
+  return "";
+});

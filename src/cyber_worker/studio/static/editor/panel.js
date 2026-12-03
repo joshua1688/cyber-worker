@@ -291,21 +291,17 @@ $("#pane-flow").addEventListener("click", async (e) => {
   }
 });
 
-// 删除流程（在「流程设置」最下面）：点两次确认
-$("#pane-flow").addEventListener("click", (e) => {
-  const btn = e.target.closest("#btn-delete-flow");
-  if (!btn) return;
-  confirmClick(btn, "再点一次，确认删除", async () => {
-    await attempt(async () => {
-      clearTimeout(saveTimer);
-      await api("DELETE", `/api/flows/${S.id}/detail`);
-      S.id = null;
-      S.dirty = false;
-      try { localStorage.removeItem("cw.flow"); } catch {}
-      await loadList();
-      toast("已删除");
-    });
-  });
+// 删除流程（在「流程设置」最下面，点两次确认）：编辑器里删的是开着的这个（草稿也能删）；助手说的在后台按名字删
+Commands.on("flow.delete", async () => {
+  if (!S.id) throw new Error("编辑器里还没打开流程");
+  clearTimeout(saveTimer);
+  await api("DELETE", `/api/flows/${S.id}/detail`);
+  S.id = null;
+  S.dirty = false;
+  try { localStorage.removeItem("cw.flow"); } catch {}
+  await loadList();
+  toast("已删除");
+  return "";
 });
 
 $("#run-vars").addEventListener("change", (e) => {
@@ -326,7 +322,6 @@ $("#win-seg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-win]");
   if (b) setWin(b.dataset.win);
 });
-$("#btn-capture").addEventListener("click", () => capture(false));
 // 截图旁的 ▾：截一张 / 替换录制画面（录错了时用，只在「录制画面」上能点）
 $("#btn-capture-menu").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -339,13 +334,12 @@ $("#btn-capture-menu").addEventListener("click", (e) => {
     ? `替换第 ${actionNo(S.flow.steps, S.selected)} 步的录制画面` : "替换录制画面";
   $("#cap-replace-hint").textContent = can ? "录错时用，可撤销" : "先切到录制画面";
 });
-$("#cap-now").addEventListener("click", () => {
+// 截图（▾ 里的「截一张」「替换录制画面」也是它）
+Commands.on("editor.capture", ({ replace } = {}) => {
+  if (!S.flow) throw new Error("编辑器里还没打开流程");
   $("#capture-menu").hidden = true;
-  capture(false);
-});
-$("#cap-replace").addEventListener("click", () => {
-  $("#capture-menu").hidden = true;
-  capture(true);
+  capture(!!replace);
+  return "";
 });
 document.addEventListener("click", (e) => {
   if (clickedOutside(e, "#capture-group")) $("#capture-menu").hidden = true;
@@ -378,7 +372,11 @@ async function capture(replace) {
     : ids.length ? `已更新第 ${numRanges(ids.map((id) => actionNo(S.flow.steps, S.flow.steps.findIndex((s) => s.id === id))))} 步的录制画面（Ctrl+Z 换回原来的）`
     : `已更新「${windowLabel(S.win)}」的录制画面（Ctrl+Z 换回原来的）`);
 }
-$("#btn-anchor-mode").addEventListener("click", () => setAnchorMode(!S.anchorMode || S.regionFor !== "anchor"));
+Commands.on("editor.anchor", () => {
+  if (!S.flow) throw new Error("编辑器里还没打开流程");
+  setAnchorMode(!S.anchorMode || S.regionFor !== "anchor");
+  return "";
+});
 function setAnchorMode(on, purpose = "anchor") {
   S.anchorMode = on;
   S.regionFor = on ? purpose : "anchor";
@@ -458,9 +456,9 @@ function locateField(s, more) {
   const has = !!s.target;
   const url = S.detail?.targets?.[s.id];
   const seg = `<div class="seg" data-seg="locate">
-      <button type="button" data-v="image" class="${mode === "image" ? "on" : ""}">按图找</button>
-      <button type="button" data-v="text" class="${mode === "text" ? "on" : ""}">按文字找</button>
-      <button type="button" data-v="fixed" class="${mode === "coord" ? "on" : ""}">固定坐标</button></div>`;
+      <button type="button" data-ui="input" data-v="image" class="${mode === "image" ? "on" : ""}">按图找</button>
+      <button type="button" data-ui="input" data-v="text" class="${mode === "text" ? "on" : ""}">按文字找</button>
+      <button type="button" data-ui="input" data-v="fixed" class="${mode === "coord" ? "on" : ""}">固定坐标</button></div>`;
   const help = mode === "image" ? "执行时先在窗口里找这块图，找到了点在它上面；界面变了（列表多了一条）也能点中，找不到就等，超时中止"
     : mode === "text" ? "执行时先认出窗口里的字，找到这段字才点；样子一样、只有字不同（会话列表里的名字、菜单项）也能点对，列表换了顺序也不怕"
     : has ? "按录制时的坐标点，界面一变就可能点错"
@@ -472,11 +470,11 @@ function locateField(s, more) {
     html += textTarget(s, more);
   } else if (mode === "image") {
     html += field("目标", `<span class="target-thumb">${url ? `<img src="${url}" alt="目标图">` : ""}</span>
-        <button type="button" class="btn sm" data-reframe>${icon("scan")}重新框选</button>`,
+        <button type="button" class="btn sm" data-ui="input" data-reframe>${icon("scan")}重新框选</button>`,
         "按钮样子变了一点时，执行中会自动记住它的新样子；真的找不到了才需要「重新框选」")
       + field("最多等", `${num("target.timeout", s.target.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);
   } else if (!has) {
-    html += field("", `<button type="button" class="btn sm" data-reframe>${icon("scan")}在画面上框一块目标</button>`);
+    html += field("", `<button type="button" class="btn sm" data-ui="input" data-reframe>${icon("scan")}在画面上框一块目标</button>`);
   }
   return html;
 }
@@ -486,7 +484,7 @@ function textTarget(s, more) {
   const t = s.text_target;
   const chip = S.editText === S.selected
     ? `<input type="text" class="input text-chip editing" data-f="text_target.text" value="${escapeHtml(t.text)}" aria-label="要找的字">`
-    : `<button type="button" class="text-chip" data-edit-text title="点一下改字">${escapeHtml(t.text)}</button>`;
+    : `<button type="button" class="text-chip" data-ui="input" data-edit-text title="点一下改字">${escapeHtml(t.text)}</button>`;
   let status;
   if (S.frame === "shot") status = ["muted", "切到「录制画面」或「当前画面」，看看找不找得到"];
   else if (HAS_VAR.test(t.text)) status = ["muted", "带变量：执行时才知道找哪段字"];
@@ -502,10 +500,10 @@ function textTarget(s, more) {
     ["包含就算", toggle("text_target.match", t.match === "contains", "这一行里包含这段字就算对上"),
       "名字太长显示不全（「张三丰的小…」）时勾上；不勾就要整段字一样（不管空格、全角半角、大小写）"],
     ["在哪找", t.region
-      ? `<span class="muted">只在框出的那块里找</span><button type="button" class="link" data-clear-region>改成整个窗口</button>`
-      : `<button type="button" class="btn sm" data-text-region>${icon("scan")}框一块区域</button>`,
+      ? `<span class="muted">只在框出的那块里找</span><button type="button" class="link" data-ui="input" data-clear-region>改成整个窗口</button>`
+      : `<button type="button" class="btn sm" data-ui="input" data-text-region>${icon("scan")}框一块区域</button>`,
       "只认这一块：更快，也不会被窗口里别处同样的字带偏"]);
-  return field("目标", `${chip}<button type="button" class="btn sm" data-pick-text>${icon("pointer")}换一段字</button>`,
+  return field("目标", `${chip}<button type="button" class="btn sm" data-ui="input" data-pick-text>${icon("pointer")}换一段字</button>`,
       "要找的字可以写 {好友} 这样的变量，每次执行找不同的人；「换一段字」是在左边画面上点一段")
     + field("", `<span class="loc-status ${status[0]}">${escapeHtml(status[1])}</span>`)
     + field("最多等", `${num("text_target.timeout", t.timeout ?? 5, 1)}<span class="muted">秒，找不到就中止</span>`);

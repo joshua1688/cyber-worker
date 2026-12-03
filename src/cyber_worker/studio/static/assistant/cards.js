@@ -34,25 +34,16 @@ Object.defineProperties(late, {
 function settingsCard(c) {
   const n = el(`<div class="assist-set"></div>`);
   const draw = () => {
-    const tail = c.undone ? `<span class="u">已撤销</span>` : c.undo ? `<button type="button" data-undo>${icon("undo")}撤销</button>` : "";
+    const tail = c.undone ? `<span class="u">已撤销</span>` : c.undo ? `<button type="button" data-command="action.undo" data-args="${esc(JSON.stringify({ id: c.id }))}">${icon("undo")}撤销</button>` : "";
     n.classList.toggle("undone", !!c.undone);
     n.innerHTML = `<h5>${icon(c.icon || "gear")}${esc(c.title || "设置改了")}${tail}</h5>${(c.rows || []).map((r) => `<div class="r"><b>${esc(r.label)}</b><span>${
       r.after ? `${r.before ? `<s>${esc(r.before)}</s><i>→</i>` : ""}<em>${esc(r.after)}</em>` : `<s>${esc(r.before)}</s>`}</span></div>`).join("")}`;
   };
   draw();
-  n.addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-undo]");
-    if (!b || c.undone) return;
-    b.disabled = true;
-    try {
-      const r = await fetch(`/api/actions/undo/${encodeURIComponent(c.id)}`, { method: "POST" });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "撤销不了");
-      c.undone = true;
-      draw();
-    } catch (err) {
-      b.disabled = false;
-      toast(err.message || String(err), true);
-    }
+  n.addEventListener("cw:command", (e) => {  // 「撤销」做完（命令 action.undo）：卡片标成已撤销
+    if (e.detail.id !== "action.undo") return;
+    c.undone = true;
+    draw();
   });
   return n;
 }
@@ -62,7 +53,7 @@ function deleteBlock(question, options) {
   n.dataset.q = question;
   const [yes, no] = options;
   n.innerHTML = `<b>${esc(question)}</b>${yes.detail ? `<p>${esc(yes.detail)}</p>` : ""}
-    <div class="acts"><button type="button" class="btn" data-pick="1">${esc(no?.title || "算了")}</button><button type="button" class="btn danger-fill" data-pick="0">${esc(yes.title)}</button></div>`;
+    <div class="acts"><button type="button" class="btn" data-ui="pick" data-pick="1">${esc(no?.title || "算了")}</button><button type="button" class="btn danger-fill" data-ui="pick" data-pick="0">${esc(yes.title)}</button></div>`;
   n.addEventListener("click", (e) => {
     const b = e.target.closest("[data-pick]");
     if (!b || n.dataset.q == null) return;
@@ -84,9 +75,9 @@ export function choiceBlock(question, options) {
   const n = el(`<div class="assist-result ask-opts"></div>`);
   n.dataset.q = question;
   n.innerHTML = `<p>${esc(question)}</p><div class="ao-opts">${options.map((o, i) => `
-    <button type="button" class="ao-opt" data-pick="${i}"><b>${i + 1}</b><span>${esc(o.title)}${o.recommend ? `<i class="ao-rec">推荐</i>` : ""}${o.detail ? `<small>${esc(o.detail)}</small>` : ""}${o.changes?.length ? `<span class="ao-chips">${o.changes.map((x) => `<em>${esc(x)}</em>`).join("")}</span>` : ""}${
+    <button type="button" class="ao-opt" data-ui="pick" data-pick="${i}"><b>${i + 1}</b><span>${esc(o.title)}${o.recommend ? `<i class="ao-rec">推荐</i>` : ""}${o.detail ? `<small>${esc(o.detail)}</small>` : ""}${o.changes?.length ? `<span class="ao-chips">${o.changes.map((x) => `<em>${esc(x)}</em>`).join("")}</span>` : ""}${
       o.preview ? layoutSketch(o.preview) : ""}</span>${icon("chevron")}</button>`).join("")}
-    <button type="button" class="ao-opt ao-other" data-other><b>${icon("edit")}</b><span>其他<small>不是上面这些：直接打字说你想怎么做</small></span></button></div>`;
+    <button type="button" class="ao-opt ao-other" data-ui="input" data-other><b>${icon("edit")}</b><span>其他<small>不是上面这些：直接打字说你想怎么做</small></span></button></div>`;
   n.addEventListener("click", (e) => {
     if (e.target.closest("[data-other]") && n.dataset.q != null) return sayOther();  // 其他：自己说，说的话就是回答
     const b = e.target.closest("[data-pick]");
@@ -123,24 +114,24 @@ function questionsBlock(question, qs) {
       const c = q.show_if;
       skip.push(!on[i] && !!c && (picks[c.question] != null || skip[c.question]));
     });
-    const tabs = qs.map((q, i) => `<button type="button" data-tab="${i}" class="${i === at ? "on" : skip[i] ? "skip" : picks[i] != null ? "done" : ""}"${
+    const tabs = qs.map((q, i) => `<button type="button" data-ui="nav" data-tab="${i}" class="${i === at ? "on" : skip[i] ? "skip" : picks[i] != null ? "done" : ""}"${
       on[i] ? "" : " disabled"}>${on[i] && picks[i] != null && i !== at ? icon("check") : ""}${esc(q.header)}</button>`);
     const ready = qs.every((q, i) => !on[i] || picks[i] != null);
-    tabs.push(`<button type="button" data-tab="${qs.length}" class="${at === qs.length ? "on" : ""}"${ready ? "" : " disabled"}>提交</button>`);
+    tabs.push(`<button type="button" data-ui="nav" data-tab="${qs.length}" class="${at === qs.length ? "on" : ""}"${ready ? "" : " disabled"}>提交</button>`);
     let html = `<div class="mq-tabs">${tabs.join(`<em>›</em>`)}</div>`;
     if (at < qs.length) {
       const q = qs[at];
       const prev = qs.slice(0, at).map((_, i) => i).filter((i) => on[i]).pop();
       html += `<p>${esc(q.question)}</p><div class="ao-opts">${q.options.map((o, k) => `
-        <button type="button" class="ao-opt${picks[at] === k ? " on" : ""}" data-pick="${k}"><b>${k + 1}</b><span>${esc(o.title)}${
+        <button type="button" class="ao-opt${picks[at] === k ? " on" : ""}" data-ui="pick" data-pick="${k}"><b>${k + 1}</b><span>${esc(o.title)}${
           o.recommend ? `<i class="ao-rec">推荐</i>` : ""}${o.detail ? `<small>${esc(o.detail)}</small>` : ""}</span>${icon("chevron")}</button>`).join("")}
-        <button type="button" class="ao-opt ao-other" data-other><b>${icon("edit")}</b><span>其他<small>不是上面这些：直接打字说你想怎么做</small></span></button></div>${
-        prev != null ? `<div class="mq-foot"><button type="button" class="mq-back" data-tab="${prev}">← 上一题</button></div>` : ""}`;
+        <button type="button" class="ao-opt ao-other" data-ui="input" data-other><b>${icon("edit")}</b><span>其他<small>不是上面这些：直接打字说你想怎么做</small></span></button></div>${
+        prev != null ? `<div class="mq-foot"><button type="button" class="mq-back" data-ui="nav" data-tab="${prev}">← 上一题</button></div>` : ""}`;
     } else {
       const skipped = qs.filter((q, i) => skip[i]).map((q) => `「${esc(q.header)}」`);
-      html += `<p>就这么做？</p><div class="mq-sum">${qs.map((q, i) => on[i] ? `<button type="button" data-tab="${i}"><b>${esc(q.header)}</b><span>${
+      html += `<p>就这么做？</p><div class="mq-sum">${qs.map((q, i) => on[i] ? `<button type="button" data-ui="nav" data-tab="${i}"><b>${esc(q.header)}</b><span>${
         esc(q.options[picks[i]].title)}</span></button>` : "").join("")}</div><div class="mq-foot"><span>${
-        skipped.length ? `${skipped.join("")}不用答` : "点上面一项可以改"}</span><button type="button" class="btn primary" data-submit>提交</button></div>`;
+        skipped.length ? `${skipped.join("")}不用答` : "点上面一项可以改"}</span><button type="button" class="btn primary" data-ui="pick" data-submit>提交</button></div>`;
     }
     n.innerHTML = html;
   };
@@ -171,7 +162,7 @@ function secretForm(n, b, kinds) {
   if (n.querySelector(".sec-form")) return n.querySelector(".sec-form input")?.focus();
   const f = el(`<form class="sec-form">${kinds.map((k) => `<label><span>${esc(k)}</span>
     <input name="${esc(k)}" autocomplete="off" spellcheck="false" autocapitalize="off"></label>`).join("")}
-    <button type="submit" class="btn primary">填进去</button><small>只用在这个网站上，做完就忘</small></form>`);
+    <button type="submit" class="btn primary" data-ui="pick">填进去</button><small>只用在这个网站上，做完就忘</small></form>`);
   b.after(f);
   f.querySelector("input").focus();
   f.addEventListener("click", (e) => e.stopPropagation());
@@ -271,7 +262,8 @@ const EDIT_KINDS = {
   pause: ["停顿", "var(--teal)"], head: ["片头空白", "var(--teal)"], tail: ["片尾空白", "var(--teal)"],
   filler: ["语气词", "var(--orange)"], stutter: ["结巴", "var(--violet)"],
   filler_only: ["口头禅", "var(--info)"], hesitation: ["卡壳", "var(--warn)"], retake: ["说错重来", "var(--danger)"],
-  fast_forward: ["快进", "var(--accent)"], idle: ["空闲", "var(--text-3)"],
+  fast_forward: ["快进", "var(--accent)"], idle: ["空闲", "var(--text-3)"], manual: ["你说剪掉的", "var(--danger)"], condense: ["不太重要的", "var(--violet)"],
+  wait: ["等模型", "var(--text-3)"], retry: ["没成重来", "var(--danger)"], burst: ["连着操作加速", "var(--accent)"], loop: ["打转", "var(--warn)"],
 };
 const editKind = (k) => EDIT_KINDS[k] || [k, "var(--text-3)"];
 const editSaved = (c) => Math.max(0, Math.round(c.duration || 0) - Math.round(c.kept || 0));  // 和卡片上两个时长相减对得上
@@ -285,12 +277,11 @@ function editCard(c) {
     <div class="ae-bar">${(c.marks || []).map(([t, k]) => `<span style="left:${Math.min(100, (t / kept) * 100).toFixed(2)}%;background:${editKind(k)[1]}"></span>`).join("")}</div>
     ${kinds.length ? `<div class="ae-chips">${kinds.map((k) => `<span><i style="background:${editKind(k)[1]}"></i>${editKind(k)[0]}<b>${c.counts[k]}</b></span>`).join("")}</div>`
       : `<p class="ae-none">没有找到要剪的地方，视频原样留着</p>`}
-    <div class="ae-btns"><button type="button" class="pri" data-ae="play">${icon("play")}看剪后的</button>
-      <button type="button" data-ae="review">${icon("layers")}核对剪了哪里</button></div>`;
+    <div class="ae-btns"><button type="button" class="pri" data-ui="view" data-ae="play">${icon("play")}看剪后的</button>
+      <button type="button" data-command="edit.review" data-args="${esc(JSON.stringify({ id: c.id }))}">${icon("layers")}核对剪了哪里</button></div>`;
   n.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ae]");
     if (!b) return;
-    if (b.dataset.ae === "review") return EditReview.open(c.id);
     if (location.pathname === "/videos") dispatchEvent(new CustomEvent("cw:play-edit", { detail: { id: c.id } }));
     else location.href = `/videos?edit=${encodeURIComponent(c.id)}`;
   });
@@ -303,7 +294,7 @@ function editCard(c) {
 const EditReview = (() => {
   const BEFORE = 2;  // 点一条：从那一处前几秒开始放
   let box = null, P = null, mode = "cut", only = "", cur = -1, held = null;  // held：点的那一条，放到它之前一直亮它
-  const segs = () => [...P.spans.map(([a, b]) => [a, b, 1]), ...(P.ff || [])].sort((x, y) => x[0] - y[0]);
+  const segs = () => [...P.spans.map(([a, b]) => [a, b, P.tempo || 1]), ...(P.ff || [])].sort((x, y) => x[0] - y[0]);
   const outOf = (t) => { let done = 0; for (const [a, b, k] of segs()) { if (t < a) return done; if (t < b) return done + (t - a) / k; done += (b - a) / k; } return done; };
   const srcOf = (o) => { let done = 0; for (const [a, b, k] of segs()) { const len = (b - a) / k; if (o < done + len) return a + (o - done) * k; done += len; } return P.duration; };
   const video = () => box?.querySelector("video");
@@ -314,18 +305,18 @@ const EditReview = (() => {
     const kinds = Object.keys(EDIT_KINDS).filter((k) => (P.removed || []).some((r) => r.kind === k));
     const count = (k) => (P.removed || []).filter((r) => r.kind === k).length;
     box.innerHTML = `<div class="va-lb-top"><b>核对剪辑</b><small>${esc(P.title)} · ${clockOf(Math.round(P.duration))} → ${clockOf(Math.round(P.kept))} · ${(P.removed || []).length} 处</small>
-        <button type="button" class="va-lb-x" data-er="close" title="关闭 (Esc)" aria-label="关闭">${icon("x")}</button></div>
+        <button type="button" class="va-lb-x" data-ui="close" data-er="close" title="关闭 (Esc)" aria-label="关闭">${icon("x")}</button></div>
       <div class="er-main"><div class="er-stage">
-        <span class="va-lb-seg er-seg">${[["cut", "剪后"], ["src", "原片"]].map(([m, t]) => `<button type="button" data-er-mode="${m}" class="${mode === m ? "on" : ""}"
+        <span class="va-lb-seg er-seg">${[["cut", "剪后"], ["src", "原片"]].map(([m, t]) => `<button type="button" data-ui="view" data-er-mode="${m}" class="${mode === m ? "on" : ""}"
           ${m === "src" && !P.source_ok ? `disabled title="原片不在了，可能已经删掉"` : ""}>${t}</button>`).join("")}</span>
         <video playsinline controls src="${mode === "cut" ? `/api/edits/file/${encodeURIComponent(P.id)}` : `/api/edits/source/${encodeURIComponent(P.id)}`}"></video>
         <div class="er-tl" data-er="track"><i class="er-done"></i>${(P.removed || []).map((r) => `<span style="left:${Math.min(100, (r.out / (P.kept || 1)) * 100).toFixed(2)}%;background:${editKind(r.kind)[1]}"></span>`).join("")}<i class="er-ph"></i></div>
         <div class="er-tlx"><span>0:00</span><span>每一道是剪过的地方，颜色是类别</span><span>${clockOf(Math.round(P.kept))}</span></div>
         <p class="er-hint">切到「原片」接着同一处放，听剪之前是什么样 · ← → 上一处 / 下一处</p>
       </div><div class="er-side">
-        <div class="er-filters"><button type="button" class="${only ? "" : "on"}" data-er-only="">全部 <b>${(P.removed || []).length}</b></button>${kinds.map((k) => `<button type="button" class="${only === k ? "on" : ""}" data-er-only="${k}"><i style="background:${editKind(k)[1]}"></i>${editKind(k)[0]} <b>${count(k)}</b></button>`).join("")}</div>
-        <div class="er-rows">${rows().map((r, i) => `<button type="button" class="er-row" data-er-row="${i}"><span class="t">${clockOf(r.out)}</span>
-          <span class="w"><em style="background:${editKind(r.kind)[1]}">${editKind(r.kind)[0]}</em><span class="l">${r.kind === "fast_forward" ? `快进 ${r.to - r.from < 60 ? `${(r.to - r.from).toFixed(1)} 秒` : spanText(r.to - r.from)}` : `−${(r.to - r.from).toFixed(2)} 秒`}</span></span>
+        <div class="er-filters"><button type="button" class="${only ? "" : "on"}" data-ui="view" data-er-only="">全部 <b>${(P.removed || []).length}</b></button>${kinds.map((k) => `<button type="button" class="${only === k ? "on" : ""}" data-ui="view" data-er-only="${k}"><i style="background:${editKind(k)[1]}"></i>${editKind(k)[0]} <b>${count(k)}</b></button>`).join("")}</div>
+        <div class="er-rows">${rows().map((r, i) => `<button type="button" class="er-row" data-ui="view" data-er-row="${i}"><span class="t">${clockOf(r.out)}</span>
+          <span class="w"><em style="background:${editKind(r.kind)[1]}">${editKind(r.kind)[0]}</em><span class="l">${r.kind === "fast_forward" || r.kind === "burst" ? `快进 ${r.to - r.from < 60 ? `${(r.to - r.from).toFixed(1)} 秒` : spanText(r.to - r.from)}` : `−${(r.to - r.from).toFixed(2)} 秒`}</span></span>
           ${r.text ? `<span class="x">${mark(r.text)}</span>` : ""}</button>`).join("")}</div>
       </div></div>`;
     hydrateIcons(box);
@@ -412,12 +403,13 @@ const EditReview = (() => {
   return { open };
 })();
 window.EditReview = EditReview;
+Commands.on("edit.review", ({ id }) => { EditReview.open(id); return ""; });
 
 function videoCard(c) {
   const n = el(`<div class="assist-result va"></div>`);
   const shots = c.shots || [];
   const count = shots.filter((r) => !r.repeat).length;
-  const pic = c.grids?.length ? `<button type="button" class="va-grid" data-va="grid" title="看网格图"><img src="${briefUrl(c.grids[0])}" alt="网格图"></button>` : "";
+  const pic = c.grids?.length ? `<button type="button" class="va-grid" data-ui="view" data-va="grid" title="看网格图"><img src="${briefUrl(c.grids[0])}" alt="网格图"></button>` : "";
   n.innerHTML = `<div class="va-h">分镜和文字稿<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span><span class="va-num">· ${count} 个分镜 · ${clockOf(c.seconds || 0)}</span></small></div>
     ${pic}${c.speech_ok === false ? `<p class="va-note">语音识别用不了，只有分镜画面</p>` : ""}
     <ol class="va-list" style="--nd:${String(Math.max(1, ...shots.map((r) => r.n || 0))).length}">${shots.map((r) => r.repeat  // 画面切回之前的镜头：不占序号，写明回到第几个，再接这段说的话

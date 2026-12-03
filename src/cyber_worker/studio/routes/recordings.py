@@ -23,7 +23,7 @@ def root_of(request: Request) -> Path:
     return studio(request).user_data / "recordings"
 
 
-def _resolve(request: Request, rid: str) -> Path:
+def resolve(request: Request, rid: str) -> Path:
     root = root_of(request).resolve()
     path = (root / rid).resolve()
     if path.suffix != ".mp4" or root not in path.parents or not path.exists():
@@ -72,17 +72,18 @@ def list_recordings(request: Request):
             items += [_item(root, v) for v in day.glob("*.mp4") if _listed(v)]
     items.sort(key=lambda x: (x["day"], x["started"] or ""), reverse=True)
     rec = studio(request).app.config.recording
-    return {"items": items, "games": sorted({x["game"] for x in items}), "enabled": rec.enabled}
+    return {"items": items, "games": sorted({x["game"] for x in items}), "enabled": rec.enabled,
+            "max_bytes": int(rec.max_gb * (1 << 30))}  # 超过就从最旧的删（broadcast.retention）
 
 
 @router.get("/video/{rid:path}")
 def video(request: Request, rid: str):
-    return FileResponse(_resolve(request, rid), media_type="video/mp4")
+    return FileResponse(resolve(request, rid), media_type="video/mp4")
 
 
 @router.get("/thumb/{rid:path}")
 def thumb(request: Request, rid: str):
-    jpg = _resolve(request, rid).with_suffix(".jpg")
+    jpg = resolve(request, rid).with_suffix(".jpg")
     if not jpg.exists():
         raise HTTPException(404, "没有缩略图")
     return FileResponse(jpg, media_type="image/jpeg")
@@ -91,7 +92,7 @@ def thumb(request: Request, rid: str):
 @router.get("/trace/{rid:path}")
 def trace(request: Request, rid: str):
     """这段录像的过程记录：你的原话、每一步怎么想的、做了什么、用了多久。"""
-    got = run_trace.load(_resolve(request, rid))
+    got = run_trace.load(resolve(request, rid))
     if got is None:
         raise HTTPException(404, "这段录像没有过程记录（是加上这个功能以前录的）")
     return got
@@ -100,7 +101,7 @@ def trace(request: Request, rid: str):
 @router.get("/prompts/{rid:path}")
 def prompts(request: Request, rid: str, step: int):
     """调试模式记下的：第 step 步发给模型的完整内容和模型原话。"""
-    got = run_trace.prompts_of(_resolve(request, rid), step)
+    got = run_trace.prompts_of(resolve(request, rid), step)
     if got is None:
         raise HTTPException(404, "这一步没记完整内容：要先在 设置 › 通用 › 开发者 打开「调试模式」，之后录的才有")
     return {"exchanges": got}
@@ -108,7 +109,7 @@ def prompts(request: Request, rid: str, step: int):
 
 @router.delete("/{rid:path}")
 def delete(request: Request, rid: str):
-    video_path = _resolve(request, rid)
+    video_path = resolve(request, rid)
     for f in [video_path] + [video_path.with_suffix(s) for s in SIDECARS]:
         f.unlink(missing_ok=True)
     if not any(video_path.parent.iterdir()):
@@ -149,7 +150,7 @@ class RevealBody(BaseModel):
 @router.post("/reveal")
 def reveal_route(request: Request, body: RevealBody):
     if body.id:
-        reveal(_resolve(request, body.id))
+        reveal(resolve(request, body.id))
     else:
         root = root_of(request)
         root.mkdir(parents=True, exist_ok=True)
@@ -186,7 +187,7 @@ def exports_of(request: Request) -> Path:
 
 @router.post("/export")
 def export_route(request: Request, body: ExportBody):
-    src = _resolve(request, body.id)
+    src = resolve(request, body.id)
     tag = {"all": "", "last": "-最后30秒", "highlight": "-精彩时刻"}[body.clip]
     out = exports_of(request)
     dst = out / f"{src.stem}{tag}.mp4"

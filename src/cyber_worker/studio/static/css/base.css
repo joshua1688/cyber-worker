@@ -36,6 +36,9 @@
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
   --shadow: 0 8px 24px rgba(16, 24, 40, .1), 0 2px 6px rgba(16, 24, 40, .06);
   --radius: 8px;
+  --tip-bg: #2b2721;
+  --tip-fg: #fffdf9;
+  --tip-shadow: 0 4px 14px rgba(16, 24, 40, .18);
   --radius-lg: 12px;
   color-scheme: light;
 }
@@ -73,6 +76,9 @@
   --mask: rgba(0, 0, 0, .66);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow: 0 10px 30px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .35);
+  --tip-bg: #2c2f35;
+  --tip-fg: #ececf0;
+  --tip-shadow: 0 6px 18px rgba(0, 0, 0, .55);
   color-scheme: dark;
 }
 
@@ -99,7 +105,7 @@ body {
 /* 选中文字：全站和人格「边界」里打字选中的颜色一样（主色 35%，字不变色）；
    你说的话本身是绿气泡，选中改成同一个绿加深、白字（不然选中了看不出来） */
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
-.assist-you::selection, .assist-you *::selection { background: color-mix(in srgb, var(--accent) 45%, #000); color: #fff; }
+.assist-you::selection, .assist-you *::selection, .tr-ask::selection { background: color-mix(in srgb, var(--accent) 45%, #000); color: #fff; }  /* 绿底气泡：选中要看得出来 */
 [hidden] { display: none !important; }
 .muted { color: var(--text-3); }
 .grow { flex: 1; }
@@ -200,6 +206,21 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; width: 100%;
 .input:hover { border-color: var(--border-strong); }
 .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input[type="number"].input { width: 96px; }
+/* 数字加减框（stepper.js 套上的）：− 数字 ＋ 一体，和输入框同高、同圆角、同一圈描边 */
+.stepper { display: inline-flex; align-items: stretch; height: 32px; vertical-align: middle; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); transition: border-color .12s, box-shadow .12s; }
+.stepper:hover { border-color: var(--border-strong); }
+.stepper:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.stepper > button { flex: none; width: 28px; padding: 0; border: 0; background: none; color: var(--text-2); display: grid; place-items: center; cursor: pointer; }
+.stepper > button:first-child { border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px); }
+.stepper > button:last-child { border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0; }
+.stepper > button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.stepper > button:disabled { opacity: .4; cursor: default; }
+.stepper > input.stepper-in[type="number"] { height: auto; min-width: 3ch; margin: 0; padding: 0 2px; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--text); font: inherit; text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
+.stepper > input.stepper-in::-webkit-inner-spin-button, .stepper > input.stepper-in::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* 一句话里的（控制步骤的「最多 N 次」）：矮一点，数字颜色跟句子里可改的字一样 */
+.stepper.in-text { height: 24px; margin: 0 3px; }
+.stepper.in-text > button { width: 22px; }
+.stepper.in-text > input.stepper-in[type="number"] { color: var(--violet); }
 input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 
 .seg {
@@ -303,3 +324,12 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .status-pill.busy::before { background: var(--warn); animation: pulse 1s infinite; }
 .status-pill.rec { color: var(--danger); background: var(--danger-soft); }
 .status-pill.rec::before { background: var(--danger); animation: pulse 1s infinite; }
+
+/* 全站悬停提示（common.js Tip）：元素写 data-tip 就有。没边框、带小尖角，一看就是在说那个东西、不能点 */
+.tip { position: fixed; z-index: 10000; pointer-events: none; width: max-content; max-width: 320px; padding: 5px 9px; border-radius: 6px;
+  background: var(--tip-bg); color: var(--tip-fg); box-shadow: var(--tip-shadow); font-size: 12px; font-weight: 500; line-height: 1.4;
+  opacity: 0; transition: opacity .12s; }
+.tip.on { opacity: 1; }
+.tip::before { content: ""; position: absolute; left: var(--ax, 50%); top: -10px; margin-left: -5px; border: 5px solid transparent;
+  border-bottom-color: var(--tip-bg); }
+.tip.up::before { top: auto; bottom: -10px; border-bottom-color: transparent; border-top-color: var(--tip-bg); }

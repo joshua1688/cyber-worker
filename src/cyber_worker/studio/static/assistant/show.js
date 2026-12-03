@@ -46,10 +46,13 @@ function filesCard(c) {
     if (r.status === "stopped") return "已停下";
     return esc([sizeText(r.size), r.site].filter(Boolean).join(" · "));
   };
-  const acts = (r) => r.status === "done" ? `<button type="button" data-f="open" title="打开">${icon(r.kind === "video" ? "play" : "page")}</button>
-      <button type="button" data-f="reveal" title="在文件夹中显示">${icon("folder")}</button>`
-    : r.status === "going" ? `<button type="button" data-f="stop" title="停下">${icon("x")}</button>`
-      : `<button type="button" data-f="retry" title="再试一次">${icon("refresh")}</button>`;
+  // 视频用视频页的播放器（只是看）；别的文件走命令 file.*
+  const fa = (id, r) => `data-args="${esc(JSON.stringify({ id: r.id }))}" data-command="${id}"`;
+  const acts = (r) => r.status === "done" ? `${r.kind === "video" && r.play ? `<button type="button" data-ui="view" data-f="open" title="打开">${icon("play")}</button>`
+    : `<button type="button" data-command="file.open" ${fa("file.open", r)} title="打开">${icon(r.kind === "video" ? "play" : "page")}</button>`}
+      <button type="button" data-command="file.reveal" ${fa("file.reveal", r)} title="在文件夹中显示">${icon("folder")}</button>`
+    : r.status === "going" ? `<button type="button" data-command="file.stop" ${fa("file.stop", r)} title="停下">${icon("x")}</button>`
+      : `<button type="button" data-command="file.retry" ${fa("file.retry", r)} title="再试一次">${icon("refresh")}</button>`;
   const draw = () => {
     // 视频在视频库里（不在「下载」文件夹）：全是视频就带去视频页；有别的文件才打开「下载」文件夹
     const onlyVideos = rows.length > 0 && rows.every((r) => r.kind === "video");  // 浏览器下的视频也进视频库
@@ -85,24 +88,19 @@ function filesCard(c) {
     if (!b) return;
     e.preventDefault();
     const r = rows.find((x) => x.id === b.closest("[data-id]")?.dataset.id);
-    const id = r && encodeURIComponent(r.id);
     try {
       if (b.dataset.f === "videos") location.href = "/videos?tab=dl";  // 下的视频在「下载的视频」标签
       else if (b.dataset.f === "folder") await post("/api/files/folder");
-      else if (b.dataset.f === "open" && r.kind === "video" && r.play) playAt(r.play, 0);  // 视频用视频页的播放器
-      else if (b.dataset.f === "open") await post(`/api/files/${id}/open`);
-      else if (b.dataset.f === "reveal") await post(`/api/files/${id}/reveal`);
-      else if (b.dataset.f === "stop") { await post(`/api/files/${id}/stop`); }
-      else if (b.dataset.f === "retry") {
-        b.disabled = true;
-        Object.assign(r, await post(`/api/files/${id}/retry`));
-        draw();
-        follow();
-      }
+      else if (b.dataset.f === "open" && r?.play) playAt(r.play, 0);
     } catch (err) {
       b.disabled = false;
       toast(err.message || String(err), true);
     }
+  });
+  n.addEventListener("cw:command", (e) => {  // 再试一次：换成新的那一行（编号变了），接着问进度
+    if (e.detail.id !== "file.retry" || !e.detail.data) return;
+    const r = rows.find((x) => x.id === e.target.closest("[data-id]")?.dataset.id);
+    if (r) { Object.assign(r, e.detail.data); draw(); follow(); }
   });
   n.update = (fresh) => {  // 任务还在做：后台给的是最新的
     const mine = new Map(rows.map((r) => [r.id, r]));
@@ -140,13 +138,13 @@ function pickCard(c, done) {
 // 在视频里找到的片段：每处一张分镜图（序号、时间角标同网格图）+ 时间段 + 画面里发生了什么 + 这段说的话；点图打开查看器
 function momentsCard(c) {
   const n = el(`<div class="assist-result va"></div>`);
-  const tile = (h, k) => `<button type="button" class="va-pic" data-hit="${k}" title="${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>`;
+  const tile = (h, k) => `<button type="button" class="va-pic" data-ui="view" data-hit="${k}" title="${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>`;
   // 找到的多（数几次、都找出来）：像网格图那样一格一格全排出来，点一格看那个镜头；少的照旧一处一行
   const many = c.hits.length > HIT_ROWS;
   n.innerHTML = `<div class="va-h">找到的片段<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span><span class="va-num">· ${c.total != null && c.total > c.hits.length ? `${c.hits.length} / 共 ${c.total} 处` : `${c.hits.length} 处`}</span></small></div>
     ${many ? `<div class="va-hits">${c.hits.filter((h) => h.image).map((h) => tile(h, c.hits.indexOf(h))).join("")}</div>` : ""}
     ${(many ? [] : c.hits).map((h, k) => `<div class="va-hit">
-      ${h.image ? `<button type="button" class="va-pic" data-hit="${k}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : ""}
+      ${h.image ? `<button type="button" class="va-pic" data-ui="view" data-hit="${k}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : ""}
       <div class="va-hit-t"><b>${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}</b>${h.what ? ` ${esc(h.what)}` : ""}</div>
       ${h.said ? `<div class="va-hit-said">「${esc(h.said)}」</div>` : ""}</div>`).join("")}`;
   n.addEventListener("click", (e) => {
@@ -164,7 +162,7 @@ function showCard(c) {
   const n = el(`<div class="assist-result va sh sh-${esc(c.view)}"></div>`);
   // 缺画面（这一集没有、这一行没图）放空图，和真图一样大小
   const none = (label) => `<span class="va-pic no-pic">${emptyPic(label)}</span>`;
-  const pic = (h, cls = "va-pic") => h?.image ? `<button type="button" class="${cls}" data-n="${esc(h.n)}" data-set="${esc(h.set ?? "")}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : "";
+  const pic = (h, cls = "va-pic") => h?.image ? `<button type="button" class="${cls}" data-ui="view" data-n="${esc(h.n)}" data-set="${esc(h.set ?? "")}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : "";
   const count = (c.groups || []).reduce((k, g) => k + g.items.length, 0);  // 几个视频放在一张卡片里：title 是「N 个视频」
   const head = c.title ? `<div class="va-h">${esc(c.heading || "找到的片段")}<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span>${count ? `<span class="va-num">· ${count} 处</span>` : ""}</small></div>`
     : c.heading ? `<div class="va-h">${esc(c.heading)}</div>` : "";
@@ -218,7 +216,7 @@ function viewerItems(c, mode, r) {
   const items = mode === "one" ? [
     c.folder && ["play", "play", "从这里开始播放"], null,
     ["copy-img", "copy", "复制图片", COPY_KEY], r.text && ["copy-text", "page", "复制这段话"], null,
-    c.folder && ["cover", "image", "设为视频封面"], ["save", "download", "存到下载文件夹"], null,
+    c.folder && ["cover", "image", "设为视频封面", "", { file: r.image }], ["save", "download", "存到下载文件夹"], null,
     ["open", "window", "用默认程序打开"], ["reveal", "folder", "在文件夹中显示"],
   ] : [
     said.length && ["copy-all", "page", "复制全部文字稿"], c.grids?.length && ["save-grids", "download", c.grids.length > 1 ? `存 ${c.grids.length} 张网格图到下载文件夹` : "存网格图到下载文件夹"], null,
@@ -229,7 +227,7 @@ function viewerItems(c, mode, r) {
   return out.filter((x, k) => x || (k > 0 && k < out.length - 1 && out[k - 1]));
 }
 const viewerMenu = (items) => `<div class="va-lb-menu" role="menu">${items.map((x) => x
-  ? `<button type="button" role="menuitem" data-act="${x[0]}">${icon(x[1])}<span>${x[2]}</span>${x[3] ? `<kbd>${x[3]}</kbd>` : ""}</button>`
+  ? `<button type="button" role="menuitem" ${x[4] ? `data-command="video.${x[0]}" data-args="${esc(JSON.stringify(x[4]))}" data-toast` : `data-ui="view" data-act="${x[0]}"`}>${icon(x[1])}<span>${x[2]}</span>${x[3] ? `<kbd>${x[3]}</kbd>` : ""}</button>`
   : "<hr>").join("")}</div>`;
 // 复制图片：剪贴板只认 PNG，JPEG 先画到画布上转一下；ClipboardItem 收 Promise，点击的那一下还算数（Safari 也行）
 function copyImage(url) {
@@ -264,25 +262,25 @@ function viewImages(c, mode, at) {
   let gridTop = null, viewed = mode === "one";
   let fromGrid = false;  // 从网格图点进的单个分镜：✕ / Esc 先回网格图，在网格图上再关
   let menuOpen = false;
-  const thumb = (r, k, cls) => `<button type="button" class="va-pic ${cls} ${k === i && (mode === "one" || viewed) ? "on" : ""}" data-go="${k}">
+  const thumb = (r, k, cls) => `<button type="button" class="va-pic ${cls} ${k === i && (mode === "one" || viewed) ? "on" : ""}" data-ui="view" data-go="${k}">
     <img src="${briefUrl(r.image)}" alt="" loading="lazy"><span class="va-no">${esc(r.n)}</span><span class="va-tm">${clockOf(r.start || 0)}</span></button>`;
   const draw = () => {
     const r = shots[i];
     if (box.querySelector(".va-lb-grid")) gridTop = box.querySelector(".va-lb-main").scrollTop;
     const seg = `<span class="va-lb-seg">${[["grid", "网格图"], ["one", "单个分镜"]].map(([m, t]) =>
-      `<button type="button" class="${m === mode ? "on" : ""}" data-mode="${m}">${t}</button>`).join("")}</span>`;
+      `<button type="button" class="${m === mode ? "on" : ""}" data-ui="view" data-mode="${m}">${t}</button>`).join("")}</span>`;
     // 网格图：所有分镜排成一格一格（角标和网格图文件里的一样），点一格看那个分镜
     const main = mode === "grid"
       ? `<div class="va-lb-grid" style="--cols:${Math.min(6, Math.ceil(Math.sqrt(shots.length)))}">${shots.map((x, k) => thumb(x, k, "")).join("")}</div>`
-      : `<button type="button" class="va-lb-arrow l" data-step="-1" ${i ? "" : "disabled"} aria-label="上一个">${icon("chevron")}</button>
+      : `<button type="button" class="va-lb-arrow l" data-ui="view" data-step="-1" ${i ? "" : "disabled"} aria-label="上一个">${icon("chevron")}</button>
          <div class="va-lb-shot"><span class="va-pic big"><img src="${briefUrl(r.image)}" alt=""><span class="va-no">${esc(r.n)}</span><span class="va-tm">${clockOf(r.start || 0)}</span></span>
            <div class="va-lb-say">${shotSaid(r)}</div></div>
-         <button type="button" class="va-lb-arrow r" data-step="1" ${i < shots.length - 1 ? "" : "disabled"} aria-label="下一个">${icon("chevron")}</button>`;
+         <button type="button" class="va-lb-arrow r" data-ui="view" data-step="1" ${i < shots.length - 1 ? "" : "disabled"} aria-label="下一个">${icon("chevron")}</button>`;
     const items = viewerItems(c, mode, r);
-    const more = items.length ? `<span class="va-lb-more-wrap"><button type="button" class="va-lb-more ${menuOpen ? "on" : ""}" data-more aria-label="更多" aria-haspopup="menu" aria-expanded="${menuOpen}">${icon("more")}</button>
+    const more = items.length ? `<span class="va-lb-more-wrap"><button type="button" class="va-lb-more ${menuOpen ? "on" : ""}" data-ui="toggle" data-more aria-label="更多" aria-haspopup="menu" aria-expanded="${menuOpen}">${icon("more")}</button>
         ${menuOpen ? viewerMenu(items) : ""}</span>` : "";
     box.innerHTML = `<div class="va-lb-top"><b>${esc(c.title)}</b><small>${shots.length} 个分镜 · ${clockOf(c.seconds || 0)}</small>${seg}
-        ${more}<button type="button" class="va-lb-x" data-close aria-label="关闭">${icon("x")}</button></div>
+        ${more}<button type="button" class="va-lb-x" data-ui="close" data-close aria-label="关闭">${icon("x")}</button></div>
       <div class="va-lb-main">${main}</div>
       ${mode === "one" ? `<div class="va-lb-strip">${shots.map((x, k) => thumb(x, k, "")).join("")}</div>` : ""}`;
     box.querySelector(".va-lb-strip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -319,7 +317,6 @@ function viewImages(c, mode, at) {
     if (act === "copy-all") {
       return copyWords((c.shots || []).filter((x) => x.text).map((x) => `${clockOf(x.start || 0)} ${x.text}`).join("\n"), "文字稿已复制");
     }
-    if (act === "cover") return post("/api/videos/cover", { file: r.image }, "封面换好了");
     if (act === "save") {
       return post("/api/videos/save-copy", { items: [{ file: r.image, name }] }).then((x) => x && toast(`已存到下载文件夹：${x.saved[0]}`));
     }
@@ -350,6 +347,7 @@ function viewImages(c, mode, at) {
   };
   addEventListener("keydown", onKey, true);
   box.addEventListener("click", (e) => {
+    if (e.target.closest(".va-lb-menu [data-command]")) return setMenu(false);  // 设为封面：命令自己做，这里只收起菜单
     const a = e.target.closest("[data-more], .va-lb-menu [data-act]");
     if (a?.dataset.more !== undefined) return setMenu(!menuOpen);
     if (a) { setMenu(false); return run(a.dataset.act); }
@@ -378,3 +376,5 @@ export function cardOf(card, data) {
   card.innerHTML = cardHtml(run);
   return run;
 }
+// 视频页 ⋯「看分镜和文字稿」：分析过的视频直接打开网格图（卡片数据由 /api/videos/card 给）
+window.ShotViewer = { open: (c) => viewImages(c, "grid", 0) };

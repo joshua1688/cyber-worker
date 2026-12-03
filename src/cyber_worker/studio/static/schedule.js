@@ -54,7 +54,8 @@ function relDay(iso) {
   return days === 0 ? "今天" : days === 1 ? "昨天" : `${days} 天前`;
 }
 
-const sw = (j) => `<button class="sched-sw ${j.on ? "on" : ""}" type="button" role="switch" aria-checked="${j.on}" aria-label="${j.on ? "暂停" : "开启"}「${escapeText(j.name)}」" data-toggle="${j.id}"></button>`;
+// 开关：开着的点了暂停（schedule.pause），关着的点了恢复（schedule.resume），和跟助手说的走同一条命令
+const sw = (j) => `<button class="sched-sw ${j.on ? "on" : ""}" type="button" role="switch" aria-checked="${j.on}" aria-label="${j.on ? "暂停" : "开启"}「${escapeText(j.name)}」" data-command="schedule.${j.on ? "pause" : "resume"}" data-args='{"id":${j.id}}'></button>`;
 const mark = (j) => `<span class="sched-mark ${j.on ? TONES[j.id % TONES.length] : "t5"}">${escapeText([...j.name][0] || "定")}</span>`;
 
 function row(j) {
@@ -71,7 +72,7 @@ function render() {
   const on = S.jobs.filter((j) => j.on && j.next_at).sort((a, b) => a.next_at.localeCompare(b.next_at));
   const off = S.jobs.filter((j) => !(j.on && j.next_at));
   const [next, ...rest] = on;
-  const head = `<div class="sched-head"><h1>定时</h1><button class="btn" type="button" id="sched-new">${icon("spark")}让助手新建</button></div>`;
+  const head = `<div class="sched-head"><h1>定时</h1><button class="btn" type="button" id="sched-new" data-command="assistant.open" data-args='{"hint":"比如：每天 9 点看一下评论"}'>${icon("spark")}让助手新建</button></div>`;
   const notice = S.pending > 0
     ? `<a class="sched-notice" href="/review"><i></i>有 ${S.pending} 条回复等你审核<span>去审核 ›</span></a>` : "";
   let body;
@@ -100,25 +101,16 @@ async function load() {
   render();
 }
 
-$("#sched-main").addEventListener("click", async (e) => {
-  if (e.target.closest("#sched-new")) {
-    Assistant.open("比如：每天 9 点看一下评论");  // 助手在每个页面都有：就地打开，不跳走
-    return;
+const flip = (on) => async (args) => {
+  const j = S.jobs.find((x) => x.id === Number(args.id));
+  if (j) { j.on = on; render(); }  // 先在页面上拨过去，服务端回来再校准（schedule 事件会重新拉）
+  try { return await Commands.server(on ? "schedule.resume" : "schedule.pause", args); } catch (err) {
+    if (j) { j.on = !on; render(); }
+    throw err;
   }
-  const b = e.target.closest("[data-toggle]");
-  if (!b) return;
-  const j = S.jobs.find((x) => String(x.id) === b.dataset.toggle);
-  if (!j) return;
-  j.on = !j.on;  // 先在页面上拨过去，服务端回来再校准
-  render();
-  try {
-    Object.assign(j, await api("PATCH", `/api/schedule/${j.id}`, { on: j.on }));
-  } catch (err) {
-    j.on = !j.on;
-    toast(err.message || String(err), true);
-  }
-  render();
-});
+};
+Commands.on("schedule.pause", flip(false));
+Commands.on("schedule.resume", flip(true));
 
 connectEvents((ev) => {
   if (ev.type === "settings") Settings.applyRemote(ev);
@@ -136,5 +128,5 @@ function startTour() {
     { el: ".sched-list", when: () => !!$(".sched-list"), title: "其他任务", body: "别的定时任务都在这里，看什么时候跑、上次跑得怎么样。不想跑了就关掉开关。" },
   ], "cw.tour.schedule");
 }
-$("#btn-tour").addEventListener("click", startTour);
+Commands.on("page.tour", () => { startTour(); return ""; });
 if (!Tour.seen("cw.tour.schedule")) startTour();

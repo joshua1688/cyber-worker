@@ -29,7 +29,8 @@
 .vid-line { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-3); }
 .vid-from { white-space: nowrap; font-variant-numeric: tabular-nums; }  /* 剪好的视频：原片多长 · 剪掉多少 */
 .vid-from em { font-style: normal; font-weight: 600; color: var(--accent); }
-.vid-size { margin-left: auto; font-variant-numeric: tabular-nums; }
+.vid-size { margin-left: auto; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vid-at { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* 信息行只占一行，大小不被挤 */
 /* 缩略图上的角标：右上清晰度，左上「已拆成 N 个分镜」（助手拆过的） */
 .vid-res { position: absolute; right: 8px; top: 8px; padding: 1px 6px; border-radius: 5px; background: rgba(0, 0, 0, .62); color: #fff;
   font-size: 11px; font-weight: 700; letter-spacing: .02em; }
@@ -50,14 +51,14 @@
 .vid-up:hover { color: var(--text); }
 .vid-sep { flex: none; display: flex; color: var(--text-3); }
 .vid-sep .icon { width: 15px; height: 15px; transform: rotate(-90deg); opacity: .7; }
-.vid-crumb h2 { margin: 0; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vid-crumb h2 { flex: 0 1 auto; margin: 0; font-size: 16px; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vid-bar-sep { flex: none; width: 1px; height: 18px; margin: 0 4px 0 6px; background: var(--border-strong); }
 .vid-chips { flex: none; display: flex; align-items: center; gap: 6px; }
 .vid-chips span { height: 24px; padding: 0 9px; display: flex; align-items: center; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 12px; }
-.vid-chips span.on { background: var(--accent-soft); color: var(--accent); }
 .vid-crumb .grow { flex: 1; }
-.vid-cont { flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; }
-.vid-cont .icon { width: 14px; height: 14px; }
+.vid-cont { flex: 0 1 auto; min-width: 0; max-width: 340px; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; }
+.vid-cont span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vid-cont .icon { flex: none; width: 14px; height: 14px; }
 .vid-sec h2 { margin: 0; font-size: 16px; }
 .vid-sec small { color: var(--text-3); font-size: 12.5px; }
 .vid-sec + .vid-filter { margin-bottom: 14px; }
@@ -221,3 +222,39 @@
 .vid-done .linkish { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 @media (max-width: 860px) { .vid-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vid-share-body { flex-direction: column; }
   .vid-share-side { width: auto; border-left: 0; border-top: 1px solid var(--border); } }
+
+/* 空间：标签那一行右边的个数、大小、条（规则在悬停提示里）；磁盘紧张时接上磁盘那一段 */
+.vid-tabs > .vid-meta { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 0; white-space: nowrap; }
+.vid-tip { display: inline-flex; align-items: center; gap: 8px; cursor: default; }
+.vid-sep { width: 1px; height: 12px; background: var(--border); margin: 0 6px; }
+.vid-disk { display: inline-flex; align-items: center; gap: 8px; }
+.vid-disk em { font-style: normal; }
+.vid-disk.warn em { color: var(--warn); }
+.vid-disk.bad em { color: var(--danger); }
+.vid-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin: -4px 0 18px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-soft); }
+.vid-banner .grow, .vc-foot .grow { flex: 1; }
+
+/* 挑几个删 / 放不下 */
+.vid-dialog.vid-clean { width: min(640px, calc(100vw - 48px)); }
+.vc-head { padding: 18px 20px 6px; }
+.vc-head h3, .vid-nospace h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.vc-head p, .vid-nospace p { margin: 4px 0 0; color: var(--text-3); font-size: 13px; line-height: 1.6; }
+.vc-list { padding: 8px 12px; max-height: min(420px, 60vh); overflow: auto; }
+.vc-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 0; border-radius: 10px; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.vc-row:hover { background: var(--hover); }
+.vc-row.on { background: var(--hover); }
+.vc-ck { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border-strong); color: transparent; }
+.vc-ck .icon { width: 12px; height: 12px; stroke-width: 3; }
+.vc-row.on .vc-ck { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.vc-th { flex: none; width: 88px; height: 50px; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.vc-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vc-t { flex: 1; min-width: 0; }
+.vc-t b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-t small { color: var(--text-3); font-size: 12px; }
+.vc-tag { margin-left: 6px; padding: 0 6px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+.vc-sz { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.vc-foot { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.vid-dialog.vid-nospace { width: min(440px, calc(100vw - 48px)); padding: 22px 22px 0; }
+.vid-nospace .vc-foot { border: 0; padding: 18px 0; }

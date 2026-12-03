@@ -132,9 +132,6 @@
 .tr-h { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px 8px; font-weight: 600; font-size: 14px; }
 .tr-h small { font-weight: 400; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tr-ask { margin: 0 16px 10px; padding: 8px 12px; border-radius: 14px; background: var(--accent); color: var(--accent-fg); font-size: 13px; line-height: 1.5; align-self: flex-end; max-width: 85%; overflow-wrap: anywhere; white-space: pre-wrap; }
-.tr-talk { margin: -4px 16px 10px; align-self: flex-end; max-width: 92%; font-size: 12px; display: flex; gap: 6px; align-items: baseline; }
-.tr-talk span { padding: 5px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); overflow-wrap: anywhere; }
-.tr-talk em { flex: none; font-style: normal; color: var(--text-3); font-size: 11.5px; }
 .tr-list { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 8px; display: flex; flex-direction: column; }
 .tr-sep { font-size: 11.5px; color: var(--text-3); padding: 8px 10px 4px; }
 .tr-row { display: grid; grid-template-columns: 42px 1fr auto; align-items: baseline; gap: 2px 8px; padding: 7px 10px; border-radius: 8px; cursor: pointer; position: relative; }
@@ -158,6 +155,20 @@
 .tr-none { margin: 0 16px; font-size: 12.5px; color: var(--text-3); }
 .tr-tick { position: absolute; top: 50%; width: 2px; height: 8px; margin: -4px 0 0 -1px; border-radius: 1px; background: color-mix(in srgb, var(--text) 45%, transparent); pointer-events: none; }
 .tr-tick.on { background: var(--accent); height: 12px; margin-top: -6px; }
+/* 干活时你说的那句（插话、闲话）：和助手窗思考链里插话那一行一样，聊天小图标 +「你：…」，下面灰字是回的那句 */
+.tr-you .dd { display: flex; gap: 6px; align-items: flex-start; color: var(--text-2); -webkit-line-clamp: unset; }
+.tr-you .dd .icon { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--text-3); }
+.tr-you .th { padding-left: 20px; }
+.tr-you .th .tr-stk { display: block; max-width: 64px; max-height: 64px; margin: 4px 0; border-radius: 4px; }  /* 回话里配的表情包 */
+.tr-you.on .dd { color: var(--text); }
+.tr-you.on .dd .icon { color: var(--accent); }
+/* 进度条上你说话的地方（开始打字那一刻）：一道橙黄竖线 + 上方一个绿色聊天小气泡 */
+.tr-say-line { width: 3px; height: auto; top: -4px; bottom: -4px; margin: 0 0 0 -1.5px; border-radius: 2px; background: var(--warn); }
+/* 尖角在左下：气泡的左下角正好落在黄线顶端（黄线比进度条高出 4px） */
+.tr-say { top: auto; bottom: calc(100% + 4px); width: 18px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: 50% 50% 50% 2px; background: var(--accent);
+  color: var(--accent-fg); display: grid; place-items: center; cursor: pointer; pointer-events: auto; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); transform-origin: 0 100%; }
+.tr-say .icon { width: 11px; height: 11px; }
+.tr-say:hover { transform: scale(1.12); }  /* 以尖角为中心放大，尖角不离开黄线 */
 .tr-back { display: flex; align-items: center; gap: 6px; padding: 10px 16px 8px 8px; font-size: 13px; font-weight: 600; min-width: 0; }
 .tr-back .icon-btn { flex: none; font-size: 18px; }
 .tr-tabs { display: flex; gap: 18px; margin: 0 16px 8px; font-size: 13px; border-bottom: 1px solid var(--border); }

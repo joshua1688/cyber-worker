@@ -72,8 +72,8 @@ const ctlClose = () => { CTL.open = null; CTL.edit = null; };
 // 带虚线的词：选项
 function ctlChoice(name, label, options, key = false) {
   const open = CTL.open === name;
-  return `<span class="ctl-dd"><button type="button" class="ctl-tok ${key ? "key" : ""}" data-tok="${name}">${escapeHtml(label)}</button>${open
-    ? `<div class="menu dd-pop" role="listbox">${options.map(([v, t, on]) => `<button type="button" class="ctx-item dd-item ${on ? "on" : ""}" data-tok-set="${v}"><span>${escapeHtml(t)}</span></button>`).join("")}</div>` : ""}</span>`;
+  return `<span class="ctl-dd"><button type="button" class="ctl-tok ${key ? "key" : ""}" data-ui="input" data-tok="${name}">${escapeHtml(label)}</button>${open
+    ? `<div class="menu dd-pop" role="listbox">${options.map(([v, t, on]) => `<button type="button" class="ctx-item dd-item ${on ? "on" : ""}" data-ui="input" data-tok-set="${v}"><span>${escapeHtml(t)}</span></button>`).join("")}</div>` : ""}</span>`;
 }
 // 带虚线的词：直接改的字
 function ctlText(s, path, hint, key = true, type = "text") {
@@ -81,7 +81,7 @@ function ctlText(s, path, hint, key = true, type = "text") {
   if (CTL.edit === path) {
     return `<input class="ctl-input ${type === "number" ? "num" : ""}" type="${type}" min="1" data-tok-text="${path}" value="${escapeHtml(String(v ?? ""))}" placeholder="${escapeHtml(hint)}">`;
   }
-  return `<button type="button" class="ctl-tok ${key ? "key" : ""} ${v === "" || v == null ? "empty" : ""}" data-tok-edit="${path}">${escapeHtml(String(v === "" || v == null ? hint : v))}</button>`;
+  return `<button type="button" class="ctl-tok ${key ? "key" : ""} ${v === "" || v == null ? "empty" : ""}" data-ui="input" data-tok-edit="${path}">${escapeHtml(String(v === "" || v == null ? hint : v))}</button>`;
 }
 function condSay(s) {
   const c = s.cond || {};
@@ -98,7 +98,7 @@ function ctlNow(s) {
 }
 const ctlPick = (path) => (CTL.pick === path
   ? `<div class="ctl-pick"><span class="loc-status info">在左边画面上点一段字</span></div>`
-  : `<div class="ctl-pick"><button type="button" class="btn sm" data-tok-pick="${path}">${icon("pointer")}在画面上选</button></div>`);
+  : `<div class="ctl-pick"><button type="button" class="btn sm" data-ui="input" data-tok-pick="${path}">${icon("pointer")}在画面上选</button></div>`);
 
 function ctrlFields(s) {
   const more = [];
@@ -109,7 +109,7 @@ function ctrlFields(s) {
     say = `如果${condSay(s)}${ctlChoice("has", s.cond?.has === false ? "没有" : "有", [["has:1", "有", s.cond?.has !== false], ["has:0", "没有", s.cond?.has === false]])}${ctlText(s, "cond.text", "点这里写要找的字")}`;
     if (CTL.edit === "cond.text" || CTL.pick === "cond.text") below += ctlPick("cond.text");
     below += ctlNow(s);
-    more.push(["否则", `<button type="button" class="btn sm" data-ctl-else>${icon("plus")}加「否则」要做的步骤</button>`, "不满足条件时要做的事；不加就什么都不做，接着往下"], note);
+    more.push(["否则", `<button type="button" class="btn sm" data-ui="input" data-ctl-else>${icon("plus")}加「否则」要做的步骤</button>`, "不满足条件时要做的事；不加就什么都不做，接着往下"], note);
   } else if (s.action === "repeat") {
     const pick = ctlChoice("until", { end: "滚不动了", time: "满多久", count: "做够多少次", see: "看到某段字" }[s.until] || "滚不动了",
       [["until:end", "滚不动了", s.until === "end"], ["until:time", "满多久", s.until === "time"], ["until:count", "做够多少次", s.until === "count"], ["until:see", "看到某段字", s.until === "see"]], s.until === "end");

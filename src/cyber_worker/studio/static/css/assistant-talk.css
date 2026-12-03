@@ -19,3 +19,4 @@
 
 /* 思考链里照流程做的那一行：前面一个回放小图标 */
 .assist-think .think-ic { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; }
+.assist-node.talk .assist-talk-stk { display: block; max-width: 64px; max-height: 64px; margin: 4px 0; border-radius: 4px; }  /* 插话回话里配的表情包 */

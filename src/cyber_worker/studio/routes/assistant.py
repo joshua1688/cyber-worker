@@ -156,32 +156,48 @@ def cover(body: CoverRequest, request: Request):
     return {"ok": open_cover(studio(request).user_data, url, storage)}
 
 
+VIEW_KEYS = ("full", "chat", "draft", "worker", "said")
+
+
 class ViewReport(BaseModel):
     full: bool | None = None
     chat: bool | None = None
     draft: str | None = None
+    worker: str | None = None  # 你正看着哪个帮手：只有它的录像场景跟着你的样子
+    said: dict | None = None  # 它干活时你刚发出的一句 {n, text}：录像场景当场冒你的气泡
     storage: dict[str, str] | None = None  # 页面的 localStorage（cw.*）：场景窗口打开时带上
 
 
 @router.post("/view")
 def report_view(body: ViewReport, request: Request):
-    """你看到的样子（全屏没有、聊天开没开、输入框里的字）：直播场景页照着显示。"""
+    """你看到的样子（全屏没有、聊天开没开、输入框里的字、正看着哪个帮手）：直播和录像的场景页照着显示。"""
     st = studio(request)
     st.base_url = str(request.base_url).rstrip("/")
     view = st.scene_view
     if body.storage is not None:
         view["storage"] = {k: v for k, v in body.storage.items() if k.startswith("cw.")}
-    for key in ("full", "chat", "draft"):
+    before, said = view.get("draft") or "", (view.get("said") or {}).get("n")
+    for key in VIEW_KEYS:
         if getattr(body, key) is not None:
             view[key] = getattr(body, key)
-    st.hub.publish({"type": "scene_view", **{k: view.get(k) for k in ("full", "chat", "draft")}})
+    worker = view.get("worker") or ""
+    if worker and body.said and body.said.get("n") != said:  # 你发出去了：没报过来的最后几个字先补上声音，再一声回车
+        text = str(body.said.get("text") or "")
+        if text != before and text.startswith(before):
+            st.live.you_typed(worker, before, text)
+        st.live.you_typed(worker, "", "", sent=True)
+    elif worker and body.draft is not None and body.draft != before:  # 打了字、删了字：一下一声
+        sent = str((view.get("said") or {}).get("text") or "")
+        if not (body.draft == "" and before and before == sent):  # 发出去以后输入框清空：不是你一个个删的，不响退格
+            st.live.you_typed(worker, before, body.draft)
+    st.hub.publish({"type": "scene_view", **{k: view.get(k) for k in VIEW_KEYS}})
     return {"ok": True}
 
 
 @router.get("/view")
 def get_view(request: Request):
     view = studio(request).scene_view
-    return {k: view.get(k) for k in ("full", "chat", "draft")}
+    return {k: view.get(k) for k in VIEW_KEYS}
 
 
 class StopRequest(BaseModel):

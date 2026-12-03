@@ -111,15 +111,15 @@ function renderCalendar() {
     const rec = byDay[day];
     const cls = [day === A.day && "on", day === today && "today", rec?.runs && "has", rec?.bad && "bad"].filter(Boolean).join(" ");
     const tip = rec?.runs ? `${rec.runs} 次${rec.bad ? `，${rec.bad} 次失败` : ""}` : "没有记录";
-    cells += `<button type="button" class="cal-day ${cls}" data-day="${day}" title="${tip}" ${rec ? "" : "disabled"}>${n}<i></i></button>`;
+    cells += `<button type="button" data-ui="nav" class="cal-day ${cls}" data-day="${day}" title="${tip}" ${rec ? "" : "disabled"}>${n}<i></i></button>`;
   }
   const oldest = monthOf(A.days[A.days.length - 1].day);
   const [y, m] = A.calMonth.split("-");
   $("#day-menu").innerHTML = `
     <div class="cal-head">
-      <button type="button" class="day-arrow" data-cal="-1" aria-label="上个月" ${A.calMonth <= oldest ? "disabled" : ""}>${icon("chevron")}</button>
+      <button type="button" data-ui="nav" class="day-arrow" data-cal="-1" aria-label="上个月" ${A.calMonth <= oldest ? "disabled" : ""}>${icon("chevron")}</button>
       <b>${y} 年 ${+m} 月</b>
-      <button type="button" class="day-arrow next" data-cal="1" aria-label="下个月" ${A.calMonth >= monthOf(today) ? "disabled" : ""}>${icon("chevron")}</button>
+      <button type="button" data-ui="nav" class="day-arrow next" data-cal="1" aria-label="下个月" ${A.calMonth >= monthOf(today) ? "disabled" : ""}>${icon("chevron")}</button>
     </div>
     <div class="cal-grid cal-week">${[..."一二三四五六日"].map((w) => `<span>${w}</span>`).join("")}</div>
     <div class="cal-grid">${cells}</div>
@@ -257,7 +257,7 @@ function renderFlows() {
     groups.get(k).flows.push(m);
   });
   const item = (value, label, n, cls = "") => `
-    <button type="button" class="ctx-item dd-item ${cls} ${value === current ? "on" : ""}" role="option"
+    <button type="button" data-ui="nav" class="ctx-item dd-item ${cls} ${value === current ? "on" : ""}" role="option"
       aria-selected="${value === current}" data-pick="${escapeHtml(value)}"><span>${label}</span>${
       value === current ? icon("check") : n != null ? `<i>${n}</i>` : ""}</button>`;
   let html = item("", "全部流程", null);
@@ -326,7 +326,7 @@ function renderList() {
   const cur = selectedGroup();
   $("#list").innerHTML = A.rows.map((r, i) => {
     const g = r.groups[0];
-    return `<li><button type="button" class="run-row ${r.groups.includes(cur) ? "on" : ""} ${seen(g) ? "seen" : ""}" data-row="${i}">
+    return `<li><button type="button" data-ui="nav" class="run-row ${r.groups.includes(cur) ? "on" : ""} ${seen(g) ? "seen" : ""}" data-row="${i}">
       <span class="dot ${tone(g)}"></span>
       <span class="run-main">
         <span class="run-line">${appName(g)}<span class="muted">${g.dry ? "空跑" : "执行"}</span>
@@ -366,10 +366,10 @@ function renderViewer() {
       <span class="muted">${g.at.slice(11, 19)}</span>
       <span class="grow"></span>
       ${twins.length ? `<span class="muted twins">同样的还有 ${twins.map((t) =>
-        `<button type="button" class="link" data-run="${escapeHtml(t.es[0].run_id)}">${t.at.slice(11, 16)}</button>`).join(" ")}</span>` : ""}
+        `<button type="button" data-ui="nav" class="link" data-run="${escapeHtml(t.es[0].run_id)}">${t.at.slice(11, 16)}</button>`).join(" ")}</span>` : ""}
     </div>
     <ol class="timeline" aria-label="这次运行的步骤">${g.shown.map((x) => `
-      <li><button type="button" class="tl ${x === e ? "on" : ""}" data-i="${A.entries.indexOf(x)}" title="${escapeHtml(human(x.detail) || STATUS_TEXT[x.status] || "")}">
+      <li><button type="button" data-ui="nav" class="tl ${x === e ? "on" : ""}" data-i="${A.entries.indexOf(x)}" title="${escapeHtml(human(x.detail) || STATUS_TEXT[x.status] || "")}">
         <span class="dot ${userStop(x) ? "" : isBad(x) ? "bad" : pending(x) ? "warn" : x.status === "ok" ? "ok" : ""}"></span>${escapeHtml(stepName(x))}
       </button></li>`).join("")}
     </ol>
@@ -387,12 +387,12 @@ function renderViewer() {
         : `<p class="no-shot">${icon("image")}这一步没有截图${isBad(e) ? "：没做成，所以没有操作后的画面" : ""}</p>`}
     </div>
     <div class="review-actions">
-      <button class="btn ${seen(g) ? "primary" : ""}" data-act="seen"
+      <button class="btn ${seen(g) ? "primary" : ""}" data-command="audit.mark" data-args='{"mark":"seen"}' data-act="seen"
         title="${seen(g) ? "再点一下撤销" : "这次运行看过了，没问题；自动跳到下一次"}">${icon("check")}${seen(g) ? "已看过" : "看过了"} <kbd>1</kbd></button>
-      ${noFix(g) ? "" : `<button class="btn ${flagged(g) ? "danger" : "danger-ghost"}" data-act="fix"
+      ${noFix(g) ? "" : `<button class="btn ${flagged(g) ? "danger" : "danger-ghost"}" data-command="audit.mark" data-args='{"mark":"fix"}' data-act="fix"
         title="${flagged(g) ? "再点一下撤销" : "这次运行做错了：留在「要修」里，回头去改流程"}">${icon("alert")}${flagged(g) ? "已标为要修" : "有问题，要修"} <kbd>2</kbd></button>`}
       ${flagged(g) && !noFix(g) && !(advice?.edit && id) ? (id ? `<a class="btn" href="/?flow=${encodeURIComponent(id)}&step=${encodeURIComponent(e.step_id)}">${icon("edit")}去修改</a>`
-        : `<button class="btn" disabled title="这个流程已经删了，没法再改">${icon("trash")}流程已删除</button>`) : ""}
+        : `<button class="btn" data-ui="view" disabled title="这个流程已经删了，没法再改">${icon("trash")}流程已删除</button>`) : ""}
       <span class="grow"></span>
       <span class="muted" style="font-size:12px"><kbd>↑</kbd> <kbd>↓</kbd> 切换运行 · <kbd>←</kbd> <kbd>→</kbd> 切换步骤</span>
     </div>`;
@@ -468,8 +468,7 @@ $("#list").addEventListener("click", (e) => {
   if (b) selectRun(A.rows[+b.dataset.row].groups[0].es[0].run_id);
 });
 $("#viewer").addEventListener("click", (e) => {
-  const act = e.target.closest("[data-act]");
-  if (act) return act.dataset.act === "seen" ? markSeen() : markFix();
+  if (e.target.closest("[data-command]")) return;  // 看过了 / 要修：命令 audit.mark
   const step = e.target.closest(".tl[data-i]");
   if (step) {
     A.selected = +step.dataset.i;
@@ -518,16 +517,24 @@ document.addEventListener("keydown", (e) => {
     e.stopPropagation();
   }
 }, true);
-$("#btn-clear-day").addEventListener("click", (e) => {
-  const btn = e.currentTarget;
-  const day = A.day;
-  const label = dayLabel(day);
-  confirmClick(btn, "确认清空", async () => {
-    const r = await attempt(() => api("DELETE", `/api/audit/days/${day}`));
-    if (!r) return;
-    toast(r.deleted ? `已清空${label}的 ${r.deleted} 条记录` : `${label}没有记录`, r.deleted ? false : "info");
-    await attempt(async () => { await loadDays(); await load(); });
-  });
+// 清空这一天：按钮（点两次）和助手说的走同一条命令 audit.clear；按钮上没写哪天就是正在看的这天
+Commands.on("audit.clear", async (args) => {
+  const say = await Commands.server("audit.clear", { day: args.day || A.day });
+  toast(say);
+  await attempt(async () => { await loadDays(); await load(); });
+  return "";
+});
+// 看过了 / 有问题要修：按钮、1 / 2 键、助手说的「这次看过了」都走这里（再来一次 = 撤销）
+Commands.on("audit.mark", async ({ mark }) => {
+  if (!selectedGroup()) throw new Error("审计页上没选中哪次运行");
+  await (mark === "fix" ? markFix() : markSeen());
+  return "";
+});
+// 助手说「看看昨天的运行记录」「只看失败的」：换日期、换标签
+Commands.on("audit.view", async ({ day, show }) => {
+  if (day) await setDay(day);
+  if (show) setShow(show);
+  return "";
 });
 $("#btn-refresh").addEventListener("click", () => attempt(() => load(selectedGroup()?.es[0].run_id)));
 
@@ -537,8 +544,8 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowUp") { e.preventDefault(); moveRow(-1); }
   else if (e.key === "ArrowRight") { e.preventDefault(); moveStep(1); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); moveStep(-1); }
-  else if (e.key === "1") markSeen();
-  else if (e.key === "2") markFix();
+  else if (e.key === "1") Commands.run("audit.mark", { mark: "seen" }).catch((err) => toast(err.message, true));
+  else if (e.key === "2") Commands.run("audit.mark", { mark: "fix" }).catch((err) => toast(err.message, true));
 });
 
 // 有新的执行结果时自动刷新（停留在今天时）
@@ -562,7 +569,7 @@ function startTour() {
       body: "上面是这次运行的每一步，点哪步看哪步，← → 逐步切换；下面是原因和截图。看完按 1「看过了」，自动到下一次；做错了按 2「有问题，要修」，它会留在「要修」里，点「去修改」直接打开那个流程的那一步。再按一次就是撤销。" },
   ], "cw.tour.audit");
 }
-$("#btn-tour").addEventListener("click", startTour);
+Commands.on("page.tour", () => { startTour(); return ""; });
 
 // 编辑器运行面板的「看详情」：/audit?day=…&run=… 直接打开那次运行
 const linked = new URLSearchParams(location.search);

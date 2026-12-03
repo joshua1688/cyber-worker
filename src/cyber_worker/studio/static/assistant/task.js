@@ -70,7 +70,7 @@ export const toYou = (t) => (t || "").replace(/用户(?!名)/g, "你");
 const thinkHtml = (t) => (t?.startsWith("⟲ ") ? `${icon("replay", "think-ic")}${esc(t.slice(2))}` : esc(toYou(t)));
 // 干活时插的话（读到了的）：一行灰字记在链里，气泡没了也查得到。回答它问的问题照常在聊天框里
 const talkRow = (t) => `<div class="assist-node talk"><div class="assist-step"><span class="mark">${icon("chat")}</span>你：${esc(t.you)}</div>${
-  t.reply ? `<div class="assist-think">${ta()}：${esc(t.reply)}</div>` : ""}</div>`;
+  t.reply ? `<div class="assist-think">${ta()}：${replyHtml(t.reply, t.sticker, "assist-talk-stk")}</div>` : ""}</div>`;
 // 后台任务的进度：灰底小圆，绿色扇形从 12 点钟方向顺时针填（半径 3.5、线宽 7 的一圈描边正好是一块扇形）
 const pie = (pct) => `<svg class="assist-pie" viewBox="0 0 16 16" aria-hidden="true"><circle class="tr" cx="8" cy="8" r="7"/><circle class="ar" cx="8" cy="8" r="3.5" pathLength="100" stroke-dasharray="${Math.max(0, Math.min(100, pct))} 100"/></svg>`;
 export function chainHtml(d, base = 0) {
@@ -80,7 +80,7 @@ export function chainHtml(d, base = 0) {
   const acting = running && d.steps.length > 0 && (d.phase === "act" || !!lastStep.progress);
   const talks = (d.talk || []).filter((t) => t.heard && !t.answer && t.at >= base);
   const talkAt = (k) => talks.filter((t) => Math.min(t.at - base, d.steps.length) === k).map(talkRow).join("");
-  const rows = d.steps.map((st, i) => {
+  const rows = talkAt(0) + d.steps.map((st, i) => {  // 第一步之前说的（还在规划时插的话）排最前面
     const last = i === d.steps.length - 1;
     const after = talkAt(i + 1);
     if (acting && last) {
@@ -99,7 +99,7 @@ export function chainHtml(d, base = 0) {
     const t = st.sec != null ? `<small>${st.sec.toFixed(1)}s</small>` : "";  // 刚想好的这一步还没用时：下一步开始才算得出来
     const think = (running && last) || st.failed ? `<div class="assist-think">${thinkHtml(gameSay(d, i, st))}</div>` : "";
     return `<div class="assist-node ${state}"><div class="assist-step"><span class="mark">${mark}</span>${esc(st.name)}${t}</div>${think}</div>${after}`;
-  }).join("") + (d.steps.length ? "" : talkAt(0)) + (running && !acting ? thinking(d.phase, !d.steps.length && !base) : "");
+  }).join("") + (running && !acting ? thinking(d.phase, !d.steps.length && !base) : "");
   return rows ? `<div class="assist-steps">${rows}</div>` : "";
 }
 // 用了多少秒：后台最近报的秒数 + 之后过去的时间（一直在想、没有新进度时也照样走）
@@ -122,7 +122,7 @@ export function cardHtml(run) {
   if (d.status === "running") {
     const base = run.base || 0;
     // 还不知道是聊一句还是要干活：先只显示「思考中…」，真做了第一步才变成任务卡片（开场白、计时、思考链）
-    if (!doing(d)) return me() ? "" : `<div class="assist-steps">${thinking("think")}</div>`;  // 有角色：头部写「正在输入…」，聊天里不多一行
+    if (!doing(d)) return `<div class="assist-steps">${thinking("think")}</div>`;
     d = { ...d, steps: d.steps.slice(base) };
     d.base = base;
     return `<div class="assist-title"><span>${me() ? esc(run.line || (run.line = pickOne(QUIPS.assistant.moods?.[Growth.moodOf(Growth.load())]?.working || QUIPS.assistant.voices[Growth.voiceOf(Growth.load())]?.working || QUIPS.assistant.working))) : "正在规划……"}</span><small data-sec>${spanText(secOf(run))}</small></div>
@@ -132,7 +132,7 @@ export function cardHtml(run) {
   if (!n && d.status === "done") return "";  // 只是聊了一句，没做事：不要「做了 0 步」
   const line = { done: `做了 ${n} 步，用时 ${spanText(d.sec)}`, stopped: `已停下，用时 ${spanText(d.sec)}`, failed: `没做完，用时 ${spanText(d.sec)}` }[d.status];
   const mark = { done: `<span class="tick">✓</span>`, stopped: `<span class="stop">■</span>`, failed: `<span class="fail">✕</span>` }[d.status];
-  return `<button class="assist-toggle" type="button" data-toggle aria-expanded="${!!run.open}">${mark}${line}<small>${run.open ? "收起" : "展开"}${icon("chevron")}</small></button>
+  return `<button class="assist-toggle" type="button" data-ui="toggle" data-toggle aria-expanded="${!!run.open}">${mark}${line}<small>${run.open ? "收起" : "展开"}${icon("chevron")}</small></button>
     ${run.open ? chainHtml(d) : ""}`;
 }
 // 它的回答：检查过才显示，再一个字一个字打出来（一直是约 40 字/秒，长短都一样，不突然变快；点一下就整段出来）。
@@ -193,7 +193,8 @@ function watchCover() {
 const finishTyping = () => [...typers].forEach((f) => f());
 addEventListener("focus", () => { if (S.covered) { S.covered = false; finishTyping(); } });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) finishTyping(); });
-// 一条开头几行「> 原话」：引用你（或它自己）说过的那句，照 QQ 画在气泡里上方，点了跳回原消息
+// 一条开头几行「> 原话」：聊天里真有这句（你或它自己说过的）就是引用回复，照 QQ 画在气泡里上方，点了跳回原消息；
+// 找不到出处就是普通引文（网页、文档里的原话），画成一段引用，不写是谁说的
 const QUOTED = /^(?:>[^\n]*(?:\n|$))+/;
 const flat = (t) => (t || "").replace(/\s+/g, "");
 function quoteOf(part) {
@@ -209,11 +210,16 @@ function quoted(q) {
 }
 function quoteEl(q) {
   const src = quoted(q);
-  const who = !src || src.classList.contains("assist-you") ? "你" : me()?.name || "助手";
-  const b = el(`<button type="button" class="assist-quote" title="跳到原消息"><b>${esc(who)}</b><span>${esc(q)}</span><i aria-hidden="true">⤒</i></button>`);
+  if (!src) {
+    const cite = el(`<blockquote class="assist-cite"></blockquote>`);
+    cite.textContent = q;
+    return cite;
+  }
+  const who = src.classList.contains("assist-you") ? "你" : me()?.name || "助手";
+  const b = el(`<button type="button" class="assist-quote" data-ui="nav" title="跳到原消息"><b>${esc(who)}</b><span>${esc(q)}</span><i aria-hidden="true">⤒</i></button>`);
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!src?.isConnected) return;
+    if (!src.isConnected) return;
     src.scrollIntoView({ block: "center", behavior: late.calmMotion() ? "auto" : "smooth" });
     src.classList.remove("assist-flash");
     void src.offsetWidth;  // 再点一次也重新闪
@@ -311,7 +317,7 @@ function modelAsk(id) {
   const n = el(`<div class="assist-result ask-opts"></div>`);
   if (!a) return n;
   n.innerHTML = `<p>${esc(a.q)}</p><div class="ao-opts">${[a.yes, a.no].map(([t, d], i) => `
-    <button type="button" class="ao-opt" data-pick="${i}"><b>${i + 1}</b><span>${esc(t)}${i === 0 ? `<i class="ao-rec">推荐</i>` : ""}<small>${esc(d)}</small></span>${icon("chevron")}</button>`).join("")}</div>`;
+    <button type="button" class="ao-opt" data-ui="pick" data-pick="${i}"><b>${i + 1}</b><span>${esc(t)}${i === 0 ? `<i class="ao-rec">推荐</i>` : ""}<small>${esc(d)}</small></span>${icon("chevron")}</button>`).join("")}</div>`;
   n.addEventListener("click", (e) => {
     const b = e.target.closest("[data-pick]");
     if (!b || !n.isConnected || !n.classList.contains("ask-opts")) return;
@@ -347,7 +353,7 @@ export function stickerAfter(s, run, typed, alone = false) {
 }
 // 表情包：单独一条，不套气泡；点开整页黑底看大图，Esc / ✕ 关
 function stickerEl(src, alt = "", runId = "") {
-  const n = el(`<button type="button" class="assist-sticker" aria-label="表情包${alt ? `「${esc(alt)}」` : ""}，点开看大图"><img alt="" src="${esc(src)}"></button>`);
+  const n = el(`<button type="button" class="assist-sticker" data-ui="view" aria-label="表情包${alt ? `「${esc(alt)}」` : ""}，点开看大图"><img alt="" src="${esc(src)}"></button>`);
   if (runId) n.dataset.run = runId;
   n.querySelector("img").addEventListener("error", () => n.remove(), { once: true });  // 程序重启过，做好的图不在了
   n.querySelector("img").addEventListener("load", () => { if (body.scrollHeight - body.scrollTop - body.clientHeight < 200) body.scrollTop = body.scrollHeight; }, { once: true });
@@ -365,7 +371,7 @@ export function sticker(src, run = null, alt = "") {
   return n;
 }
 function viewSticker(src, from) {
-  const box = el(`<div class="stk-view" role="dialog" aria-modal="true" aria-label="表情包"><img alt="" src="${esc(src)}"><button type="button" class="icon-btn" data-close aria-label="关闭">${icon("x")}</button></div>`);
+  const box = el(`<div class="stk-view" role="dialog" aria-modal="true" aria-label="表情包"><img alt="" src="${esc(src)}"><button type="button" class="icon-btn" data-ui="close" data-close aria-label="关闭">${icon("x")}</button></div>`);
   document.body.append(box);
   const img = box.querySelector("img");  // 小图最多放大到 2 倍，再大就糊了
   const fit = () => { img.style.width = `${img.naturalWidth * 2}px`; };
@@ -395,6 +401,7 @@ function opsEffect(run, d) {
   // 一下一声、一下一个特效，隔开一点；按着挪的位置（move）不出声、不占间隔，排在它前面那下之后
   let k = 0;
   for (const o of fresh) {
+    if (o.you) continue;  // 你自己在输入框里打的字：只进录像和直播的声音，这一页不响、不画
     // 带上哪件事的第几下：几个页面（全屏窗口和原页面）同时在看，后台同一下只放一次
     const at = k * 45, go = () => { if (o.kind !== "move") sound({ ...opSound(o), run: d.id || run.id || "", n: o.n }); opFx(o); late.wake(); };
     if (o.kind !== "move") k++;
@@ -645,15 +652,19 @@ function syncTake(d) {
   const on = !!d?.taken, can = !!d && active(d) && !!d.live;
   takeBtn.hidden = !(can || on);
   takeBtn.classList.toggle("taken", on);
+  takeCmd(on);
   takeBtn.querySelector("span").textContent = on ? "你在操作" : "我来操作";
   takeBtn.title = on ? "点一下交还给助手" : "助手停下来，它正在用的窗口挪到你的屏幕上，你自己操作";
   held.hidden = !on;
   if (on) held.style.top = `${live.querySelector(".live-screen").offsetTop}px`;
 }
-export const takeOver = () => api("POST", "/api/assistant/takeover", { worker: S.run?.data?.worker || "" }).catch((e) => toast(e.message, true));
-const handBack = () => api("POST", "/api/assistant/handback", { worker: S.run?.data?.worker || "" }).catch((e) => toast(e.message, true));
-takeBtn.addEventListener("click", () => (takeBtn.classList.contains("taken") ? handBack() : takeOver()));
-held.querySelector("[data-handback]").addEventListener("click", handBack);
+// 按钮上的命令（data-command）跟着状态换：我来操作 = live.take，你在操作 = live.give_back；带上正看着的帮手
+const takeCmd = (on) => {
+  takeBtn.dataset.command = on ? "live.give_back" : "live.take";
+  takeBtn.dataset.args = JSON.stringify({ worker: S.run?.data?.worker || "" });
+};
+export const takeOver = () => Commands.run("live.take", { worker: S.run?.data?.worker || "" }).catch((e) => toast(e.message, true));
+
 
 function onState(d) {
   // 服务器一件事都没有（工作室重启过）：页面上还在做的那件已经没了，收尾说一声，不然一直转圈
@@ -780,7 +791,7 @@ function setRest(d) {
 // 图标直接从那个网站取（/favicon.ico，浏览器自己缓存），取不到换成按网站名配色的小圆点
 const siteIcon = (c) => `<img class="ct-fav" alt="" src="${esc(`${new URL(c.url).origin}/favicon.ico`)}" data-h="${hueOf(c.site)}" referrerpolicy="no-referrer">`;
 function citeFold(cites, run, last) {
-  const box = el(`<div class="ct"><button type="button" class="ct-fold">${cites.length} 个来源<span class="ct-arrow">›</span></button><div class="ct-list" hidden>${
+  const box = el(`<div class="ct"><button type="button" data-ui="toggle" class="ct-fold">${cites.length} 个来源<span class="ct-arrow">›</span></button><div class="ct-list" hidden>${
     cites.map((c) => `<a class="ct-item" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${siteIcon(c)}<span>${esc(c.title || c.site)}</span><small>${esc(c.site)}</small></a>`).join("")}</div></div>`);
   box.querySelectorAll("img.ct-fav").forEach((img) => img.addEventListener("error", () => {
     img.replaceWith(Object.assign(document.createElement("i"), { className: "ct-fav ct-dot", style: `--h:${img.dataset.h}` }));

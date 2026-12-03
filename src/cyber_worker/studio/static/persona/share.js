@@ -200,7 +200,7 @@ async function drawShare(d) {
 }
 function shareDialog() {
   return `<div class="pn-dialog" data-close><div class="pn-panel pn-share"><h2>晒一下</h2><div class="pn-share-pic">${S.shareUrl ? `<img src="${S.shareUrl}" alt="分享图">` : ""}</div>
-    <div class="pn-foot"><button class="btn ghost" type="button" data-close>算了</button><span class="grow"></span><button class="btn" type="button" data-share-copy>复制图片</button><button class="btn primary" type="button" data-share-save>保存图片</button></div></div></div>`;
+    <div class="pn-foot"><button class="btn ghost" type="button" data-ui="close" data-close>算了</button><span class="grow"></span><button class="btn" type="button" data-command="persona.share_copy">复制图片</button><button class="btn primary" type="button" data-command="persona.share_save">保存图片</button></div></div></div>`;
 }
 async function openShare() {
   S.dialog = "share";
@@ -280,15 +280,9 @@ MAIN.addEventListener("click", (e) => {
     render();
     if (!t?.matches("button")) return;
   }
-  if (!t) return;
+  if (!t || e.target.closest("[data-command]")) return;  // 走命令的按钮由 Commands 接（见文件末尾）
   const d = t.dataset;
   if (d.thingKind !== undefined) { S.thingPick = S.thingPick === d.thingKind ? null : d.thingKind; memRefreshRows(); return; }
-  if (d.thingSet !== undefined && S.thingPick) {
-    const key = S.thingPick, cut = key.lastIndexOf("|");
-    S.thingPick = null;
-    memDo("PUT", `/api/memory/things/${encodeURIComponent(key.slice(1, cut))}/${encodeURIComponent(key.slice(cut + 1))}`, { kind: d.thingSet });
-    return;
-  }
   if (d.thingView !== undefined) {
     const [program, id, i] = d.thingView.split("|");
     S.thingView = { program, id, i: Number(i) || 0 }; render(); return;
@@ -297,19 +291,12 @@ MAIN.addEventListener("click", (e) => {
   if (S.thingView && d.thingGo !== undefined) { S.thingView.i = Number(d.thingGo); render(); return; }
   if ("thingClose" in d) { S.thingView = null; render(); return; }
   if (d.thingOpen !== undefined) { S.thingOpen.has(d.thingOpen) ? S.thingOpen.delete(d.thingOpen) : S.thingOpen.add(d.thingOpen); memRefreshRows(); return; }
-  if (d.thingSplit !== undefined) {
-    const [program, id, ...sig] = d.thingSplit.split("|");
-    S.thingView = null;
-    memDo("POST", `/api/memory/things/${encodeURIComponent(program)}/${encodeURIComponent(id)}/split?sig=${encodeURIComponent(sig.join("|"))}`);
-    return;
-  }
   if ("close" in d) {
     if (t.classList.contains("pn-dialog") && !backdropClick(e, t)) return;  // 遮罩：按下和松开都在暗处才关
     dropPortraitChange();
     S.dialog = null; S.movePick = null; render();
     return;
   }
-  if ("share" in d) { openShare(); return; }
   if (d.memTab !== undefined) { S.memTab = d.memTab; S.memQ = ""; S.memEdit = null; S.memAdding = false; render(); return; }
   if (d.memSel !== undefined) { S.memSel = d.memSel; S.memQ = ""; S.memEdit = null; S.memMenu = null; render(); document.querySelector(".pn-mt-b")?.scrollTo(0, 0); return; }
   if (d.memTree !== undefined) { S.memTreeFold.has(d.memTree) ? S.memTreeFold.delete(d.memTree) : S.memTreeFold.add(d.memTree); memRefreshTree(); return; }
@@ -319,24 +306,8 @@ MAIN.addEventListener("click", (e) => {
   }
   if (d.memFold !== undefined) { S.memFold.has(d.memFold) ? S.memFold.delete(d.memFold) : S.memFold.add(d.memFold); memRefreshRows(); return; }
   if ("memClear" in d) { S.memQ = ""; const q = document.getElementById("mem-q"); if (q) { q.value = ""; q.focus(); } memRefreshRows(); return; }
-  if (d.memDel !== undefined) {
-    const [store, i] = [d.memDel.slice(0, d.memDel.lastIndexOf("|")), d.memDel.slice(d.memDel.lastIndexOf("|") + 1)];
-    const url = store === "about" ? `/api/memory/about/${i}`
-      : store.startsWith("~") ? `/api/memory/things/${encodeURIComponent(store.slice(1))}/${encodeURIComponent(i)}`
-      : `/api/memory/lessons/${encodeURIComponent(store)}/${i}`;
-    confirmClick(t, "再点一下删除", () => memDo("DELETE", url));
-    return;
-  }
   if (d.memMore !== undefined) { S.memMenu = S.memMenu === d.memMore ? null : d.memMore; render(); return; }
-  if (d.memForget !== undefined) {
-    confirmClick(t, `确认删除这个应用的 ${d.count} 条记忆？`, () => (S.memMenu = null, memDo("DELETE", `/api/memory/apps/${encodeURIComponent(d.memForget)}`)));
-    return;
-  }
   if ("memAdding" in d) { S.memAdding = true; render(); document.getElementById("mem-input")?.focus(); return; }
-  if (d.memKeep !== undefined) { memDo("POST", `/api/memory/pending/${encodeURIComponent(d.memKeep)}/${d.i}/keep`); return; }
-  if (d.memReject !== undefined) { memDo("DELETE", `/api/memory/pending/${encodeURIComponent(d.memReject)}/${d.i}`); return; }
-  if ("shareSave" in d) { saveShare(); return; }
-  if ("shareCopy" in d) { copyShare(); return; }
   if (d.test) { testLevel(d.test === "up" ? 1 : d.test === "down" ? -1 : "reset"); return; }
   if ("log" in d) { S.logOpen = !S.logOpen; render(); return; }
   if (d.ptab) { S.portraitTab = d.ptab; render(); return; }
@@ -359,24 +330,69 @@ MAIN.addEventListener("click", (e) => {
     Greet.demo(S.movePick, p.portrait?.startsWith("data:") ? `<img src="${p.portrait}" alt="">` : esc(p.portrait || "🤖"));
     return;
   }
-  if ("moveOk" in d) {
-    const i = S.movePick;
-    S.dialog = null;
-    S.movePick = null;
-    if (i === null || i === undefined) render();
-    else update((p) => { p.move = i; });
-    return;
-  }
-  if (d.dialog) { if (d.dialog === "memory") { S.memEdit = null; S.memAdding = false; S.memQ = ""; S.memAppQ = ""; } S.dialog = d.dialog; S.movePick = null; S.portraitOpen = d.dialog === "portrait" ? Growth.load().portrait : null; S.portraitTab = "推荐给你"; render(); return; }
   if (S.wiz) return wizClick(t);
-  if ("retest" in d) { confirmClick(t, QUIPS.retest.confirm, () => { clearDraft(); location.href = "/init?reset=1"; }); return; }
-  if (d.setGender) { update((p) => { p.gender = d.setGender; }); return; }
-  if (d.setAge) { update((p) => { p.age = d.setAge; }); return; }
   if (d.slotEdit) { S.slotEdit = d.slotEdit; S.adding = null; render(); const box = document.getElementById("slot-edit"); fitInput(box); box?.focus(); box?.select(); return; }
-  if (d.edit) { S.dialog = "edit"; S.edit = d.edit; S.adding = null; S.slotEdit = null; render(); document.getElementById("edit-name")?.focus(); return; }
-  if (d.stat) update((p) => { p[d.stat] = +d.v; });
-  else if (d.remove) update((p) => { p[d.remove].splice(+d.i, 1); });
-  else if (d.toggle) update((p) => { const l = p[d.toggle] || (p[d.toggle] = []); const i = l.indexOf(d.v); if (i >= 0) l.splice(i, 1); else l.push(d.v); });
-  else if (d.pick) update((p) => { const l = p[d.pick] || (p[d.pick] = []); if (!l.includes(d.v)) l.push(d.v); });
-  else if (d.adding) { S.adding = d.adding; S.slotEdit = null; render(); }
+  if (d.adding) { S.adding = d.adding; S.slotEdit = null; render(); }
 });
+
+// ---------- 命令：按钮和助手说的走同一条（docs/commands.md） ----------
+Commands.on("persona.dialog", ({ dialog, edit }) => {
+  if (S.wiz) throw new Error("先做完人格测试");
+  S.movePick = null;
+  if (dialog === "edit") {
+    S.dialog = "edit"; S.edit = edit || "who"; S.adding = null; S.slotEdit = null; render();
+    document.getElementById("edit-name")?.focus();
+    return "";
+  }
+  if (dialog === "memory") { S.memEdit = null; S.memAdding = false; S.memQ = ""; S.memAppQ = ""; }
+  S.dialog = dialog;
+  S.portraitOpen = dialog === "portrait" ? Growth.load().portrait : null;
+  S.portraitTab = "推荐给你";
+  render();
+  return "";
+});
+Commands.on("persona.share", () => { openShare(); return ""; });
+Commands.on("persona.retest", (args, el) => {
+  clearDraft();
+  const go = () => { location.href = "/init?reset=1"; };
+  if (el) go(); else Commands.after = go;  // 助手叫的：先回执再跳
+  return "去重新测了";
+});
+// 换招式：按钮上是招式窗里选中的那一招；助手说的写 move
+Commands.on("persona.move", ({ move } = {}) => {
+  const i = move ?? S.movePick;
+  if (move != null && !(move >= 0 && move <= Growth.realm(Growth.load().xp).i)) throw new Error("那一招还没解锁");
+  S.dialog = null;
+  S.movePick = null;
+  if (i === null || i === undefined) render();
+  else update((p) => { p.move = i; });
+  return "";
+});
+// 记忆窗里的改动：后台做完回整份记忆，照着重画
+["memory.delete", "lesson.delete", "lesson.keep", "lesson.reject", "thing.delete", "thing.kind", "thing.split", "memory.forget_app"]
+  .forEach((id) => Commands.on(id, async (args) => {
+    const got = await Commands.call(id, args);
+    if (got.data && got.data.lessons) S.mem = got.data;
+    S.memMenu = null; S.thingPick = null;
+    if (id === "thing.split") S.thingView = null;
+    render();
+    return "";
+  }));
+// 分享图：没打开就先生成再存 / 复制（助手说「把角色卡存下来」）
+const withShare = (fn) => async () => { if (!S.shareCanvas || S.dialog !== "share") await openShare(); await fn(); return ""; };
+Commands.on("persona.share_save", withShare(saveShare));
+Commands.on("persona.share_copy", withShare(copyShare));
+// 设定窗里点的（个性格子、加减列表、性别年龄）：页面上就地改、马上存（和以前一样，不走后台写修炼记录）
+Commands.on("persona.stat", ({ field, value, delta }) => {
+  update((p) => { p[field] = Math.max(1, Math.min(10, value ?? (p[field] ?? 5) + (delta || 0))); });
+  return "";
+});
+Commands.on("persona.add", ({ field, value }) => {
+  update((p) => { const l = p[field] || (p[field] = []); if (!l.includes(value)) l.push(value); });
+  return "";
+});
+Commands.on("persona.remove", ({ field, value }) => {
+  update((p) => { p[field] = (p[field] || []).filter((x) => x !== value); });
+  return "";
+});
+Commands.on("persona.who", ({ field, value }) => { update((p) => { p[field] = value; }); return ""; });

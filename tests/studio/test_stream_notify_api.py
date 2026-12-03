@@ -185,9 +185,39 @@ def test_view_report_reaches_the_scene_page(env):
     st = c.app.state.studio
     assert c.post("/api/assistant/view", json={"storage": {"cw.persona": "x", "other": "y"}}).json()["ok"]
     assert c.post("/api/assistant/view", json={"full": True, "chat": True, "draft": "帮我"}).json()["ok"]
-    assert c.get("/api/assistant/view").json() == {"full": True, "chat": True, "draft": "帮我"}
+    assert c.get("/api/assistant/view").json() == {"full": True, "chat": True, "draft": "帮我", "worker": None, "said": None}
+    assert c.post("/api/assistant/view", json={"worker": "w2", "said": {"n": 1, "text": "加油"}}).json()["ok"]
+    said = {"n": 1, "text": "加油"}
+    assert c.get("/api/assistant/view").json() == {"full": True, "chat": True, "draft": "帮我", "worker": "w2", "said": said}
     assert st.scene_view["storage"] == {"cw.persona": "x"}
     assert c.get("/scene").status_code == 200
+
+
+def test_your_keys_reach_the_worker_and_unreported_last_chars_sound_before_enter(env):
+    c, _, _ = env
+    st = c.app.state.studio
+    calls = []
+    st.live.you_typed = lambda worker, before, after, sent=False: calls.append((worker, before, after, sent))
+    c.post("/api/assistant/view", json={"worker": "w1", "draft": "第三轮"})
+    c.post("/api/assistant/view", json={"draft": "第三轮之后就"})
+    # 选完字马上回车：「停下」从没单独报过，发出去时先补上它的声音，再一声回车
+    c.post("/api/assistant/view", json={"draft": "", "said": {"n": 1, "text": "第三轮之后就停下"}})
+    assert calls == [("w1", "", "第三轮", False), ("w1", "第三轮", "第三轮之后就", False),
+                     ("w1", "第三轮之后就", "第三轮之后就停下", False), ("w1", "", "", True)]
+    # 发出去时输入框里还是整句，下一次才报清空：那是发送清空的，不是一个个删的，不响一串退格
+    calls.clear()
+    c.post("/api/assistant/view", json={"draft": "再快点"})
+    c.post("/api/assistant/view", json={"said": {"n": 2, "text": "再快点"}})
+    c.post("/api/assistant/view", json={"draft": ""})
+    assert calls == [("w1", "", "再快点", False), ("w1", "", "", True)]
+
+
+def test_storage_says_how_full_the_disk_is(env):
+    from unittest import mock
+    client, _app, _tmp = env
+    with mock.patch("cyber_worker.flow.media.disk.usage", return_value=(4 << 30, 500 << 30)):
+        got = client.get("/api/videos/storage").json()
+    assert got == {"free": 4 << 30, "total": 500 << 30, "level": "full"}
 
 
 def test_videos_lists_finished_downloads_with_shots_and_deletes_them(env):

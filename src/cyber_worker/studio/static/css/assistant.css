@@ -52,9 +52,9 @@
 .assist-sticker + :is(.assist-result.bub, .assist-sticker):not([hidden]) { margin-top: -7px; }
 .assist-result.bub + .assist-result.bub { border-top-left-radius: 6px; }
 .assist-result.bub:has(+ .assist-result.bub:not([hidden])) { border-bottom-left-radius: 6px; }
-/* 表情包：不套气泡，单独一条，最长边 120，动图照样动；点开看大图 */
-.assist-sticker { flex: none; align-self: flex-start; padding: 0; border: 0; background: none; line-height: 0; cursor: zoom-in; border-radius: 4px; }
-.assist-sticker img { display: block; max-width: 120px; max-height: 120px; border-radius: 4px; }
+/* 表情包：聊天框里不套气泡，单独一条，四角和文字气泡一样圆，最长边 120，动图照样动；点开看大图 */
+.assist-sticker { flex: none; align-self: flex-start; padding: 0; border: 0; background: none; line-height: 0; cursor: zoom-in; border-radius: 12px; }
+.assist-sticker img { display: block; max-width: 120px; max-height: 120px; border-radius: 12px; }
 .assist-sticker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .stk-view { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: #000; }
 .stk-view img { max-width: min(92vw, 720px); max-height: 86vh; object-fit: contain; }
@@ -66,6 +66,8 @@
 .assist-quote span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .assist-quote i { position: absolute; right: 7px; top: 6px; font-style: normal; color: var(--text-3); }
 .assist-quote:hover { background: color-mix(in srgb, var(--text) 11%, transparent); }
+.assist-cite { margin: 0 0 7px; padding: 1px 0 1px 9px; border-left: 2px solid var(--text-3); color: var(--text-2); white-space: pre-wrap; }
+.assist-cite:has(+ .tx:empty) { margin-bottom: 0; }  /* 这条只有引文 */
 .assist-flash { animation: assist-flash 1.6s ease-out; }
 @keyframes assist-flash { 0%, 35% { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } 100% { box-shadow: 0 0 0 2px transparent, 0 0 0 6px transparent; } }
 .assist-card { flex: none; font-size: 13px; }
@@ -638,11 +640,11 @@ body.live-full { overflow: hidden; }
 .gl li { display: flex; align-items: center; gap: 8px; color: rgba(255, 255, 255, .55); }
 .gl li.ok { color: rgba(255, 255, 255, .5); text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, .3); }
 .gl li.now { color: #fff; font-weight: 600; }
-.gl-m { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .35); display: inline-grid; place-items: center; flex: none; box-sizing: border-box; }
-.gl-m svg { width: 11px; height: 11px; }
-.gl li.ok .gl-m { background: var(--accent); border-color: var(--accent); color: #0b2a1f; }
-.gl li.now .gl-m { border-color: var(--accent); }
-.gl li.now .gl-m i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.gl-m { width: 16px; height: 16px; flex: none; overflow: visible; }  /* 一张图：外圈 + 勾 / 点 */
+.gl-m .r { fill: none; stroke: rgba(255, 255, 255, .35); stroke-width: 1.5; }
+.gl-m .f { fill: var(--accent); }
+.gl-m .c { fill: none; stroke: #0b2a1f; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.gl li.now .gl-m .r { stroke: var(--accent); }
 /* 窗口铺满、四个角都挡着：缩成一行胶囊（目标 + 进度） */
 /* 卡片最底下一行：模型（彩色图标放在浅色小底上）+ 出字速度；细线隔开、颜色淡一点，和任务内容分开 */
 .gm { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255, 255, 255, .1); font-size: 13px; color: rgba(255, 255, 255, .62); }
@@ -713,3 +715,9 @@ body.live-full { overflow: hidden; }
 .fs-chat.ask::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--surface); }
 .live-snap { position: fixed; z-index: 149; border: 2px dashed var(--accent); border-radius: 14px; opacity: .55; pointer-events: none; }
 .live-snap[hidden] { display: none; }
+
+/* 录像场景：你在输入框里打字的标签，和助手打字的标签一个样子（画布上的 pill），放在最顶层 */
+.you-key { position: fixed; z-index: 2147483600; height: 26px; display: flex; align-items: center; line-height: 1; padding: 0 12px; box-sizing: border-box; border-radius: 13px;
+  font: 13px sans-serif; color: #fff; white-space: pre; background: rgba(24, 24, 27, .88); border: 1px solid rgba(255, 255, 255, .24);
+  transform: translate(-50%, -50%); pointer-events: none; opacity: 0; transition: opacity .3s; }
+.you-key.on { opacity: 1; transition: opacity .1s; }

@@ -27,14 +27,15 @@
       <a href="/audit"><i data-icon="audit"></i>审计</a>
     </nav>
     <span class="grow"></span>
-    <button class="icon-btn" id="btn-settings" title="设置"><i data-icon="gear"></i></button>
-    <button class="icon-btn" id="btn-tour" title="新手引导"><i data-icon="help"></i></button>
+    <button class="icon-btn" id="btn-settings" title="设置" data-command="page.open" data-args='{"page":"settings"}'><i data-icon="gear"></i></button>
+    <button class="icon-btn" id="btn-tour" title="新手引导" data-command="page.tour"><i data-icon="help"></i></button>
   </header>
 
   <!-- 视频：下载的视频 + 助手干活的录像（游戏一局一个，别的帮手一件事一个；按日期分组、按帮手筛选），点开播放、分享 -->
   <main class="apps-page" id="vid-main"></main>
 
   <script src="/static/common.js"></script>
+  <script src="/static/stepper.js"></script>
 
   <script src="/static/quips.js"></script>
 
@@ -44,6 +45,8 @@
   <script src="/static/tour.js"></script>
   <script src="/static/settings.js"></script>
   <script src="/static/assistant.js"></script>
+  <script src="/static/videos-space.js"></script>
   <script src="/static/videos.js"></script>
+  <script src="/static/videos-commands.js"></script>
 </body>
 </html>

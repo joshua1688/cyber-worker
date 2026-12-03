@@ -52,7 +52,7 @@ function renderSteps() {
     const t = TYPE[s.action] || { icon: "info", name: s.action };
     const n = actionNo(all, i);  // 延迟不编号
     return `${elseRow}<li class="step ${i === S.selected ? "selected" : ""} ${rec ? "recording" : ""} ${n ? "" : "idle"} ${d ? `in d${Math.min(d, 2)}` : ""} ${isCtrl(s) ? "ctl" : ""}" ${d ? `style="--d:${d}"` : ""} data-i="${i}" draggable="${!rec}">
-      ${rec ? `<span style="width:15px"></span>` : `<input type="checkbox" class="check" data-check="${i}" ${S.checked.has(i) ? "checked" : ""} aria-label="${n ? `勾选第 ${n} 步` : "勾选这个延迟"}">`}
+      ${rec ? `<span style="width:15px"></span>` : `<input type="checkbox" class="check" data-ui="pick" data-check="${i}" ${S.checked.has(i) ? "checked" : ""} aria-label="${n ? `勾选第 ${n} 步` : "勾选这个延迟"}">`}
       <span class="num">${n ?? ""}</span>
       <span class="type-ico sm ${s.action}" title="${t.name}">${icon(t.icon)}</span>
       <span class="body">
@@ -60,10 +60,10 @@ function renderSteps() {
         ${s.note ? `<span class="sub">${escapeHtml(s.note)}</span>` : s.action === "repeat" && s.open === false ? `<span class="sub">里面 ${inner} 步</span>` : ""}
         ${tags(s)}
       </span>
-      ${s.action === "repeat" ? `<button type="button" class="step-fold ${s.open === false ? "closed" : ""}" data-fold="${i}" title="${s.open === false ? "展开" : "收起"}" aria-label="${s.open === false ? "展开" : "收起"}里面的步骤">${icon("chevron")}</button>` : ""}
+      ${s.action === "repeat" ? `<button type="button" class="step-fold ${s.open === false ? "closed" : ""}" data-ui="toggle" data-fold="${i}" title="${s.open === false ? "展开" : "收起"}" aria-label="${s.open === false ? "展开" : "收起"}里面的步骤">${icon("chevron")}</button>` : ""}
       ${probs.length ? `<span class="badge warn" title="${escapeHtml(probs.map((p) => p.text).join("\n") + "\n点开这一步看怎么修")}">${icon("alert")}${probs.length}</span>` : ""}
       ${mark ? `<span class="run-mark ${mark[1]}" title="${S.runMarks[s.id] === "stop" ? "已停下" : STATUS_TEXT[S.runMarks[s.id]]}">${icon(mark[0])}</span>` : ""}
-      ${rec ? "" : `<button type="button" class="step-more" data-more="${i}" title="添加、换成、复制、删除（也可以右键这一行）" aria-label="${n ? `第 ${n} 步的更多操作` : "这个延迟的更多操作"}">${icon("more")}</button>`}
+      ${rec ? "" : `<button type="button" class="step-more" data-ui="toggle" data-more="${i}" title="添加、换成、复制、删除（也可以右键这一行）" aria-label="${n ? `第 ${n} 步的更多操作` : "这个延迟的更多操作"}">${icon("more")}</button>`}
       ${rec ? "" : `<span class="grip" title="拖动排序">${icon("grip")}</span>`}
     </li>`;
   };
@@ -79,8 +79,8 @@ function renderSteps() {
       <h3>还没有步骤</h3>
       <p>录一遍你在目标窗口里的操作就行，其余的会自动处理。</p>
       <div class="actions">
-        <button class="btn primary" data-empty="record"><span class="rec-dot" style="background:currentColor"></span>开始录制</button>
-        <button class="btn" data-empty="add">${icon("plus")}手动添加一步</button>
+        <button class="btn primary" data-command="editor.record" data-empty="record"><span class="rec-dot" style="background:currentColor"></span>开始录制</button>
+        <button class="btn" data-ui="toggle" data-empty="add">${icon("plus")}手动添加一步</button>
       </div>
       <ol class="steps-guide">
         <li><b>1</b><span>点「开始录制」或按 ${recKbd()}，到目标窗口里像平时一样操作一遍</span></li>
@@ -92,8 +92,8 @@ function renderSteps() {
       <h3>欢迎使用赛博打工人</h3>
       <p>点下面的按钮，再去点一下你要自动化的窗口（比如某个聊天窗口），然后像平时一样操作一遍，就录好了。</p>
       <div class="actions">
-        <button class="btn primary" data-empty="quick">${icon("pointer")}点一下目标窗口，开始录制</button>
-        <button class="btn" data-empty="tour">${icon("help")}看看新手引导</button>
+        <button class="btn primary" data-command="editor.record" data-empty="quick">${icon("pointer")}点一下目标窗口，开始录制</button>
+        <button class="btn" data-command="page.tour" data-empty="tour">${icon("help")}看看新手引导</button>
       </div>`;
   }
   $("#select-all").checked = steps.length > 0 && S.checked.size === steps.length;
@@ -213,21 +213,21 @@ function field(label, html, help) {
 }
 
 function buttonSelect(button) {
-  return `<select class="input" data-f="button">${[["left", "左键"], ["right", "右键"], ["middle", "中键"]]
+  return `<select class="input" data-ui="input" data-f="button">${[["left", "左键"], ["right", "右键"], ["middle", "中键"]]
     .map(([v, t]) => `<option value="${v}" ${button === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
 }
 
 function modChips(mods = []) {
   return `<div class="seg" data-seg="mods">${["ctrl", "shift", "alt", "cmd"].map((m) =>
-    `<button type="button" data-v="${m}" class="${mods.includes(m) ? "on" : ""}">${MOD_TEXT[m]}</button>`).join("")}</div>`;
+    `<button type="button" data-ui="input" data-v="${m}" class="${mods.includes(m) ? "on" : ""}">${MOD_TEXT[m]}</button>`).join("")}</div>`;
 }
 
 function num(name, value, step = 1) {
-  return `<input type="number" class="input" data-f="${name}" data-t="num" step="${step}" value="${value ?? ""}">`;
+  return `<input type="number" class="input" data-ui="input" data-f="${name}" data-t="num" step="${step}" value="${value ?? ""}">`;
 }
 
 function toggle(name, checked, text) {
-  return `<label class="toggle-row"><input type="checkbox" data-f="${name}" data-t="bool" ${checked ? "checked" : ""}> ${text}</label>`;
+  return `<label class="toggle-row"><input type="checkbox" data-ui="input" data-f="${name}" data-t="bool" ${checked ? "checked" : ""}> ${text}</label>`;
 }
 
 let monitorTourChecked = false;
@@ -265,9 +265,9 @@ function renderStepPane() {
     const mode = s.hold > 0 ? "hold" : s.count === 2 ? "2" : "1";
     body += field("位置", `x ${num("x", s.x, 0.1)} y ${num("y", s.y, 0.1)}`, "窗口内坐标（点）；也可以在画面上按住编号标记拖动")
       + field("方式", `<div class="seg" data-seg="mode">
-          <button type="button" data-v="1" class="${mode === "1" ? "on" : ""}">单击</button>
-          <button type="button" data-v="2" class="${mode === "2" ? "on" : ""}">双击</button>
-          <button type="button" data-v="hold" class="${mode === "hold" ? "on" : ""}">长按</button></div>
+          <button type="button" data-ui="input" data-v="1" class="${mode === "1" ? "on" : ""}">单击</button>
+          <button type="button" data-ui="input" data-v="2" class="${mode === "2" ? "on" : ""}">双击</button>
+          <button type="button" data-ui="input" data-v="hold" class="${mode === "hold" ? "on" : ""}">长按</button></div>
         ${mode === "hold" ? `<span class="num-inline">${num("hold", s.hold, 0.1)}<span class="muted">秒</span></span>` : ""}`,
         mode === "hold" ? "按住不放的时长，比如按住说话" : "打开聊天、打开文件这类操作通常要双击")
       + locateField(s, more)
@@ -287,18 +287,18 @@ function renderStepPane() {
     const vars = S.flow.variables.length ? S.flow.variables : ["评论内容"];
     body += field("内容", `<textarea class="input" data-f="text" rows="3" placeholder="直接写要输入的文字，或点下面插入变量">${escapeHtml(s.text)}</textarea>`)
       + `<div class="var-chips">${vars.map((v) =>
-        `<button type="button" data-insert-var="${escapeHtml(v)}" title="插入变量：每次执行时再填内容">+ {${escapeHtml(v)}}</button>`).join("")}</div>`
+        `<button type="button" data-ui="input" data-insert-var="${escapeHtml(v)}" title="插入变量：每次执行时再填内容">+ {${escapeHtml(v)}}</button>`).join("")}</div>`
       + `<span class="help">花括号里的是变量，执行时在「运行」里填，比如每次不同的评论</span>`
       + field("先清空", toggle("clear_first", s.clear_first !== false, "输入前先清空输入框"), "防止空跑或中断后留下的文字跟着一起发出去");
   } else if (s.action === "key") {
     body += field("按键", S.keyManual
       ? `<input type="text" class="input" data-f="combo" value="${escapeHtml(s.combo)}" placeholder="如 enter、ctrl+v、f5">
-         <button type="button" class="link" data-keymanual>改回按键录入</button>`
-      : `<button type="button" class="input key-cap" data-keycap>${escapeHtml(keyLabel(s.combo) || "点一下，再按键")}</button>
-         <button type="button" class="link" data-keymanual>手动输入</button>`,
+         <button type="button" class="link" data-ui="input" data-keymanual>改回按键录入</button>`
+      : `<button type="button" class="input key-cap" data-ui="input" data-keycap>${escapeHtml(keyLabel(s.combo) || "点一下，再按键")}</button>
+         <button type="button" class="link" data-ui="input" data-keymanual>手动输入</button>`,
       "点一下框，再按键盘上的键或组合键（比如 Enter、Ctrl+V）。Ctrl+W、Ctrl+T、Win 这类会被浏览器或系统先抢走，录不到时点下面的常用键或「手动输入」")
       + `<div class="key-chips">${KEY_CHIPS.map((c) =>
-        `<button type="button" data-keychip="${c}" class="${c === s.combo ? "on" : ""}">${escapeHtml(keyLabel(c))}</button>`).join("")}</div>`
+        `<button type="button" data-ui="input" data-keychip="${c}" class="${c === s.combo ? "on" : ""}">${escapeHtml(keyLabel(c))}</button>`).join("")}</div>`
       + field("次数", num("times", s.times ?? 1), "按住不放会自动重复，录下来就是这里的次数")
       + field("发送", toggle("sends", s.sends, "这一下就是「发送」"));
   } else if (s.action === "scroll") {
@@ -313,7 +313,7 @@ function renderStepPane() {
   } else if (s.action === "wait_page") {
     const names = Object.keys(S.detail?.pages || {});
     if (s.page && !names.includes(s.page)) names.push(s.page);
-    body += field("页面", `<select class="input" data-f="page">${names.length ? names.map((n) =>
+    body += field("页面", `<select class="input" data-ui="input" data-f="page">${names.length ? names.map((n) =>
         `<option ${n === s.page ? "selected" : ""}>${escapeHtml(n)}</option>`).join("") : `<option value="">还没有页面</option>`}</select>`,
         names.length ? "等到这个页面的锚点对上了才往下走" : "先在画面上「框选锚点」建一个页面")
       + field("最多等", `${num("timeout", s.timeout, 1)}<span class="muted">秒，超时就中止</span>`,
@@ -321,12 +321,12 @@ function renderStepPane() {
   }
   const wins = Object.keys(S.flow.windows || {});
   if (wins.length && s.action !== "wait") {  // 延迟不操作窗口
-    body += field("窗口", `<select class="input" data-f="win">${[null, ...wins].map((k) =>
+    body += field("窗口", `<select class="input" data-ui="input" data-f="win">${[null, ...wins].map((k) =>
       `<option value="${k || ""}" ${(s.win || null) === k ? "selected" : ""}>${escapeHtml(windowLabel(k))}</option>`).join("")}</select>`,
       "执行时会先切到这个窗口；上一步才打开的窗口会等它出现");
   }
   if (s.action !== "wait" && s.action !== "wait_page") {
-    const page = [`<select class="input" data-f="expected_page">${pageOptions(s.expected_page)}</select>`,
+    const page = [`<select class="input" data-ui="input" data-f="expected_page">${pageOptions(s.expected_page)}</select>`,
       NEEDS_PAGE(s) ? "输入和发送必须指定：执行前核对锚点，对不上就中止" : "可选：指定后执行前会核对"];
     // 输入、发送必须核对页面，放在外面；其他步骤可选，收进「更多」
     if (NEEDS_PAGE(s) || s.expected_page) body += field("所在页面", ...page);
@@ -354,7 +354,7 @@ function problemHtml(p) {
     <b>${escapeHtml(p.text)}</b>
     ${p.hint ? `<p>${escapeHtml(p.hint)}</p>` : ""}
     ${p.fixes.length ? `<div class="fixes">${p.fixes.map(([label, act], j) =>
-      `<button type="button" class="btn sm ${j ? "" : "primary"}" data-fix="${escapeHtml(act)}">${escapeHtml(label)}</button>`).join("")}</div>` : ""}
+      `<button type="button" class="btn sm ${j ? "" : "primary"}" data-ui="input" data-fix="${escapeHtml(act)}">${escapeHtml(label)}</button>`).join("")}</div>` : ""}
   </div></div>`;
 }
 
@@ -381,7 +381,7 @@ function renderFlowPane() {
       <div class="thumb"><img src="${a.url}" alt="${escapeHtml(page)}"></div>
       <div class="row"><b>${escapeHtml(page)}</b><span class="muted">#${i + 1}</span></div>
       <div class="row"><span class="muted">${a.w}×${a.h} @ (${a.x}, ${a.y})</span>
-        <button class="icon-btn" data-del-anchor="${escapeHtml(page)}" data-index="${i}" title="删除锚点">${icon("trash")}</button></div>
+        <button class="icon-btn" data-ui="input" data-del-anchor="${escapeHtml(page)}" data-index="${i}" title="删除锚点">${icon("trash")}</button></div>
     </div>`)).join("");
   pane.innerHTML = `
     <div class="section-title">${icon("page")}基本信息</div>
@@ -401,7 +401,7 @@ function renderFlowPane() {
       : `<div class="callout">${icon("info")}<span>还没有锚点。让目标窗口停在要校验的页面，点画面右上角的「截图」，再点旁边的「框锚点」。</span></div>`}
     <div class="danger-zone">
       <span><b>删除这个流程</b><small>连同它的锚点、目标图和截图一起删除，不能恢复</small></span>
-      <button type="button" class="btn danger-ghost sm" id="btn-delete-flow">${icon("trash")}删除</button>
+      <button type="button" class="btn danger-ghost sm" id="btn-delete-flow" data-command="flow.delete" data-confirm="再点一次，确认删除">${icon("trash")}删除</button>
     </div>`;
 }
 
@@ -478,10 +478,10 @@ function renderPickerList() {
   let i = 0;
   $("#mp-list").innerHTML = MP.items.length ? groups.map(([title, xs]) => `
     <div class="mp-group"><span>${escapeHtml(title)}</span><span class="mp-group-r">${xs.length}${xs[0].draft ? ""
-      : `<button type="button" class="btn sm mp-export" data-export="${escapeHtml(xs[0].platform)}" title="把这个应用的所有流程导出成一个 .cwpack 文件，别人导入后就能直接使用">${icon("download")}导出</button>`}</span></div>
+      : `<button type="button" class="btn sm mp-export" data-command="app.export" data-args="${escapeHtml(JSON.stringify({ app: xs[0].platform }))}" title="把这个应用的所有流程导出成一个 .cwpack 文件，别人导入后就能直接使用">${icon("download")}导出</button>`}</span></div>
     ${xs.map((x) => {
       const idx = i++;
-      return `<button type="button" class="mp-item ${idx === MP.active ? "active" : ""}" data-mp="${idx}"
+      return `<button type="button" class="mp-item ${idx === MP.active ? "active" : ""}" data-ui="nav" data-mp="${idx}"
           role="option" aria-selected="${x.id === S.id}">
         ${avatar(x.platform, "sm", x.platform_title || x.platform)}
         <span class="t">${highlight(x.name, MP.q.trim())}</span>
@@ -556,8 +556,7 @@ $("#mp-list").addEventListener("mousemove", (e) => {
   }
 });
 $("#mp-list").addEventListener("click", (e) => {
-  const ex = e.target.closest("[data-export]");
-  if (ex) return attempt(() => exportPack(ex.dataset.export));
+  if (e.target.closest("[data-command]")) return;  // 导出走命令 app.export
   const b = e.target.closest("[data-mp]");
   if (b) choose(MP.items[+b.dataset.mp]?.id);
 });
@@ -626,10 +625,12 @@ function setAddMenu(open) {
 }
 $("#add-menu").addEventListener("click", (e) => {
   if (toggleGroup(e)) return renderAddMenu();
-  const b = e.target.closest("[data-add]");
-  if (!b) return;
+});
+Commands.on("editor.add_step", ({ kind }) => {
+  if (!S.flow) throw new Error("编辑器里还没打开流程");
   setAddMenu(false);
-  addStep(b.dataset.add);
+  addStep(kind);
+  return "";
 });
 $("#btn-add").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -639,9 +640,9 @@ $("#btn-add").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => {
   if (clickedOutside(e, "#add-group")) setAddMenu(false);
 });
-$("#btn-undo").addEventListener("click", undo);
-$("#btn-redo").addEventListener("click", redo);
-$("#btn-delete").addEventListener("click", deleteSteps);
+Commands.on("editor.undo", () => { undo(); return ""; });
+Commands.on("editor.redo", () => { redo(); return ""; });
+Commands.on("editor.delete_steps", () => { deleteSteps(); return ""; });
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
 
 $("#select-all").addEventListener("change", (e) => {
@@ -650,10 +651,8 @@ $("#select-all").addEventListener("change", (e) => {
 });
 
 $("#steps-empty").addEventListener("click", (e) => {
+  if (e.target.closest("[data-command]")) return;  // 录制 / 新建 / 引导走命令
   const act = e.target.closest("[data-empty]")?.dataset.empty;
-  if (act === "record") $("#btn-record").click();
-  else if (act === "add") openEndMenu(e.target.closest("[data-empty]"));
-  else if (act === "quick") quickStart();
-  else if (act === "tour") startTour();
+  if (act === "add") openEndMenu(e.target.closest("[data-empty]"));
 });
 

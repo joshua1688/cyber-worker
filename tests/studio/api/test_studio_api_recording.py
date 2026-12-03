@@ -873,6 +873,7 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
 
     r = client.get("/api/recordings").json()
     it = r["items"][0]
+    assert r["max_bytes"] == int(client.app.state.studio.app.config.recording.max_gb * (1 << 30))  # 录像那栏的条
     assert r["games"] == ["贪吃蛇"] and it["round"] == 2 and it["score"] == 45 and it["thumb"] and it["marks"][0]["kind"] == "got"
     assert client.get(f"/api/recordings/video/{it['id']}").headers["content-type"] == "video/mp4"
     assert client.get(f"/api/recordings/thumb/{it['id']}").status_code == 200

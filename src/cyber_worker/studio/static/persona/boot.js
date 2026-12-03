@@ -51,7 +51,7 @@ if (goTo) {
       S.hasFlow = apps.some((x) => x.flows?.length);
       if (S.hasFlow && !S.dialog && !S.adding) render();
     }).catch(() => {});
-    document.getElementById("btn-tour").addEventListener("click", startTour);
+    Commands.on("page.tour", () => { startTour(); return ""; });
     const memTab = params.get("memory");  // 从助手的「记忆更新」点「管理记忆」过来：直接打开记忆
     if (memTab) {
       history.replaceState(null, "", "/persona");

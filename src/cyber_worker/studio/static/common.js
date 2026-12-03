@@ -244,7 +244,7 @@ function reloadNotice() {
   const el = document.createElement("div");
   el.className = "toast";
   el.innerHTML = `${icon("info")}<span>程序更新了，这个页面还是旧版本。点「刷新」换成新的（修改会先保存，撤销记录会清空）</span>
-    <button type="button" class="btn sm primary">刷新</button>`;
+    <button type="button" class="btn sm primary" data-ui="nav">刷新</button>`;
   el.querySelector("button").addEventListener("click", async () => {
     if (await Build.beforeReload()) location.reload();
   });
@@ -265,6 +265,56 @@ function clickedOutside(e, sel) {
 function backdropClick(e, mask) {
   return e.target === mask && Press.path[0] === mask;
 }
+
+// ---------- 悬停提示：元素上写 data-tip="…" 就有，全站一个样子 ----------
+// 停 DELAY 才出（划过不闪）；刚看过一个提示，移到下一个马上出。默认在下面，下面放不下翻到上面；左右贴边往里挪，尖角仍指着元素。
+const Tip = {
+  DELAY: 300, WARM: 500, GAP: 9, EDGE: 8,
+  el: null, at: null, timer: 0, hiddenAt: 0,
+  box() {
+    if (!this.el) { this.el = document.createElement("div"); this.el.className = "tip"; this.el.setAttribute("role", "tooltip"); }
+    return this.el;
+  },
+  show(target) {
+    const text = target.dataset.tip;
+    if (!text || !target.isConnected) return this.hide();
+    this.at = target;
+    const tip = this.box();
+    tip.textContent = text;
+    if (!tip.isConnected) document.body.append(tip);
+    const t = target.getBoundingClientRect(), r = tip.getBoundingClientRect();
+    const x = Math.min(Math.max(this.EDGE, t.left + t.width / 2 - r.width / 2), innerWidth - r.width - this.EDGE);
+    const up = t.bottom + this.GAP + r.height > innerHeight - this.EDGE && t.top - this.GAP - r.height > this.EDGE;
+    tip.style.left = `${x}px`;
+    tip.style.top = `${up ? t.top - this.GAP - r.height : t.bottom + this.GAP}px`;
+    tip.style.setProperty("--ax", `${Math.min(Math.max(10, t.left + t.width / 2 - x), r.width - 10)}px`);
+    tip.classList.toggle("up", up);
+    tip.classList.add("on");
+  },
+  hide() {
+    clearTimeout(this.timer);
+    if (this.at) this.hiddenAt = Date.now();
+    this.at = null;
+    this.el?.classList.remove("on");
+  },
+  // 提示里的字变了（比如点一下切换了状态）：正在显示的跟着换
+  refresh(target) { if (this.at && this.at === target) this.show(target); },
+};
+document.addEventListener("mouseover", (e) => {
+  const target = e.target.closest?.("[data-tip]");
+  if (target === Tip.at) return;
+  Tip.hide();
+  if (!target) return;
+  const warm = Date.now() - Tip.hiddenAt < Tip.WARM;
+  Tip.timer = setTimeout(() => Tip.show(target), warm ? 0 : Tip.DELAY);
+});
+document.addEventListener("mouseout", (e) => {
+  const from = e.target.closest?.("[data-tip]");
+  if (from && !from.contains(e.relatedTarget)) Tip.hide();
+});
+for (const kind of ["pointerdown", "keydown", "wheel"]) document.addEventListener(kind, () => Tip.hide(), true);
+addEventListener("scroll", () => Tip.hide(), true);
+addEventListener("blur", () => Tip.hide());
 
 // onOpen：每次（重新）连上时调用。断线期间的事件会丢，调用方应借此跟服务端对一次状态
 // 页面上的各个部分（页面自己、助手窗、角色成长）共用一条 WebSocket：第一次调用时连上，之后的只登记自己的回调
@@ -291,6 +341,97 @@ function connectEvents(onEvent, onOpen) {
   open();
 }
 
+// 命令（docs/commands.md）：按钮写 data-command="编号"（参数 data-args='{"size":"side"}'），点了和助手说话走同一条。
+// 页面命令在这里登记做法（Commands.on(id, (args, el) => …)，el 是点的那个按钮，助手发来的是 null）；
+// 没登记做法的就是后台命令（POST /api/commands/run）。后台发来的页面命令（助手说「全屏」）由一个标签页做：
+// 有焦点的马上做，看得见的稍等，藏着的再等，先在 localStorage 占住这次的编号（idempotency key），别的标签页就不做了；
+// 这一页没有做法就马上说一声（miss），后台不用干等。
+// 按钮上还能写：data-confirm="确认删除？"（点两次才做）、data-toast（做完把回的那句弹出来）。
+// 开关、下拉框（input / select / textarea）写 data-command 的在 change 时做，参数里带 value（开关是 true / false）。
+// 纯界面的按钮（关掉、展开、翻页、在表单里先选着）不写命令，写 data-ui="为什么"（契约测试认这两种）。
+const Commands = {
+  handlers: {},
+  on(id, fn) { this.handlers[id] = fn; },
+  async run(id, args = {}, el = null) {
+    const fn = this.handlers[id];
+    if (fn) return fn(args, el);
+    return this.server(id, args);
+  },
+  async server(id, args = {}) { return (await this.call(id, args)).say; },
+  call(id, args = {}) { return api("POST", "/api/commands/run", { id, args }); },  // {say, data}
+  claim(key) {
+    const k = `cw.cmd.${key}`;
+    if (localStorage.getItem(k)) return false;
+    localStorage.setItem(k, String(Date.now()));
+    setTimeout(() => localStorage.removeItem(k), 60000);
+    return true;
+  },
+  async remote(ev) {
+    const fn = this.handlers[ev.id];
+    if (!fn) { api("POST", "/api/commands/miss", { key: ev.key }).catch(() => {}); return; }
+    const wait = document.hasFocus() ? 0 : document.visibilityState === "visible" ? 150 : 400;
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (!this.claim(ev.key)) return;
+    let body = { key: ev.key, ok: true, say: "" };
+    try { body.say = String((await fn(ev.args || {}, null)) || ""); } catch (e) { body = { key: ev.key, ok: false, error: e.message || String(e) }; }
+    await api("POST", "/api/commands/ack", body).catch(() => {});
+    this.after?.();
+    this.after = null;
+  },
+};
+function commandArgs(el) {
+  let args = {};
+  try { args = el.dataset.args ? JSON.parse(el.dataset.args) : {}; } catch { /* 写错了就不带参数 */ }
+  if (el.matches("input, select, textarea")) args.value = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+  return args;
+}
+// 做完在按钮上发 cw:command（{id, say, data}，冒泡）：聊天卡片这类自己管小状态的跟着改（撤销过、重下的那一行）
+function runFrom(el) {
+  const id = el.dataset.command, args = commandArgs(el);
+  const go = () => Promise.resolve(Commands.handlers[id] ? Commands.run(id, args, el).then((say) => ({ say })) : Commands.call(id, args))
+    .then((got) => {
+      if (got?.say && el.dataset.toast !== undefined) toast(got.say);
+      el.dispatchEvent(new CustomEvent("cw:command", { bubbles: true, detail: { id, ...got } }));
+    })
+    .catch((err) => toast(err.message || String(err), true));
+  if (el.dataset.confirm) confirmClick(el, el.dataset.confirm, go);
+  else go();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-command]");
+  if (!b || b.disabled || b.matches("input, select, textarea")) return;
+  runFrom(b);
+});
+document.addEventListener("change", (e) => {
+  const b = e.target.closest?.("[data-command]");
+  if (!b || b.disabled || !b.matches("input, select, textarea")) return;
+  runFrom(b);
+});
+Commands.on("monitor.pause_all", async (args) => {
+  toast(await Commands.server("monitor.pause_all", args), "info");
+  WatchPill.refresh();
+  return "";
+});
+// 打开某个页面：先回执再跳（跳走以后回不了）
+Commands.on("page.open", ({ page }) => {
+  if (page === "settings") {
+    if (typeof Settings === "undefined") throw new Error("这一页打不开设置");
+    Settings.open();
+    return "打开了设置";
+  }
+  const path = `/${page}`;
+  if (location.pathname !== path) Commands.after = () => { location.href = path; };
+  return "";
+});
+if (location.pathname !== "/scene") connectEvents((ev) => { if (ev.type === "command") Commands.remote(ev); });  // 录像用的场景页只看不做
+
+// 一句回话里 [表情包] 那个位置放图（cls 是图的样式）；没配上图就去掉这个位置，空行并成一行
+const STICKER_SLOT = "[表情包]";  // 和 engine/humanize.STICKER_MARK 一样
+function replyHtml(text, stk, cls) {
+  const img = stk?.src ? `<img class="${cls}" alt="${escapeHtml(stk.alt || "表情包")}" src="${escapeHtml(stk.src)}" onerror="this.remove()">` : "";  // 换好字的图只在内存里：重启以后取不到就不显示
+  const parts = String(text || "").split(STICKER_SLOT).map((x) => escapeHtml(x.replace(/\s+/g, " ").trim()));
+  return parts.reduce((html, x, i) => html + (i ? img : "") + x, "") + (img && !String(text || "").includes(STICKER_SLOT) ? img : "");
+}
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
@@ -359,6 +500,14 @@ async function exportPack(platform) {
     toast("包里含有录制时的窗口截图（可能有聊天内容），分享前请确认；不想带可以在设置 › 录制与执行里关掉", "info");
   }
 }
+
+// 命令 app.export：应用包在浏览器里下载（哪一页都能做）
+Commands.on("app.export", async ({ app }) => {
+  const one = (await api("GET", "/api/apps")).find((a) => a.platform === app || a.title === app);
+  if (!one) throw new Error(`没有叫「${app}」的应用`);
+  await exportPack(one.platform);
+  return `导出了「${one.title}」的应用包`;
+});
 
 function prettyKey(combo) {
   if (!combo) return "";
@@ -486,23 +635,18 @@ const WatchPill = {
       this.el = document.createElement("button");
       this.el.type = "button";
       this.el.className = "watch-pill";
-      this.el.addEventListener("click", () => this.toggle());
+      this.el.dataset.command = "monitor.pause_all";  // 点一下全部暂停 / 继续：和助手说的同一条命令
       const anchor = document.querySelector("#status, #btn-settings");
       anchor?.parentNode.insertBefore(this.el, anchor);
     }
     this.paused = s.paused;
+    this.el.dataset.args = JSON.stringify({ paused: !s.paused });
     this.el.hidden = !s.watching && !s.paused;
     this.el.classList.toggle("paused", s.paused);
     this.el.innerHTML = `${icon("eye")}${s.paused ? "自动运行已全部暂停" : `在盯 ${s.watching} 个`}`;
     this.el.title = s.paused ? "点一下继续自动运行；恢复后第一次只记下现在的内容" : "开着自动运行的流程在替你盯着；点一下全部暂停";
   },
-  async toggle() {
-    const s = await attempt(() => api("PUT", "/api/monitors/status", { paused: !this.paused }));
-    if (s) {
-      toast(s.paused ? "自动运行已全部暂停" : "继续盯着", "info");
-      this.refresh();
-    }
-  },
+
 };
 
 // ---------------- 示意小图 ----------------
@@ -551,9 +695,9 @@ function fitDropdown(pop, box = document.documentElement) {
 }
 
 // 直播平台下拉的选项（顺序按后台给的：国内在前、国外在后、组内按热度），attr 是选项上的 data 属性名
-function platMenu(list, current, attr) {
+function platMenu(list, current, attr, command = "") {  // command：点了就照它存（设置里）；不写 = 先在表单里选着
   return list.map((x) => `<button type="button" class="ctx-item dd-item ${x.id === current ? "on" : ""}"
-    role="option" ${attr}="${x.id}">${platLogo(x)}<span>${escapeHtml(x.name)}</span>${x.id === current ? icon("check") : ""}</button>`).join("");
+    role="option" ${command ? `data-command="${command}" data-args='{"platform":"${x.id}"}'` : `data-ui="pick"`} ${attr}="${x.id}">${platLogo(x)}<span>${escapeHtml(x.name)}</span>${x.id === current ? icon("check") : ""}</button>`).join("");
 }
 
 // 网页里找到好几个视频时让你挑（视频页下载弹窗、助手聊天里同一个样子）：一个视频一行，勾选框、缩略图（右下角时长）、
@@ -575,14 +719,14 @@ const PickList = {
   },
   html(c, sel, done = false) {
     const items = c.items || [];
-    const rows = items.map((v, k) => `<button type="button" class="pk-row ${sel.has(k) ? "on" : ""}" data-pk="${k}" ${done ? "disabled" : ""}>
+    const rows = items.map((v, k) => `<button type="button" class="pk-row ${sel.has(k) ? "on" : ""}" data-ui="pick" data-pk="${k}" ${done ? "disabled" : ""}>
         <span class="pk-box">${sel.has(k) ? icon("check") : ""}</span>
         <span class="pk-thumb">${v.thumb ? `<img src="/api/videos/sniff/${encodeURIComponent(v.thumb)}" alt="" loading="lazy">` : ""}<em>${clockText(v.seconds || 0)}</em></span>
         <span class="pk-n"><b>视频 ${k + 1}</b><small>${escapeHtml(PickList.label(v))}</small></span></button>`).join("");
     const host = (() => { try { return new URL(c.page).hostname; } catch { return ""; } })();
-    const foot = done ? "" : `<div class="pk-foot"><button type="button" class="pk-all ${sel.size === items.length ? "on" : sel.size ? "some" : ""}" data-pk-all role="checkbox"
+    const foot = done ? "" : `<div class="pk-foot"><button type="button" class="pk-all ${sel.size === items.length ? "on" : sel.size ? "some" : ""}" data-ui="pick" data-pk-all role="checkbox"
             aria-checked="${sel.size === items.length ? "true" : sel.size ? "mixed" : "false"}"><span class="pk-box">${sel.size === items.length ? icon("check") : ""}</span>全选</button><span class="grow"></span>
-          <button type="button" class="btn primary" data-pk-go ${sel.size ? "" : "disabled"}>${icon("download")}下载选中的 ${sel.size} 个</button></div>`;
+          <button type="button" class="btn primary" data-ui="pick" data-pk-go ${sel.size ? "" : "disabled"}>${icon("download")}下载选中的 ${sel.size} 个</button></div>`;
     return `<div class="pk"><div class="pk-h"><span>${c.title ? `在「${escapeHtml(c.title)}」里` : "在这个网页里"}找到 ${items.length} 个视频</span><small>${escapeHtml(host)}</small></div>${rows}${foot}</div>`;
   },
   // 点了列表里的什么：返回新的勾选（Set），或者 "go"（要下载），或者 null（没点到）

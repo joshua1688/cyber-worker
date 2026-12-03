@@ -69,14 +69,14 @@ const Tour = {
       <p>${s.body}</p>
       ${s.pic ? `<div class="tour-pic">${s.pic}</div>` : ""}
       <div class="tour-dots">${this.steps.map((st, j) =>
-          `<button type="button" class="${j === i ? "on" : ""}" data-tour="go" data-step="${j}"
+          `<button type="button" class="${j === i ? "on" : ""}" data-ui="tour" data-tour="go" data-step="${j}"
              title="${j + 1}. ${escapeHtml(st.title)}" aria-label="第 ${j + 1} 步：${escapeHtml(st.title)}"
              ${j === i ? 'aria-current="step"' : ""}><i></i></button>`).join("")}</div>
       <div class="foot">
-        ${last ? "" : `<button class="btn ghost sm" data-tour="skip">跳过</button>`}
+        ${last ? "" : `<button class="btn ghost sm" data-ui="tour" data-tour="skip">跳过</button>`}
         <span class="grow"></span>
-        ${i ? `<button class="btn sm" data-tour="prev">上一步</button>` : ""}
-        <button class="btn primary sm" data-tour="next">${last ? "开始使用" : "下一步"}</button>
+        ${i ? `<button class="btn sm" data-ui="tour" data-tour="prev">上一步</button>` : ""}
+        <button class="btn primary sm" data-ui="tour" data-tour="next">${last ? "开始使用" : "下一步"}</button>
       </div>`;
     requestAnimationFrame(() => this.place());
     this.els.pop.querySelector('[data-tour="next"]').focus();

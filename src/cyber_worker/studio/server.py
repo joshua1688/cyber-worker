@@ -25,6 +25,7 @@ from cyber_worker.engine.schedule import Scheduler
 from cyber_worker.engine.tone.generator import Edit as ReplyEdit
 from cyber_worker.engine.tone.generator import Persona as ReplyPersona
 from cyber_worker.engine.workflow.reply import ReplyDrafter
+from cyber_worker.flow.agent.chat_log import ChatLog
 from cyber_worker.flow.live import LiveRunner
 from cyber_worker.flow.media import browser_downloads, headless, library, page_list, page_read, parse_service
 from cyber_worker.flow.runner import Cancelled
@@ -41,6 +42,7 @@ from cyber_worker.studio.routes import (
     apps,
     assistant,
     audit,
+    commands,
     edit,
     edited_videos,
     files,
@@ -191,6 +193,14 @@ def recording_of(app) -> dict:
     """设置 › 录像与直播 → 助手按局录像用的参数。"""
     r = app.config.recording
     return {"root": app.config.paths.user_data / "recordings", "enabled": r.enabled, "max_gb": r.max_gb}
+
+
+def _instant(st) -> list[tuple[str, str]]:
+    """总管能直接照做的命令（助手干活时说「我自己来」「全屏看」）：现在能用的那几条。"""
+    reg = getattr(st, "actions", None)
+    if reg is None:
+        return []
+    return [(a.name, a.title) for a in reg.actions.values() if a.instant and not (a.when and a.when())]
 
 
 def _prune_recordings(app) -> None:
@@ -364,8 +374,12 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
                                        read_text=_reader(app), review=service.add if service else None,
                                        motion=lambda: bool(app.effects and app.effects.enabled),
                                        game=_game_env(app) if sys.platform == "darwin" else None,
-                                       route=coordinator(app, workers), icons={k: w.icon for k, w in workers.kinds.items()})
+                                       route=coordinator(app, workers, lambda: _instant(api.state.studio)),
+                                       icons={k: w.icon for k, w in workers.kinds.items()})
     api.state.studio.live.keep_display = app.config.assistant.keep_virtual_display
+    # 聊天记录存在硬盘上：重启后助手窗照样能看到，模型也记得最近几轮
+    api.state.studio.live.chat_log = ChatLog(app.config.paths.user_data / "assistant" / "chat.json")
+    api.state.studio.live.restore_chat()
     if sys.platform == "darwin":  # 剪贴板：读用户复制的字、放长文字进去粘贴
         from cyber_worker.flow.io import mac_live
         api.state.studio.live.clipboard = (mac_live.read_clipboard, mac_live.write_clipboard)
@@ -385,6 +399,13 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio.live.summarize = (  # 视频分析的总结
         lambda title, shots, seconds=0: video_summary.summarize(app.llm, title, shots, seconds))
     api.state.studio.live.look = lambda png, ask: zoom.look(app.llm, png, ask) if app.llm is not None else ""
+    api.state.studio.live.react = planner_state["stickers"].react  # 回插话时也按「表情」那一档配表情包
+    api.state.studio.live.look_whole = (
+        lambda png, ask: zoom.look_whole(app.llm, png, ask) if app.llm is not None else ("", None))
+    api.state.studio.live.pick_frame = (  # 按看到的滑：一路截下来的几种样子里挑最对的
+        lambda png, want, n, skip=None: zoom.pick_frame(app.llm, png, want, n, skip) if app.llm is not None else None)
+    api.state.studio.live.check_frame = (  # 按看到的滑：松手前再看一眼调好的这一张对不对
+        lambda png, want: zoom.check_frame(app.llm, png, want) if app.llm is not None else None)
     api.state.studio.live.ocr = app.runner.ocr.read if app.runner.ocr else None  # 放大后认字：先用认字的小模型
     api.state.studio.live.extract = (  # 抽取内容：整页文字交给模型按一句要求挑
         lambda text, query, **kw: page_extract.extract(app.llm, text, query, **kw) if app.llm is not None else ("", True))
@@ -460,7 +481,8 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
               schedule.router, persona_routes.router,
               memory.router, parse.router,
               settings.router, packs.router, monitors.router, llm.router, assistant.router, recordings.router, stream.router,
-              notify.router, videos.router, edited_videos.router, stickers.router, model_routes.router, files.router):
+              notify.router, commands.router,
+              videos.router, edited_videos.router, stickers.router, model_routes.router, files.router):
         api.include_router(r)
 
     @api.websocket("/ws")

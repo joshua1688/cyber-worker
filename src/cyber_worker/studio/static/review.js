@@ -44,7 +44,7 @@ function save() {
 function itemHtml(i) {
   const tail = i.done === "sent" ? (i.changed ? "改过后发送" : "已发送") : i.done === "sending" ? "正在发送…"
     : i.done === "failed" ? "没发成" : i.done === "no" ? i.reason : i.when;
-  return `<button class="rv-item ${i.id === S.at ? "on" : ""}" type="button" data-id="${i.id}">
+  return `<button class="rv-item ${i.id === S.at ? "on" : ""}" type="button" data-ui="nav" data-id="${i.id}">
     <span class="rv-who"><span class="rv-avatar">${esc(i.who[0])}</span>${esc(i.who)}<small>${esc(tail)}</small></span>
     <span class="rv-said">${esc(i.said)}</span></button>`;
 }
@@ -57,8 +57,8 @@ function detailHtml(i) {
   const actions = locked
     ? `<div class="rv-result">${i.done === "sent" ? `${icon("check")}已发送${i.result ? `：${esc(i.result)}` : ""}` : i.done === "sending" ? `${icon("spark")}交给助手去发了，正在发…` : i.done === "failed" ? `${icon("minus")}没发成：${esc(i.result || "原因不明")}` : `${icon("minus")}没回：${esc(i.reason)}`}</div>`
     : S.refusing
-      ? `<div class="rv-refuse"><span>为什么不回？</span>${REASONS.map(([r, tip]) => `<button class="btn sm" type="button" data-reason="${r}" title="${tip}">${r}</button>`).join("")}<span class="grow"></span><button class="btn sm ghost" type="button" data-cancel>取消</button></div>`
-      : `<div class="rv-acts"><button class="btn primary" type="button" data-send>确认发送<kbd>${navigator.platform.includes("Mac") ? "⌘" : "Ctrl+"}↵</kbd></button><span class="grow"></span><button class="btn" type="button" data-refuse>不回<kbd>N</kbd></button><button class="btn ghost" type="button" data-next>下一条 ›</button></div>`;
+      ? `<div class="rv-refuse"><span>为什么不回？</span>${REASONS.map(([r, tip]) => `<button class="btn sm" type="button" data-command="review.skip" data-args='{"id":${i.id},"reason":"${r}"}' title="${tip}">${r}</button>`).join("")}<span class="grow"></span><button class="btn sm ghost" type="button" data-ui="close" data-cancel>取消</button></div>`
+      : `<div class="rv-acts"><button class="btn primary" type="button" data-command="review.send" data-args='{"id":${i.id}}'>确认发送<kbd>${navigator.platform.includes("Mac") ? "⌘" : "Ctrl+"}↵</kbd></button><span class="grow"></span><button class="btn" type="button" data-ui="toggle" data-refuse>不回<kbd>N</kbd></button><button class="btn ghost" type="button" data-ui="nav" data-next>下一条 ›</button></div>`;
   return `<div class="rv-context">${esc(i.where)} · ${esc(i.when)}</div>
     <div class="rv-quote"><span class="rv-avatar lg">${esc(i.who[0])}</span><div><b>${esc(i.who)}</b><p>${esc(i.said)}</p></div></div>
     <div class="rv-why">${icon("spark")}${esc(i.why)}</div>
@@ -74,7 +74,7 @@ function render(keepFocus = false) {
   const count = (f) => ITEMS.filter(f).length;
   const left = todo().length;
   $("#review-main").innerHTML = `<div class="rv-head"><h1>审核</h1><p>${left ? `还有 ${left} 条等你决定` : "都处理完了"}</p><span class="grow"></span>
-      <div class="seg rv-tabs" role="tablist">${[["todo", `待处理 ${left}`], ["sent", `已发送 ${count((i) => ["sent", "sending", "failed"].includes(i.done))}`], ["no", `没回 ${count((i) => i.done === "no")}`]].map(([k, t]) => `<button type="button" role="tab" class="${S.tab === k ? "active on" : ""}" aria-selected="${S.tab === k}" data-tab="${k}">${t}</button>`).join("")}</div></div>
+      <div class="seg rv-tabs" role="tablist">${[["todo", `待处理 ${left}`], ["sent", `已发送 ${count((i) => ["sent", "sending", "failed"].includes(i.done))}`], ["no", `没回 ${count((i) => i.done === "no")}`]].map(([k, t]) => `<button type="button" role="tab" data-ui="nav" class="${S.tab === k ? "active on" : ""}" aria-selected="${S.tab === k}" data-tab="${k}">${t}</button>`).join("")}</div></div>
     <div class="rv-body"><div class="rv-list">${list.map(itemHtml).join("") || `<div class="rv-empty">没有内容</div>`}</div>
       <section class="rv-detail">${detailHtml(cur)}</section></div>`;
   if (keepFocus) document.getElementById("rv-reply")?.focus();
@@ -98,39 +98,37 @@ function finish(i, patch, msg) {
   toast(msg, "info");
 }
 
-async function send() {
-  const i = ITEMS.find((x) => x.id === S.at);
-  if (!i || i.done) return;
-  const text = (i.draft ?? i.reply).trim();
-  if (!text) { toast("回复是空的：写点什么，或者点「不回」", true); return; }
-  try {
-    await api("POST", `/api/review/${i.id}/approve`, { text });
-  } catch (e) { toast(advise(e) || "没交出去，再点一次", true); return; }
+// 确认发送（review.send）、不回（review.skip）：按钮和助手走同一条命令；页面上做的再记下你改了什么（人格学说话的样子）
+Commands.on("review.send", async (args) => {
+  const i = ITEMS.find((x) => x.id === Number(args.id));
+  if (!i || i.done) return "";
+  const text = String(args.text ?? i.draft ?? i.reply).trim();
+  if (!text) throw new Error("回复是空的：写点什么，或者点「不回」");
+  await Commands.server("review.send", { id: i.id, text });
   Growth.reviewed(i.reply, text, i.who);
   finish(i, { done: "sending", changed: text !== i.reply }, "交给助手去发了，发之前它会再核对一遍对象");
   load();
-}
-
-async function refuse(reason) {
-  const cur = ITEMS.find((x) => x.id === S.at);
-  if (!cur || cur.done) return;
-  try {
-    await api("POST", `/api/review/${cur.id}/reject`, { reason });
-  } catch (e) { toast(advise(e) || "没记上，再点一次", true); return; }
+  return "";
+});
+Commands.on("review.skip", async (args) => {
+  const cur = ITEMS.find((x) => x.id === Number(args.id));
+  if (!cur || cur.done) return "";
+  const reason = args.reason || "跳过";
+  await Commands.server("review.skip", { id: cur.id, reason });
   if (reason === "不像我") Growth.reviewed(cur.reply, null, cur.who);
   finish(cur, { done: "no", reason }, reason === "不像我" ? QUIPS.pick(QUIPS.notLikeMe) : `记下了：${reason}`);
-}
+  return "";
+});
+const send = () => { if (S.at != null) Commands.run("review.send", { id: S.at }).catch((e) => toast(advise(e) || e.message, true)); };
 
 $("#review-main").addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.tab) { S.tab = t.dataset.tab; S.refusing = false; render(); }
   else if (t.dataset.id) { S.at = Number(t.dataset.id); S.refusing = false; render(); }
-  else if (t.hasAttribute("data-send")) send();
   else if (t.hasAttribute("data-refuse")) { S.refusing = true; render(); }
   else if (t.hasAttribute("data-cancel")) { S.refusing = false; render(); }
   else if (t.hasAttribute("data-next")) move(1);
-  else if (t.dataset.reason) refuse(t.dataset.reason);
 });
 $("#review-main").addEventListener("input", (e) => {
   if (e.target.id !== "rv-reply") return;
@@ -158,5 +156,5 @@ function startTour() {
     { el: ".rv-acts", title: "发送或不回", body: "确认没问题就点确认发送。不想回就点不回，选一个原因，以后它会学着改。" },
   ], "cw.tour.review");
 }
-$("#btn-tour").addEventListener("click", startTour);
+Commands.on("page.tour", () => { startTour(); return ""; });
 if (!Tour.seen("cw.tour.review")) startTour();

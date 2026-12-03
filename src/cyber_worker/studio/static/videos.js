@@ -4,12 +4,14 @@
 "use strict";
 
 const R = { items: [], games: [], enabled: true, game: "", open: null,
-            videos: [], queue: [], pop: false, failed: new Set(), series: "",  // series：点开的那部剧（剧集文件夹名）
+            videos: [], queue: [], pop: false, failed: seenFailures(), series: "",  // series：点开的那部剧（剧集文件夹名）
             edits: [],  // 剪好的视频（助手自动剪辑的结果，user_data/edits）
             tab: (() => { try { const t = localStorage.getItem("cw.videoTab"); return t === "rec" || t === "cut" ? t : "dl"; } catch { return "dl"; } })() };
 // 三个标签：下载的视频（dl）/ 助手的录像（rec）/ 剪好的视频（cut），一次只看一块；记住上次看的那个
 
 const enc = (id) => id.split("/").map(encodeURIComponent).join("/");
+const kindOf = (it) => (it.cut ? "cut" : it.dl ? "dl" : "rec");
+const argsAttr = (o) => escapeHtml(JSON.stringify(o));  // data-args 里的 JSON
 const videoUrl = (it) => (it.cut ? `/api/edits/file/${enc(it.id)}` : it.dl ? `/api/videos/file/${enc(it.id)}` : `/api/recordings/video/${enc(it.id)}`);
 // 换过封面的带上换的时间：同一个地址浏览器会用缓存里的旧图
 const thumbUrl = (it) => (it.cut ? `/api/edits/thumb/${enc(it.id)}` : it.dl ? `/api/videos/thumb/${enc(it.id)}${it.cover_at ? `?v=${it.cover_at}` : ""}` : `/api/recordings/thumb/${enc(it.id)}`);
@@ -42,8 +44,8 @@ const fullTitle = (it) => (it.dl || it.round == null ? titleOf(it) : `${it.game}
 
 async function load() {
   const [r, v, c] = await Promise.all([api("GET", "/api/recordings"), api("GET", "/api/videos"),
-                                       api("GET", "/api/edits").catch(() => ({ items: [] }))]);
-  Object.assign(R, { items: r.items, games: r.games, enabled: r.enabled,
+                                       api("GET", "/api/edits").catch(() => ({ items: [] })), loadDisk()]);
+  Object.assign(R, { items: r.items, games: r.games, enabled: r.enabled, maxBytes: r.max_bytes || 0,
                      videos: v.items.map((x) => ({ ...x, dl: true })),
                      edits: c.items.map((x) => ({ ...x, dl: true, cut: true })) });
   takeQueue(v.queue);
@@ -57,7 +59,7 @@ function card(it, title) {
   const res = it.cut ? "" : resOf(it), part = watchedPart(it);
   const line = it.cut ? `<span class="vid-from">原片 ${clock(it.source_seconds)} · <em>剪掉 ${spanText(Math.max(0, Math.round(it.source_seconds || 0) - Math.round(it.seconds || 0)))}</em></span>`
     : `<span>${whenOf(it)}</span>`;
-  return `<button type="button" class="vid-card" data-open="${escapeHtml(it.id)}" data-dl="${it.dl ? 1 : ""}" data-cut="${it.cut ? 1 : ""}">
+  return `<button type="button" class="vid-card" data-command="video.play" data-args="${argsAttr({ id: it.id, kind: kindOf(it) })}">
       <span class="vid-thumb">${it.thumb ? `<img src="${thumbUrl(it)}" alt="" loading="lazy">` : ""}
         ${res ? `<span class="vid-res">${res}</span>` : ""}<span class="vid-dur">${clock(it.seconds)}</span>${part ? `<span class="vid-prog"><i style="width:${(part * 100).toFixed(1)}%"></i></span>` : ""}</span>
       <span class="vid-meta"><b title="${escapeHtml(title)}">${escapeHtml(title)}</b><span class="vid-line">${line}<span class="vid-size">${size(it.bytes)}</span></span></span>
@@ -75,11 +77,30 @@ function shelves() {
     if (!s) seen.set(it.series, s = { name: it.series, title: it.series_title || it.series, eps: [] }), out.push(s);
     s.eps.push(it);
   }
-  for (const s of seen.values()) s.eps.sort((a, b) => natural(a.id, b.id));
+  for (const s of seen.values()) s.eps.sort((a, b) => natural(a.id, b.id)), s.cut = sharedAffix(s.eps.map((it) => it.title));
   return out;
 }
-// 剧里的一集叫什么：去掉前面的剧名（「山野厨房 第2集」→「第2集」）
-const epName = (s, it) => it.title.startsWith(s.title) && it.title.length > s.title.length ? it.title.slice(s.title.length).trim() : it.title;
+// 一批标题共有的开头 / 结尾（网站加的「『中文｜在线观看』…… - 网站名」、剧名），只在空格、标点处切开
+const EDGE = /[\s\p{P}\p{S}]/u;
+const OPEN = /\p{Ps}|\p{Pi}/u, CLOSE = /\p{Pe}|\p{Pf}/u, WORDY = /[\p{L}\p{N}]/u;
+function sharedAffix(titles) {
+  if (titles.length < 2) return [0, 0];
+  const a = titles[0], minLen = Math.min(...titles.map((t) => t.length));
+  let pre = 0, suf = 0;
+  while (pre < minLen && titles.every((t) => t[pre] === a[pre])) pre++;
+  while (pre > 0 && (!EDGE.test(a[pre - 1]) || OPEN.test(a[pre - 1]))) pre--;  // 退到标点 / 空格后面，不停在左括号后
+  if (!WORDY.test(a.slice(0, pre))) pre = 0;  // 共有的只剩标点：不算
+  while (suf < minLen - pre && titles.every((t) => t[t.length - 1 - suf] === a[a.length - 1 - suf])) suf++;
+  while (suf > 0 && (!EDGE.test(a[a.length - suf]) || CLOSE.test(a[a.length - suf]))) suf--;  // 退到标点 / 空格前面，不从右括号起
+  if (!WORDY.test(a.slice(a.length - suf))) suf = 0;
+  return titles.every((t) => t.length - pre - suf >= 2) ? [pre, suf] : [0, 0];
+}
+// 剧里的一集叫什么：去掉各集共有的开头结尾（「山野厨房 第2集」→「第2集」），再去掉开头的剧名
+const SEP = /^[\s\-–—|｜·:：]+|[\s\-–—|｜·:：]+$/g;
+function epName(s, it) {
+  const [pre, suf] = s.cut || [0, 0], t = it.title.slice(pre, it.title.length - suf).replace(SEP, "") || it.title;
+  return t.startsWith(s.title) && t.length > s.title.length ? t.slice(s.title.length).replace(SEP, "") : t;
+}
 // 看到哪一集：最近看过的那集；看完了就是下一集。都没看过 = 第一集（fresh）
 function nowEp(s) {
   const watched = s.eps.map((it) => [it, watchOf(it)]).filter(([, w]) => w).sort((a, b) => b[1].at - a[1].at);
@@ -87,26 +108,31 @@ function nowEp(s) {
   const [it, w] = watched[0], next = s.eps[s.eps.indexOf(it) + 1];
   return w.done && next ? { it: next, fresh: false } : { it, fresh: false };
 }
+// 卡片上「看到哪一集」：集名短就写集名，裁不短（各集标题差得多）就写第几集；一行放不下末尾省略，悬停看全名
+const EP_NAME_MAX = 10;
+function atEp(s, it) {
+  const name = epName(s, it), short = name.length <= EP_NAME_MAX ? name : `第${s.eps.indexOf(it) + 1}集`;
+  return `<span class="vid-at" title="${escapeHtml(name)}">看到${escapeHtml(short)}</span>`;
+}
 function seriesCard(s) {
   const { it, fresh } = nowEp(s), part = watchedPart(it), res = resOf(s.eps[0]);
-  return `<button type="button" class="vid-card vid-stack" data-series="${escapeHtml(s.name)}">
+  return `<button type="button" class="vid-card vid-stack" data-ui="nav" data-series="${escapeHtml(s.name)}">
       <span class="vid-thumb">${s.eps[0].thumb ? `<img src="${thumbUrl(s.eps[0])}" alt="" loading="lazy">` : ""}
         ${res ? `<span class="vid-res">${res}</span>` : ""}<span class="vid-count">${icon("layers")}${s.eps.length} 集</span>
         ${part ? `<span class="vid-prog"><i style="width:${(part * 100).toFixed(1)}%"></i></span>` : ""}</span>
       <span class="vid-meta"><b title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</b><span class="vid-line">
-        <span>${fresh ? whenOf(s.eps[s.eps.length - 1]) : `看到${escapeHtml(epName(s, it))}`}</span><span class="vid-size">${totalSize(s.eps)}</span></span></span>
+        ${fresh ? `<span class="vid-at">${whenOf(s.eps[s.eps.length - 1])}</span>` : atEp(s, it)}<span class="vid-size">${totalSize(s.eps)}</span></span></span>
     </button>`;
 }
-// 点开的一部剧：一行「下载的视频 › 剧名 ｜ [N 集] [多大] [看到第几集]」，右边绿色「继续看」；点「下载的视频」回去。
-// 看到第几集的胶囊是绿的（和卡片进度条、继续看同一个绿），没看过就没有这一个。下面每集一张卡片
+// 点开的一部剧：一行「下载的视频 › 剧名 ｜ [N 集] [多大]」，右边绿色「继续看 某集」（太长截断，悬停看全名）；
+// 点「下载的视频」回去。下面每集一张卡片
 function seriesView(s) {
   const { it, fresh } = nowEp(s), ep = escapeHtml(epName(s, it));
-  const chips = [`${s.eps.length} 集`, totalSize(s.eps)].map((x) => `<span>${x}</span>`).join("")
-    + (fresh ? "" : `<span class="on">看到${ep}</span>`);
-  return `<div class="vid-crumb"><button type="button" class="vid-up" data-act="series-back">下载的视频</button>
+  const chips = [`${s.eps.length} 集`, totalSize(s.eps)].map((x) => `<span>${x}</span>`).join("");
+  return `<div class="vid-crumb"><button type="button" class="vid-up" data-ui="nav" data-act="series-back">下载的视频</button>
       <span class="vid-sep">${icon("chevron")}</span><h2 title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</h2>
       <span class="vid-bar-sep"></span><span class="vid-chips">${chips}</span><span class="grow"></span>
-      <button type="button" class="btn primary vid-cont" data-open="${escapeHtml(it.id)}" data-dl="1">${icon("play")}${fresh ? `从${ep}开始看` : `继续看${ep}`}</button></div>
+      <button type="button" class="btn primary vid-cont" data-command="video.play" data-args="${argsAttr({ id: it.id, kind: "dl" })}" title="${ep}">${icon("play")}<span>${fresh ? `从 ${ep} 开始看` : `继续看 ${ep}`}</span></button></div>
     <div class="vid-grid">${s.eps.map((x) => card(x, epName(s, x))).join("")}</div>`;
 }
 
@@ -114,7 +140,7 @@ function render() {
   const shown = R.items.filter((it) => !R.game || it.game === R.game);
   const days = [...new Set(shown.map((it) => it.day))];
   const chips = R.games.length > 1 ? `<div class="vid-filter" role="radiogroup" aria-label="按帮手筛选">
-      ${["", ...R.games].map((g) => `<button type="button" data-game="${escapeHtml(g)}" class="${R.game === g ? "on" : ""}">${g ? escapeHtml(g) : "全部"}</button>`).join("")}
+      ${["", ...R.games].map((g) => `<button type="button" data-ui="nav" data-game="${escapeHtml(g)}" class="${R.game === g ? "on" : ""}">${g ? escapeHtml(g) : "全部"}</button>`).join("")}
     </div>` : "";
   const empty = `<div class="vid-empty">${icon("video")}<b>还没有视频</b>
       <p class="muted">${R.enabled ? "点右上角「下载视频」贴个链接；助手干活时也会自动录下来" : "点右上角「下载视频」贴个链接；自动录像关着，在 设置 › 录像与直播 里打开"}</p></div>`;
@@ -128,19 +154,18 @@ function render() {
         ${shown.filter((it) => it.day === day).map((it) => card(it, R.games.length > 1 && !R.game ? fullTitle(it) : titleOf(it))).join("")}
       </div></section>`).join("")}` : none(R.enabled ? "还没有录像，助手干活时会自动录下来" : "还没有录像：自动录像关着，在 设置 › 录像与直播 里打开");
   const tab = R.tab === "rec" || R.tab === "cut" ? R.tab : "dl";
-  const meta = tab === "dl" ? `${shelf.length} 个 · 共 ${totalSize(R.videos)}` : tab === "cut" ? `${R.edits.length} 个 · 共 ${totalSize(R.edits)}`
-    : `${R.items.length} 个 · 共 ${totalSize(R.items)}`;
+  const meta = tabMeta(tab, shelf);  // videos-space.js
   const edited = R.edits.length ? `<div class="vid-grid">${R.edits.map((it) => card(it, it.title)).join("")}</div>`
     : none("还没有剪好的视频。跟助手说「把某个视频自动剪一下」，或者在视频的 ⋯ 里点「自动剪辑」，剪好的放在这里");
   const tabs = `<div class="vid-tabs"><div class="show-tabs" role="tablist" aria-label="看哪一块">
-      ${[["dl", "下载的视频"], ["rec", "助手的录像"], ["cut", "剪好的视频"]].map(([k, t]) => `<button type="button" role="tab"
+      ${[["dl", "下载的视频"], ["rec", "助手的录像"], ["cut", "剪好的视频"]].map(([k, t]) => `<button type="button" role="tab" data-command="video.tab" data-args='{"tab":"${k}"}'
         data-tab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${t}</button>`).join("")}</div>
       <span class="vid-meta">${meta}</span></div>`;
   // 点进一部剧：页面上只有这部剧的各集，标签收起（顶上一行「下载的视频 › 剧名」回去）
-  const content = open ? seriesView(open) : tabs + (tab === "dl" ? downloads : tab === "cut" ? edited : recordings);
+  const content = open ? seriesView(open) : tabs + diskBanner() + (tab === "dl" ? downloads : tab === "cut" ? edited : recordings);
   $("#vid-main").innerHTML = `<div class="apps-inner">
     <div class="apps-head"><div><h1>视频</h1></div><span class="grow"></span>
-      <span class="dl-wrap"><button type="button" class="btn primary dl-open" data-act="dl-open">${dlFace()}<span class="dl-fill" aria-hidden="true">${dlFace()}</span></button>
+      <span class="dl-wrap"><button type="button" class="btn primary dl-open" data-ui="toggle" data-act="dl-open">${dlFace()}<span class="dl-fill" aria-hidden="true">${dlFace()}</span></button>
         <div class="dl-pop" id="dl-pop" ${R.pop ? "" : "hidden"}></div></span></div>
     ${R.videos.length || R.items.length || R.edits.length ? content : empty}
   </div>`;
@@ -173,9 +198,23 @@ function dlButton(active) {
   btn.querySelectorAll(".dl-label").forEach((n) => { n.textContent = going ? "下载中" : "下载视频"; });
 }
 
+// 已经提示过的下载失败：记在本地，刷新、换页回来不再弹（失败项会一直留在队列里，直到下一批链接）
+function seenFailures() {
+  try { return new Set(JSON.parse(localStorage.getItem("cw.dlSeen")) || []); } catch { return new Set(); }
+}
+
 function takeQueue(queue) {
+  let fresh = false;
   for (const q of queue) {  // 这一批里新失败的：说一声（弹窗关着也知道）
-    if (q.status === "failed" && !R.failed.has(q.id)) { R.failed.add(q.id); toast(`${q.name}：${q.error}`, true); }
+    if (q.status === "failed" && !R.failed.has(q.id)) {
+      R.failed.add(q.id); fresh = true;
+      if (q.nospace) noSpace(q); else toast(`${q.name}：${q.error}`, true);  // 放不下：拦一下，能直接去挑几个删
+    }
+  }
+  if (fresh || R.failed.size) {  // 只留队列里还在的，不越攒越多
+    const ids = new Set(queue.map((q) => q.id));
+    R.failed = new Set([...R.failed].filter((id) => ids.has(id)));
+    try { localStorage.setItem("cw.dlSeen", JSON.stringify([...R.failed])); } catch {}
   }
   R.queue = queue;
   for (const q of queue) {  // 在这里贴的链接，网页里有好几个视频：弹窗关着也打开，让你挑（助手下的在聊天里挑）
@@ -201,8 +240,8 @@ function statusRow(q) {
     : q.status === "running" ? (q.total ? `<b>${pct}%</b> · ` : "") + escapeHtml([who, sizes, left].filter(Boolean).join(" · "))
     : q.status === "failed" ? `<span class="bad">${escapeHtml(q.error || "没下成")}</span>`
     : escapeHtml([who, q.host, q.status === "stopped" ? "已停下" : "排队中"].filter(Boolean).join(" · "));
-  const act = ACTIVE.has(q.status) ? `<button type="button" class="dl-act" data-stop="${q.id}" title="${q.status === "running" ? "停下" : "移除"}">${icon(q.status === "running" ? "stop" : "x")}</button>`
-    : q.status === "done" ? `<button type="button" class="dl-act" data-reveal="${escapeHtml(q.file)}" title="在文件夹中显示">${icon("folder")}</button>` : "";
+  const act = ACTIVE.has(q.status) ? `<button type="button" class="dl-act" data-command="video.stop" data-args="${argsAttr({ id: q.id })}" title="${q.status === "running" ? "停下" : "移除"}">${icon(q.status === "running" ? "stop" : "x")}</button>`
+    : q.status === "done" ? `<button type="button" class="dl-act" data-command="video.reveal" data-args="${argsAttr({ id: q.file })}" title="在文件夹中显示">${icon("folder")}</button>` : "";
   return `<div class="dl-it${q.status === "running" ? " going" : ""}" style="--p:${pct}%"><span class="dl-lead"><span class="dl-ft">MP4</span></span><div class="dl-n"><b title="${escapeHtml(q.url)}">${escapeHtml(q.name)}</b>
       <small>${sub}</small></div>${act ? `<div class="dl-acts">${act}</div>` : ""}${q.status === "done" ? `<span class="dl-ok">下好了</span>` : ""}</div>`;
 }
@@ -213,8 +252,8 @@ function recentRow(it) {
   try { host = it.url ? new URL(it.url).hostname : ""; } catch { host = ""; }
   return `<div class="dl-it"><span class="dl-lead">${lead}</span><div class="dl-n"><b>${escapeHtml(it.title)}</b>
       <small>${escapeHtml([host, whenOf(it)].filter(Boolean).join(" · "))}</small></div>
-    <div class="dl-acts">${it.url ? `<button type="button" class="dl-act" data-again="${escapeHtml(it.url)}" title="再下一次">${icon("refresh")}</button>` : ""}
-      <button type="button" class="dl-act" data-reveal="${escapeHtml(it.id)}" title="在文件夹中显示">${icon("folder")}</button></div></div>`;
+    <div class="dl-acts">${it.url ? `<button type="button" class="dl-act" data-command="video.download" data-args="${argsAttr({ url: it.url })}" title="再下一次">${icon("refresh")}</button>` : ""}
+      <button type="button" class="dl-act" data-command="video.reveal" data-args="${argsAttr({ id: it.id })}" title="在文件夹中显示">${icon("folder")}</button></div></div>`;
 }
 
 // 弹窗分两块：上面输入框（重画页面时不动，打到一半的字不丢），下面列表（正在下的这一批，或最近下过的）
@@ -225,7 +264,7 @@ function renderPop(full) {
   if (full || !pop.querySelector(".dl-list")) {
     const draft = R.draft || "";
     pop.innerHTML = `<div class="dl-in">${icon("link")}<input id="dl-text" type="text" placeholder="粘贴视频链接，回车就下" spellcheck="false" autocomplete="off" value="${escapeHtml(draft)}">
-        <button type="button" class="dl-go" data-act="dl-go" title="下载">${icon("download")}</button></div>
+        <button type="button" class="dl-go" data-command="video.download" title="下载">${icon("download")}</button></div>
       <div class="dl-list"></div>`;
     hydrateIcons(pop);
   }
@@ -236,7 +275,7 @@ function renderPop(full) {
     const done = R.queue.filter((q) => q.status === "done").length;  // 同时下几个：数下好了几个
     const head = active.some((q) => q.status !== "choose")  // 只是在等你挑：不显示「下载中」那一行
       ? `<div class="dl-lh"><span>下载中 · 已好 ${done} / ${R.queue.length}</span>
-        <button type="button" class="linkish" data-act="dl-stop-all">全部停下</button></div>` : "";
+        <button type="button" class="linkish" data-command="video.stop">全部停下</button></div>` : "";
     list.innerHTML = head + R.queue.map(statusRow).join("");
   } else {
     const recent = R.videos.slice(0, 5);
@@ -255,9 +294,8 @@ function openPop(on) {
 const oneLink = (text) => (text || "").trim().split(/\s+/).filter(Boolean).slice(0, 1);
 
 async function startDownload(urls) {
-  if (!urls.length) return toast("先贴一个视频链接", true);
-  const r = await attempt(() => api("POST", "/api/videos/download", { urls }));
-  if (!r) return;
+  if (!urls.length) throw new Error("先贴一个视频链接");
+  await Commands.server("video.download", { url: urls[0] });
   R.draft = "";
   const box = $("#dl-text");
   if (box) box.value = "";
@@ -272,7 +310,7 @@ async function refreshVideos() {
     const before = R.videos.map((x) => x.id + x.shots).join("|");
     R.videos = v.items.map((x) => ({ ...x, dl: true }));
     takeQueue(v.queue);
-    if (R.videos.map((x) => x.id + x.shots).join("|") !== before) render(); else renderPop(false);
+    if (R.videos.map((x) => x.id + x.shots).join("|") !== before) { await loadDisk(); render(); } else renderPop(false);
   })();
   try { await refreshing; } finally { refreshing = null; }
 }
@@ -285,7 +323,7 @@ function marksHtml(it) {
   const marks = (it.marks || []).filter((m) => HIGHLIGHTS.has(m.kind));
   if (!it.seconds || !marks.length) return "";
   return `<div class="vid-marks">${marks.map((m) =>
-    `<button type="button" class="vid-mark" style="left:${(100 * m.t / it.seconds).toFixed(2)}%"
+    `<button type="button" class="vid-mark" data-ui="view" style="left:${(100 * m.t / it.seconds).toFixed(2)}%"
        data-seek="${m.t}" title="${escapeHtml(`${clock(m.t)} ${m.text || ""}`)}"></button>`).join("")}</div>`;
 }
 
@@ -348,23 +386,31 @@ function traceSide(dlg, it, v) {
   const rate = (v) => (v == null ? "<b>—</b>" : `<b>${v}</b> tok/s`);
   const more = (s, i) => `<div class="tr-more">想了 <b>${secs(s.think_s)}</b> · 动手 <b>${secs(s.act_s)}</b>
     <br>读提示 ${rate(s.pre)} · 出字 ${rate(s.dec)}
-    ${s.prompts ? `<button type="button" class="tr-link" data-prompts="${i}">看发给模型的完整内容 ›</button>` : ""}</div>`;
-  const row = (s, i) => `<div class="tr-row${s.t == null ? " pre" : ""}${s.ok ? "" : " bad"}${i === open ? " open" : ""}" data-i="${i}" role="button" tabindex="0">
+    ${s.prompts ? `<button type="button" class="tr-link" data-ui="view" data-prompts="${i}">看发给模型的完整内容 ›</button>` : ""}</div>`;
+  const row = (s, i) => `<div class="tr-row${s.t == null ? " pre" : ""}${s.ok ? "" : " bad"}${i === open ? " open" : ""}" data-i="${i}" data-ui="view" role="button" tabindex="0">
     <span class="tm">${s.t == null ? "" : clock(s.t)}</span><span class="dd">${escapeHtml(s.did)}</span><span class="sec">${secs(total(s))}</span>
     ${s.think ? `<span class="th">${escapeHtml(s.think)}</span>` : ""}${i === open ? more(s, i) : ""}</div>`;
+  // 干活时你说的（插话、闲话）：照助手窗思考链里插话那一行，按录像里的时刻排在步骤中间，下面灰字是回的那句
+  const ta = () => ({ 男: "他", 女: "她" })[Growth.load()?.gender] || "它";
+  const sayRow = (x, k) => `<div class="tr-row tr-you" data-k="${k}" data-ui="view" role="button" tabindex="0">
+    <span class="tm">${x.t == null ? "" : clock(x.t)}</span><span class="dd">${icon("chat")}<span>你：${escapeHtml(x.text)}</span></span><span class="sec"></span>
+    ${x.reply ? `<span class="th">${ta()}：${replyHtml(x.reply, x.sticker, "tr-stk")}</span>` : ""}</div>`;
   const list = () => {
-    let h = "", before = false;
+    let h = "", before = false, k = 0;
+    const talk = tr.talk || [];
+    const said = (upTo) => { while (k < talk.length && (talk[k].t == null || (upTo != null && talk[k].t < upTo))) { h += sayRow(talk[k], k); k++; } };
     tr.steps.forEach((s, i) => {
       if (s.t == null && !before && i === 0) { h += `<div class="tr-sep">录像开始前（在后台做的）</div>`; before = true; }
-      if (s.t != null && before) { h += `<div class="tr-sep">录像里</div>`; before = false; }
+      if (s.t != null && before) { said(null); h += `<div class="tr-sep">录像里</div>`; before = false; }
+      if (s.t != null) said(s.t);
       h += row(s, i);
     });
+    while (k < talk.length) { h += sayRow(talk[k], k); k++; }
     return h;
   };
   const sum = () => { const t = tr.steps.reduce((a, s) => a + total(s), 0); return `${tr.steps.length} 步 · ${t >= 60 ? `${Math.floor(t / 60)} 分 ` : ""}${Math.round(t % 60)} 秒`; };
   const draw = () => {
-    const talk = tr.talk.map((x) => `<div class="tr-talk"><em>${x.q ? "回答它的问题" : "做到一半插了一句"}</em><span>${escapeHtml(x.text)}</span></div>`).join("");
-    aside.innerHTML = `<div class="tr-h">过程<small>${sum()}</small></div><div class="tr-ask">${escapeHtml(tr.text)}</div>${talk}
+    aside.innerHTML = `<div class="tr-h">过程<small>${sum()}</small></div><div class="tr-ask">${escapeHtml(tr.text)}</div>
       <div class="tr-list">${list()}</div>${tr.answer ? `<div class="tr-ans"><b>${tr.status === "failed" ? "没做成" : "回答"}</b>${escapeHtml(tr.answer)}</div>` : ""}`;
     cur = -2;
     mark(true);
@@ -374,16 +420,20 @@ function traceSide(dlg, it, v) {
     if (!tr) return;
     const now = v.currentTime;
     const at = tr.steps.reduce((k, s, i) => (s.t != null && s.t <= now + 0.05 ? i : k), -1);
-    if (at === cur) return;
-    cur = at;
-    aside.querySelectorAll(".tr-row").forEach((r) => r.classList.toggle("on", Number(r.dataset.i) === at));
-    dlg.querySelectorAll(".tr-tick").forEach((t) => t.classList.toggle("on", Number(t.dataset.i) === at));
+    // 你说的那句在这一步之后、还没到下一步：亮它（键 "k3"），不亮步骤
+    const st = at >= 0 ? tr.steps[at].t : -1;
+    const sk = (tr.talk || []).reduce((k, x, n) => (x.t != null && x.t <= now + 0.05 && x.t >= st ? n : k), -1);
+    const key = sk >= 0 ? `k${sk}` : at;
+    if (key === cur) return;
+    cur = key;
+    aside.querySelectorAll(".tr-row").forEach((r) => r.classList.toggle("on", sk >= 0 ? r.dataset.k === String(sk) : r.dataset.i !== undefined && Number(r.dataset.i) === at));
+    dlg.querySelectorAll(".tr-tick").forEach((t) => t.classList.toggle("on", sk < 0 && Number(t.dataset.i) === at));
     const l = aside.querySelector(".tr-list"), on = aside.querySelector(".tr-row.on");
     if (l && on && (scroll || !l.matches(":hover"))) l.scrollTo({ top: on.offsetTop - l.offsetTop - l.clientHeight / 2 + on.offsetHeight / 2, behavior: scroll ? "auto" : "smooth" });
   };
   const ticks = () => {
     const dur = v.duration || it.seconds || 0, track = dlg.querySelector(".vid-track");
-    track.querySelectorAll(".tr-tick").forEach((t) => t.remove());
+    track.querySelectorAll(".tr-tick").forEach((t) => t.remove());  // 步骤刻度和你说话的标记
     if (!dur) return;
     tr.steps.forEach((s, i) => {
       if (s.t == null || s.t > dur) return;
@@ -393,13 +443,31 @@ function traceSide(dlg, it, v) {
       t.style.left = `${(100 * s.t / dur).toFixed(2)}%`;
       track.append(t);
     });
+    // 你说话的地方（开始打字那一刻）：进度条上一道橙黄竖线 + 上方一个聊天小气泡，鼠标放上去看说了什么，点它跳过去
+    (tr.talk || []).forEach((x) => {
+      if (x.t == null || x.t > dur) return;
+      const line = document.createElement("i");
+      line.className = "tr-tick tr-say-line";
+      line.style.left = `${(100 * x.t / dur).toFixed(2)}%`;
+      track.append(line);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.ui = "view";
+      b.className = "tr-tick tr-say";
+      b.title = `你：${x.text}`;
+      b.innerHTML = icon("chat");
+      b.style.left = `${(100 * x.t / dur).toFixed(2)}%`;
+      ["pointerdown", "mousedown"].forEach((ev) => b.addEventListener(ev, (e) => e.stopPropagation()));  // 不当成拖进度条
+      b.addEventListener("click", (e) => { e.stopPropagation(); v.currentTime = x.t; v.play(); });
+      track.append(b);
+    });
     cur = -2; mark(false);
   };
   // 调试模式记下的：这一步发给模型的全文和模型回的原话（一步里问了几次就有几份）
   const textOf = (c) => (Array.isArray(c) ? c.map((p) => (p.type === "text" ? p.text : "[图片]")).join("\n") : String(c ?? ""));
   const showPrompts = async (i) => {
     const s = tr.steps[i];
-    aside.innerHTML = `<div class="tr-back"><button type="button" class="icon-btn" data-back title="回到过程">‹</button>第 ${i + 1} 步 · ${escapeHtml(s.did)}</div><div class="tr-code">正在读取…</div>`;
+    aside.innerHTML = `<div class="tr-back"><button type="button" class="icon-btn" data-ui="nav" data-back title="回到过程">‹</button>第 ${i + 1} 步 · ${escapeHtml(s.did)}</div><div class="tr-code">正在读取…</div>`;
     let got;
     try { got = await api("GET", `/api/recordings/prompts/${enc(it.id)}?step=${i}`); } catch (e) { aside.querySelector(".tr-code").textContent = e.message; return; }
     const asks = got.exchanges || [];
@@ -410,7 +478,7 @@ function traceSide(dlg, it, v) {
       aside.querySelectorAll(".tr-tabs button").forEach((b, n) => b.classList.toggle("on", n === k));
       aside.querySelector(".tr-code").textContent = k ? said : sent;
     };
-    aside.querySelector(".tr-back").insertAdjacentHTML("afterend", `<div class="tr-tabs"><button type="button" class="on">发给模型的</button><button type="button">模型回的</button>${tokens ? `<small>${tokens.toLocaleString()} 词元</small>` : ""}</div>`);
+    aside.querySelector(".tr-back").insertAdjacentHTML("afterend", `<div class="tr-tabs"><button type="button" data-ui="nav" class="on">发给模型的</button><button type="button" data-ui="nav">模型回的</button>${tokens ? `<small>${tokens.toLocaleString()} 词元</small>` : ""}</div>`);
     aside.querySelectorAll(".tr-tabs button").forEach((b, n) => b.addEventListener("click", () => tab(n)));
     tab(0);
   };
@@ -420,6 +488,12 @@ function traceSide(dlg, it, v) {
     if (p) { showPrompts(Number(p.dataset.prompts)); return; }
     const r = e.target.closest(".tr-row");
     if (!r || e.target.closest(".tr-more")) return;
+    if (String(getSelection()).trim()) return;  // 拖着选了字（要复制）：不当成点这一行
+    if (r.dataset.k !== undefined) {  // 你说的那句：跳到那一刻
+      const x = tr.talk[Number(r.dataset.k)];
+      if (x?.t != null) { v.currentTime = x.t; v.play(); }
+      return;
+    }
     const i = Number(r.dataset.i), s = tr.steps[i];
     open = open === i ? -1 : i;  // 点一下展开这一步的用时，再点收起
     if (s.t != null) { v.currentTime = s.t; v.play(); }
@@ -449,29 +523,34 @@ function openPlayer(it, at) {
   // 窗口按视频自己的比例：画面铺满，竖屏视频就是窄高的窗口；拿到真实尺寸再校一次
   const fit = (w, h) => { if (w > 0 && h > 0) dlg.style.setProperty("--ar", (w / h).toFixed(4)); };
   if (it.width > 0 && it.height > 0) fit(it.width, it.height); else fit(16, 9);  // 缺一个就先按 16:9
+  // 菜单里的都是命令（和助手说的走同一条）；改名是原地变输入框，存的时候才改
+  const one = argsAttr({ id: it.id }), both = argsAttr({ id: it.id, kind: kindOf(it) });
+  const domain = it.cut ? "edit" : it.dl ? "video" : "recording";
   dlg.innerHTML = `<div class="vid-head"><b title="${escapeHtml(fullTitle(it))}">${escapeHtml(fullTitle(it))}</b><span class="grow"></span>
-      ${it.dl ? "" : `<button type="button" class="btn primary" data-act="share">分享</button>`}
-      <span class="vid-more-wrap"><button type="button" class="icon-btn" data-act="more" title="更多" aria-haspopup="menu">${icon("more")}</button>
+      ${it.dl ? "" : `<button type="button" class="btn primary" data-command="recording.share" data-args="${one}">分享</button>`}
+      <span class="vid-more-wrap"><button type="button" class="icon-btn" data-ui="toggle" data-act="more" title="更多" aria-haspopup="menu">${icon("more")}</button>
         <div class="menu vid-menu" role="menu" hidden>
-          ${it.cut ? `<button type="button" role="menuitem" data-act="review">核对剪了哪里</button>`
-    : `<button type="button" role="menuitem" data-act="autocut">自动剪辑</button>`}
-          <button type="button" role="menuitem" data-act="reveal">在文件夹中显示</button>
-          ${it.dl && !it.cut ? `<button type="button" role="menuitem" data-act="rename">重命名</button>` : ""}
-          <button type="button" role="menuitem" data-act="delete" class="danger">删除</button>
+          ${it.cut ? `<button type="button" role="menuitem" data-command="edit.review" data-args="${one}">核对剪了哪里</button>`
+    : `${it.shots ? `<button type="button" role="menuitem" data-command="video.shots" data-args="${one}">看分镜和文字稿</button>`
+      : `<button type="button" role="menuitem" data-command="video.analyse" data-args="${both}">视频分析</button>`}
+          <button type="button" role="menuitem" data-command="video.autocut" data-args="${both}">自动剪辑</button>`}
+          <button type="button" role="menuitem" data-command="${domain}.reveal" data-args="${one}">在文件夹中显示</button>
+          ${it.dl && !it.cut ? `<button type="button" role="menuitem" data-ui="input" data-act="rename">重命名</button>` : ""}
+          <button type="button" role="menuitem" data-command="${domain}.delete" data-args="${one}" data-confirm="确认删除？" class="danger">删除</button>
         </div></span>
-      <button type="button" class="icon-btn" data-act="close" title="关闭 (Esc)">${icon("x")}</button></div>
+      <button type="button" class="icon-btn" data-ui="close" data-act="close" title="关闭 (Esc)">${icon("x")}</button></div>
     <div class="vid-body"><div class="vid-stage"><video src="${videoUrl(it)}" autoplay playsinline></video><span class="vid-flash" hidden></span><span class="vid-resume" hidden></span></div>
     <div class="vid-bar">
-      <button type="button" class="icon-btn" data-act="play" title="播放 / 暂停（空格）">${icon("pause-solid")}</button>
-      ${nx ? `<button type="button" class="icon-btn" data-act="next" title="下一集：${escapeHtml(epName(shelf, nx))}（Shift + N）">${icon("next-solid")}</button>` : ""}
+      <button type="button" class="icon-btn" data-ui="view" data-act="play" title="播放 / 暂停（空格）">${icon("pause-solid")}</button>
+      ${nx ? `<button type="button" class="icon-btn" data-ui="view" data-act="next" title="下一集：${escapeHtml(epName(shelf, nx))}（Shift + N）">${icon("next-solid")}</button>` : ""}
       <div class="vid-track" data-act="track"><i class="vid-fill"></i>${it.dl ? "" : marksHtml(it)}</div>
       <span class="vid-time">0:00 / ${clock(it.seconds)}</span>
-      <span class="vid-rate-wrap"><button type="button" class="vid-rate" data-act="rate" title="倍速（< >）" aria-haspopup="menu">1×</button>
+      <span class="vid-rate-wrap"><button type="button" class="vid-rate" data-ui="view" data-act="rate" title="倍速（< >）" aria-haspopup="menu">1×</button>
         <div class="menu vid-menu vid-rates" role="menu" hidden>${RATES.map((r) =>
-          `<button type="button" role="menuitemradio" data-rate="${r}">${r}×</button>`).join("")}</div></span>
-      <span class="vid-vol"><button type="button" class="icon-btn" data-act="mute" title="静音（M），↑ ↓ 或在画面上滚动调音量">${icon("volume-solid")}</button>
+          `<button type="button" role="menuitemradio" data-ui="view" data-rate="${r}">${r}×</button>`).join("")}</div></span>
+      <span class="vid-vol"><button type="button" class="icon-btn" data-ui="view" data-act="mute" title="静音（M），↑ ↓ 或在画面上滚动调音量">${icon("volume-solid")}</button>
         <span class="vid-vpop"><span class="vid-vbox"><b class="vid-vnum">100</b><span class="vid-vtrack" data-act="volume"><i></i><b></b></span></span></span></span>
-      <button type="button" class="icon-btn" data-act="full" title="全屏（F）">${icon("fullscreen")}</button>
+      <button type="button" class="icon-btn" data-ui="view" data-act="full" title="全屏（F）">${icon("fullscreen")}</button>
     </div></div>`;
   document.body.append(dlg);
   hydrateIcons(dlg);
@@ -557,7 +636,7 @@ function openPlayer(it, at) {
     const w = watchOf(it);
     if (!w || w.done || w.t >= v.duration * DONE_AT) return;
     v.currentTime = w.t;
-    resume.innerHTML = `已从 ${clock(w.t)} 继续<button type="button" data-act="restart">从头看</button>`;
+    resume.innerHTML = `已从 ${clock(w.t)} 继续<button type="button" data-ui="view" data-act="restart">从头看</button>`;
     resume.hidden = false;
     resumeTimer = setTimeout(() => { resume.hidden = true; }, 5000);
   };
@@ -637,6 +716,11 @@ function openPlayer(it, at) {
       v.play();
       return;
     }
+    const cmd = e.target.closest("[data-command]");
+    if (cmd) {  // 命令由页面上的 Commands 做；要点两次的（删除）第一次点了菜单留着
+      if (!cmd.dataset.confirm || cmd.dataset.armed) menu.hidden = true;
+      return;
+    }
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act !== "more" && clickedOutside(e, ".vid-menu")) menu.hidden = true;
     if (act !== "rate" && clickedOutside(e, ".vid-rates")) rates.hidden = true;
@@ -654,20 +738,7 @@ function openPlayer(it, at) {
     if (act === "close") dlg.close();
     if (act === "next") goNext();
     if (act === "full") full();
-    if (act === "share") { dlg.close(); openShare(it); }
-    const base = it.cut ? "/api/edits" : it.dl ? "/api/videos" : "/api/recordings";
-    // 自动剪辑：替你跟助手说一句，剪的过程和结果在聊天里；剪好的放进「剪好的视频」。
-    // 说文件位置不说标题：录像的标题是当时任务的原话（「打开 http://…」），模型会当成要做的事
-    if (act === "autocut") { menu.hidden = true; dlg.close(); window.Assistant?.say(it.path ? `把这个视频自动剪一下：${it.path}` : `把「${fullTitle(it)}」自动剪一下`); }
-    if (act === "review") { menu.hidden = true; dlg.close(); window.EditReview?.open(it.id); }
-    if (act === "reveal") { menu.hidden = true; attempt(() => api("POST", `${base}/reveal`, { id: it.id })); }
     if (act === "rename") { menu.hidden = true; renameIn(dlg, it, v); }
-    if (act === "delete") confirmClick(e.target.closest("button"), "确认删除？", async () => {
-      await attempt(() => api("DELETE", `${base}/${enc(it.id)}`));
-      dlg.close();
-      toast(it.cut ? "已删除剪好的视频（原片没动）" : it.dl ? "已删除这个视频" : "已删除这段录像");
-      attempt(load);
-    });
   });
   dlg.showModal();
   stageBox.tabIndex = -1;  // 打开时焦点放在画面上，不落到第一个按钮（⋯）上
@@ -723,24 +794,25 @@ function openShare(it) {
   const dlg = document.createElement("dialog");
   dlg.className = "vid-dialog vid-share";
   const seg = (name, list, cur) => `<div class="seg" role="radiogroup" aria-label="${name}">${list.map(([k, label]) =>
-    `<button type="button" data-${name}="${k}" class="${cur === k ? "on" : ""}">${label}</button>`).join("")}</div>`;
+    `<button type="button" data-ui="pick" data-${name}="${k}" class="${cur === k ? "on" : ""}">${label}</button>`).join("")}</div>`;
   const draw = () => {
     dlg.innerHTML = `<div class="vid-head"><b>分享这段录像</b><span class="grow"></span>
-        <button type="button" class="icon-btn" data-act="close" title="关闭 (Esc)">${icon("x")}</button></div>
+        <button type="button" class="icon-btn" data-ui="close" data-act="close" title="关闭 (Esc)">${icon("x")}</button></div>
       <div class="vid-share-body">
         <div class="vid-stage">${it.thumb ? `<img src="${thumbUrl(it)}" alt="">` : ""}</div>
         <div class="vid-share-side">
           <label class="vid-field"><span>片段</span>${seg("clip", CLIPS, share.clip)}</label>
           <label class="vid-field"><span>清晰度</span>${seg("height", QUALITY, share.height)}</label>
-          <button type="button" class="btn primary vid-go" data-act="export" ${share.busy ? "disabled" : ""}>${share.busy ? "正在导出…" : "导出视频"}</button>
+          <button type="button" class="btn primary vid-go" data-command="recording.export" data-args="${argsAttr({ id: it.id, clip: share.clip, height: share.height })}" ${share.busy ? "disabled" : ""}>${share.busy ? "正在导出…" : "导出视频"}</button>
           ${share.done ? `<p class="vid-done">${icon("check")}已导出「${escapeHtml(share.done.name)}」
-             <button type="button" class="linkish" data-act="show">在文件夹中显示</button></p>`
+             <button type="button" class="linkish" data-command="recording.reveal" data-args="${argsAttr({ path: share.done.path })}">在文件夹中显示</button></p>`
             : `<small class="muted">导出到项目的导出文件夹，原录像不变</small>`}
         </div>
       </div>`;
     hydrateIcons(dlg);
   };
   draw();
+  Object.assign(dlg, { share, draw });  // 「导出视频」这条命令在页面上做时要用（正在导出、导出好了）
   document.body.append(dlg);
   dlg.addEventListener("close", () => dlg.remove());
   dlg.addEventListener("click", async (e) => {
@@ -749,23 +821,23 @@ function openShare(it) {
     if (!b) return;
     if (b.dataset.clip) { share.clip = b.dataset.clip; share.done = null; return draw(); }
     if (b.dataset.height) { share.height = Number(b.dataset.height); share.done = null; return draw(); }
-    const act = b.dataset.act;
-    if (act === "close") dlg.close();
-    if (act === "show" && share.done) attempt(() => api("POST", "/api/recordings/reveal-file", { path: share.done.path }));
-    if (act === "export" && !share.busy) {
-      share.busy = true;
-      draw();
-      try {
-        share.done = await api("POST", "/api/recordings/export", { id: it.id, clip: share.clip, height: share.height });
-      } catch (err) {
-        toast(err.message, true);
-      }
-      share.busy = false;
-      draw();
-    }
+    if (b.dataset.act === "close") dlg.close();
   });
   dlg.showModal();
 }
+
+// 导出视频：在分享窗口里点的，转圈、导好了说一声在哪；别处（助手）直接导
+Commands.on("recording.export", async (args, el) => {
+  const dlg = el?.closest(".vid-share");
+  if (!dlg) return Commands.server("recording.export", args);
+  if (dlg.share.busy) return "";
+  dlg.share.busy = true;
+  dlg.draw();
+  try { dlg.share.done = (await Commands.call("recording.export", args)).data; } catch (err) { toast(err.message, true); }
+  dlg.share.busy = false;
+  dlg.draw();
+  return "";
+});
 
 function closeDialogs() {
   $$("dialog.vid-dialog").forEach((d) => d.open && d.close());
@@ -776,7 +848,9 @@ function closeDialogs() {
 $("#vid-main").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   const act = b?.dataset.act;
+  if (b?.dataset.command) return;  // 命令由 Commands 做
   if (act === "dl-open") return openPop(!R.pop);
+  if (spaceClick(act)) return;
   const pickBox = e.target.closest("[data-pick-id]");
   if (pickBox) {
     const q = R.queue.find((x) => x.id === pickBox.dataset.pickId);
@@ -786,34 +860,18 @@ $("#vid-main").addEventListener("click", (e) => {
     if (got) { R.picks[q.id] = got; renderPop(false); }
     return;
   }
-  if (act === "dl-go") return startDownload(oneLink($("#dl-text")?.value));
   if (act === "series-back") { R.series = ""; return render(); }
   const sb = e.target.closest("[data-series]");
   if (sb) { R.series = sb.dataset.series; render(); return scrollTo({ top: 0 }); }
-  if (act === "dl-stop-all") return attempt(() => api("POST", "/api/videos/stop", {}));
-  if (b?.dataset.stop) return attempt(() => api("POST", "/api/videos/stop", { id: b.dataset.stop }));
-  if (b?.dataset.again) return startDownload([b.dataset.again]);
-  if (b?.dataset.reveal) return attempt(() => api("POST", "/api/videos/reveal", { id: b.dataset.reveal }));
-  const t = e.target.closest("[data-tab]");
-  if (t) {
-    R.tab = t.dataset.tab;
-    try { localStorage.setItem("cw.videoTab", R.tab); } catch { /* 记不住：下次默认看下载的视频 */ }
-    return render();
-  }
   const g = e.target.closest("[data-game]");
   if (g) { R.game = g.dataset.game; return render(); }
-  const card = e.target.closest("[data-open]");
-  if (card) {
-    const it = (card.dataset.cut ? R.edits : card.dataset.dl ? R.videos : R.items).find((x) => x.id === card.dataset.open);
-    if (it) openPlayer(it);
-  }
 });
 
 $("#vid-main").addEventListener("input", (e) => { if (e.target.id === "dl-text") R.draft = e.target.value; });
 $("#vid-main").addEventListener("keydown", (e) => {
   if (e.target.id === "dl-text" && e.key === "Enter" && !e.isComposing) {
     e.preventDefault();
-    startDownload(oneLink(e.target.value));
+    Commands.run("video.download", {}).catch((err) => toast(err.message, true));
   }
 });
 document.addEventListener("keydown", (e) => {
@@ -830,7 +888,10 @@ connectEvents((ev) => {
   if (ev.type === "edits") attempt(load);  // 助手剪好了一个：「剪好的视频」里马上有
 });
 
-$("#btn-tour").addEventListener("click", () => toast("右上角「下载视频」贴链接就能下；点一个视频就能播放，录像还能分享带水印的片段", "info"));
+Commands.on("page.tour", () => {
+  toast("右上角「下载视频」贴链接就能下；点一个视频就能播放，录像还能分享带水印的片段", "info");
+  return "在页面上提示了怎么用";
+});
 
 // 从某个视频文件夹的某一秒开始放：图片查看器在视频页直接发事件，在别的页面跳过来带 ?play=文件夹&t=秒
 function playFolder(folder, at) {
@@ -856,6 +917,11 @@ attempt(async () => {
     try { localStorage.setItem("cw.videoTab", R.tab); } catch { /* 记不住就算了 */ }
     history.replaceState(null, "", location.pathname);
     render();
+  }
+  if (q.has("clean")) {  // 助手提醒磁盘快满，点了气泡过来：直接挑几个删
+    history.replaceState(null, "", location.pathname);
+    pickToDelete();
+    return;
   }
   if (q.has("edit")) {  // 聊天里自动剪辑卡片的「看剪后的」：切到「剪好的视频」并打开它
     history.replaceState(null, "", location.pathname);

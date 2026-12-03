@@ -10,7 +10,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cyber_worker.flow.media import library, parse_service
+from cyber_worker.flow.agent.tools.media import video_card
+from cyber_worker.flow.media import disk, library, parse_service
 from cyber_worker.flow.media.cover import shot_cover
 from cyber_worker.flow.media.download_queue import DownloadQueue
 from cyber_worker.flow.media.library import MEDIA_EXT
@@ -37,7 +38,7 @@ def queue_of(request: Request) -> DownloadQueue:
     return queue_for(studio(request))
 
 
-def _resolve(request: Request, name: str) -> Path:
+def resolve(request: Request, name: str) -> Path:
     root = root_of(request).resolve()
     path = (root / name).resolve()
     if not library.in_library(root, path) or path.suffix.lower() not in MEDIA_EXT or not path.exists():
@@ -77,6 +78,13 @@ def list_videos(request: Request):
     items = [_item(v) for v in library.videos(root)]
     items.sort(key=lambda x: x["at"], reverse=True)
     return {"items": items, "queue": queue_of(request).snapshot()}
+
+
+@router.get("/storage")
+def storage(request: Request):
+    """视频放的那块磁盘还剩多少：level ok / low / full（页面上露出磁盘那一段、快满时提醒）。"""
+    left, total = disk.usage(root_of(request))
+    return {"free": left, "total": total, "level": disk.level(left)}
 
 
 class DownloadBody(BaseModel):
@@ -130,7 +138,7 @@ def stop(request: Request, body: StopBody):
 
 @router.get("/file/{name:path}")
 def file(request: Request, name: str):
-    return FileResponse(_resolve(request, name))
+    return FileResponse(resolve(request, name))
 
 
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
@@ -153,10 +161,21 @@ def brief_image(request: Request, rel: str):
     return FileResponse(path)
 
 
+@router.get("/card/{name:path}")
+def analysis_card(request: Request, name: str):
+    """分析过的视频：分镜和文字稿的卡片数据（和助手聊天里那张一样），视频页 ⋯「看分镜和文字稿」直接打开，不重新分析。"""
+    video = resolve(request, name)
+    brief = library.load_json(video.parent, library.BRIEF)
+    if not brief or not brief.get("shots"):
+        raise HTTPException(404, "这个视频还没做过视频分析")
+    done = {**brief, "speech_ok": bool(brief.get("speech", True))}
+    return video_card(done, video.parent, root_of(request), library.load_json(video.parent, library.SUMMARY) or None)
+
+
 @router.get("/thumb/{name:path}")
 def thumb(request: Request, name: str):
     """封面：拆过分镜的用第一个有画面的分镜图，否则用下载时存的 cover.jpg。"""
-    video = _resolve(request, name)
+    video = resolve(request, name)
     if library.picked_cover(video):
         return FileResponse(library.cover_of(video), media_type="image/jpeg")
     shot = shot_cover(video.parent)
@@ -175,7 +194,7 @@ class RenameBody(BaseModel):
 @router.patch("/{name:path}")
 def rename(request: Request, name: str, body: RenameBody):
     """改视频名：文件夹、视频文件、标题一起改。返回新的视频编号（文件夹/文件名）。"""
-    video = _resolve(request, name)
+    video = resolve(request, name)
     title = " ".join(body.title.split())[:200]
     try:
         new = rename_video(root_of(request), video, title)
@@ -199,7 +218,7 @@ def rename_video(root: Path, video: Path, title: str) -> Path:
 @router.delete("/{name:path}")
 def delete(request: Request, name: str):
     """删掉视频：整个文件夹（视频、封面、信息、分析结果）挪进废纸篓。"""
-    remove_video(_resolve(request, name))
+    remove_video(resolve(request, name))
     return {"ok": True}
 
 
@@ -225,7 +244,7 @@ def reveal_route(request: Request, body: RevealBody):
             raise HTTPException(404, "这个文件夹不在了，可能已经删掉")
         reveal(path)
     elif body.id:
-        reveal(_resolve(request, body.id).parent)  # 打开这个视频的文件夹
+        reveal(resolve(request, body.id).parent)  # 打开这个视频的文件夹
     else:
         root = root_of(request)
         root.mkdir(parents=True, exist_ok=True)

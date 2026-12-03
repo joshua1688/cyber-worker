@@ -90,7 +90,7 @@ function flowTags(flows) {
 
 // 应用的大头像：鼠标放上去能换图标
 function appAvatar(a) {
-  return `<span class="avatar-wrap">${avatar(a.platform, "lg", a.title)}<span class="avatar-edit" role="button" tabindex="0" data-icon-for="${escapeHtml(a.platform)}" title="换一张图片当图标">换图标</span></span>`;
+  return `<span class="avatar-wrap">${avatar(a.platform, "lg", a.title)}<span class="avatar-edit" role="button" tabindex="0" data-ui="input" data-icon-for="${escapeHtml(a.platform)}" title="换一张图片当图标">换图标</span></span>`;
 }
 
 // 换图标：卡片本身是链接，这里抢在跳转之前
@@ -145,14 +145,14 @@ function overviewHtml() {
       <div><h1>应用</h1><p class="muted">${P.apps.length ? `${P.apps.length} 个应用 · ${total} 个流程`
         : "一个应用就是一个软件或网站（QQ、微信、B站…），里面放它的各种流程。点下面的「新建应用」开始"}</p></div>
       <span class="grow"></span>
-      <button class="btn" data-act="import">${icon("upload")}导入应用包</button>
+      <button class="btn" data-ui="input" data-act="import">${icon("upload")}导入应用包</button>
     </div>
     ${P.apps.length ? `<div class="apps-tools">
       ${findBox("apps-find", "搜索应用或流程…", P.appQ)}
       <span class="grow"></span>
       <span class="muted small">排序</span>
       <div class="seg" role="radiogroup" aria-label="排序">${SORTS.map(([k, label]) =>
-        `<button type="button" data-sort="${k}" class="${P.sort === k ? "on" : ""}">${label}</button>`).join("")}</div>
+        `<button type="button" data-ui="nav" data-sort="${k}" class="${P.sort === k ? "on" : ""}">${label}</button>`).join("")}</div>
     </div>` : ""}
     <div id="apps-results">
     <div class="app-grid">
@@ -182,14 +182,14 @@ function appHtml(a) {
       <div class="flow-main">
         <span class="flow-title">
           <a class="flow-name" href="${editUrl(m.id)}">${escapeHtml(m.name)}</a>
-          <button type="button" class="pencil" data-edit="name" data-id="${escapeHtml(m.id)}" title="改名" aria-label="给「${escapeHtml(m.name)}」改名">${icon("pencil")}</button>
+          <button type="button" class="pencil" data-ui="input" data-edit="name" data-id="${escapeHtml(m.id)}" title="改名" aria-label="给「${escapeHtml(m.name)}」改名">${icon("pencil")}</button>
           <span class="grow"></span>${lastHtml(m)}
         </span>
         <span class="flow-desc-row">${m.description
           ? `<span class="flow-desc" title="${escapeHtml(m.description)}">${escapeHtml(m.description)}</span>
-             <button type="button" class="pencil" data-edit="description" data-id="${escapeHtml(m.id)}" title="改说明" aria-label="编辑「${escapeHtml(m.name)}」的说明">${icon("pencil")}</button>`
+             <button type="button" class="pencil" data-ui="input" data-edit="description" data-id="${escapeHtml(m.id)}" title="改说明" aria-label="编辑「${escapeHtml(m.name)}」的说明">${icon("pencil")}</button>`
           : m.auto?.latest ? `<span class="flow-desc muted" title="${escapeHtml(m.auto.latest)}">最新：${escapeHtml(m.auto.latest)}</span>`
-          : `<button type="button" class="add-desc" data-edit="description" data-id="${escapeHtml(m.id)}">＋ 加一句说明</button>`}</span>
+          : `<button type="button" class="add-desc" data-ui="input" data-edit="description" data-id="${escapeHtml(m.id)}">＋ 加一句说明</button>`}</span>
         <span class="flow-meta">${m.steps} 步 · 约 ${Math.round(m.seconds)} 秒${m.auto ? autoBadge(m.auto) : ""}${m.sends ? `<span class="badge send" title="这个流程会把东西发出去">会发送</span>` : ""}</span>
       </div>
       ${failHtml(m)}
@@ -208,14 +208,15 @@ function appHtml(a) {
       <span class="grow"></span>
       <a class="btn primary" href="/?new=1&app=${encodeURIComponent(a.platform)}"><span class="rec-dot"></span>录一个新流程</a>
       <span class="more-group">
-        <button class="btn" data-act="more" aria-label="更多操作" aria-haspopup="menu" title="更多操作">${icon("more")}</button>
+        <button class="btn" data-ui="toggle" data-act="more" aria-label="更多操作" aria-haspopup="menu" title="更多操作">${icon("more")}</button>
         <span class="menu app-menu" role="menu" hidden>
-          ${a.flows.length ? `<button type="button" class="ctx-item" data-act="export" role="menuitem" title="把这个应用的全部流程打成一个 .cwpack 文件，发给别人拖进页面就能用">${
+          ${a.flows.length ? `<button type="button" class="ctx-item" data-command="app.export" data-args="${escapeHtml(JSON.stringify({ app: a.platform }))}" role="menuitem" title="把这个应用的全部流程打成一个 .cwpack 文件，发给别人拖进页面就能用">${
             icon("download")}<span>导出应用包</span></button>
           <div class="menu-sep"></div>` : ""}
-          ${a.icon_custom ? `<button type="button" class="ctx-item" data-act="reset-icon" role="menuitem">${icon("image")}<span>恢复默认图标</span></button>
+          ${a.icon_custom ? `<button type="button" class="ctx-item" data-command="app.reset_icon" data-args="${escapeHtml(JSON.stringify({ app: a.platform }))}" role="menuitem">${icon("image")}<span>恢复默认图标</span></button>
           <div class="menu-sep"></div>` : ""}
-          <button type="button" class="ctx-item danger" data-act="delete-app" role="menuitem">${icon("trash")}<span>删除这个应用</span></button>
+          <button type="button" class="ctx-item danger" data-command="app.delete" data-args="${escapeHtml(JSON.stringify({ app: a.platform }))}"
+            data-confirm="${escapeHtml(`确认删除 ${a.title} 和它的 ${a.flows.length} 个流程`)}" role="menuitem">${icon("trash")}<span>删除这个应用</span></button>
         </span>
       </span>
     </div>
@@ -223,7 +224,7 @@ function appHtml(a) {
     <div class="apps-tools">
       <div class="seg" role="tablist" aria-label="筛选">${FILTERS.map(([k, label]) => {
         const n = a.flows.filter(keep[k]).length;
-        return `<button type="button" data-show="${k}" class="${P.show === k ? "on" : ""}">${label} ${n}</button>`;
+        return `<button type="button" data-ui="nav" data-show="${k}" class="${P.show === k ? "on" : ""}">${label} ${n}</button>`;
       }).join("")}</div>
       <span class="grow"></span>
       ${findBox("apps-q", "搜索流程…", P.q)}
@@ -260,23 +261,14 @@ $("#apps-main").addEventListener("click", async (e) => {
     render();
     return;
   }
-  const actEl = e.target.closest("[data-act]");
-  const act = actEl?.dataset.act;
+  const cmd = e.target.closest("[data-command]");
+  if (cmd) {  // 命令由 Commands 做；要点两次的（删除）第一次点了菜单留着
+    if (!cmd.dataset.confirm || cmd.dataset.armed) $(".app-menu")?.setAttribute("hidden", "");
+    return;
+  }
+  const act = e.target.closest("[data-act]")?.dataset.act;
   if (act === "import") $("#pack-file").click();
-  else if (act === "export") {
-    $(".app-menu").hidden = true;
-    await attempt(() => exportPack(appParam()));
-  }
   else if (act === "more") $(".app-menu").hidden = !$(".app-menu").hidden;
-  else if (act === "reset-icon") {
-    await attempt(async () => {
-      await api("DELETE", `/api/app-icon/${encodeURIComponent(appParam())}`);
-      P.apps = await api("GET", "/api/apps");
-      render();
-      refreshIcons();
-    });
-  }
-  else if (act === "delete-app") deleteApp(actEl);
 });
 // 搜索：只换下面的结果，搜索框本身不动（换掉它的话，中文输入法正在打的拼音就断了，中文根本打不进去）；
 // 打拼音的过程中不筛，选好字再筛
@@ -339,29 +331,28 @@ document.addEventListener("click", (e) => {
   if (clickedOutside(e, ".more-group")) $(".app-menu")?.setAttribute("hidden", "");
 });
 
-// 删除整个应用：点两次才删（第一次按钮变红写明删什么），删了挪进回收站，回到总览时能撤销
-function deleteApp(btn) {
-  const a = P.apps.find((x) => x.platform === appParam());
-  if (!a) return;
-  confirmClick(btn, `确认删除 ${a.title} 和它的 ${a.flows.length} 个流程`, async () => {
-    const r = await attempt(() => api("DELETE", `/api/apps/${encodeURIComponent(a.platform)}`));
-    if (r) location.href = `/apps?undo=${encodeURIComponent(r.trash)}&name=${encodeURIComponent(a.title)}`;
-  });
-}
+// 删除整个应用（按钮点两次才删，第一次按钮变红写明删什么）：删了挪进回收站，回到总览时能撤销
+Commands.on("app.delete", async (args, el) => {
+  const r = await Commands.call("app.delete", args);
+  if (el) location.href = `/apps?undo=${encodeURIComponent(r.data.trash)}&name=${encodeURIComponent(r.data.title)}`;
+  else attempt(load);
+  return r.say;
+});
+Commands.on("app.reset_icon", async (args) => {
+  const say = await Commands.server("app.reset_icon", args);
+  P.apps = await api("GET", "/api/apps");
+  render();
+  refreshIcons();
+  return say;
+});
 
 // 刚删了一个应用：提示一下，能撤销（不会自己消失太快：12 秒）
 function undoNotice(trash, name) {
   const el = document.createElement("div");
   el.className = "toast";
-  el.innerHTML = `${icon("trash")}<span>已删除「${escapeHtml(name)}」</span><button type="button" class="btn sm">撤销</button>`;
-  el.querySelector("button").addEventListener("click", async () => {
-    const r = await attempt(() => api("POST", "/api/apps/restore", { trash }));
-    el.remove();
-    if (!r) return;
-    toast(`「${name}」放回来了`);
-    history.replaceState(null, "", `/apps?app=${encodeURIComponent(r.platform)}`);
-    await attempt(load);
-  });
+  el.innerHTML = `${icon("trash")}<span>已删除「${escapeHtml(name)}」</span><button type="button" class="btn sm" data-command="app.restore">撤销</button>`;
+  el.querySelector("button").dataset.args = JSON.stringify({ trash });
+  el.querySelector("button").addEventListener("click", () => el.remove());
   toastBox().append(el);
   setTimeout(() => el.remove(), 12000);
 }
@@ -424,7 +415,7 @@ function startTour() {
       body: "点这张卡片，再去点一下要自动化的程序窗口，就会建好应用并开始录第一个流程。进了某个应用以后，右上角是「录一个新流程」，导出、删除应用在它旁边的 ⋯ 里。" },
   ], "cw.tour.apps", () => dispatchEvent(new Event("cw:tour-end")));  // 引导时助手不说话，看完再打招呼
 }
-$("#btn-tour").addEventListener("click", startTour);
+Commands.on("page.tour", () => { startTour(); return ""; });
 
 (async () => {
   const q = new URLSearchParams(location.search);
@@ -435,3 +426,10 @@ $("#btn-tour").addEventListener("click", startTour);
   await attempt(load);
   if (!Tour.seen("cw.tour.apps")) startTour();
 })();
+Commands.on("app.restore", async (args) => {
+  const r = await Commands.call("app.restore", args);
+  toast("放回来了");
+  history.replaceState(null, "", `/apps?app=${encodeURIComponent(r.data.platform)}`);
+  await attempt(load);
+  return "";
+});

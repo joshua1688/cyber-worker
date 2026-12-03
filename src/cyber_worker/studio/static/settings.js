@@ -67,13 +67,13 @@ const Settings = (() => {
         <nav class="set-nav" aria-label="设置">
           <div class="set-nav-title">设置</div>
           ${SECTIONS.map(([id, ic, name]) =>
-            `<button type="button" data-sec="${id}">${icon(ic)}<span>${name}</span></button>`).join("")}
+            `<button type="button" data-ui="nav" data-sec="${id}">${icon(ic)}<span>${name}</span></button>`).join("")}
         </nav>
         <section class="set-main">
           <header class="set-head">
             <h3 id="set-title"></h3>
             <span class="grow"></span>
-            <button type="button" class="icon-btn" id="set-close" title="关闭 (Esc)">${icon("x")}</button>
+            <button type="button" class="icon-btn" data-ui="close" id="set-close" title="关闭 (Esc)">${icon("x")}</button>
           </header>
           <div class="set-body" id="set-body"></div>
         </section>
@@ -183,7 +183,7 @@ const Settings = (() => {
       <div class="set-ctl">${control}</div>
     </div>`;
 
-  const sw = (key) => `<label class="switch"><input type="checkbox" data-set="${key}" ${data[key] ? "checked" : ""}><span></span></label>`;
+  const sw = (key) => `<label class="switch"><input type="checkbox" data-command="setting.set" data-args='{"key":"${key}"}' data-set="${key}" ${data[key] ? "checked" : ""}><span></span></label>`;
 
   const days = (key, min, max) => `<span class="num-unit"><input type="number" class="input" data-set="${key}"
     min="${min}" max="${max}" step="1" value="${data[key]}"><span class="muted">天</span></span>`;
@@ -199,7 +199,7 @@ const Settings = (() => {
         <div class="set-label"><b>外观</b><small>选「跟随系统」会随系统的深色 / 浅色模式自动切换</small></div>
         <div class="theme-cards" role="radiogroup" aria-label="外观">
           ${themes.map(([v, name]) => `
-            <button type="button" class="theme-card ${data.theme === v ? "on" : ""}" data-theme-pref="${v}" role="radio"
+            <button type="button" class="theme-card ${data.theme === v ? "on" : ""}" data-command="setting.set" data-args='{"key":"theme","value":"${v}"}' data-theme-pref="${v}" role="radio"
                 aria-checked="${data.theme === v}">
               <span class="tc-preview ${v}"><i></i><i></i><i></i></span>
               <span class="tc-name">${data.theme === v ? icon("check") : ""}${name}</span>
@@ -270,7 +270,7 @@ const Settings = (() => {
         <div class="set-row hk-row">
           <div class="set-label"><b>${escapeHtml(it.label)}</b><small>在任何窗口里都能按</small></div>
           <div class="set-ctl hk-ctl">
-            <button type="button" class="hk-field${cap ? " capturing" : ""}${m?.bad ? " bad" : ""}" id="hk-${it.name}"
+            <button type="button" class="hk-field${cap ? " capturing" : ""}${m?.bad ? " bad" : ""}" data-ui="input" id="hk-${it.name}"
                 data-name="${it.name}" title="点一下，然后按下新的组合键">
               <span class="hk-keys">${cap ? `<span class="muted" data-preview>请按下组合键…</span>` : kbds(it.combo)}</span>
               ${it.combo !== it.default && !cap ? `<span class="hk-default" title="默认：${escapeHtml(prettyKey(it.default))}">已改</span>` : ""}
@@ -283,7 +283,7 @@ const Settings = (() => {
     return `
       <div class="set-group">
         <div class="set-group-head"><b>全局快捷键</b>
-          <button type="button" class="btn ghost sm" id="hk-reset" ${changed ? "" : "disabled"}>${icon("refresh")}恢复默认</button></div>
+          <button type="button" class="btn ghost sm" data-ui="input" id="hk-reset" ${changed ? "" : "disabled"}>${icon("refresh")}恢复默认</button></div>
         <p class="set-note">点一下输入框，直接按下想要的组合键；能用就立即生效。跟其他软件或系统冲突会当场提示，不会改。</p>
         ${rows}
       </div>
@@ -421,10 +421,10 @@ const Settings = (() => {
       const pct = Math.floor(p);
       const sub = f.state === "bad" ? `<span class="ml-eta bad" title="${escapeHtml(f.error)}">下不下来，看看网络再试一次</span>` : "";
       const cell = f.state === "ok" && !held ? `<span class="ml-st">${icon("check")}已下好</span>`
-        : `<button type="button" class="btn primary dl-open ml-dl ${going ? "going" : ""}" data-model-dl="${f.id}" style="--p:${p.toFixed(1)}%"
+        : `<button type="button" class="btn primary dl-open ml-dl ${going ? "going" : ""}" data-command="model.download" data-args='{"feature":"${f.id}"}' data-model-dl="${f.id}" style="--p:${p.toFixed(1)}%"
             ${going ? "disabled" : ""} title="${going ? `正在下载 ${pct}%` : ""}" aria-label="${going ? `正在下载 ${pct}%` : `下载${f.title}`}">${dlFace(going ? "下载中" : f.state === "bad" ? "重试" : "下载")}<span class="dl-fill" aria-hidden="true">${dlFace("下载中")}</span></button>`;
-      const end = f.state === "go" ? `<button type="button" class="icon-btn ml-x" data-model-cancel="${f.id}" title="停下">${icon("x")}</button>`
-        : f.state === "ok" && !held ? `<button type="button" class="icon-btn ml-x ml-del" data-model-del="${f.id}" title="删除">${icon("trash")}</button>` : `<span></span>`;
+      const end = f.state === "go" ? `<button type="button" class="icon-btn ml-x" data-command="model.stop" data-args='{"feature":"${f.id}"}' title="停下">${icon("x")}</button>`
+        : f.state === "ok" && !held ? `<button type="button" class="icon-btn ml-x ml-del" data-command="model.delete" data-args='{"feature":"${f.id}"}' title="删除">${icon("trash")}</button>` : `<span></span>`;
       return `<div class="ml-row"><span class="ml-ic" aria-hidden="true">${f.icon}</span>
         <div class="ml-main"><b>${escapeHtml(f.title)}</b><small>${escapeHtml(f.text)}</small>${sub}</div>
         <div class="ml-cols"><span class="ml-size">${mbOf(f.size)}</span>${cell}${end}</div></div>`;
@@ -509,7 +509,7 @@ const Settings = (() => {
     const top = Math.max(0, ...prs.list.map((s) => (prs.checks[s.url]?.state === "ok" ? s.height || 0 : 0)));
     const input = (i, v) => `<input class="px-in" data-parse-i="${i}" value="${escapeHtml(v)}" title="${escapeHtml(v)}"
       spellcheck="false" autocomplete="off" placeholder="粘贴解析地址，例如 https://…/?url=">`;
-    const del = (i) => `<button type="button" class="icon-btn px-del" data-parse-del="${i}" title="删除">${icon("trash")}</button>`;
+    const del = (i) => `<button type="button" class="icon-btn px-del" data-command="parse.save" data-args="${escapeHtml(JSON.stringify({ urls: prs.list.map((s) => s.url).filter((_, n) => n !== i) }))}" title="删除">${icon("trash")}</button>`;
     const rows = prs.list.map((s, i) => {
       const c = prs.checks[s.url] || { state: "checking" };
       const cells = c.state === "ok"
@@ -524,7 +524,7 @@ const Settings = (() => {
       <div class="set-group px">
         <p class="muted px-lead">公开视频直接下不了时，所有地址一起解析：先挑最清楚的，再挑最快的</p>
         ${head}${rows}${adding}
-        <button type="button" class="btn px-add" data-parse-add>${icon("plus")}添加解析地址</button>
+        <button type="button" class="btn px-add" data-ui="input" data-parse-add>${icon("plus")}添加解析地址</button>
       </div>`;
   }
 
@@ -596,7 +596,7 @@ const Settings = (() => {
     const p = d.providers.find((x) => x.id === d.provider);
     const c = llm.check || {};
     const item = (x) => `
-      <button type="button" class="ctx-item dd-item ${x.id === p.id ? "on" : ""}" role="option" data-llm-provider="${x.id}">
+      <button type="button" class="ctx-item dd-item ${x.id === p.id ? "on" : ""}" role="option" data-command="llm.set" data-args='{"provider":"${x.id}"}'>
         ${provLogo(x)}<span class="prov-name">${escapeHtml(x.name)}${provSub(x) ? `<small>${provSub(x)}</small>` : ""}</span>
         ${x.id === p.id ? icon("check") : ""}</button>`;
     const provMenu = GROUPS.map(([kind, title]) => {
@@ -611,14 +611,14 @@ const Settings = (() => {
     }[c.state] || "";
     const models = c.state === "ok" ? c.models : [];
     const modelMenu = models.map((m) => `
-      <button type="button" class="ctx-item dd-item ${m === d.model ? "on" : ""}" role="option" data-llm-model="${escapeHtml(m)}">
+      <button type="button" class="ctx-item dd-item ${m === d.model ? "on" : ""}" role="option" data-command="llm.set" data-args="${escapeHtml(JSON.stringify({ model: m }))}">
         <span class="mono">${escapeHtml(m)}</span>${m === d.model ? icon("check") : ""}</button>`).join("");
     const keyPh = d.has_key ? `已保存${d.key_tail ? `（尾号 ${escapeHtml(d.key_tail)}）` : ""}，要换就贴新的` : "sk-…";
     const field = (label, html) => `<div class="llm-f"><label>${label}</label>${html}</div>`;
     return `
       <div class="set-group llm">
         ${field("服务商", `<div class="dd">
-          <button type="button" class="dd-trigger" data-llm-dd="provider" aria-haspopup="listbox"
+          <button type="button" class="dd-trigger" data-ui="toggle" data-llm-dd="provider" aria-haspopup="listbox"
             aria-expanded="${llm.open === "provider"}">${provLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
           <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "provider" ? "" : "hidden"}>${provMenu}</div></div>`)}
         ${p.kind !== "cloud" ? field("API 地址", `<input class="input" data-llm="base_url" value="${escapeHtml(d.base_url)}"
@@ -627,7 +627,7 @@ const Settings = (() => {
             `<input class="input" type="password" data-llm="api_key" placeholder="${keyPh}" autocomplete="off">${status}`)
           : ""}
         ${field("模型", `<div class="dd">
-          <button type="button" class="dd-trigger" data-llm-dd="model" aria-haspopup="listbox" aria-expanded="${llm.open === "model"}"
+          <button type="button" class="dd-trigger" data-ui="toggle" data-llm-dd="model" aria-haspopup="listbox" aria-expanded="${llm.open === "model"}"
             ${models.length ? "" : "disabled"}><span class="${models.length ? "mono" : "muted"}">${models.length ? escapeHtml(d.model) : "连上以后自动列出"}</span>${icon("chevron")}</button>
           <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "model" ? "" : "hidden"}>${modelMenu}</div></div>`)}
       </div>`;
@@ -646,7 +646,7 @@ const Settings = (() => {
         ${row("自动录像", "玩游戏时每一局自动录一个视频，存在本机。录下来的就是直播窗口里看到的样子，右上角带「赛博打工人」水印", sw("recording_enabled"))}
         ${row("最多占用", "录像加起来超过这么大，从最旧的删起", gb)}
         ${row("存放位置", `<span title="${escapeHtml(`${data.user_data}/recordings`)}">${escapeHtml(`${String(data.user_data).split(/[\\/]/).pop()}/recordings`)}</span>`,
-          `<button type="button" class="btn sm" data-open-recordings>打开文件夹</button>`)}
+          `<button type="button" class="btn sm" data-command="recording.reveal">打开文件夹</button>`)}
       </div>
       ${streamGroup()}`;
   }
@@ -655,8 +655,8 @@ const Settings = (() => {
     const d = strm.data;
     if (!d) return "";
     const p = d.platforms.find((x) => x.id === d.platform) || d.platforms[0];
-    const items = platMenu(d.platforms, d.platform, "data-stream-plat");
-    const plat = `<div class="dd stream-dd"><button type="button" class="dd-trigger" data-stream-dd aria-haspopup="listbox"
+    const items = platMenu(d.platforms, d.platform, "data-stream-plat", "stream.set");
+    const plat = `<div class="dd stream-dd"><button type="button" class="dd-trigger" data-ui="toggle" data-stream-dd aria-haspopup="listbox"
         aria-expanded="${strm.open}">${platLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
         <div class="menu dd-pop" role="listbox" ${strm.open ? "" : "hidden"}>${items}</div></div>`;
     const keyPh = d.has_key ? `••••••••${d.key_tail || ""}` : "粘贴推流码";
@@ -670,7 +670,7 @@ const Settings = (() => {
         ${row("推流地址", `在直播平台的开播设置里复制${get}`, `<input class="input stream-in" data-stream="url" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(`例如 ${p.example || p.url}`)}" value="${escapeHtml(d.url)}">`)}
         ${row("推流码", `只存在本机，不会显示出来${get}`, `<input class="input stream-in" type="password" data-stream="key" autocomplete="off" placeholder="${escapeHtml(keyPh)}">`)}
         ${row("清晰度", live ? `${qNote}；直播中点一下就换，会断一两秒` : qNote,
-          `<div class="seg" role="radiogroup" aria-label="清晰度">${d.qualities.map((x) => `<button type="button" data-stream-q="${x.id}" class="${x.id === d.quality ? "on" : ""}">${escapeHtml(x.label)}</button>`).join("")}</div>`)}
+          `<div class="seg" role="radiogroup" aria-label="清晰度">${d.qualities.map((x) => `<button type="button" data-command="stream.set" data-args='{"quality":"${x.id}"}' class="${x.id === d.quality ? "on" : ""}">${escapeHtml(x.label)}</button>`).join("")}</div>`)}
       </div>`;
   }
 
@@ -691,13 +691,13 @@ const Settings = (() => {
     const bot = push.view === "bot" && push.data.bots.find((b) => b.id === push.bot);
     if (bot) return pushBot(bot);
     const rows = push.data.bots.map((b) => `
-      <button type="button" class="push-row" data-push-bot="${escapeHtml(b.id)}">
+      <button type="button" class="push-row" data-ui="nav" data-push-bot="${escapeHtml(b.id)}">
         ${botLogo(platOf(b.platform))}<span class="push-name"><b>${escapeHtml(botTitle(b))}</b>${botState(b)}</span>${icon("chevron")}
       </button>`).join("");
     return `
       <div class="set-group push-list">
         ${rows || `<p class="muted push-empty">把助手连到你常用的聊天软件：它问你问题、审核里有待处理的、任务做完了，都推给你；双向的还能直接在里面回答、派活。</p>`}
-        <button type="button" class="btn push-add" data-push-new>${icon("plus")}添加机器人</button>
+        <button type="button" class="btn push-add" data-ui="nav" data-push-new>${icon("plus")}添加机器人</button>
       </div>`;
   }
 
@@ -705,33 +705,33 @@ const Settings = (() => {
     const p = platOf(b.platform);
     const status = b.state === "connected" ? `<span class="bot-st ok">已连接 · ${b.two_way ? "双向" : "仅推送"}</span>` : botState(b);
     const kinds = push.data.kinds.map((k) => row(escapeHtml(k.title), escapeHtml((b.two_way ? k.two_way : k.push_only).replace("{name}", p.name)),
-      `<label class="switch"><input type="checkbox" data-push-ev="${k.id}" ${b.events.includes(k.id) ? "checked" : ""}><span></span></label>`)).join("");
+      `<label class="switch"><input type="checkbox" data-command="push.set" data-args='{"bot":"${escapeHtml(b.id)}","event":"${k.id}"}' data-push-ev="${k.id}" ${b.events.includes(k.id) ? "checked" : ""}><span></span></label>`)).join("");
     return `
-      <button type="button" class="push-back" data-push-back>${icon("chevron")}推送</button>
+      <button type="button" class="push-back" data-ui="nav" data-push-back>${icon("chevron")}推送</button>
       <div class="push-head">${botLogo(p, true)}<span class="push-name"><b>${escapeHtml(botTitle(b))}</b>${status}</span>
-        <span class="push-acts"><button type="button" class="btn sm" data-push-test ${push.busy ? "disabled" : ""}>发测试消息</button>
-        <button type="button" class="btn sm" data-push-del>删除</button></span></div>
+        <span class="push-acts"><button type="button" class="btn sm" data-command="push.test" data-args='{"bot":"${escapeHtml(push.bot)}"}' ${push.busy ? "disabled" : ""}>发测试消息</button>
+        <button type="button" class="btn sm" data-command="push.delete" data-confirm="确认删除" data-args='{"bot":"${escapeHtml(push.bot)}"}'>删除</button></span></div>
       <div class="set-group"><div class="set-group-head"><b>推什么</b></div>${kinds}</div>
       ${b.two_way ? `<div class="set-group"><div class="set-group-head"><b>回过来</b></div>
         ${row(`在${escapeHtml(p.name)}里给助手派任务`, "像在助手小窗里说话一样：派活、回答它的问题、批准审核",
-          `<label class="switch"><input type="checkbox" data-push-in ${b.inbound ? "checked" : ""}><span></span></label>`)}</div>` : ""}`;
+          `<label class="switch"><input type="checkbox" data-command="push.set" data-args='{"bot":"${escapeHtml(b.id)}","field":"inbound"}' data-push-in ${b.inbound ? "checked" : ""}><span></span></label>`)}</div>` : ""}`;
   }
 
   function pushAdd() {
     const p = platOf(push.plat);
     const cards = push.data.platforms.map((x) => `
-      <button type="button" class="push-card ${x.id === p.id ? "on" : ""}" data-push-plat="${x.id}" aria-pressed="${x.id === p.id}">
+      <button type="button" class="push-card ${x.id === p.id ? "on" : ""}" data-ui="pick" data-push-plat="${x.id}" aria-pressed="${x.id === p.id}">
         ${botLogo(x, true)}<b>${escapeHtml(x.name)}</b><small>${x.two_way ? "双向" : "仅推送"}${x.recommended ? " · 推荐" : ""}</small>
       </button>`).join("");
     const fields = p.fields.map((f) => `<label class="push-f"><span>${escapeHtml(f.label)}</span>
       <input class="input" data-push-f="${f.key}" ${f.secret ? 'type="password"' : ""} spellcheck="false" autocomplete="off" placeholder="${escapeHtml(f.placeholder)}"></label>`).join("");
     return `
-      ${push.data.bots.length ? `<button type="button" class="push-back" data-push-back>${icon("chevron")}推送</button>` : ""}
+      ${push.data.bots.length ? `<button type="button" class="push-back" data-ui="nav" data-push-back>${icon("chevron")}推送</button>` : ""}
       <p class="muted push-lead">选一个你常用的聊天软件</p>
       <div class="push-grid">${cards}</div>
       <ol class="push-steps">${p.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
       ${fields}
-      <button type="button" class="btn primary push-go" data-push-connect ${push.busy ? "disabled" : ""}>${push.busy ? "正在连接…" : "连接"}</button>
+      <button type="button" class="btn primary push-go" data-command="push.add" ${push.busy ? "disabled" : ""}>${push.busy ? "正在连接…" : "连接"}</button>
       <p class="muted push-note">密钥只存在本机。推送的内容（截图、对话）会经过${escapeHtml(p.name)}</p>`;
   }
 
@@ -755,45 +755,6 @@ const Settings = (() => {
     if (t.closest("[data-push-back]")) { push.view = "list"; return loadPush(); }
     const plat = t.closest("[data-push-plat]");
     if (plat) { push.plat = plat.dataset.pushPlat; return render(); }
-    if (t.closest("[data-push-connect]")) {
-      const values = Object.fromEntries([...dlg.querySelectorAll("[data-push-f]")].map((i) => [i.dataset.pushF, i.value.trim()]));
-      const r = await pushCall("POST", "/api/notify", { platform: push.plat, values });
-      if (r) {
-        toast(r.state === "binding" ? `连上了：${r.note}` : "连上了，发了一条测试消息");
-        push.view = "bot"; push.bot = r.id;
-        return loadPush();
-      }
-      return render();
-    }
-    if (t.closest("[data-push-test]")) {
-      const r = await pushCall("POST", `/api/notify/${push.bot}/test`, {});
-      if (r) toast("发了，去看看收到没有");
-      return loadPush();
-    }
-    const del = t.closest("[data-push-del]");
-    if (del) {
-      return confirmClick(del, "确认删除", async () => {
-        const r = await pushCall("DELETE", `/api/notify/${push.bot}`);
-        if (r) { push.data = r; push.view = "list"; }
-        render();
-      });
-    }
-  }
-
-  async function onPushChange(e) {
-    const ev = e.target.dataset.pushEv, inbound = "pushIn" in e.target.dataset;
-    if (!ev && !inbound) return false;
-    const b = push.data.bots.find((x) => x.id === push.bot);
-    if (!b) return true;
-    const body = inbound ? { inbound: e.target.checked }
-      : { events: e.target.checked ? [...new Set([...b.events, ev])] : b.events.filter((x) => x !== ev) };
-    try {
-      Object.assign(b, await api("PATCH", `/api/notify/${b.id}`, body));
-    } catch (err) {
-      toast(err.message, true);
-      render();
-    }
-    return true;
   }
 
   function about() {
@@ -809,28 +770,21 @@ const Settings = (() => {
         ${row("配置文件", "这里的设置都保存在这个文件里", path(data.config_path))}
         ${row("数据目录", "流程、截图、审计记录都在这里", path(data.user_data))}
         ${row("新手引导", "看过的引导不会再自动出现，可以在这里重新打开",
-          `<button type="button" class="btn sm" id="tour-again">${icon("help")}重新看引导</button>`)}
+          `<button type="button" class="btn sm" data-ui="tour" id="tour-again">${icon("help")}重新看引导</button>`)}
       </div>`;
   }
 
   // ---------------- 交互 ----------------
 
   function onBodyClick(e) {
-    const md = e.target.closest("[data-model-dl]");
-    if (md) { mdl.was[md.dataset.modelDl] = "go"; return modelCall("POST", `/api/models/${md.dataset.modelDl}`); }
-    const mc = e.target.closest("[data-model-cancel]");
-    if (mc) return modelCall("POST", `/api/models/${mc.dataset.modelCancel}/cancel`);
-    const mx = e.target.closest("[data-model-del]");
-    if (mx) return modelCall("DELETE", `/api/models/${mx.dataset.modelDel}`);  // 删了随时能再下回来：不用确认
+    if (e.target.closest("[data-command]")) return;  // 走命令的（见下面 Commands.on）
     if (e.target.closest("[data-parse-add]")) {
       prs.adding = true;
       render();
       dlg.querySelector('.px-in[data-parse-i="new"]')?.focus();
       return;
     }
-    const pd = e.target.closest("[data-parse-del]");
-    if (pd) return saveParse(prs.list.map((s) => s.url).filter((_, i) => i !== Number(pd.dataset.parseDel)));
-    if (section === "push" && e.target.closest("[data-push-bot], [data-push-new], [data-push-back], [data-push-plat], [data-push-connect], [data-push-test], [data-push-del]")) {
+    if (section === "push" && e.target.closest("[data-push-bot], [data-push-new], [data-push-back], [data-push-plat]")) {
       return onPushClick(e);
     }
     if (e.target.closest("[data-stream-dd]")) {
@@ -839,33 +793,13 @@ const Settings = (() => {
       fitDropdown(dlg.querySelector(".stream-dd .dd-pop"), dlg.querySelector("#set-body"));  // 靠近底边就往上展开
       return;
     }
-    const sp = e.target.closest("[data-stream-plat]");
-    if (sp) return sp.dataset.streamPlat === strm.data?.platform ? (strm.open = false, render()) : patchStream({ platform: sp.dataset.streamPlat });
-    const sq = e.target.closest("[data-stream-q]");
-    if (sq) return patchStream({ quality: sq.dataset.streamQ });
     if (strm.open && clickedOutside(e, ".stream-dd")) { strm.open = false; render(); }
-    if (e.target.closest("[data-open-recordings]")) {
-      api("POST", "/api/recordings/reveal", {}).catch((err) => toast(err.message, true));
-      return;
-    }
     const dd = e.target.closest("[data-llm-dd]");
     if (dd) {
       llm.open = llm.open === dd.dataset.llmDd ? null : dd.dataset.llmDd;
       return render();
     }
-    const prov = e.target.closest("[data-llm-provider]");
-    if (prov) {
-      if (prov.dataset.llmProvider === llm.data?.provider) { llm.open = null; return render(); }
-      return patchLlm({ provider: prov.dataset.llmProvider });
-    }
-    const m = e.target.closest("[data-llm-model]");
-    if (m) return patchLlm({ model: m.dataset.llmModel });
     if (llm.open && clickedOutside(e, ".llm-pop")) { llm.open = null; render(); }
-    const theme = e.target.closest("[data-theme-pref]");
-    if (theme) {
-      Theme.set(theme.dataset.themePref); // 先换上，不等服务端
-      return update({ theme: theme.dataset.themePref });
-    }
     const field = e.target.closest(".hk-field");
     if (field) return startCapture(field.dataset.name);
     if (e.target.closest("#hk-reset")) {
@@ -876,13 +810,13 @@ const Settings = (() => {
         Object.keys(localStorage).filter((k) => k.startsWith("cw.tour.")).forEach((k) => localStorage.removeItem(k));
       } catch {}
       dlg.close();
-      $("#btn-tour")?.click();
+      if (Commands.handlers["page.tour"]) Commands.run("page.tour");
     }
   }
 
   function onBodyChange(e) {
+    if (e.target.dataset.command) return;  // 走命令的开关
     if ("parseI" in e.target.dataset) return onParseChange(e);
-    if (section === "push" && (e.target.dataset.pushEv || "pushIn" in e.target.dataset)) return onPushChange(e);
     const sk = e.target.dataset.stream;
     if (sk === "url") return patchStream({ url: e.target.value });
     if (sk === "key") return e.target.value.trim() ? patchStream({ key: e.target.value }) : null;
@@ -902,6 +836,64 @@ const Settings = (() => {
     update({ [key]: v });
   }
 
+  // ---------------- 命令：按钮和助手说的走同一条（docs/commands.md） ----------------
+  // 设置页上点的就照以前的路走（页面状态跟着改）；助手说的在后台直接做（commands/setting.py、services.py）
+  Commands.on("setting.set", async ({ key, value }) => {
+    if (key === "theme") Theme.set(value);  // 先换上，不等服务端
+    await update({ [key]: value });
+    return "";
+  });
+  const modelGo = (id, method, tail) => async ({ feature }) => {
+    if (id === "model.download") mdl.was[feature] = "go";
+    await modelCall(method, `/api/models/${feature}${tail}`);  // 删了随时能再下回来：不用确认
+    return "";
+  };
+  Commands.on("model.download", modelGo("model.download", "POST", ""));
+  Commands.on("model.stop", modelGo("model.stop", "POST", "/cancel"));
+  Commands.on("model.delete", modelGo("model.delete", "DELETE", ""));
+  Commands.on("parse.save", async ({ urls }) => { await saveParse(urls); return ""; });
+  Commands.on("llm.set", async (args) => {
+    if (args.provider && args.provider === llm.data?.provider && !args.model) { llm.open = null; render(); return ""; }
+    await patchLlm(args);
+    return "";
+  });
+  Commands.on("stream.set", async (args) => {
+    if (args.platform && args.platform === strm.data?.platform) { strm.open = false; render(); return ""; }
+    await patchStream(args);
+    return "";
+  });
+  Commands.on("push.add", async () => {
+    const values = Object.fromEntries([...dlg.querySelectorAll("[data-push-f]")].map((i) => [i.dataset.pushF, i.value.trim()]));
+    const r = await pushCall("POST", "/api/notify", { platform: push.plat, values });
+    if (r) {
+      toast(r.state === "binding" ? `连上了：${r.note}` : "连上了，发了一条测试消息");
+      push.view = "bot"; push.bot = r.id;
+      await loadPush();
+    } else render();
+    return "";
+  });
+  Commands.on("push.test", async ({ bot }) => {
+    if (await pushCall("POST", `/api/notify/${bot}/test`, {})) toast("发了，去看看收到没有");
+    await loadPush();
+    return "";
+  });
+  Commands.on("push.delete", async ({ bot }) => {
+    const r = await pushCall("DELETE", `/api/notify/${bot}`);
+    if (r) { push.data = r; push.view = "list"; }
+    render();
+    return "";
+  });
+  // 勾选框：event = 推这件事（勾上加、取消去掉），field=inbound = 能不能从那边发话
+  Commands.on("push.set", async ({ bot, event, field, value, events, inbound }) => {
+    const b = push.data?.bots.find((x) => x.id === bot);
+    if (!b) throw new Error("没找到这个推送");
+    const body = field === "inbound" ? { inbound: !!value } : event !== undefined
+      ? { events: value ? [...new Set([...b.events, event])] : b.events.filter((x) => x !== event) }
+      : { events, inbound };
+    try { Object.assign(b, await api("PATCH", `/api/notify/${b.id}`, body)); } catch (err) { render(); throw err; }
+    return "";
+  });
+
   return {
     open, update, announce, load,
     applyRemote: (ev) => { const { type, ...rest } = ev; apply(rest); },
@@ -910,6 +902,5 @@ const Settings = (() => {
 })();
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.querySelector("#btn-settings")?.addEventListener("click", () => Settings.open());
   Settings.load();
 });

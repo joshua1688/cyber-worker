@@ -24,7 +24,7 @@ def root_of(request: Request) -> Path:
     return library.edits_root(studio(request).user_data / "videos")
 
 
-def _folder(request: Request, rid: str) -> Path:
+def folder_of(request: Request, rid: str) -> Path:
     root = root_of(request).resolve()
     path = (root / rid).resolve()
     if not path.is_relative_to(root) or path == root or not path.is_dir():
@@ -86,12 +86,12 @@ def list_edits(request: Request):
 
 @router.get("/file/{rid:path}")
 def file(request: Request, rid: str):
-    return FileResponse(_video(_folder(request, rid)))
+    return FileResponse(_video(folder_of(request, rid)))
 
 
 @router.get("/thumb/{rid:path}")
 def thumb(request: Request, rid: str):
-    cover = _folder(request, rid) / COVER
+    cover = folder_of(request, rid) / COVER
     if not cover.is_file():
         raise HTTPException(404, "没有封面")
     return FileResponse(cover, media_type="image/jpeg")
@@ -100,7 +100,7 @@ def thumb(request: Request, rid: str):
 @router.get("/plan/{rid:path}")
 def plan(request: Request, rid: str):
     """核对视图用：剪辑计划（每一处剪了什么、在剪后的第几秒）、标题、原片能不能放。"""
-    folder = _folder(request, rid)
+    folder = folder_of(request, rid)
     data = _plan(folder)
     item = _item(request, folder) or {}
     return {**data, "id": folder.name, "title": item.get("title", folder.name), "source_ok": item.get("source", False)}
@@ -108,7 +108,7 @@ def plan(request: Request, rid: str):
 
 @router.get("/source/{rid:path}")
 def source(request: Request, rid: str):
-    src = _source(request, _plan(_folder(request, rid)))
+    src = _source(request, _plan(folder_of(request, rid)))
     if src is None:
         raise HTTPException(404, "原片不在了，可能已经删掉")
     return FileResponse(src)
@@ -117,7 +117,7 @@ def source(request: Request, rid: str):
 @router.delete("/{rid:path}")
 def delete(request: Request, rid: str):
     """删掉剪好的视频：整个文件夹挪进废纸篓。原片不动。"""
-    library.trash(_folder(request, rid))
+    library.trash(folder_of(request, rid))
     return {"ok": True}
 
 
@@ -128,7 +128,7 @@ class RevealBody(BaseModel):
 @router.post("/reveal")
 def reveal_route(request: Request, body: RevealBody):
     if body.id:
-        reveal(_video(_folder(request, body.id)))
+        reveal(_video(folder_of(request, body.id)))
     else:
         root = root_of(request)
         root.mkdir(parents=True, exist_ok=True)

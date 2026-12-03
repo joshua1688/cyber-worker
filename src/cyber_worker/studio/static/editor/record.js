@@ -22,7 +22,7 @@ async function loadWindows() {
 
 function renderWindows() {
   $("#win-list").innerHTML = NF.windows.length ? NF.windows.map((w, i) => `
-    <button type="button" class="win-item ${NF.picked === i ? "on" : ""}" data-win="${i}" role="option" aria-selected="${NF.picked === i}">
+    <button type="button" class="win-item ${NF.picked === i ? "on" : ""}" data-ui="pick" data-win="${i}" role="option" aria-selected="${NF.picked === i}">
       <span class="avatar">${escapeHtml((w.app[0] || "?").toUpperCase())}</span>
       <span><span class="t">${escapeHtml(w.title || w.app)}${w.minimized ? `<span class="tag">已最小化</span>` : ""}</span>
         <span class="s">${escapeHtml(w.app)} · ${w.width} × ${w.height}</span></span>
@@ -162,12 +162,6 @@ function setAppendMode(append) {
   });
   $("#opt-mode-hint").textContent = recordAppend ? "新步骤接在最后一步后面" : "旧步骤按 Ctrl+Z 能找回";
 }
-$("#opt-mode").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-v]");
-  if (!b || (b.dataset.v === "append") === recordAppend) return;
-  setAppendMode(b.dataset.v === "append");
-  Settings.update({ record_append: recordAppend });
-});
 document.addEventListener("click", (e) => {
   if (clickedOutside(e, "#record-group")) $("#record-menu").hidden = true;
 });
@@ -257,12 +251,14 @@ async function handleRecordDone(d) {
   if (!Object.keys(localProblems()).length) toast("录好了，已自动保存。点上面的「空跑」先跑一遍看看");
 }
 
-$("#btn-record").addEventListener("click", () =>
-  S.recording ? stopRecording() : S.flow ? startRecording() : quickStart());
-
-// 执行
-$("#btn-dry").addEventListener("click", () => run(true));
-$("#btn-run").addEventListener("click", (e) => confirmClick(e.currentTarget, "确认执行（会真的发送）", () => run(false)));
+// 录制、空跑、执行：按钮、快捷键、助手说的都走命令（docs/commands.md）
+const needFlow = () => { if (!S.flow) throw new Error("编辑器里还没打开流程"); };
+Commands.on("editor.record", () => {
+  S.recording ? stopRecording() : S.flow ? startRecording() : quickStart();  // 新建要等你点窗口：不等它
+  return "";
+});
+Commands.on("editor.dry_run", async () => { needFlow(); await run(true); return ""; });
+Commands.on("editor.run", async () => { needFlow(); await run(false); return ""; });
 
 let runStarting = false; // 写回、排队这一小段时间里再按一次（快捷键连按两下）不重复跑
 async function run(dryRun) {
@@ -283,9 +279,12 @@ async function run(dryRun) {
   }
 }
 
-$("#btn-panic").addEventListener("click", async () => {
-  const r = await attempt(() => api("POST", "/api/panic"));
-  if (r) toast(r.cancelled_queued ? `已急停，另外取消了 ${r.cancelled_queued} 个排队中的任务` : "已急停", "info");
+// 急停 / 运行面板的「取消」：同一条命令，后台做；这里只换说法、取消后马上对一下状态
+Commands.on("run.panic", async ({ cancel } = {}) => {
+  const say = await Commands.server("run.panic");
+  toast(cancel ? "已取消" : say, "info");
+  if (cancel) syncStatus();
+  return "";
 });
 
 $("#run-log").addEventListener("click", (e) => {
@@ -385,12 +384,14 @@ function typeItems(skip, plain = false, attr = "data-pick") {
   const open = openGroup();
   return readTypeGroups().map((g) => {
     const items = g.items.filter((el) => el.dataset.add !== skip && !(plain && el.dataset.add in CTRL));
-    const html = items.map((el) => el.outerHTML.replace("data-add=", `${attr}=`));
+    // 「＋」菜单里点了就加一步（命令 editor.add_step）；「在后面添加 / 换成」里只是选种类
+    const html = items.map((el) => el.outerHTML.replace(/data-ui="pick" data-add="(\w+)"/, attr === "data-add"
+      ? `data-command="editor.add_step" data-args='{"kind":"$1"}' data-add="$1"` : `data-ui="pick" ${attr}="$1"`));
     if (!items.length) return "";  // 「换成」时这一组没有可选的
     const on = g.name === open;
     const color = GROUP_COLOR[g.name];
     const mini = on ? "" : `<span class="fold-mini" ${color ? `style="color:var(--${color})"` : ""}>${items.map((el) => el.querySelector("svg").outerHTML).join("")}</span>`;
-    return `<button type="button" class="fold-head ${on ? "open" : ""}" data-group="${g.name}" aria-expanded="${on}"><b>${g.name}</b><span class="fold-tail">${mini}${icon("chevron")}</span></button>`
+    return `<button type="button" class="fold-head ${on ? "open" : ""}" data-ui="toggle" data-group="${g.name}" aria-expanded="${on}"><b>${g.name}</b><span class="fold-tail">${mini}${icon("chevron")}</span></button>`
       + (on ? `<div class="fold-body">${html.join("")}</div>` : "");
   }).join("");
 }
@@ -419,7 +420,7 @@ function closeStepMenus() {
 function openStepMenu(i, x, y) {
   MENU.i = i;
   const item = (attr, ico, text, tail = "›", cls = "") =>
-    `<button type="button" class="ctx-item ${cls}" role="menuitem" ${attr}>${icon(ico)}<span>${text}</span><i>${tail}</i></button>`;
+    `<button type="button" class="ctx-item ${cls}" data-ui="pick" role="menuitem" ${attr}>${icon(ico)}<span>${text}</span><i>${tail}</i></button>`;
   $("#step-menu").innerHTML = item('data-sub="after"', "plus", "在后面添加")
     + item('data-sub="before"', "plus", "在前面添加")
     + (isCtrl(S.flow.steps[i]) ? "" : item('data-sub="change"', "loop", "换成"))

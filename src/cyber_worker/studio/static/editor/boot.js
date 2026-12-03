@@ -69,11 +69,6 @@ async function syncStatus() {
   if (wasRecording !== S.recording || !S.running) render();
 }
 
-$("#btn-cancel-run").addEventListener("click", async () => {
-  const r = await attempt(() => api("POST", "/api/panic"));
-  if (r) toast("已取消", "info");
-  syncStatus();
-});
 
 // 实时事件
 connectEvents((ev) => {
@@ -203,7 +198,6 @@ document.addEventListener("settings", (e) => {
   $("#opt-delays").checked = e.detail.record_delays;
   setAppendMode(e.detail.record_append);
 });
-$("#opt-delays").addEventListener("change", (e) => Settings.update({ record_delays: e.target.checked }));
 
 // ---------------- 新手引导 ----------------
 
@@ -239,7 +233,7 @@ function startTour() {
 function recKbd() {
   return `<kbd>${escapeHtml(prettyKey(S.recHotkey) || "Alt+R")}</kbd>`;
 }
-$("#btn-tour").addEventListener("click", () => (S.flow?.steps[S.selected]?.action === "read" ? startMonitorTour() : startTour()));
+Commands.on("page.tour", () => { S.flow?.steps[S.selected]?.action === "read" ? startMonitorTour() : startTour(); return ""; });
 
 // 「监控」这一步的新手引导：第一次选中它时自动开始。每张只有标题、一句话、一张小图
 function startMonitorTour() {

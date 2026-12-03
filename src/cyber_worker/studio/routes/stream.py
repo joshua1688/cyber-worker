@@ -176,19 +176,15 @@ def update(body: StreamPatch, request: Request):
     return data
 
 
-@router.post("/start")
-def start(request: Request, body: StreamPatch | None = None):
-    """开播；随请求带来的设置（首次开播弹窗）先保存。"""
-    st = studio(request)
-    if body is not None:
-        _apply(st, body)
+def go_live(st) -> None:
+    """开播（按钮和助手的命令共用）。没填推流码、地址抛 ValueError（说人话）。"""
     cfg = st.app.config.stream
     key = stream_key(st.app)
     if not key:
-        raise HTTPException(400, "先填推流码：在直播平台的开播设置里复制")
+        raise ValueError("先填推流码：在直播平台的开播设置里复制")
     server = server_of(cfg)
     if not streaming.valid_server(server):
-        raise HTTPException(400, "先填推流地址（rtmp:// 开头），在 设置 › 录像与直播 里")
+        raise ValueError("先填推流地址（rtmp:// 开头），在 设置 › 录像与直播 里")
     out = output(st)
     was_on = out.on
     out.start(streaming.push_url(server, key), streaming.quality(cfg.quality))
@@ -197,12 +193,9 @@ def start(request: Request, body: StreamPatch | None = None):
     if not was_on and out.on and not getattr(st, "stream_scene", False):
         st.stream_scene = True  # 场景源在后台开（要几秒），开好之前先推帮手的画面
         threading.Thread(target=st.scene.acquire, daemon=True, name="stream-scene").start()
-    return payload(st)
 
 
-@router.post("/stop")
-def stop(request: Request):
-    st = studio(request)
+def stop_live(st) -> None:
     out = getattr(st, "stream", None)
     _mute(st)
     if out is not None:
@@ -210,4 +203,28 @@ def stop(request: Request):
     if getattr(st, "stream_scene", False):
         st.stream_scene = False
         st.scene.release()
+
+
+def is_live(st) -> bool:
+    out = getattr(st, "stream", None)
+    return bool(out is not None and out.on)
+
+
+@router.post("/start")
+def start(request: Request, body: StreamPatch | None = None):
+    """开播；随请求带来的设置（首次开播弹窗）先保存。"""
+    st = studio(request)
+    if body is not None:
+        _apply(st, body)
+    try:
+        go_live(st)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return payload(st)
+
+
+@router.post("/stop")
+def stop(request: Request):
+    st = studio(request)
+    stop_live(st)
     return payload(st)

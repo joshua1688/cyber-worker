@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import HTTPException
@@ -136,6 +137,7 @@ class Studio:
     app: App
     hub: Hub = field(default_factory=Hub)
     live: LiveRunner = field(default_factory=lambda: LiveRunner(None))  # 直播任务（create_app 换成真的）
+    actions: Any = None  # 命令注册表（studio/actions.Registry，create_app 接上）
     # studio 里手动点「执行」后只需空闲这么久就开始（默认配置是 120 秒，面向无人值守）
     run_idle_sec: float = 2.0  # 设置里可改（[studio] run_idle_sec）
     latest: dict[str, dict[str, Frame]] = field(default_factory=dict)  # 流程 → 窗口键 → 这个窗口最新的一帧

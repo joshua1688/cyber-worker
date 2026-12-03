@@ -113,7 +113,7 @@ def test_assistant_is_on_every_page(env):
     for url in ("/apps", "/?new=1", "/persona", "/schedule", "/review", "/audit"):
         assert "assistant.js" in c.get(url).text, url
     assert 'startsWith("/init")' in c.get("/static/assistant.js").text
-    assert "Assistant.open(" in c.get("/static/schedule.js").text
+    assert 'data-command="assistant.open"' in c.get("/static/schedule.js").text
 
 
 def test_the_chat_transcript_survives_page_reloads(env):

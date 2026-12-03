@@ -6,3 +6,4 @@ import "./task.js";
 import "./cards.js";
 import "./show.js";
 import "./follow.js";
+import "./disk.js";

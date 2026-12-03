@@ -23,7 +23,18 @@ from cyber_worker.engine.lessons import reflect as reflect_lessons
 from cyber_worker.engine.links import complete_links, site_of
 from cyber_worker.engine.memory import InMemoryStore as MemoryStoreInMemory
 from cyber_worker.engine.memory import MemoryBook, extract
-from cyber_worker.engine.planner import Situation, classify_app, hurried, judge_outcome, only_input, plan, tidy_steps, warm
+from cyber_worker.engine.planner import (
+    Conversation,
+    Situation,
+    classify_app,
+    hurried,
+    judge_outcome,
+    only_input,
+    plan,
+    tidy_steps,
+    warm,
+)
+from cyber_worker.engine.planner.compact import summarize
 from cyber_worker.engine.planner_eval import record_miss
 from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, record_on
 from cyber_worker.engine.schedule import describe as describe_rule
@@ -158,16 +169,26 @@ def planner(app, api_state: dict | None = None):
     # 技能目录（渐进加载）：每项名字和一句说明都给模型，要用哪项它自己 use_skill，不靠话里有没有某个词
     catalog = skills.catalog()
     recent: dict[str, tuple[str, ...]] = {}  # 最近几件事（按先后）各用了哪些程序技能
-    if (app.llm is not None and getattr(app.llm, "model", "") and hasattr(app.llm, "warm")
-            and providers.get(app.config.llm.provider).kind == "local"):
-        # 本地服务器：后台先把每一步都一样的那段读进缓存（云端按量收钱，不预热）
-        def _warm():
+    convos: dict[str, Conversation] = {}  # 每件事的消息历史：只往后追加，本地模型服务的缓存才用得上
+    last: dict[str, Situation] = {}  # 最近一问的情况：做完一件事照它预热不变的那段
+
+    def _warm(s: Situation) -> None:
+        """本地服务器：后台把每件事开头都一样的那段（工具 + 不变的系统提示）读进缓存，下一件事第一步接着用。
+        云端按量收钱，不预热。"""
+        if (app.llm is None or not getattr(app.llm, "model", "") or not hasattr(app.llm, "warm")
+                or providers.get(app.config.llm.provider).kind != "local"):
+            return
+
+        def run():
             try:
-                warm(app.llm, Situation(task="", catalog=catalog))
-            except LLMUnavailable as e:
+                warm(app.llm, s)
+            except (LLMUnavailable, LLMError, LLMTooLong) as e:
                 log.warning("%s", e)  # 连不上只说一句，不打整串调用栈
 
-        threading.Thread(target=_warm, name="llm-warm", daemon=True).start()
+        threading.Thread(target=run, name="llm-warm", daemon=True).start()
+
+    _warm(Situation(task="", catalog=catalog))
+    api_state["rewarm"] = lambda: last.get("s") and _warm(last["s"])
 
     def _too_long(task, e, *, retry):
         """记下来：打转的样子（tail 是空的说明一个字没写出来，一直在想），好查原因。retry：催过、不想了还超时。"""
@@ -187,7 +208,7 @@ def planner(app, api_state: dict | None = None):
 
     def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
              groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), secrets=(), goal="", parts=(),
-             tried=()):
+             tried=(), zooms=None):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         task, steers = complete_links(task), tuple(complete_links(s) for s in steers)  # 丢了 https:// 的链接补上再给模型
         if llm is None or not llm.model:
@@ -244,13 +265,19 @@ def planner(app, api_state: dict | None = None):
                 catalog=catalog, loaded=tuple(e.key for e in layers.entries),
                 groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
                 jobs=tuple(jobs), notices=tuple(notices), secrets=tuple(secrets), goal=goal, parts=tuple(parts),
-                tried=tuple(tried),
+                tried=tuple(tried), zooms=zooms,
                 schedules=_schedule_lines(api_state),
                 actions=_action_list(api_state),
                 videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)),
                 lists=_list_lines(api_state), shown=_shown_lines(api_state))
 
         layers, situation = build()
+        # 最近用的放最后：多了就丢最早的。「已做」放不下时请模型把较早的写成小结（用当时设置里的模型）
+        convo = convos.pop(task, None) or Conversation(write=lambda t, before, lines: summarize(app.llm, t, before, lines))
+        convos[task] = convo
+        while len(convos) > CARRY_TASKS + 1:
+            convos.pop(next(iter(convos)))
+        last["s"] = situation
         try:
             if task not in slow:
                 slow.clear()
@@ -263,16 +290,19 @@ def planner(app, api_state: dict | None = None):
             with record_on(sink) if sink is not None else nullcontext():
                 for _ in range(LOAD_MAX + 1):
                     try:
-                        decided = plan(llm, situation, why=why, hurry=rushed)
+                        decided = plan(llm, situation, why=why, hurry=rushed, convo=convo)
                     except (LLMUnavailable, LLMTooLong) as e:  # 可能正忙，也可能这一步想太久：催一下再问一次
                         if isinstance(e, LLMTooLong):
                             _too_long(task, e, retry=rushed)
                             slow[task] = slow.get(task, 0) + 1
                         try:
-                            decided = plan(llm, situation, why=why, hurry=True)
+                            decided = plan(llm, situation, why=why, hurry=True, convo=convo)
                         except LLMTooLong as again:
                             _too_long(task, again, retry=True)
                             raise
+                    if decided is not None and decided.load:
+                        # 用了一项本事的工具、没先加载：替它加载（这件事记下用了它，下一步的消息里带上它的说明），这一步照常做
+                        recent[task] = (*recent.get(task, ()), decided.load)
                     if decided is None or decided.tool != "use_skill":
                         break
                     # 模型要加载一项本事：这件事记下用了它（接着问也还带着），搭好新的技能再问它下一步
@@ -416,15 +446,16 @@ def planner(app, api_state: dict | None = None):
 REVIEW_KEEP = 8  # 等着复盘的事最多留几件（复盘在后台、空闲时才做）
 
 
-def coordinator(app, workers):
-    """总管：几个帮手在干活时，新说的一句交给谁。连不上、读不懂返回 None（照旧交给眼前的帮手）。"""
+def coordinator(app, workers, commands=lambda: ()):
+    """总管：几个帮手在干活时，新说的一句交给谁。连不上、读不懂返回 None（照旧交给眼前的帮手）。
+    commands()：能直接照做的命令（编号, 说明），比如「我来操作」「全屏」。"""
     def decide(words, roster, history):
         if app.llm is None or not app.llm.model:
             return None
         tries = 2  # 超时再问一次：判断不出来就会交给眼前的帮手（当插话、当回答），错了代价大
         for _ in range(tries):
             try:
-                return route(app.llm, words, roster, workers.roster(), history)
+                return route(app.llm, words, roster, workers.roster(), history, tuple(commands()))
             except LLMTooLong:
                 continue
             except (LLMUnavailable, LLMError):
@@ -441,6 +472,8 @@ def after_run(app, planner_state):
         log(run)
         with suppress(Exception):  # 记不上不影响这件事本身
             planner_state["used"](run)
+        with suppress(Exception):  # 做完一件：后台把下一件开头都一样的那段读进缓存
+            planner_state["rewarm"]()
 
     return write
 
@@ -488,7 +521,7 @@ def _voice(app: App) -> Voice:
 def _action_list(api_state: dict) -> tuple[tuple[str, str, str], ...]:
     """软件操作清单给模型看：（名字, 说明, 风险档）。"""
     reg = api_state.get("actions")
-    return tuple((a.name, a.title, a.risk) for a in reg.actions.values()) if reg is not None else ()
+    return tuple((a.name, a.title, a.risk) for a in reg.actions.values() if a.agent) if reg is not None else ()
 
 
 def _schedule_lines(api_state: dict) -> tuple[tuple[int, str], ...]:

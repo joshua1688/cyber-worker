@@ -42,6 +42,8 @@
 .greet-bubble::after { content: ""; position: absolute; right: 22px; bottom: -6px; width: 10px; height: 10px; background: var(--surface-2); border-right: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); transform: rotate(45deg); }
 .greet-bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .greet-bubble b { font-weight: 600; }
+.greet-bubble.greet-pic { padding: 6px; }  /* 表情包那条：飘在画面上，套和文字一样的气泡（小尖角指向头像），不和背后的画面混在一起 */
+.greet-bubble .greet-stk { display: block; max-width: 120px; max-height: 120px; border-radius: 10px; animation: greet-pop .42s cubic-bezier(.2, 1.5, .4, 1) both; }  /* 回话里配的表情包：单独一条 */
 .greet-bubble small { display: block; margin-top: 2px; color: var(--text-2); font-size: 13px; animation: greet-fade .3s ease-out both; }
 .greet-bubble.greet-bye { animation: greet-bye .32s ease-in both; }
 .greet-c { display: inline-block; animation: greet-c .34s cubic-bezier(.2, 1.7, .4, 1) both; }

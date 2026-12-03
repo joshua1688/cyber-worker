@@ -173,7 +173,7 @@ function renderWinSeg() {
   const seg = $("#win-seg");
   seg.hidden = keys.length < 2;
   if (seg.hidden) return;
-  seg.innerHTML = keys.map((k) => `<button type="button" data-win="${k ?? ""}" class="${(k || null) === S.win ? "on" : ""}"
+  seg.innerHTML = keys.map((k) => `<button type="button" data-ui="view" data-win="${k ?? ""}" class="${(k || null) === S.win ? "on" : ""}"
       title="${escapeHtml(windowLabel(k))}">${escapeHtml(windowLabel(k))}</button>`).join("");
 }
 

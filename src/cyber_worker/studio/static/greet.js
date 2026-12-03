@@ -12,8 +12,11 @@ const Greet = (() => {
   const SAID = "cw.greet.said";       // 每类台词还没说过的：说完一轮才重复
   const TRIED = "cw.greet.tried";     // 亲手放过的最高境界的招式
   const AWAY_MS = 3 * 24 * 3600 * 1000;  // 这么久没来算「很久没来」
-  const SHOW_MS = 3000;               // 气泡留多久（跳的时间不算）
-  const LONG_MS = 7000;               // 第一次的自我介绍、失败提醒：字多，留久一点
+  const READ_CJK = 9, READ_LATIN = 17;  // 一条条说时：每秒读几个中文字、几个西文字母（字幕的阅读速度）
+  const READ_MIN = 3500, READ_MAX = 10000;  // 一条留得最短、最长（打字的时间不算）；比字幕长：头像在角落，要先看过去
+  const CHAR_S = .025;               // 气泡里一个字出来要多久：和聊天框、全屏字幕一样快（每秒 40 字）
+  const NOTICE_MS = 1500;             // 看过去要多久（气泡在角落冒出来，不像字幕一直盯着）
+  const STICKER_LOOK = 2000, STICKER_MIN = 4000;  // 表情包：先看图，再读图上的字；最短留多久
   const PLAY_RESET = 60 * 1000;       // 停手这么久，连续玩的次数重新算
   const PLAY_TIERS = [3, 6, 10];      // 第几下开始换一种态度
   const CLEAR_MS = 2000;
@@ -270,6 +273,7 @@ const Greet = (() => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "greet-bubble";
+    b.dataset.ui = "toggle";  // 点了打开聊天窗
     b.setAttribute("role", "status");
     b.style.animationDelay = `${wait}s`;
     const title = document.createElement("b");
@@ -277,10 +281,10 @@ const Greet = (() => {
       const c = document.createElement("span");
       c.className = "greet-c";
       c.textContent = ch;
-      c.style.animationDelay = `${wait + .08 + i * .05}s`;
+      c.style.animationDelay = `${wait + .08 + i * CHAR_S}s`;
       title.append(c);
     });
-    const after = wait + .08 + [...say.title].length * .05;
+    const after = wait + .08 + [...say.title].length * CHAR_S;
     if (say.wave) {  // 只有打招呼才挥手：把玩时、报错时都不挥
       const hi = document.createElement("span");
       hi.className = "greet-hi";
@@ -305,12 +309,13 @@ const Greet = (() => {
   }
 
   // 放完招说话。气泡留一会儿；鼠标放上去就不走。
-  function talk(say, wait, open, show) {
+  function talk(say, wait, open) {
     const b = bubble(say, wait, open);
+    const show = sayMs(say);
     let timer;
     const leave = () => { b.classList.add("greet-bye"); later(() => b.remove(), 400); };
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(leave, ms); state.timers.push(timer); };
-    arm(wait * 1000 + show);
+    arm(wait * 1000 + show);  // show 里已经算了打字
     b.addEventListener("mouseenter", () => clearTimeout(timer));
     b.addEventListener("mouseleave", () => arm(CLEAR_MS));
   }
@@ -330,8 +335,8 @@ const Greet = (() => {
     localStorage.setItem(LAST, String(now));
     if (moves && !failed) leap(fab, level);
     const say = { ...line(now, last, failed, level, ranOk), wave: !failed && shouldWave(now) };
-    talk(say, moves && !failed ? per(LEAP_S, level) : 0, open, !last || failed ? LONG_MS : SHOW_MS);
-    later(() => { if (!state.parts.some((n) => n.classList.contains("greet-bubble") && n.isConnected)) clear(); }, per(DEMO_MS, level) + (!last || failed ? LONG_MS : SHOW_MS));
+    talk(say, moves && !failed ? per(LEAP_S, level) : 0, open);
+    later(() => { if (!state.parts.some((n) => n.classList.contains("greet-bubble") && n.isConnected)) clear(); }, per(DEMO_MS, level) + sayMs(say));
   }
 
   // 突破画面、图鉴：在右下角真的演示一遍，位置和以后看到的一样。ring：圆圈里放什么（HTML）。
@@ -391,7 +396,7 @@ const Greet = (() => {
       const tone = Growth.realm(Growth.load()?.xp ?? 0).i;
       const mine = QUIPS.assistant.moods?.[Growth.moodOf(Growth.load())]?.play?.[tier];  // 个性台词里这一档的那句
       const said = own ? pick(`realm${tone}`, QUIPS.assistant.playRealm[tone]) : mine || pick(`play${tier}`, QUIPS.assistant.play[tier]);
-      talk(oneLine(voiced(said, { move: moveName(lv) })), per(LEAP_S, lv), open, SHOW_MS);
+      talk(oneLine(voiced(said, { move: moveName(lv) })), per(LEAP_S, lv), open);
     });
   }
 
@@ -781,8 +786,12 @@ const Greet = (() => {
     return voiced(pick(`${kind}-${b.voices[code] ? code : "plain"}`, b.voices[code] || b.plain));
   }
   // 干活时插的话它读到了：点一下头，说它回的那句；模型没回就说一句「收到」
-  function ack(face, body, open, text = "") {
-    const say = text ? { title: text } : voicedPick("ack");
+  // parts：回的话分成几条（聊天里一条一个气泡）和表情包，[{text} | {img}]；有就一条条在同一个气泡里接着说
+  function ack(face, body, open, text = "", parts = null) {
+    const rest = parts?.length ? parts.slice(1) : [];
+    if (parts?.length) text = parts[0].text || "";
+    // 第一条是表情包时 text 是空的：照样一条条说（先出图），不能当成没回话去说「收到」
+    const say = parts?.length ? { title: text, rest, first: parts[0] } : text ? { title: text } : voicedPick("ack");
     const p = pondering;
     pondering = null;
     if (p?.b.isConnected && p.face === face) {  // 头像上正冒着「思考中」：就在这个气泡里开口，不收起来再冒一个
@@ -793,7 +802,7 @@ const Greet = (() => {
       p.b.classList.remove("greet-think");
       aim(p.b, face);
       if (!calm() && body) busy.anims.push(body.animate(BUSY_MOVES.nod, { duration: MOVE_MS, easing: "ease-in-out" }));
-      linger(p.b, say.title);
+      speak(p.b, say, face);
       return say.title;
     }
     act(say, "nod", face, body, open);
@@ -825,15 +834,67 @@ const Greet = (() => {
     p.b.classList.add("greet-bye");
     setTimeout(() => p.b.remove(), 400);
   }
-  // 气泡说完留一会儿再走；鼠标放上去就不走
-  function linger(b, title) {
+  // 气泡说完留一会儿再走；鼠标放上去就不走。ms：打完字以后留多久（不给就按字数算）
+  function linger(b, title, ms = readMs(title)) {
     let timer;
     const leave = () => { b.classList.add("greet-bye"); busy.timers.push(setTimeout(() => b.remove(), 400)); };
-    const typed = ([...title].length * .05 + .2) * 1000;
+    const typed = ([...title].length * CHAR_S + .2) * 1000;
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(leave, ms); busy.timers.push(timer); };
-    arm(typed + SHOW_MS);
+    arm(typed + ms);
     b.addEventListener("mouseenter", () => clearTimeout(timer));
     b.addEventListener("mouseleave", () => arm(CLEAR_MS));
+  }
+  // 读完一句要多久（字幕的阅读速度：中文每秒约 9 个字、西文每秒约 17 个字母，加 1 秒看到它），两头卡住
+  // 一个气泡（标题 + 底下一行小字）从开始打字到该走：打字 + 按字数读完
+  function sayMs(say) {
+    const all = `${say.title || ""}${say.sub || ""}`;
+    return ([...(say.title || "")].length * CHAR_S + .2) * 1000 + readMs(all);
+  }
+  function readMs(text) {
+    const cjk = (text.match(/[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g) || []).length;
+    const ms = NOTICE_MS + cjk / READ_CJK * 1000 + ([...text].length - cjk) / READ_LATIN * 1000;
+    return Math.min(READ_MAX, Math.max(READ_MIN, ms));
+  }
+  // 表情包那条留多久：看图 + 读图上的字（alt）
+  const stickerMs = (alt) => (alt ? STICKER_LOOK + readMs(alt) : STICKER_MIN);
+  // 一条条说：第一条已经在气泡里（say.first 是表情包就换成图）；后面的接着在同一个气泡里换，
+  // 字的这条打完 + 按字数读完、表情包看图读字（stickerMs），再换下一条；最后一条照常留着、鼠标放上去不走
+  function speak(b, say, face) {
+    const parts = [say.first || { text: say.title }, ...(say.rest || [])];
+    const my = busy.run;
+    const show = (i) => {
+      if (my !== busy.run || !b.isConnected) return;
+      const part = parts[i], last = i === parts.length - 1;
+      if (i > 0 || part.img) {
+        b.replaceChildren();
+        b.classList.toggle("greet-pic", !!part.img);  // 表情包那条：同样的气泡，内边距收小，字那条再换回来
+        if (part.img) {
+          const img = document.createElement("img");
+          img.className = "greet-stk";
+          img.alt = "";
+          img.src = part.img;
+          img.addEventListener("error", () => { if (!last) show(i + 1); else b.remove(); }, { once: true });
+          img.addEventListener("load", () => { if (face?.isConnected) aim(b, face); }, { once: true });  // 图出来大小才定：再对准头像
+          b.append(img);
+        } else {
+          const t = document.createElement("b");
+          [...part.text].forEach((ch, k) => {
+            const c = document.createElement("span");
+            c.className = "greet-c";
+            c.textContent = ch;
+            c.style.animationDelay = `${.08 + k * CHAR_S}s`;
+            t.append(c);
+          });
+          b.append(t);
+        }
+      }
+      if (i > 0 && face?.isConnected) aim(b, face);  // 换了一条，气泡大小变了：尖角重新对准头像，不盖住头像
+      const text = part.img ? "" : part.text;
+      if (last) { linger(b, text, part.img ? stickerMs(part.alt) : readMs(text)); return; }
+      const typed = part.img ? 0 : ([...text].length * CHAR_S + .2) * 1000;
+      busy.timers.push(setTimeout(() => show(i + 1), typed + (part.img ? stickerMs(part.alt) : readMs(text))));
+    };
+    show(0);
   }
 
   // 先做小动作，做完再冒气泡
@@ -848,7 +909,7 @@ const Greet = (() => {
       busy.parts.push(b);
       b.classList.add("greet-tease");
       aim(b, face);
-      linger(b, say.title);
+      speak(b, say, face);
     };
     if (calm() || !body) { talk(); return; }
     wait(BEAT_IN, () => {
@@ -864,5 +925,8 @@ const Greet = (() => {
     });
   }
 
-  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, think, unthink, hush };
+  // 一条条说完要多久（打字 + 读完，表情包看 stickerMs）：说完再冒下一个「思考中」
+  const speakMs = (parts) => parts.reduce((ms, p) => ms + (p.img ? stickerMs(p.alt)
+    : ([...p.text].length * CHAR_S + .2) * 1000 + readMs(p.text)), 0);
+  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, think, unthink, hush, speakMs };
 })();

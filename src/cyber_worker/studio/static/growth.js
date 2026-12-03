@@ -293,7 +293,7 @@ const Growth = (() => {
       <p class="pn-up-quip">${escapeHtml(QUIPS.pick(QUIPS.up[to.i]))}</p>
       <div class="pn-up-move"><i>✦</i><b>解锁新招式：${escapeHtml(QUIPS.moves[to.i].name)}</b></div>
       ${learned.length ? `<p>这一境界里，它从你这儿学到了</p><ul>${learned.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : ""}
-      <button class="btn primary" type="button" data-done>${to.next === null ? "功德圆满" : "继续修炼"}</button>`;
+      <button class="btn primary" type="button" data-ui="close" data-done>${to.next === null ? "功德圆满" : "继续修炼"}</button>`;
     const ring = p.portrait?.startsWith("data:") ? `<img src="${escapeHtml(p.portrait)}" alt="">` : escapeHtml(p.portrait || "🤖");
     const close = () => { box.remove(); document.removeEventListener("keydown", onKey); Greet.stop(); };
     const onKey = (e) => { if (e.key === "Escape" || e.key === "Enter") close(); };
