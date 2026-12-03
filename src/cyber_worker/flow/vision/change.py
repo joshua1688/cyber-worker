@@ -169,3 +169,29 @@ def where_in(box: Box, frame: Box) -> str:
     col = "左" if cx < frame[2] / 3 else "右" if cx > frame[2] * 2 / 3 else ""
     row = "上" if cy < frame[3] / 3 else "下" if cy > frame[3] * 2 / 3 else ""
     return f"{col}{row}方" if col and row else f"{col or row}边" if col or row else "中间"
+
+
+
+def _small_gray(img: np.ndarray) -> np.ndarray:
+    g = img if img.ndim == 2 else cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_BGR2GRAY)
+    h, w = g.shape[:2]
+    return cv2.resize(g, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
+
+
+def frame_energy(a: np.ndarray, b: np.ndarray) -> float:
+    """两帧之间变了的像素占多大比例（帧差）：0 = 画面一点没变（停住、暂停、结束画面）。"""
+    x, y = _small_gray(a), _small_gray(b)
+    if x.shape != y.shape:
+        return 1.0
+    return float((cv2.absdiff(x, y) > DIFF).mean())
+
+
+def foreground_share(before: list[np.ndarray], after: list[np.ndarray]) -> float:
+    """背景建模（MOG2 高斯混合背景模型）：用 before 几帧学「平时什么样」（一直在动的地方也学进去），
+    after 每帧里和背景不一样的前景占多大比例，取最大。整片画面换了（重开、切场景）接近 1。"""
+    if not before or not after:
+        return 0.0
+    mog = cv2.createBackgroundSubtractorMOG2(history=max(2, len(before)), detectShadows=False)
+    for f in before:
+        mog.apply(_small_gray(f))
+    return max(float((mog.apply(_small_gray(f), learningRate=0) > 0).mean()) for f in after)

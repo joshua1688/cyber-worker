@@ -51,3 +51,29 @@ def test_a_plain_photo_or_a_page_of_text_is_not_a_grid():
     page[20:30, 10:290] = 0
     page[60:70, 10:200] = 0
     assert find_tiles(page) is None
+
+
+def test_grid_words_say_rows_and_columns():
+    from cyber_worker.flow.vision.tiles import grid_words
+    four = [(c * 100, r * 100, c * 100 + 95, r * 100 + 95) for r in range(4) for c in range(4)]
+    three = [(c * 100, r * 100, c * 100 + 95, r * 100 + 95) for r in range(3) for c in range(3)]
+    assert grid_words(four) == "4 行 4 列，一共 16 格"  # 4×4 不是九宫格
+    assert grid_words(three) == "3 行 3 列，一共 9 格"
+
+
+def test_one_picture_with_thin_grid_lines_drawn_over_it_is_a_grid():
+    """十六宫格只在图上画了细白线（没有露底色的缝）：按等距、贯穿整块的细线也认得出。"""
+    rng = np.random.default_rng(3)
+    for n, line in ((4, 230), (3, 30)):
+        side = 420
+        img = np.full((side + 48, side + 48, 3), 240, np.uint8)
+        pic = _photo(rng, side, side)
+        step = side // n
+        for i in range(1, n):
+            p = i * step
+            pic[p - 1:p + 1] = line
+            pic[:, p - 1:p + 1] = line
+        img[24:24 + side, 24:24 + side] = pic
+        cells = find_tiles(img)
+        assert cells is not None and len(cells) == n * n, (n, line, cells and len(cells))
+        assert abs(cells[0][2] - cells[0][0] - step) <= step * 0.1

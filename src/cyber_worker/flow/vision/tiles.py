@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 
 Box = tuple[int, int, int, int]  # 左, 上, 右, 下（这块画面里的像素）
@@ -93,7 +95,64 @@ def find_tiles(img: np.ndarray) -> list[Box] | None:
                 best = cells
             if abs(ratio - 1) <= SQUARE and (best_square is None or len(cells) > len(best_square)):
                 best_square = cells
-    return best_square or best
+    return best_square or best or _line_grid(img)
+
+
+LINE_DIFF = 18     # 细线比两边（隔 LINE_SIDE 像素）亮或暗这么多，这一点算线上
+LINE_SIDE = 3
+LINE_FILL = 0.5    # 一行（一列）里这么多点在线上（线压在很亮的天上时看不出来，只算一半），就是一条贯穿的分隔线
+LINE_MERGE = 4     # 挨得这么近的几条线算一条（线有一两像素宽）
+
+
+def _line_rows(gray: np.ndarray) -> list[float]:
+    """贯穿整块的横向细线（一张大图上画出的格子线）的位置：比上下两边都亮（或都暗）的一行。"""
+    g = gray.astype(np.float32)
+    d = LINE_SIDE
+    mid, up, down = g[d:-d], g[:-2 * d], g[2 * d:]
+    bright = (mid - up > LINE_DIFF) & (mid - down > LINE_DIFF)
+    dark = (up - mid > LINE_DIFF) & (down - mid > LINE_DIFF)
+    rows = [i + d for i, v in enumerate(np.maximum(bright.mean(axis=1), dark.mean(axis=1))) if v >= LINE_FILL]
+    merged: list[list[int]] = []
+    for r in rows:
+        if merged and r - merged[-1][-1] <= LINE_MERGE:
+            merged[-1].append(r)
+        else:
+            merged.append([r])
+    return [sum(m) / len(m) for m in merged]
+
+
+def _even(lines: list[float], size: int) -> list[tuple[int, int]] | None:
+    """等距的几条线切出的一排格子 [(开始, 结束)]：里面的线等距，外边一格的宽也一样（最外面那条边可以没有线）。"""
+    best = None
+    for i in range(len(lines)):
+        for j in range(i + 1, len(lines)):
+            step = lines[j] - lines[i]
+            if step < MIN_CELL * size:
+                continue
+            seq = [lines[i]]
+            for x in lines[j:]:
+                if abs(x - (seq[-1] + step)) <= SAME * step:
+                    seq.append(x)
+            first, last = seq[0] - step, seq[-1] + step  # 两头各补一格
+            if first < -SAME * step or last > size + SAME * step:
+                continue
+            edges = [first, *seq, last]
+            if MIN_SIDE <= len(edges) - 1 <= MAX_SIDE and (best is None or len(edges) > len(best)):
+                best = edges
+    if best is None:
+        return None
+    return [(max(0, round(a)), min(size, round(b))) for a, b in pairwise(best)]
+
+
+def _line_grid(img: np.ndarray) -> list[Box] | None:
+    """一整张图上用细线画出的格子（只画了线、线下面还是图，没有露底色的缝）：按等距、贯穿整块的细线切。"""
+    import cv2
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    rows, cols = _even(_line_rows(gray), h), _even(_line_rows(gray.T), w)
+    if not rows or not cols or len(rows) != len(cols):
+        return None
+    return [(c0, r0, c1, r1) for r0, r1 in rows for c0, c1 in cols]
 
 
 def numbered(img: np.ndarray, cells: list[Box]) -> np.ndarray:
@@ -108,3 +167,14 @@ def numbered(img: np.ndarray, cells: list[Box]) -> np.ndarray:
         cv2.rectangle(out, (x0 + 3, y0 + 3), (x0 + 9 + tw, y0 + 9 + th), (255, 255, 255), -1)
         cv2.putText(out, text, (x0 + 6, y0 + 6 + th), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 2, cv2.LINE_AA)
     return out
+
+
+def grid_words(cells: list[Box]) -> str:
+    """几行几列、一共几格（告诉模型用的，免得它把 4×4 也叫九宫格）：按格子中心的高低分行。"""
+    rows: list[float] = []
+    for c in cells:
+        mid = (c[1] + c[3]) / 2
+        if not any(abs(mid - r) < (c[3] - c[1]) / 2 for r in rows):
+            rows.append(mid)
+    n, r = len(cells), max(1, len(rows))
+    return f"{r} 行 {n // r} 列，一共 {n} 格" if n % r == 0 else f"一共 {n} 格"

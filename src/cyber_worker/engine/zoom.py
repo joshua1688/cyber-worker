@@ -1,6 +1,7 @@
 """放大看（zoom）：画面上一小块看不清（小字、小图标、图片里的字），程序截下来放大，交给模型看图回答。
-和电脑操作类助手通用的 zoom 一样，先看着截图定位（grounding）再放大：规划平时只读控件里的字、看不到截图，
-所以没有编号可指时，先把整个窗口的截图给模型，让它框出要看的东西（窗口的千分比），再截那一块放大。
+规划平时只读控件里的字、看不到截图。没有编号可指时先看整张（look_whole）：整张就看得清的一次答完
+（实测 IQ 测试 17 题里 14 题和放大后的答案一样，每题 47 秒 → 11 秒）；看不清时同一问里框出要放大的那块，
+再截那一块放大（look）。
 """
 from __future__ import annotations
 
@@ -26,7 +27,11 @@ def locate(llm: LLM, png: bytes, ask: str) -> tuple[float, float, float, float] 
                        temperature=0.1, think=False, max_seconds=WAIT)
     except (LLMTooLong, LLMUnavailable):
         return None
-    box = raw.get("box") if isinstance(raw, dict) else None
+    return _box(raw.get("box") if isinstance(raw, dict) else None)
+
+
+def _box(box) -> tuple[float, float, float, float] | None:
+    """模型回的 [左, 上, 右, 下]（0–1000）→ 0–1 的比例；不像个框就是 None。"""
     if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box)):
         return None
     left, top, right, bottom = (min(1.0, max(0.0, float(v) / 1000)) for v in box)
@@ -114,9 +119,13 @@ def solve(llm: LLM, png: bytes, task: str, skip: list | None = None) -> list[tup
 
 
 PICK_CELLS = ("这是屏幕上一块放大后的样子：一格一格的图，每格左上角标了编号（1–{n}，按行从左到右）。题目：「{what}」。\n"
-              "一格一格判断：哪些格子里有题目要的东西，哪怕只露出一小部分（一个轮子、一角、被格子边切到的一截）也算；"
-              "一张大图切成的格子，东西跨了几格，每一格都算。{only}{skip}"
-              "只回 JSON：{{\"cells\": [编号, …]}}，一格都没有就回 {{\"cells\": []}}。")
+              "先一格一格看：每一格里看得到题目要的东西的哪一部分（整个、一角、一截、边上露出一点），没有就写「没有」；"
+              "格子边上被切到的一小截也要写出来，一张大图切成的格子，东西跨了几格，每一格都要写到。"
+              "再按这个挑出格子：露出一点也算，写了「没有」的不选。{only}{skip}\n"
+              "只回 JSON：{{\"each\": {{\"1\": \"…\", …, \"{n}\": \"…\"}}, \"cells\": [编号, …]}}，一格都没有 cells 就是 []。")
+
+
+PICK_TRIES = 2
 
 
 def pick_cells(llm: LLM, png: bytes, what: str, n: int, only: list[int] | None = None,
@@ -127,11 +136,17 @@ def pick_cells(llm: LLM, png: bytes, what: str, n: int, only: list[int] | None =
         n=n, what=what,
         only=f"这次只看第 {'、'.join(map(str, only))} 格（别的格子不用管）。" if only else "",
         skip=f"第 {'、'.join(map(str, skip))} 格已经选上了，不要再列。" if skip else "")
-    try:
-        raw = ask_json(llm, [Message("user", ask, images=(png,))], temperature=0.1, think=False, max_seconds=WAIT)
-    except (LLMTooLong, LLMUnavailable):
-        return None
-    cells = raw.get("cells") if isinstance(raw, dict) else None
+    cells = None
+    for _ in range(PICK_TRIES):  # 问不到就再问一次：问不到时调用方只能按东西圈，圈出的位置不一定落在对的格子里
+        try:
+            raw = ask_json(llm, [Message("user", ask, images=(png,))], temperature=0.1, think=False, max_seconds=WAIT)
+        except LLMUnavailable:
+            return None
+        except LLMTooLong:
+            continue
+        cells = raw.get("cells") if isinstance(raw, dict) else None
+        if isinstance(cells, list):
+            break
     if not isinstance(cells, list):
         return None
     allowed = set(only) if only else set(range(1, n + 1))
@@ -162,3 +177,68 @@ def look(llm: LLM, png: bytes, ask: str) -> str:
     except (LLMError, LLMTooLong, LLMUnavailable):
         return ""
     return " ".join(str(text or "").split())[:ANSWER_MAX]
+
+
+WHOLE = ("这是一个窗口的整张截图。回答下面要看清、要回答的：{ask}\n"
+         "图上看得清就直接回答：写着什么字照原样写，是什么东西就说是什么，问的是一道题就做出来、给答案和一句理由；只说图里真有的。"
+         "要看的东西在图上太小、看不清，就不要猜，框出要放大的那一块"
+         "（框大一点、别切掉边，坐标按图片宽高的千分比 0–1000，左上角是 0,0）。"
+         "只回一个 JSON 对象：看清了 {{\"answer\": \"…\", \"area\": [左, 上, 右, 下]}}（area 框住你回答依据的那一块，"
+         "比如整道题）；要放大 {{\"zoom\": [左, 上, 右, 下]}}。")
+WHOLE_MAX = 800
+
+
+def look_whole(llm: LLM, png: bytes, ask: str) -> tuple[str, tuple[float, float, float, float] | None]:
+    """先看整张：看得清就直接回答（一次就够），框是回答依据的那一块（换题时比它变没变）；
+    看不清就回要放大的那一块（窗口的 0–1 比例），省掉另外找位置那一问。问不到是 ("", None)。"""
+    try:
+        raw = ask_json(llm, [Message("user", WHOLE.format(ask=ask), images=(png,))],
+                       temperature=0.1, think=True, max_seconds=WAIT * 2)
+    except (LLMTooLong, LLMUnavailable):
+        return "", None
+    if not isinstance(raw, dict):
+        return "", None
+    answer = " ".join(str(raw.get("answer") or "").split())[:WHOLE_MAX]
+    if answer:
+        return answer, _box(raw.get("area"))
+    return "", _box(raw.get("zoom"))
+
+
+PICK_FRAME = ("图上是同一块画面在 {n} 个不同状态下的样子（拖滑块时一路截下来的），每格左上角有编号 1–{n}。"
+              "要的是：{want}。仔细比较每一格，哪一格最符合？"
+              "要判断正没正、歪没歪时，所有线索都用上：字（含字幕、招牌）能正着读、地平线和水面是平的、楼和树和电线杆是竖的、"
+              "人和动物是站着的、天在上地在下；每格画了淡淡的水平、竖直参考线，可以拿来比。"
+              "{skip}只回 JSON：{{\"pick\": 编号}}；没有一格符合回 {{\"pick\": null}}。")
+
+
+def pick_frame(llm: LLM, png: bytes, want: str, n: int, skip: list[int] | None = None) -> int | None:
+    """一路截下来的几种状态拼成一张（每格标了编号），挑最符合 want 的那一格（1 开始）。问不到、都不符合是 None。
+    skip：已经看过不对的那几格，不再挑。"""
+    note = f"第 {'、'.join(map(str, skip))} 格已经仔细看过，不对，不要再挑。" if skip else ""
+    try:
+        # 直接回答：实测和先想再答一样准（12 题里差 ≤10° 都是 8 题），每问从几十秒降到两三秒；挑反的靠松手前那次确认拦
+        raw = ask_json(llm, [Message("user", PICK_FRAME.format(n=n, want=want, skip=note), images=(png,))],
+                       temperature=0.1, think=False, max_seconds=WAIT * 2)
+    except (LLMTooLong, LLMUnavailable):
+        return None
+    pick = raw.get("pick") if isinstance(raw, dict) else None
+    if not isinstance(pick, int | float) or not 1 <= int(pick) <= n or int(pick) in (skip or []):
+        return None
+    return int(pick)
+
+
+CHECK_FRAME = ("这是拖滑块调好以后的样子（放大了，画了淡淡的水平、竖直参考线）。要的是：{want}。现在符合吗？"
+               "要判断正没正时，所有线索都用上：字（含字幕、招牌）能正着读、地平线是平的、楼和树是竖的、人是站着的、天在上地在下；"
+               "倒过来（转了半圈）、侧过来都不算。"
+               "只回 JSON：{{\"ok\": true}} 或 {{\"ok\": false}}；看不出来回 {{\"ok\": null}}。")
+
+
+def check_frame(llm: LLM, png: bytes, want: str) -> bool | None:
+    """松手前再看一眼：调好的这一张符不符合 want。看不出来、问不到是 None。"""
+    try:
+        raw = ask_json(llm, [Message("user", CHECK_FRAME.format(want=want), images=(png,))],
+                       temperature=0.1, think=True, max_seconds=WAIT * 2)
+    except (LLMTooLong, LLMUnavailable):
+        return None
+    ok = raw.get("ok") if isinstance(raw, dict) else None
+    return ok if isinstance(ok, bool) else None
