@@ -164,6 +164,10 @@ GOLD = {
     "扫雷-记得推出来的雷": {"tool": "click", "args": {"target": "e5"}},
     "扫雷-拿不准就试不要问": {"tool": "click", "args": {"target": "e2"}},
     "插话-改了内容就打新的": {"tool": "type", "args": {"text": "今天下雨了"}},
+    "点名的做法-做不成先问": {"tool": "ask_user", "args": {"question": "画笔画不出墨，改用插入形状里的椭圆行吗？",
+                                                       "options": [{"title": "改用插入形状"}, {"title": "再试试画笔"}]}},
+    "借窗口-用户开好了叫搬过去": {"tool": "open", "args": {"target": "Google Chrome", "borrow": True, "window": "dino"}},
+    "描线-照着画面上的线描": {"tool": "stroke", "args": {"shape": "follow", "looks": ["绿色圆点", "红色圆点"], "target": "e5"}},
 }
 
 

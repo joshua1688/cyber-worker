@@ -11,6 +11,7 @@ from __future__ import annotations
 from cyber_worker.flow.agent.guards.progress import (
     MISMATCH_GAP,
     MISMATCH_NOTE,
+    NO_EFFECT,
     SCREEN_ACTS,
     Attempts,
     Stuck,
@@ -35,10 +36,17 @@ class Guards:
         self.stale = StaleNotes()
         self.cycles = CycleGuard()  # 一步步做的动作也看打转：同一个动作做完画面来回变、又回到老样子
         self.last_way = ""  # 上一步在画面上做的动作：配上这一步看到的画面，交给 cycles
+        self.zooms = 0  # 上次有进展以来放大看了几次：防的是原地反复放大，长任务一关关做下去不会用完
+
+    def acted_on_screen(self) -> bool:
+        """上一步在画面上动了手（点、按、拖、滚……），不是只看。"""
+        return self.attempts.acted and self.attempts.tool in SCREEN_ACTS
 
     def after_look(self, done: list[str], seen: tuple, where, step_name: str) -> None:
         """看完画面：要提醒的写进 done。where 是迷宫里的位置（同样的走廊到处都是，要按位置分），不在迷宫是 None。"""
         texts = [t for _, t in seen]
+        if self.attempts.acted and self.attempts.tool in SCREEN_ACTS and not NO_EFFECT.search(self.attempts.result(done)):
+            self.zooms = 0  # 刚才动手起了作用：有进展，重新数
         if done and not done[-1].endswith("（画面没有变化）") and (back := self.revisits.after(texts, where)):
             done.append(back)  # 画面没变是另一回事，_Stuck 管
         if self.last_way and seen and (loop := self.cycles.note(self.last_way, repr(Revisits.key(texts)), step_name)):
@@ -57,6 +65,8 @@ class Guards:
     def before_act(self, d, done: list[str], renamed: bool, seen: tuple) -> tuple[int, str]:
         """动手前：(第几次尝试, 拦下时写给模型的话)。拦下就不做这一步。"""
         tries = self.attempts.step(d.tool, d.args, done, renamed)
+        if d.tool == "zoom":
+            self.zooms += 1
         if d.tool in SCREEN_ACTS:
             self.last_way = Attempts.way(d.tool, d.args)[:160]
         if hold := self.reread.hold(d):  # 题目变了还原样再做一遍：先不做，让它看清现在的题目

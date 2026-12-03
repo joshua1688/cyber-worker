@@ -360,6 +360,7 @@ def _do_open(rt, c: Turn) -> None:
     if "://" in target:  # 网址里写了 {搜索词} 这样的变量：填上这次的内容再开，不然搜的是这几个字本身
         target = rt._fill(target, st.variables)
     st.driver, st.screen, st.ready = rt._open_program(run, target, d.think, st.done, st.held, st.stop,
-                                                      st.driver, st.screen, st.ready)
+                                                      st.driver, st.screen, st.ready, borrow=bool(a.get("borrow")),
+                                                      window=str(a.get("window") or ""))
     if "://" in target and st.ready and "失败" not in st.done[-1]:
         st.acted = True  # 打开网址就是这次做的事：画面上的搜索结果不是上次留下的

@@ -57,6 +57,22 @@ class JobControl:
         with self._lock:
             return [j for j in worker.jobs.values() if j.status == "running"]
 
+    def _freeze(self, worker: Worker, on: bool) -> None:
+        """你接手操作（on）/ 交还：这个帮手在画面上按键、点鼠标的后台活（玩游戏）整组暂停 / 接着跑，
+        不跟你抢键盘鼠标。下载、分析这类不碰画面的照常跑。"""
+        with self._lock:
+            jobs = [j for j in worker.jobs.values() if j.status == "running" and j.on_screen and j.pid and j.paused != on]
+        for j in jobs:
+            with suppress(ProcessLookupError, PermissionError, AttributeError):
+                os.killpg(j.pid, signal.SIGSTOP if on else signal.SIGCONT)
+                j.paused = on
+
+    def work_lines(self) -> tuple[str, ...]:
+        """正在做、还没做完的事，一行一件：聊天时分得清哪件事还在做（同一件事以前做过，结果是那次的，不是这次的）。"""
+        with self._lock:
+            runs = [w.run for w in self._busy()]
+        return tuple(f"「{r.objective or r.text}」（做到第 {len(r.steps)} 步，还没做完）" for r in runs)
+
     def job_lines(self) -> tuple[str, ...]:
         """所有帮手手上还在跑的后台任务（下载、分析、抓列表），一行一个。"""
         with self._lock:
@@ -162,7 +178,7 @@ class JobControl:
             return [j for j in self._jobs.values() if j.status == "running"]
 
     def _plan_or_wait(self, run: Run, building, variables, done, seen, operations, steers, driver, viewed,
-                      fresh, thoughts, new_words, jobs):
+                      fresh, thoughts, new_words, jobs, zooms: int = 0):
         """问模型下一步。后台任务（游戏）还在跑时这一步没想出来，不能把整件事判失败、连游戏一起停掉：当成接着等。"""
         self._hold(run)
         hide = self._seal
@@ -172,13 +188,13 @@ class JobControl:
                                                           for i, x in enumerate(run.parts, 1))} if run.objective else {}
             if run.strategies:  # 用过的策略：最后一个是现在的，换掉的带上当时的结果
                 goal["tried"] = hide(tuple(x["name"] + (f"（{x['why']}）" if x["why"] else "") for x in run.strategies))
-            return self._plan(run.text, building, hide(variables), hide(tuple(done)), hide(seen), operations,
+            return self._plan(run.text, building, hide(variables), hide(run.results.fold(done)), hide(seen), operations,
                               hide(tuple(self._history)), steers=hide(tuple(steers)), persona=self._persona, **goal,
                               note=hide("；".join(x for x in (driver.screen_note(), self._map.summary()) if x)) if seen else "",
                               viewed=hide(off_screen(viewed, seen)),
                               groups=hide(getattr(driver, "groups", dict)()) if seen else {},
                               fresh=fresh, thoughts=tuple(thoughts[-THOUGHTS:]), new_words=hide(tuple(new_words)),
-                              **hide(jobs), **secrets)
+                              **hide(jobs), **secrets, zooms=zooms)  # 0 也要传：不传会被当成按整件事数
         except LiveError:
             if not self._running_jobs():
                 raise

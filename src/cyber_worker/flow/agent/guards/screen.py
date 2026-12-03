@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 
+from cyber_worker.engine.planner.tools import traits
+
 REREAD = ("画面上的题目 / 要求变了：{changes}。按现在的题目重新判断；之前「记下」的做法、要找的东西是旧题的，作废，"
           "别照旧题再做一遍")
 
@@ -13,7 +15,7 @@ REDO_HELD = ("题目变了，你又原样做了同一个动作（{what}），这
              "真要原样再来就再说一次")
 
 
-_REREAD_ACTS = {"click", "click_look", "drag_look", "type", "press_key", "select_option", "drag", "steps"}
+_REREAD_ACTS = traits.having(rereads=True)
 
 
 REREAD_LOCAL = 3   # 一次动作后换了内容的句子不超过这么多条才算「换题」（再多就是整页换了：翻页、打开新页面）

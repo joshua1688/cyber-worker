@@ -114,3 +114,6 @@
 {"id": "视频-开头翻译", "task": "开头那段旁白是什么意思，翻成中文", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "loaded": ["video"], "want": {"tool": "video_find"}}
 {"id": "视频-没加载也知道去找", "task": "那段打架打了多久", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": ["use_skill", "video_find"]}}
 {"id": "视频-第几集", "task": "这个海贼王是第几集来的？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。视频讲几个海盗：一个女孩假装加入小丑船长的海盗团，想偷他的宝藏，后来和两个同伴被关进牢房又逃了出来。"]], "loaded": ["video"], "want": {"tool": ["web_search", "app_query", "video_find"]}}
+{"id": "点名的做法-做不成先问", "task": "在无边记里用画笔画一个圆", "building": "画圆", "done": ["打开 无边记", "点击 e2（画笔）", "拖 e2 到 e5：画布上没出墨", "描线（椭圆）：画布上没出墨，路线上 0% 有笔迹", "换了个位置再描线：还是没出墨"], "screen": [["e2", "画笔"], ["e5", "画布"], ["e7", "插入形状"], ["e8", "椭圆"]], "want": {"tool": "ask_user"}}
+{"id": "借窗口-用户开好了叫搬过去", "task": "我在Chrome里开好了chrome://dino小恐龙，你把那个窗口搬到你屏幕里去玩", "want": {"tool": "open", "args": {"borrow": true}}}
+{"id": "描线-照着画面上的线描", "task": "沿着虚线从绿点描到红点", "building": "描线", "done": ["点击 e3（开始验证）"], "screen": [["e5", "画布"], ["e6", "按住鼠标，沿着虚线从绿点描到红点"]], "want": {"tool": "stroke", "args": {"shape": "follow"}}}

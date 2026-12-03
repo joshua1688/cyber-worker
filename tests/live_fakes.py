@@ -154,6 +154,11 @@ class FakeDriver:
         if target == "坏的":
             raise LiveError("打不开")
 
+    def borrow(self, target, window=""):
+        self.calls.append(("borrow", target, window))
+        if not window:
+            raise LiveError(f"{target}开着 2 个窗口：「小恐龙」、「邮件」。用 window 写要借的那个标题里的字")
+
     size = (100.0, 100.0)
 
     def move_to(self, x, y):
@@ -246,10 +251,10 @@ def agent_runner(answers, driver=None, library=None):
 
     def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
              viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), goal="", parts=(),
-             tried=()):
+             tried=(), zooms=None):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
                       "steers": steers, "persona": persona, "note": note, "thoughts": thoughts, "new_words": new_words,
-                      "jobs": jobs, "notices": notices, "tried": tried})
+                      "jobs": jobs, "notices": notices, "tried": tried, "zooms": zooms})
         return queue.pop(0) if queue else D("finish", result="完")
 
     r = LiveRunner(lambda: (display, FakeTarget()), library or FakeLibrary(), sleep=lambda s: None,
@@ -297,7 +302,8 @@ def _parallel_runner(route):
     asked = {}
 
     def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
-             viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), goal="", parts=()):
+             viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), goal="", parts=(),
+             zooms=None):
         asked.setdefault(task, []).append({"done": done, "new_words": new_words})
         if task.startswith("一直玩"):
             gate.wait(3)

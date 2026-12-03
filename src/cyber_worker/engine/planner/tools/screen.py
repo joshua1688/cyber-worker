@@ -30,7 +30,6 @@ from cyber_worker.engine.planner.checks import (
     check,
     form,
     fraction,
-    replayed_or_open,
     rule,
     squeeze,
 )
@@ -65,12 +64,7 @@ def _play_game(tool: str, args: dict, s: Situation) -> dict:
 
 @rule(*(STEP_TOOLS - {"play_game"}))  # play_game 先改局数再走这里
 def on_screen(tool: str, args: dict, s: Situation) -> dict:
-    replayed = replayed_or_open(s)  # 回放完、回放到一半或流程已经存好：接着当前画面操作，不从头来
-    # 上网查点东西：直接打开网址、在网页上看和点，不用先建流程（看完就回答的事，没有下次要回放的固定步骤）
-    browsing = ((tool == "open" and bool(WEB.match(str(args.get("target", "")).strip())))
-                or any(x.startswith("打开 http") and "失败" not in x for x in s.done))
-    if not s.building and not replayed and not browsing:
-        raise Rejected("要先用 reuse_flow 复用，或用 create_flow 新建，才能操作")
+    # 还没复用、也没新建流程就动手：不退回，主循环替它开始记（flow/agent/loop.auto_flow）
     if tool == "stroke":
         check_stroke(args)
     args = check_link_copied(tool, args, s)
@@ -81,6 +75,8 @@ def on_screen(tool: str, args: dict, s: Situation) -> dict:
         raise Rejected(f"「{args.get('key')}」会退出程序或注销，不能用。做完了用 finish，程序由系统来关")
     if tool == "open":
         check_open_failed_before(str(args.get("target", "")), s)
+    if tool == "open" and args.get("borrow"):
+        check_borrow_allowed(str(args.get("target", "")), s)
     if tool == "open" and not_a_program(str(args.get("target", "")).strip(), s.task):
         raise Rejected("open 只写程序名（比如「计算器」）或网址，不写要做的事。先打开程序，再一步步操作")
     if tool == "find" and not s.screen_note:
@@ -131,8 +127,8 @@ def _steps(tool: str, args: dict, s: Situation) -> dict:
     if args.get("repeat") is not None:
         args = {**args, "list": expand_repeat(args.get("list"), args.pop("repeat"))}
     steps = args.get("list")
-    if (not s.building and not replayed_or_open(s)) or not isinstance(steps, list) or not steps:
-        raise Rejected("steps 要有 list，而且要先 create_flow 或回放")
+    if not isinstance(steps, list) or not steps:
+        raise Rejected("steps 要有 list：一步一个 {tool, args}")
     typed: list[tuple[str, str]] = []  # 这一串前面输入的字：轮到后面的步骤时已经在画面上了
     for one in steps:
         if not isinstance(one, dict) or one.get("tool") not in BATCH_TOOLS:
@@ -303,16 +299,32 @@ def check_open_failed_before(target: str, s: Situation) -> None:
                            "或者用 ask_user 问用户，或者用 fail 说清楚卡在哪")
 
 
+def check_borrow_allowed(target: str, s: Situation) -> None:
+    """借用户开着的窗口动到的是用户自己的东西：用户的话里提到了这个程序，或者这件事里问过用户，才借。"""
+    name = target.strip().removesuffix(".app").casefold()
+    words = {name, *name.split()} - {""}
+    said = " ".join((s.task, *s.steers)).casefold()
+    if any(w in said for w in words) or any(ASKED.match(x) for x in s.done):
+        return
+    raise Rejected("借用户开着的窗口要用户自己说过；没说就 ask_user 问（用他开着的那个，还是不用）")
+
+
 def check_stroke(args: dict) -> None:
     shape = str(args.get("shape") or "path")
-    if shape not in ("path", "line", "rect", "ellipse", "polygon"):
-        raise Rejected("stroke 的 shape 只能是 path / line / rect / ellipse / polygon")
+    if shape not in ("path", "line", "rect", "ellipse", "polygon", "follow"):
+        raise Rejected("stroke 的 shape 只能是 path / line / rect / ellipse / polygon / follow")
     if shape in ("rect", "ellipse"):
         box = args.get("box")
         if not isinstance(box, list) or len(box) != 4:
             raise Rejected(f"stroke 画 {shape} 要写 box：[左, 上, 右, 下]（0–1000）")
         return
+    looks = args.get("looks")
+    if shape == "follow" and isinstance(looks, list) and len(looks) >= 2:
+        return
     points = args.get("points")
+    if shape == "follow" and not (isinstance(points, list) and len(points) >= 2):
+        raise Rejected("follow 要写 looks：起点、终点长什么样（[\"绿色圆点\", \"红色圆点\"]；描一圈写起点和对面那段线，"
+                       "加 close），程序照画面找准位置")
     if not isinstance(points, list) or len(points) < 2 \
             or not all(isinstance(p, list) and len(p) == 2 for p in points):
         raise Rejected("stroke 要写 points：[[x, y], …] 至少两个点（0–1000）；"

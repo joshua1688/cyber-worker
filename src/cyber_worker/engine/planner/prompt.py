@@ -80,13 +80,13 @@ def screen_lines(s: Situation) -> list[str]:
     return [" ".join(x) for x in lines]
 
 
-def describe(s: Situation) -> str:
-    """几张清单（软件操作、分析过的视频、定时任务、现有流程）很少变，放最前面：模型服务按前缀缓存，
-    同一件事的后几步、清单没变的下一件事都不用重读它们。之后才是对话、时间、任务这些每次都变的。"""
+def reference_lines(s: Situation) -> list[str]:
+    """几张很少变的清单：软件操作、分析过的视频、最近的清单、给你看过的卡片、定时任务、现有流程。"""
     lines = []
     if s.actions:
         lines.append("软件操作清单（app_do 的 action，args 照说明写）：")
-        lines += [f"- {n}：{t}{'（删除：先 ask_user 确认）' if r == 'delete' else ''}" for n, t, r in s.actions]
+        mark = {"delete": "（删除：先 ask_user 确认）", "public": "（公开出去：用户明说才做，拿不准先 ask_user）"}
+        lines += [f"- {n}：{t}{mark.get(r, '')}" for n, t, r in s.actions]
     if s.videos:
         lines.append("分析过的视频（只是做过视频分析的那些，不是全部下载的视频，要全部用 app_query videos 查；"
                      "用户提到的人、事、东西没说在哪时，先看是不是这些视频里的：名字或这句话对得上，"
@@ -110,12 +110,17 @@ def describe(s: Situation) -> str:
         lines.append(f"- {op.name}：{op.description or '没有说明'}（变量：{inputs}{tags}）")
     if not s.operations:
         lines.append("（没有）")
-    if s.history:
-        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
-        lines += history_lines(s.history)
+    return lines
+
+
+def now_text(s: Situation) -> str:
     now = s.now or datetime.datetime.now()  # 「明天」「星期三」按这个算，不从程序画面上猜
-    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
-    lines.append(f"任务（这次要做的，从头做）：{s.task}")
+    return f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}"
+
+
+def card_lines(s: Situation) -> list[str]:
+    """录像卡片上的目标、小清单和策略：模型这一步要不要给 goal / strategy。"""
+    lines = []
     if s.goal:
         lines.append(f"卡片上的目标：{s.goal}")
         if s.parts:
@@ -131,11 +136,12 @@ def describe(s: Situation) -> str:
             lines.append("换掉过的策略（没成，别绕回去原样再来；情况变了才再用）：" + "；".join(s.tried[:-1]))
     else:
         lines.append("还没定策略：这一步给 strategy")
-    if s.steers:
-        lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
-    if s.habit and only_input(s.task) and not s.steers:
-        lines.append(f"用户只发来这个、没说要做什么：照用户的习惯直接「{s.habit}」，不用问" if "：" not in s.habit else
-                     f"用户只发来这个、没说要做什么：用户的习惯是 {s.habit}，这几样照做、不用再问；别的拿不准再问")
+    return lines
+
+
+def news_lines(s: Situation) -> list[str]:
+    """这一步刚来的：插话、后台任务的进度和完成通知。"""
+    lines = []
     if s.new_words:
         lines.append(("用户在你干活时刚插了话（在 reply 里回他一句）：" if len(s.new_words) == 1 else
                       "用户在你干活时刚插了几句话（在 reply 里用一句话把每句都回到，别只回最后一句）：") + "；".join(s.new_words))
@@ -145,10 +151,47 @@ def describe(s: Situation) -> str:
     if s.notices:
         lines.append("后台任务刚结束（完成通知）：")
         lines += [f"- {n}" for n in s.notices]
+    return lines
+
+
+def screen_block(s: Situation) -> list[str]:
+    """当前画面，和最后一句「下一步做什么」（这一次抽到的说话开关放最后，前面的才能整段用缓存）。"""
+    lines = []
+    if s.screen:
+        lines.append("当前画面（同一行是同一条；＋ 是这一步新出现的）：" if s.groups or s.fresh else "当前画面：")
+        lines += [DATA_OPEN, *screen_lines(s), DATA_CLOSE]
+        if s.screen_note:
+            lines.append(f"（{s.screen_note}）")
+    if now_line(s.persona):
+        lines.append(now_line(s.persona))
+    lines.append("下一步做什么？只回 JSON。")
+    return lines
+
+
+def secret_lines(secrets) -> list[str]:
+    return ["用户给的保密内容（你只拿到代号）：要填就用 type，text 写 {代号}，程序会把真的内容填进去；"
+            "不要说出、复述、猜它们，回答里也只说代号是什么（比如「密码」），不写内容：",
+            *(f"- {{{n}}}：{what}" for n, what in secrets)]
+
+
+def describe(s: Situation) -> str:
+    """这一步的完整情况。几张清单很少变，放最前面：模型服务按前缀缓存，清单没变的下一件事不用重读它们。
+    之后才是对话、时间、任务这些每次都变的。同一件事的后几步只追加变了的（见 conversation.update）。"""
+    lines = reference_lines(s)
+    if s.history:
+        lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次）：")
+        lines += history_lines(s.history)
+    lines.append(now_text(s))
+    lines.append(f"任务（这次要做的，从头做）：{s.task}")
+    lines += card_lines(s)
+    if s.steers:
+        lines.append("用户刚补充（听这个）：" + "；".join(s.steers))
+    if s.habit and only_input(s.task) and not s.steers:
+        lines.append(f"用户只发来这个、没说要做什么：照用户的习惯直接「{s.habit}」，不用问" if "：" not in s.habit else
+                     f"用户只发来这个、没说要做什么：用户的习惯是 {s.habit}，这几样照做、不用再问；别的拿不准再问")
+    lines += news_lines(s)
     if s.secrets:
-        lines.append("用户给的保密内容（你只拿到代号）：要填就用 type，text 写 {代号}，程序会把真的内容填进去；"
-                     "不要说出、复述、猜它们，回答里也只说代号是什么（比如「密码」），不写内容：")
-        lines += [f"- {{{n}}}：{what}" for n, what in s.secrets]
+        lines += secret_lines(s.secrets)
     if s.building:
         have = "、".join(f"{k}={v}" for k, v in s.variables.items()) or "无"
         lines.append(f"正在新建：{s.building}；这次的内容：{have}")
@@ -159,14 +202,7 @@ def describe(s: Situation) -> str:
         lines.append("这句话已做：" + "；".join(s.done))
     if s.thoughts:
         lines.append("你前几步的判断（推出来的结论接着用，画面证明错了才改）：" + "；".join(s.thoughts))
-    if s.screen:
-        lines.append("当前画面（同一行是同一条；＋ 是这一步新出现的）：" if s.groups or s.fresh else "当前画面：")
-        lines += [DATA_OPEN, *screen_lines(s), DATA_CLOSE]
-        if s.screen_note:
-            lines.append(f"（{s.screen_note}）")
-    if now_line(s.persona):  # 这一次抽到的说话开关：放最后，前面每次都一样的提示词才能整段用缓存
-        lines.append(now_line(s.persona))
-    lines.append("下一步做什么？只回 JSON。")
+    lines += screen_block(s)
     return "\n".join(lines)
 
 

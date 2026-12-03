@@ -14,9 +14,11 @@ from typing import Literal, Protocol
 
 @dataclass(frozen=True)
 class Message:
-    role: Literal["system", "user", "assistant"]
+    role: Literal["system", "user", "assistant", "tool"]
     content: str
     images: tuple[bytes, ...] = ()  # 跟这句话一起给模型看的图片（JPEG / PNG 字节）；模型要能看图
+    tool_call: tuple[str, dict] | None = None  # assistant：这一次调了哪个工具、带什么参数（工具名, 参数）
+    call_id: str = ""  # assistant 的工具调用和回它的 tool 消息用同一个编号
 
 
 class LLMTooLong(Exception):

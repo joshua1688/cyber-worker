@@ -166,7 +166,8 @@ class InputMixin:
                 back[0].activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
 
     def _click_in_window(self, x: float, y: float, button: str = "left", count: int = 1, mods: tuple[str, ...] = ()) -> bool:
-        """只发给这个程序的一次点击：不动你的鼠标，也不抢你正在用的窗口。count：第几下（2 = 双击的第二下）。"""
+        """只发给这个程序的点击：不动你的鼠标，也不抢你正在用的窗口。count：连点几下（2 = 双击）。
+        连点的几下是同一个手势：只抢一次焦点、只垫一下，每一下标明是第几下，程序才认成双击。"""
         g = self._gesture_at(x, y)
         if g is None:
             return False
@@ -175,11 +176,11 @@ class InputMixin:
         for mod in mods:
             flags |= MODS.get(mod.casefold(), 0)
         g.focus()
-        if count == 1:  # 双击的第二下不再垫一下：中间多一次按下就不算双击了
-            g.prime((x, y))
-        for kind in (down, up):
-            g.send(kind, (x, y), state=count, button=code, flags=flags)
-            time.sleep(0.05)
+        g.prime((x, y))
+        for n in range(1, max(1, count) + 1):
+            for kind in (down, up):
+                g.send(kind, (x, y), state=n, button=code, flags=flags)
+                time.sleep(0.05)
         return True
 
     def _gesture_at(self, x: float, y: float) -> Gesture | None:
@@ -200,6 +201,12 @@ class InputMixin:
         mine = [w for w in listed if w.get("kCGWindowOwnerPID") == self._pid and w.get("kCGWindowLayer") == 0]
         if not mine:
             raise LiveError("找不到这个程序的窗口")
+        frame = ax.frame_of(self._win) if self._now.get("borrowed") and len(mine) > 1 else None
+        if frame is not None:  # 借来的窗口：程序还开着用户自己的别的窗口，按位置大小认出借的是哪一个，不挑最大的
+            def off(w: dict) -> float:
+                b = w["kCGWindowBounds"]
+                return abs(b["X"] - frame[0]) + abs(b["Y"] - frame[1]) + abs(b["Width"] - frame[2]) + abs(b["Height"] - frame[3])
+            return min(mine, key=off)
         # 弹出的对话框排在最前面，但它不是主窗口：认错了会以为窗口跑了
         return max(mine, key=lambda w: w["kCGWindowBounds"]["Width"] * w["kCGWindowBounds"]["Height"])
 
@@ -413,8 +420,7 @@ class InputMixin:
             time.sleep(0.02)
 
     def click_at(self, x: float, y: float, button: str = "left", count: int = 1, mods: tuple[str, ...] = ()) -> None:
-        for n in range(1, count + 1) if count > 1 else (count,):
-            self._click_in_window(x, y, button, n, mods)
+        self._click_in_window(x, y, button, count, mods)
 
     def click_with(self, ref: str, button: str = "left", count: int = 1, hold: float = 0.0,
                    modifiers: tuple[str, ...] = ()) -> None:

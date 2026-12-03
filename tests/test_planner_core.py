@@ -124,9 +124,11 @@ def test_same_sum_written_differently_is_what_the_user_said():
     assert check(args, Situation(task="算一下 12 乘 8", operations=(calc,))).tool == "reuse_flow"
 
 
-def test_cannot_act_before_choosing_reuse_or_new():
-    with pytest.raises(Rejected, match="先用 reuse_flow"):
-        check({"tool": "click", "args": {"target": "e3"}}, Situation(task="x", screen=(("e3", "搜索框"),)))
+def test_acting_without_a_flow_is_not_refused():
+    # 没复用也没新建就动手：不退回，主循环替它开始记流程
+    assert check({"tool": "click", "args": {"target": "e3"}}, Situation(task="x", screen=(("e3", "搜索框"),))).tool == "click"
+    batch = {"tool": "steps", "args": {"list": [{"tool": "click", "args": {"target": "e3"}}]}}
+    assert check(batch, Situation(task="x", screen=(("e3", "搜索框"),))).tool == "steps"
 
 
 def test_cannot_create_a_flow_that_exists():

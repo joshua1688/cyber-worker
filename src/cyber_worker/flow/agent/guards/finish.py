@@ -77,6 +77,19 @@ _COUNTED = re.compile(r"一共读到 (\d+) 段")
 _TOTAL = re.compile(r"(?:一共|总共|共计|共有|全部|所有|共)\s*(\d+)\s*(?:条|个|篇|则|楼)")
 
 
+_YOUR_SCREEN = re.compile(r"\b(?:your|you're|you)\b|你的|您的", re.I)  # 画面上对操作的人说的话
+_YOUR_ANSWER = re.compile(r"(?:你|您)的\s*[^，。,.；;\s]{1,8}")  # 「你的 IQ」中间常带空格
+
+
+def borrowed_you(answer: str, screen: list[str]) -> str:
+    """交差的话里有「你的……」，而这次画面上有对操作的人说的「你 / Your」：多半是照搬了画面上的话（人称没换），
+    返回那几个字；没有返回空。真的是说用户自己的东西时模型可以坚持，只退回一次。"""
+    hit = _YOUR_ANSWER.search(answer)
+    if not hit or not any(_YOUR_SCREEN.search(x or "") for x in screen):
+        return ""
+    return hit.group(0)
+
+
 def before_finish(rt, c, marked: str, answer: str) -> str | None:
     """交差前核对（output guardrail）：哪里不对就返回一句交回模型，没问题返回 None。
     除了「还没操作过」，每样只退回一次（TaskState.first），模型坚持就放行。顺序和以前一样。"""
@@ -109,6 +122,9 @@ def before_finish(rt, c, marked: str, answer: str) -> str | None:
     why = cite.problem(marked, run.sources)
     if why and st.first("sourced"):  # 查过网的回答：说法要标出处，标的来源里要真有（退回一次）
         return why
+    if (copied := borrowed_you(answer, [*(t for _, t in seen), *viewed, *done])) and st.first("pov"):
+        return (f"回答里的「{copied}」像是照搬了画面上的话。画面上（网页、程序、游戏）写的「你 / Your」是对正在操作的人说的，"
+                "也就是你自己：是你做的、你得的，就改成「我」再交；说的本来就是用户自己的东西，就照原样交")
     counted = [int(m) for x in done for m in _COUNTED.findall(x)]
     said = [int(m) for m in _TOTAL.findall(answer)]
     if (counted and said and any(abs(n - max(counted)) > max(3, max(counted) // 5) for n in said)

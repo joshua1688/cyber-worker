@@ -116,7 +116,8 @@ class WindowsMixin:
         # 助手自己的浏览器从来不是用户在用的：每个帮手另开一份，只认这一份（别的帮手的、上一件留下的都不碰）
         separate = bundle == OWN_BROWSER
         if not mine_already and not separate and programs.NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle):
-            raise LiveError(f"{target}已经开着了，可能是用户自己在用的，我不碰它")
+            raise LiveError(f"{target}已经开着了，是用户自己在用的，不另开也不碰它。用户说了要你用他开着的窗口"
+                            "（搬过来、借过来）就用 open 写 borrow: true（几个窗口时 window 写标题里的字）；没说就 ask_user")
         others = set()
         if separate:
             running = programs.NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
@@ -165,6 +166,58 @@ class WindowsMixin:
             time.sleep(0.1)
         raise LiveError(f"{target}打开了，但窗口一直没出来。再用 open 打开一次试试")
 
+    def borrow(self, target: str, window: str = "") -> None:
+        """借用用户已经开着的窗口（用户说了才借）：这个窗口搬到虚拟屏上用，程序不关，做完放回原来的位置和大小。
+        window = 窗口标题里的几个字；程序只有一个窗口时可以不写。"""
+        if not ax.AX.AXIsProcessTrusted():
+            raise LiveError("没有辅助功能权限", "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
+        raw = target.strip().removesuffix(".app")
+        bundle = bundle_of(APP_NAMES.get(raw.casefold(), raw))
+        if not bundle:
+            raise LiveError(f"{NOT_FOUND}「{target}」这个程序。换它的英文名或别的叫法再试一次，还没有再告诉用户")
+        if bundle in NEVER_OPEN:
+            raise LiveError(f"「{target}」不能交给助手操作，碰错了后果太大")
+        apps = [a for a in programs.NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
+                if not programs.ended(a)]
+        if not apps:
+            raise LiveError(f"{target}没有开着，没有窗口可以借。要用它就让用户先打开，或者用 open 自己开一个")
+        found = [(a, w, str(ax.attr(w, "AXTitle") or "")) for a in apps
+                 for w in ax.attr(ax.AX.AXUIElementCreateApplication(int(a.processIdentifier())), "AXWindows") or []
+                 if ax.attr(w, "AXRole") == "AXWindow"]
+        if not found:
+            raise LiveError(f"{target}开着，但一个窗口都没有。让用户先打开要用的那个窗口")
+        want = window.strip().casefold()
+        hits = [f for f in found if want and want in f[2].casefold()] if want else found
+        if len(hits) > 1 and len({t for _, _, t in hits}) == 1:
+            # 标题一模一样（同一个网页开了两个窗口、缩到程序坞里的旧窗口）：写什么标题、问用户都分不开。
+            # 用最前面的那个（AXWindows 从前往后排），没缩起来的优先
+            hits = [min(hits, key=lambda f: bool(ax.attr(f[1], "AXMinimized")))]
+        if len(hits) != 1:
+            titles = "、".join(f"「{t or '没有标题'}」" for _, _, t in found)
+            if want and not hits:
+                raise LiveError(f"{target}的窗口里没有标题带「{window}」的，开着的有：{titles}。"
+                                "换标题里的字，或者 ask_user 问是哪一个")
+            raise LiveError(f"{target}开着 {len(found)} 个窗口：{titles}。用 window 写要借的那个标题里的字；"
+                            "看不出是哪一个就 ask_user")
+        app, win, _ = hits[0]
+        if ax.attr(win, "AXMinimized"):  # 缩到程序坞里的：先放出来才搬得动
+            ax.AX.AXUIElementSetAttributeValue(win, "AXMinimized", False)
+            time.sleep(0.3)
+        for mine in list(self._opened):  # 同一个窗口借过了：接着用
+            if mine.get("win") == win:
+                self._use(mine)
+                return
+        self._pid, self._text_doc, self._win = int(app.processIdentifier()), False, win
+        self._use({"bundle": bundle, "app": app, "pid": self._pid, "win": win, "text_doc": False,
+                   "home": None, "size": None, "borrowed": True})
+        self._opened.append(self._now)
+
+    def _focus_borrowed(self) -> None:
+        """同一个程序的几个窗口共用一个键盘焦点：按键发给程序，进的是它的当前窗口。借来的窗口设成当前窗口
+        （只在这个程序里切，不把程序换到前台）；实测不设的话空格进了用户的另一个窗口。"""
+        if self._win is not None and ax.attr(self._win, "AXMain") is not True:
+            ax.AX.AXUIElementSetAttributeValue(self._win, "AXMain", True)
+
     def _note_started(self, bundle: str, apps) -> None:
         """记下这次启动起来的进程（也写进账本：工作室中途退出，下次启动照样关掉）。"""
         pids = self._started.setdefault(bundle, set())
@@ -175,7 +228,13 @@ class WindowsMixin:
                 ledger_save([*ledger(), *({"bundle": bundle, "pid": pid} for pid in sorted(new))])
 
     def drop_strays(self) -> None:
-        """这次启动了却一直没接上窗口的程序：一件事做完就关掉（虚拟屏留着也一样，它们没用了）。"""
+        """这次启动了却一直没接上窗口的程序：一件事做完就关掉（虚拟屏留着也一样，它们没用了）。
+        借来的窗口也在这时还回去：虚拟屏留给下一件事，用户的窗口不留。"""
+        for mine in [m for m in self._opened if m.get("borrowed")]:
+            self._let_go(mine)
+            self._opened.remove(mine)
+            if mine is self._now:
+                self._now, self._pid, self._win, self._screen_at = {}, 0, None, None
         strays = {b: pids for b, pids in self._started.items() if b not in {m["bundle"] for m in self._opened}}
         for bundle, pids in strays.items():
             programs.quit([a for a in programs.NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle)
@@ -285,10 +344,12 @@ class WindowsMixin:
     def _only(self, mine: dict) -> None:
         """虚拟屏上只露出正在用的程序：这次（或留着的屏上上一件事）开过的别的程序先藏起来，不关，切回去再露出来。
         不藏的话新开的窗口叠在旧窗口上（计算器盖在贪吃蛇上）。藏、露都不会把程序换到前台。"""
-        for other in self._opened:
-            if other is not mine and not programs.ended(other["app"]):
+        for other in self._opened:  # 借来的不藏：藏程序会连用户自己的别的窗口一起藏掉
+            if other is not mine and not other.get("borrowed") and not programs.ended(other["app"]):
                 hidden(other["app"], True)
         hidden(mine["app"], False)  # 不先问藏没藏：isHidden 在工作室进程里不更新（没有主线程的消息循环）
+        if mine.get("borrowed"):
+            self._focus_borrowed()
 
     def pid(self) -> int | None:
         return self._pid or None
@@ -412,9 +473,14 @@ class WindowsMixin:
         """操作过程中窗口跑回你的屏幕（比如程序自己调整位置）：搬回来；搬不回来就停。"""
         if self._screen_at and not self._arrived(self._screen_at[0]):
             self.move_to(*self._screen_at)
+        if self._now.get("borrowed"):  # 用户点了自己的另一个窗口，键盘焦点会跟过去：每次看画面前拿回来
+            self._focus_borrowed()
 
     def _windows(self) -> list:
-        """这个程序的所有窗口，当前的放最前：点开的东西常常是单独的小窗口。"""
+        """这个程序的所有窗口，当前的放最前：点开的东西常常是单独的小窗口。
+        借来的窗口只看它自己：同一个程序里的其他窗口是用户的，不读也不点。"""
+        if self._now.get("borrowed"):
+            return [self._win]
         others = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
         return [self._win, *(w for w in others if w != self._win)]
 
@@ -455,7 +521,8 @@ class WindowsMixin:
 
     def _window_count(self) -> int:
         """窗口和弹窗一共几个：读这个很快，连按时每一下都看得起。"""
-        windows = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
+        windows = self._windows() if self._now.get("borrowed") else \
+            ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXWindows") or []
         sheets = [c for w in windows for c in ax.attr(w, "AXChildren") or [] if ax.attr(c, "AXRole") in SHEETS]
         return len(windows) + len(sheets)
 
@@ -476,7 +543,7 @@ class WindowsMixin:
         time.sleep(0.3)  # 等窗口真的关上，再退出才不会被记成「退出时还开着」
 
     def _let_go(self, mine: dict) -> None:
-        """放回原处再关掉一个自己开的程序。"""
+        """放回原处再关掉一个自己开的程序；借来的窗口只放回原处，程序不关。"""
         self._unwatch(mine["pid"])
         hidden(mine["app"], False)  # 藏起来的先露出来，才放得回原处
         if mine.get("size"):  # 在虚拟屏上缩过：先放回原来的大小
@@ -485,6 +552,8 @@ class WindowsMixin:
         if mine["home"]:  # 放回原处，下次打开不会跑到一块已经没了的屏幕上
             ax.AX.AXUIElementSetAttributeValue(mine["win"], "AXPosition",
                                             ax.AX.AXValueCreate(ax.AX.kAXValueCGPointType, NSPoint(*mine["home"])))
+        if mine.get("borrowed"):
+            return
         if mine["text_doc"]:  # 这次的草稿不留
             subprocess.run(["osascript", "-e", 'tell application id "com.apple.TextEdit" to quit saving no'],
                            capture_output=True, timeout=5)

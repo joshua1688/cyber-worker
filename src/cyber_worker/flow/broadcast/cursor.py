@@ -21,12 +21,15 @@ from collections.abc import Callable
 
 import numpy as np
 
-REF_WIDTH = 900           # 直播窗里看整块屏大概这么宽：页面上的尺寸按它换算到录像
+REF_WIDTH = 900           # 直播窗里看整块屏大概这么宽：拖动、转向这些判断按它换算
+DRAW_WIDTH = 1920         # 录像的场景页（1920 宽、一个点一个像素）画光标和特效的大小：这里照它画，接手前后一样大
 CLICK_SEC = 0.5           # CLICK_MS
 CURSOR_SEC = 0.22         # CURSOR_MS：没有路线时滑过去用多久
 HAND_SEC = 0.06           # HAND_MS：按着挪时光标从上一个位置走到新位置用多久
 TURN_MIN = 5.0            # TURN_MIN：光标挪了这么多（直播窗的点）才转朝向
 TYPE_GAP = 0.04
+AHEAD = 6.0  # 操作的时刻最多可以排到几秒之后（你一次报来好几个字，照人打字的速度排开）
+YOU_GAIN = 0.5  # 你打字的声音比帮手的轻一半：是旁边的人在打，不抢帮手操作的声音
 KEY_GAP = 0.06
 TYPED_SEC, TYPED_FADE, TYPED_MAX = 1.2, 0.3, 16
 TIP_REST = -math.pi / 2 - 0.36
@@ -157,14 +160,17 @@ class CursorTrack:
         self._ops_seen = max(self._ops_seen, last)
         out: list[tuple[float, np.ndarray]] = []
         for o in fresh:
-            self._fx(o, now)
+            if not o.get("you"):  # 你在输入框里打的字：只出声，标签由场景页画在输入框的光标旁边
+                self._fx(o, now)
         fresh = [o for o in fresh if o.get("kind") != "move"]  # 按着挪不出声
         for n, o in enumerate(fresh):
             gap = TYPE_GAP if o.get("kind") == "type" else KEY_GAP
-            at = o.get("t") if isinstance(o.get("t"), float) and now - 1.0 <= o["t"] <= now else now + n * gap
-            out += self._sound(o.get("kind", "click"), at, label=o.get("label", ""), text=o.get("text", ""),
+            # 记着发生时刻的按那一刻放；你打的字排在接下来几秒里（照人打字的速度，和场景页上一个一个打出来对得上）
+            at = o.get("t") if isinstance(o.get("t"), float) and now - 1.0 <= o["t"] <= now + AHEAD else now + n * gap
+            made = self._sound(o.get("kind", "click"), at, label=o.get("label", ""), text=o.get("text", ""),
                                dy=int(o.get("dy") or 0) or (0 if o.get("dx") else 3), dx=int(o.get("dx") or 0),
                                button=o.get("button") or "left")
+            out += [(t, w * YOU_GAIN) for t, w in made] if o.get("you") else made
         return out
 
     def _tag(self, text: str, x: float, y: float, now: float, until: float, color, row: int = 0) -> dict:
@@ -375,7 +381,7 @@ def draw(rgb: np.ndarray, state: dict | None) -> np.ndarray:
     if not state:
         return rgb
     h, w = rgb.shape[:2]
-    s = w / REF_WIDTH
+    s = w / DRAW_WIDTH
     for hx, hy, age, a in state.get("hovers") or []:
         cx, cy = hx * w, hy * h
         _patch(rgb, cx, cy, 30 * s, lambda put, ox, oy, cx=cx, cy=cy, age=age, a=a: _hover(put, cx - ox, cy - oy, age, a, s))

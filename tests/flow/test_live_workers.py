@@ -545,6 +545,36 @@ def test_small_talk_while_workers_run_is_answered_without_a_worker():
     assert r.say("你叫什么") == ("", "answered") and r.spoken == "我叫小助手"
     assert r._workers["w1"].inbox.empty() and len(r._workers) == 1  # 不打扰帮手，也不另派
     assert {k: v for k, v in r.transcript()[-1].items() if k != "at"} == {"kind": "chat", "you": "你叫什么", "text": "我叫小助手"}
+    assert [{k: v for k, v in c.items() if k != "when"} for c in r.worker_state("w1")["chats"]] == [
+        {"you": "你叫什么", "text": "我叫小助手"}]  # 录像场景照你屏幕上的样子显示
+    gate.set()
+
+
+def test_a_command_said_while_a_worker_plays_is_done_at_once_and_the_worker_goes_on():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("command", action="live.view", args={"size": "full"}))
+    did = []
+
+    class Reg:
+        def run(self, name, args, said=""):
+            did.append((name, args, said))
+            return {"say": "好，全屏了", "card": None}
+
+    r.actions = Reg()
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("全屏看") == ("", "answered") and r.spoken == "好，全屏了"
+    assert did == [("live.view", {"size": "full"}, "全屏看")]
+    assert r._workers["w1"].inbox.empty() and len(r._workers) == 1  # 不打断它，也不另派
+    gate.set()
+
+
+def test_small_talk_the_chat_road_cannot_answer_goes_to_the_worker_not_a_new_one():
+    r, gate, asked = _parallel_runner(lambda w, roster, Route: Route("answer"))
+    r._chat = lambda text, history, persona: None  # 短路出错、读不懂
+    r.start("一直玩贪吃蛇")
+    _until(lambda: "一直玩贪吃蛇" in asked)
+    assert r.say("我有点困了")[1] is True
+    assert len(r._workers) == 1 and r._workers["w1"].run.talk[-1]["you"] == "我有点困了"  # 当插话交给它，不另派
     gate.set()
 
 
@@ -901,38 +931,6 @@ def test_a_message_that_flashes_and_vanishes_is_still_reported_with_its_colour()
     assert r._settled(driver, seen) is False
     said = new_texts(seen, r._after, r._flashes)
     assert "一闪就没了：「请求失败，请重试」（红字）" in said
-
-
-def test_take_over_lends_the_window_and_hand_back_tells_the_assistant():
-    from cyber_worker.flow.live import HANDED_BACK, Run
-    from cyber_worker.flow.workers import Worker
-    r = LiveRunner(None)
-    r.handback_url = "http://127.0.0.1:9999/api/assistant/handback"
-    calls = []
-    driver = type("D", (), {"lend": lambda self, back: calls.append(("lend", back)) or "赛博打工人浏览器",
-                            "take_back": lambda self: calls.append(("back",))})()
-    w = Worker("w1", run=Run("r1", "登录示例网站"), driver=driver)
-    r._workers, r._focus = {"w1": w}, "w1"
-    assert r.take_over() == "赛博打工人浏览器" and w.run.taken and w.run.snapshot()["taken"]
-    assert calls == [("lend", "http://127.0.0.1:9999/api/assistant/handback?worker=w1")]
-    assert r.hand_back() and not w.run.taken
-    assert calls[-1] == ("back",) and w.inbox.get_nowait() == HANDED_BACK   # 在等你回答的：这就是回答
-    assert w.run.talk[-1]["shown"] == "✋ 交还给助手" and w.run.talk[-1]["answer"]   # 聊天里是你一句短话
-    assert not r.hand_back()                                                # 没在接管：什么都不做
-    w.run.status = "done"
-    with pytest.raises(LiveError):
-        r.take_over()
-
-
-def test_a_hand_back_that_arrives_after_the_task_ended_is_not_a_new_task():
-    from cyber_worker.flow.live import HANDED_BACK
-    r = LiveRunner(None)
-    spawned = []
-    r._spawn = lambda text, persona: spawned.append(text)
-    r._inbox.put(HANDED_BACK)
-    r._inbox.put(HANDED_BACK)
-    r._next(False)
-    assert spawned == []
 
 
 def test_objective_falls_back_to_your_words_then_takes_the_models_goal_and_counts_updates():

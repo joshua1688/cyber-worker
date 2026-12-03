@@ -10,6 +10,7 @@ from typing import Any
 
 from cyber_worker.engine import cite, planner
 from cyber_worker.engine.links import find_links
+from cyber_worker.engine.planner.compact import ResultStore
 from cyber_worker.flow.agent.base import (
     Rect,
 )
@@ -36,6 +37,7 @@ class Step:
     facts: dict = field(default_factory=dict)  # 拆开的事实（what / verb / d / score / n）：页面换着句式说
     doing: str = ""  # 这一步正在做、但眼下主要在等模型：「思考中」（游戏控制器在等模型，游戏可能还在跑）；空 = 操作中
     progress: dict | None = None  # 后台任务（下载、分析视频）做到哪：{pct, text}，页面画成圆环 + 一行小字
+    record: dict = field(default_factory=dict)  # 只进过程记录（trace.json），不发给页面：事后排查用的细节（描线的路标点等）
 
 
 OBJECTIVE_MAX = planner.GOAL_MAX  # 卡片上的目标（模型还没给时用你的原话）最多几个字
@@ -79,15 +81,20 @@ class Job:
     stop: threading.Event = field(default_factory=threading.Event)
     status: str = "running"  # running / done / failed / stopped
     scores: list[int] = field(default_factory=list)
+    unit: str = "分"  # 每局成绩的单位：跑酷这类按坚持了几秒算
     playing: int = 0  # 正在打第几局；0 = 还没开打
     result: str = ""
     note: str = ""  # 给模型看的补充（比如网页里找到的几个视频，等用户挑）
+    pid: int = 0  # 子进程（进程组组长）；0 = 没有子进程
+    on_screen: bool = False  # 它在画面上按键、点鼠标（玩游戏）：你接手操作时要暂停它
+    paused: bool = False  # 你在操作，进程组被暂停了（SIGSTOP）
     thread: threading.Thread | None = None
 
     def progress(self) -> str:
         """给模型看的一行：问进度时照这个答。"""
         f = self.step.facts or {}
-        bits = [f"已打完 {len(self.scores)} 局" + (f"（每局 {'、'.join(map(str, self.scores))} 分）" if self.scores else "")]
+        each = f"（每局 {'、'.join(map(str, self.scores))} {self.unit}）" if self.scores else ""
+        bits = [f"已打完 {len(self.scores)} 局" + each]
         if self.playing > len(self.scores):
             bits.append(f"正在打第 {self.playing} 局" + (f"，这局现在 {f['score']} 分" if f.get("score") else ""))
         if self.step.think:
@@ -141,12 +148,15 @@ class Run:
     told: int = 0  # 任务进行中用户插了几句话
     heard: int = 0  # 其中几句模型已经读到了
     talk: list[dict] = field(default_factory=list)  # 干活时插的话：you 说的，at 当时第几步，heard 读到没，reply 回的一句
+    typing_at: float | None = None  # 你开始往空输入框里打字的那一刻（time.monotonic）：这句话发出去后，录像里标在这一刻
+    chats: list[dict] = field(default_factory=list)  # 干活时总管直接回你的闲话：you 说的、text 回的（录像里照样显示）
     task: bool = False  # 确定是要动手的事（不是闲聊）：页面这时就显示「规划中」、上班中、亮小点
     phase: str = "think"  # think：在等模型想；act：在动手（点、打字、翻页）。页面据此显示「思考中」或「操作中」
     error: str = ""
     hint: str = ""
     said: list[str] = field(default_factory=list)  # 这次任务用户说的所有话：记忆只从这里记
     trace: list[str] = field(default_factory=list)  # 这次做过的每一步和结果：整理经验用
+    looked: list = field(default_factory=list)  # 放大看过的几块（guards.scene.Looked）：动手后变了就是换场；不进页面快照
     retro: list[str] = field(default_factory=list)  # 复盘用：每一步当时怎么想的，夹在做了什么、结果怎样中间
     retro_at: int = 0  # trace 里已经抄进 retro 的条数
     asks: list[dict] = field(default_factory=list)  # 每问一次模型记一条：读画面、想、动手各用了几秒，好查慢在哪
@@ -157,6 +167,7 @@ class Run:
     model: dict = field(default_factory=dict)  # 用的哪个模型 {name, icon}（卡片最底下一行）
     speed: dict = field(default_factory=dict)  # 模型速度 {state: read / out / idle, pre: 读提示, tps: 出字}（每秒词元数）
     attempt: int = 1  # 同一个地方第几次尝试（_Attempts）：卡片上「第 N 次尝试」
+    results: ResultStore = field(default_factory=ResultStore)  # 太长存起来的结果（模型只看开头结尾，read_result 翻）
     strategies: list = field(default_factory=list)  # 用过的策略，按先后 [{name, why}]：最后一个是现在用的，why = 为什么换掉
     parts: list[dict] = field(default_factory=list)  # 你一句话里的几件事：{text, done}
     # 按看到的点过、点了画面有变化的地方：(x, y, 半径, 点完后那一块的样子)，屏幕上的点。那一块后来换了样子
@@ -184,6 +195,7 @@ class Run:
         return {
             "id": self.id, "text": self.text, "status": self.status, "live": self.live, "phase": self.phase, "task": self.task,
             "told": self.told, "heard": self.heard, "talk": [dict(t) for t in self.talk],
+            "chats": [dict(c) for c in self.chats],
             "sec": round(end - self.began), "result": self.result, "note": self.note, "flow_id": self.flow_id,
             "kept": self.kept, "quiet": self.quiet, "error": self.error, "hint": self.hint,
             "cards": [dict(c) for c in self.cards],

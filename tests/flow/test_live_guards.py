@@ -301,3 +301,46 @@ def test_claiming_done_when_every_hands_on_step_failed_is_sent_back_once():
     st = wait_end(r)
     assert any("动手的每一步都没成功" in x for x in asked[-1]["done"])  # 画面上的「通过」可能是上次留下的
     assert st["status"] != "done"
+
+
+def test_zoom_count_restarts_after_progress():
+    """放大看的次数只数上次有进展以来的：动手起了作用就重新数，动手没起作用照旧往上数。"""
+    from cyber_worker.engine.planner import Decision
+    from cyber_worker.flow.agent.guards.chain import Guards
+    g, done = Guards(3), []
+
+    def step(tool, result):
+        g.after_look(done, (), None, "")
+        g.before_act(Decision("", tool, {}), done, False, ())
+        done.append(result)
+
+    step("zoom", "放大看「题目」，看到：…")
+    step("stroke", "沿着线描（没画上：笔走过的地方没有变化）")
+    step("zoom", "放大看「题目」，看到：…")
+    assert g.zooms == 2
+    step("click", "点击 e3（新出现：第 8 / 23 关）")
+    step("zoom", "放大看「新的题」，看到：…")
+    assert g.zooms == 1
+
+
+def test_the_zoom_count_reaches_the_planner_even_when_it_is_zero():
+    """「上次有进展以来放大看了几次」是 0 也要交给模型那边：不交会被当成没数、按整件事算（IQ 测试第 5 题起放大全被拦）。"""
+    r, _, _, asked = agent_runner([D("finish", result="好")])
+    r.start("做点事")
+    wait_end(r)
+    assert asked[0]["zooms"] == 0
+
+
+def test_a_result_that_copies_the_pages_you_is_sent_back_once_to_say_i():
+    """画面上写「Your IQ score: 145」（对操作的人说的），交差写成「你的分数」：退回一次改成「我」；坚持就放行。"""
+    from cyber_worker.flow.agent.guards.finish import borrowed_you
+    assert borrowed_you("IQ 测试做完了，你的分数是 145", ["Your IQ score: 145"]) == "你的分数是"
+    assert borrowed_you("做完了，你的 IQ 是 97", ["Your IQ is 97"]) == "你的 IQ"
+    assert borrowed_you("我做完了，得分 145", ["Your IQ score: 145"]) == ""
+    assert borrowed_you("你的待办有 3 条", ["待办", "买菜"]) == ""  # 画面上没有对操作的人说话：不管
+    driver = FakeDriver(page=(("e1", "Your IQ score: 145"),))
+    r, _, _, asked = agent_runner([D("open", target="测试"), D("finish", result="你的分数是 145"),
+                                   D("finish", result="我做完了，得分 145")], driver)
+    r.start("做一下这个测试")
+    st = wait_end(r)
+    assert "照搬了画面上的话" in asked[-1]["done"][-1] and st["note"] == "我做完了，得分 145"

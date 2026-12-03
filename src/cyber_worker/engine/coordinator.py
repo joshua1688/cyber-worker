@@ -1,11 +1,13 @@
 """总管（coordinator）：有帮手在干活时，用户新说的一句话怎么处理：自己直接回（answer，闲聊、常识）、交给某个帮手
-（steer）、停掉某个（stop）、另派一个新帮手（dispatch）、拿不准就问用户（ask）。总管自己不动手。
+（steer）、停掉某个（stop）、另派一个新帮手（dispatch）、拿不准就问用户（ask）、照做一条应用自己的命令（command：
+「我自己来」「全屏看」，不打断帮手）。总管自己不动手操作电脑。
 
 一看就清楚的情况在 flow/live.py 里用代码判断（帮手在问你问题、它还在想怎么回上一句），其余看意图，问模型。
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -30,9 +32,12 @@ class Route:
     options: tuple = ()  # ask：让用户挑的几种做法（{title, detail}，最可能的在前）
     all: bool = False  # stop：用户要全停（每个帮手、排着队的都不做了）
     names: dict = field(default_factory=dict)  # 帮手编号 → 总管起的简称（名单里标着【没简称】的）
+    action: str = ""  # command：哪条命令
+    args: dict = field(default_factory=dict)
 
 
-def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple = ()) -> Route | None:
+def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple = (),
+          commands: tuple[tuple[str, str], ...] = ()) -> Route | None:
     """workers：[{"id", "title", "progress", "asking"?}]，正在干活的帮手；asking = 它在等你回答的问题。
     读不懂、选了不存在的帮手返回 None（调用方照旧交给眼前那个）。"""
     lines = "\n".join(f"- {w['id']}：{w['title']}" + (f"（{w['progress']}）" if w.get("progress") else "")
@@ -41,7 +46,9 @@ def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple 
     waiting = [w for w in workers if w.get("asking")]
     asking = "".join(f"【{w['id']} 刚问用户】\n{w['asking']}\n\n" for w in waiting)  # 紧挨着用户这句：一眼看出是不是在回它
     recent = "\n".join(f"用户：{u}\n助手：{a}" for u, a in history[-3:] if u)
+    menu = "\n".join(f"- {cid}：{title}" for cid, title in commands)
     user = (f"【正在干活的帮手】\n{lines}\n\n【帮手种类】\n{kinds}\n\n"
+            + (f"【能直接照做的命令】\n{menu}\n\n" if menu else "")
             + (f"【最近的对话】\n{recent}\n\n" if recent else "") + asking + f"【用户新说的】\n{words}")
     got = ask_json(llm, [Message("system", PROMPT.read_text(encoding="utf-8").strip()), Message("user", user)],
                    max_seconds=WAITING_SECONDS if waiting else MAX_SECONDS)
@@ -50,12 +57,16 @@ def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple 
     ids = {w["id"] for w in workers}
     raw = got.get("names") if isinstance(got.get("names"), dict) else {}
     names = {k: str(v).strip()[:SHORT_MAX] for k, v in raw.items() if k in ids and str(v).strip()}
-    picked = _pick(got, workers, words)
+    picked = _pick(got, workers, words, {cid for cid, _ in commands})
     return replace(picked, names=names) if picked is not None else None
 
 
-def _pick(got: dict, workers: list[dict], words: str) -> Route | None:
+def _pick(got: dict, workers: list[dict], words: str, commands: Collection[str] = ()) -> Route | None:
     do = str(got.get("do") or "")
+    if do == "command":
+        action = str(got.get("action") or "")
+        args = got.get("args") if isinstance(got.get("args"), dict) else {}
+        return Route(do, action=action, args=args) if action in commands else None
     ids = {w["id"] for w in workers}
     if do in ("steer", "stop"):
         worker = str(got.get("worker") or "")

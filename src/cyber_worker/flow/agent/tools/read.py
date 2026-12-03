@@ -696,6 +696,16 @@ def _do_extract(rt, c: Turn) -> None:
     c.acted = True
 
 
+@tool("read_result")
+def _do_read_result(rt, c: Turn) -> None:
+    try:
+        n, start = int(c.args.get("id") or 0), int(c.args.get("from") or 0)
+    except (TypeError, ValueError):
+        c.done.append("read_result 失败：id、from 要写数字")
+        return
+    c.done.append(c.run.results.page(n, start))
+
+
 @tool("read_clipboard", "write_clipboard")
 def _do_clipboard(rt, c: Turn) -> None:
     c.done.append(rt._clipboard(c.run, c.d))

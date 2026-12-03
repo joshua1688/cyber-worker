@@ -66,3 +66,12 @@ def test_helpers_without_a_name_get_one_from_the_coordinator():
     got = route(llm, "https://example.com/v", roster, "")
     assert got.do == "dispatch" and got.names == {"w1": "查地铁线"}  # 最多 4 个字；没有的帮手不算
     assert "【没简称】" in llm.seen[0][1].content
+
+
+def test_a_command_is_done_at_once_only_when_it_is_on_the_menu():
+    menu = (("live.take", "我来操作"), ("live.view", "直播窗怎么摆"))
+    llm = FakeLLM('{"do": "command", "action": "live.view", "args": {"size": "full"}}')
+    got = route(llm, "全屏看", ROSTER, "", commands=menu)
+    assert got == Route("command", action="live.view", args={"size": "full"})
+    assert "live.take：我来操作" in llm.seen[0][1].content
+    assert route(FakeLLM('{"do": "command", "action": "stream.start"}'), "开播", ROSTER, "", commands=menu) is None

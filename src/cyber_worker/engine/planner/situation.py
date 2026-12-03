@@ -52,6 +52,7 @@ class Situation:
     secrets: tuple[tuple[str, str], ...] = ()  # 用户给的保密内容：（代号, 是什么、能在哪填），真值不给模型
     goal: str = ""  # 卡片上现在写的任务目标（objective）：空 = 还没定，这一步要给 goal
     parts: tuple[str, ...] = ()  # 卡片上的小清单，每件一行「序号. 内容」，做完的标「（已做完）」
+    zooms: int | None = None  # 上次有进展以来放大看了几次（程序数）；None = 没数，按整件事算
     tried: tuple[str, ...] = ()  # 这件事里用过的策略，按先后，每行「名字（为什么换掉）」；最后一行是现在用的
 
 
@@ -66,6 +67,7 @@ class Decision:
     parts: tuple[str, ...] = ()  # 用户一句话里明确给的几件事（checklist）：只在第一步给
     part_done: int | None = None  # 小清单里刚做完第几件（从 1 数）
     strategy: str = ""  # 这一步用的策略（整体的办法，不是下一步）；和现在的一样或空 = 没换
+    load: str = ""  # 用了某项本事的工具、却没先 use_skill：程序替它加载的那项（只属于一项时）
 
 
 class Rejected(ValueError):

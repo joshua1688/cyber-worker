@@ -258,7 +258,7 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         return Hunch("", intent) if intent else None
     if not raw or raw.get("route") != "chat":
         return None
-    sticker = _sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
+    sticker = sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
     answer = no_lone_quote(say(str(raw.get("answer") or "")), text)
     answer = place_sticker(put_mark(answer, raw.get("sticker")) if sticker else answer, bool(sticker))
     if sticker and sticker["text"]:
@@ -311,7 +311,7 @@ def only_sticker(text: str) -> bool:
 ECHO = 0.6  # 图上的字跟用户原话像到这个程度：是在学对方说话，不发
 
 
-def _sticker_of(raw: dict, find: Callable[[str], list[dict]] | None, said: str = "",
+def sticker_of(raw: dict, find: Callable[[str], list[dict]] | None, said: str = "",
                 gentle_only: bool = False) -> dict | None:
     """模型要的表情包（face 什么表情、text 图上的字）拿去库里找：按意思排好的候选里，第一张合用的——
     字能换的直接换上模型写的字；字不能换的，原字得跟模型要说的差不多才用。没要、找不到、在学用户说话都是不发。"""

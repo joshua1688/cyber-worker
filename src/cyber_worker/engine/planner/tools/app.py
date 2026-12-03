@@ -7,6 +7,9 @@ from cyber_worker.engine.planner.checks import APP_DO_MORE, PLACEHOLDER, SCHEDUL
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import APP_QUERIES
 
+# 公开出去（开播）：用户的话里明说了才直接做（安全清单，不是理解意思用的关键词）
+PUBLIC_SAID = ("开播", "开直播", "开始直播", "推流", "播出去")
+
 
 @form("app_do")
 def _app_do_form(tool: str, args: dict, s: Situation) -> dict:
@@ -35,8 +38,11 @@ def app_do_args(args: dict, s: Situation) -> dict:
     known = {n: risk for n, _, risk in s.actions}
     if name not in known:
         raise Rejected(f"清单里没有「{name}」：能做的见「软件操作清单」" if known else "这里没有接软件操作")
-    if known[name] == "delete" and not any(x.startswith("问了用户") for x in s.done):
+    asked = any(x.startswith("问了用户") for x in s.done)
+    if known[name] == "delete" and not asked:
         raise Rejected("这是删除：先用 ask_user 问用户（confirm 写要删的是什么），用户说删再做")
+    if known[name] == "public" and not asked and not any(w in t for t in (s.task, *s.steers, *s.new_words) for w in PUBLIC_SAID):
+        raise Rejected("这会把画面公开出去：用户没明说要开播，先用 ask_user 问一句")
     a = args.get("args") if isinstance(args.get("args"), dict) else {}
     if name.startswith("schedule."):
         rule = {k: a[k] for k in SCHEDULE_RULE if a.get(k) not in (None, "", [])}

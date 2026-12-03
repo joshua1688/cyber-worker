@@ -11,6 +11,7 @@ from dataclasses import replace
 import numpy as np
 
 from cyber_worker.engine import planner
+from cyber_worker.engine.planner.tools import traits
 from cyber_worker.flow import glide
 from cyber_worker.flow.agent.background_io import (
     MOVE_TIME,
@@ -63,6 +64,7 @@ GLIDE_KEYS = 40  # 游过去的路线发给页面几个点
 
 
 EDGE = 24.0  # 程序窗口在虚拟屏上四周至少留这么多点：整个窗口都看得见
+STANDARD = (960.0, 620.0)  # 借来的窗口改成这么大（点）：游戏控制器练出来时的画面大小（游戏区约 800 像素宽）
 
 
 TYPE_GAP = 0.06  # 打字时两个字符之间
@@ -162,6 +164,18 @@ def centred(screen: Rect, w: float, h: float) -> tuple[float, float]:
     """窗口在虚拟屏上居中的左上角；比屏幕还大的那一边贴着留边的位置（尽量多露出来）。"""
     sx, sy, sw, sh = screen
     return sx + max(EDGE, (sw - w) / 2), sy + max(EDGE, (sh - h) / 2)
+
+
+def standard_size(driver: Driver, screen: Rect) -> None:
+    """借来的窗口：先搬上虚拟屏（不在你的屏幕上改大小），再改成和助手自己的浏览器一样大（STANDARD），
+    画面里的东西和平时一样大；还回去时放回原来的大小。虚拟屏放不下就缩到放得下；不让改大小就照原样。"""
+    driver.move_to(screen[0] + EDGE, screen[1] + EDGE)
+    w = min(STANDARD[0], screen[2] - 2 * EDGE)
+    h = min(STANDARD[1], screen[3] - 2 * EDGE)
+    try:
+        driver.resize(w, h)
+    except LiveError:
+        pass
 
 
 def place(driver: Driver, screen: Rect) -> Rect:
@@ -317,33 +331,47 @@ class ScreenTools:
         self._after, self._flashes = last, flashes
 
     def _open_program(self, run: Run, target: str, think: str, done: list[str], held: dict, stop: threading.Event,
-                      driver, screen, ready) -> tuple:
-        step = self._begin(run, f"打开 {target}", think)
+                      driver, screen, ready, borrow: bool = False, window: str = "") -> tuple:
+        """打开程序或网址，搬到虚拟屏上。borrow：不自己开，借用户开着的那个窗口（window = 标题里的字）。"""
+        verb = (lambda t: f"借用 {t} 的窗口") if borrow else (lambda t: f"打开 {t}")
+        step = self._begin(run, verb(target), think)
+
+        def go(name: str) -> None:
+            if not borrow:
+                driver.open(name)
+                return
+            if not hasattr(driver, "borrow"):
+                raise LiveError("这个系统上还不能借用户开着的窗口")
+            driver.borrow(name, window)
+
         try:
             self._claim(target, driver)
             if driver is None:
                 display, driver = self._tools(held)  # 先记下：打开失败时下一步还能再开，收尾也关得到
                 screen = self._show(run, held, stop, display, driver)
             try:
-                driver.open(target)
+                go(target)
             except LiveError as first:
                 full = said_names(target, [run.text, *run.said])  # 用户说「练习扫雷」，模型只写了「扫雷」
                 if not full or not str(first).startswith(NOT_FOUND):  # 找到了但开不了（已经开着等）：照实说，不换名字
                     raise
                 target = full[0]
-                driver.open(target)
-                step.name = f"打开 {target}"
+                go(target)
+                step.name = verb(target)
+            if borrow:
+                standard_size(driver, screen)
             place(driver, screen)
             ready = True
             with self._lock:
                 self._w.programs.add(target)
             self._touch()
             self._sleep(PRESS_GAP)
-            done.append(f"打开 {target}")
+            done.append(verb(target))
         except LiveError as e:
             step.failed, step.think = True, str(e)  # 思考链上直接写为什么失败
             self._touch()
-            done.append(f"打开 {target} 失败：{e}")
+            # 借窗口失败不写成「打开 … 失败」：那样会被当成「刚才打不开」拦住，带上 window 再借一次也不让
+            done.append(f"{verb(target)} 失败：{e}")
         return driver, screen, ready
 
     def _act(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], planned: dict,
@@ -371,7 +399,7 @@ class ScreenTools:
             self._touch()
             return
         if d.tool == "stroke":
-            done.append(self._stroke(run, d, driver, screen, now, rec))
+            done.append(self._stroke(run, d, driver, screen, now))
             self._touch()
             return
         if d.tool in SCREEN_GENERAL:
@@ -683,9 +711,9 @@ def _do_steps(rt, c: Turn) -> None:
             rt._progress(run, card_progress(f"第 {i + 1} / {len(batch)} 步", done=i, total=len(batch)))
         sub = Sub(str(one.get("tool", "")), one.get("args") or {}, c.d.think,
                    i + 1 < len(batch) and plain_key(one) and plain_key(batch[i + 1]))
+        if c.rec is not None and not traits.of(sub.tool).replayable:
+            c.rec.unreplayable = True  # 连着做里有当场看画面、描线的：存成流程回放不了
         if sub.tool == "click_look":  # 按看到的点也能连着做（「依次点击：足球、甜甜圈、蝴蝶」）
-            if c.rec is not None:
-                c.rec.unreplayable = True
             done.append(rt._click_look(run, sub, c.driver, c.screen, areas))
         else:
             rt._act(run, sub, c.driver, c.screen, c.variables, done, planned, c.recording)

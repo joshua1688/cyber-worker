@@ -172,6 +172,19 @@ def test_opening_failure_goes_back_to_the_model():
     assert "失败：打不开" in asked[1]["done"][-1]
 
 
+def test_borrowing_the_users_window_goes_to_the_driver_and_a_retry_with_a_title_is_allowed():
+    """借用户开着的窗口不走 open；借失败（几个窗口没说哪个）不记成「打开失败」，带上标题再借一次。"""
+    r, driver, _, asked = agent_runner([D("open", target="Chrome", borrow=True),
+                                        D("open", target="Chrome", borrow=True, window="恐龙"),
+                                        D("finish", result="玩完了")])
+    r.start("把 Chrome 里恐龙那个窗口搬过去玩")
+    st = wait_end(r)
+    assert st["status"] == "done"
+    assert [c for c in driver.calls if c[0] in ("open", "borrow")] == [("borrow", "Chrome", ""), ("borrow", "Chrome", "恐龙")]
+    assert asked[1]["done"][-1].startswith("借用 Chrome 的窗口 失败：") and "小恐龙" in asked[1]["done"][-1]
+    assert asked[2]["done"][-1] == "借用 Chrome 的窗口"
+
+
 def test_memory_only_learns_from_what_the_user_said():
     heard = []
     r = LiveRunner(lambda: (FakeDisplay(), FakeTarget()), FakeLibrary(), sleep=lambda s: None,
@@ -665,3 +678,12 @@ def test_a_spot_clicked_before_counts_again_once_its_picture_was_replaced():
     assert "都是这件事里点过的" in r._click_look(job, d, driver, (0.0, 0.0, 1920.0, 1080.0))   # 同一张：不再点
     shots["img"] = np.full((600, 800, 3), 200, np.uint8)                                      # 换了一批图
     assert "点了 1 处" in r._click_look(job, d, driver, (0.0, 0.0, 1920.0, 1080.0)) and len(clicks) == 2
+
+
+def test_a_borrowed_window_gets_the_standard_size_on_the_virtual_display():
+    """借来的窗口先搬上虚拟屏，再改成和助手浏览器一样大，再居中。"""
+    from cyber_worker.flow.agent.tools.screen import STANDARD
+    r, driver, _, _ = agent_runner([D("open", target="Chrome", borrow=True, window="恐龙"), D("finish", result="好了")])
+    r.start("把 Chrome 里恐龙那个窗口搬过去")
+    assert wait_end(r)["status"] == "done"
+    assert driver.size == STANDARD

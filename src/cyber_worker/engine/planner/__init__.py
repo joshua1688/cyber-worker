@@ -93,6 +93,7 @@ from cyber_worker.engine.planner.checks import (  # noqa: F401
     times_done,
     tool_name,
 )
+from cyber_worker.engine.planner.conversation import Conversation, static_system
 from cyber_worker.engine.planner.prompt import (  # noqa: F401
     BARE_INPUT,
     DATA_CLOSE,
@@ -180,6 +181,7 @@ def step_name(args: dict) -> str:
 
 
 CARD_FIELDS = ("goal", "parts", "part_done", "strategy")  # 每个工具都能带、写到卡片上的字段
+DECISION_FIELDS = (*CARD_FIELDS, "deviates")  # 每个工具都能带的顶层字段（原生 tool calling 时混在 args 里）
 
 
 
@@ -228,7 +230,7 @@ def _ask(llm: LLM, messages: list[Message], s: Situation, **kw) -> dict | None:
             name, args = got
             args = dict(args)
             return {"think": str(args.pop("think", "")), "note": args.pop("note", ""), "reply": args.pop("reply", ""),
-                    **{k: args.pop(k) for k in CARD_FIELDS if k in args}, "tool": name, "args": args}
+                    **{k: args.pop(k) for k in DECISION_FIELDS if k in args}, "tool": name, "args": args}
     return ask_json(llm, messages, **kw)
 
 
@@ -238,7 +240,7 @@ def warm(llm: LLM, s: Situation) -> bool:
     warm_up = getattr(llm, "warm", None)
     if warm_up is None:
         return False
-    return bool(warm_up([Message("system", system_prompt(s)), Message("user", WARM_ASK)], tool_specs(s)))
+    return bool(warm_up([Message("system", static_system(s)), Message("user", WARM_ASK)], tool_specs(s)))
 
 
 WARM_ASK = "（预热，不用回答）"
@@ -252,12 +254,22 @@ def hurried(s: Situation, timeouts: int) -> bool:
     return s.tolerant and timeouts >= SLOW_TIMES
 
 
-def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = None, hurry: bool = False) -> Decision | None:
+def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = None, hurry: bool = False,
+         convo: Conversation | None = None) -> Decision | None:
     """问下一步。不合规矩就把原因告诉模型再问；还不行返回 None：没有结论就是不动手。
-    why：传一个列表进来，每次被拦下的原因都记在里面，好告诉用户卡在哪。"""
-    messages = [Message("system", system_prompt(s)), Message("user", describe(s))]
+    why：传一个列表进来，每次被拦下的原因都记在里面，好告诉用户卡在哪。
+    convo：这件事的消息历史（只往后追加，本地模型服务的缓存才用得上）；不给就每次整条拼（评测用）。"""
+    messages = convo.prompt(s) if convo is not None else [Message("system", system_prompt(s)), Message("user", describe(s))]
+
+    def add(*more: Message) -> list[Message]:
+        if convo is not None:
+            for m in more:
+                convo.add(m)
+            return list(convo.messages)
+        return [*messages, *more]
+
     if hurry:  # 刚才想太久没想完：温度 0 原样再问还是一样久
-        messages.append(Message("user", "这一步不要想太久：看当前画面，直接决定。"))
+        messages = add(Message("user", "这一步不要想太久：看当前画面，直接决定。"))
     unreadable = False
     for attempt in range(retries + 1):
         # 全程思考：关了会错，开关来回切一次还要多等约 6 秒
@@ -273,18 +285,26 @@ def plan(llm: LLM, s: Situation, *, retries: int = 2, why: list[str] | None = No
             if unreadable:
                 return None
             unreadable = True
-            messages = [*messages, Message("user", UNREADABLE)]
+            messages = add(Message("user", UNREADABLE))
             raw = (ask_json(llm, messages, temperature=0.3, think=think) if hurry
                    else _ask(llm, messages, s, temperature=0, think=think))
             if raw is None:
                 return None
         try:
-            return check(raw, s)
+            decided = check(raw, s)
         except Rejected as e:
             if why is not None:
                 why.append(str(e))
+            if convo is not None:
+                convo.refused(raw, str(e))
+                messages = list(convo.messages)
             if attempt == retries:
                 return None
-            said = json.dumps({"tool": raw.get("tool"), "args": raw.get("args")}, ensure_ascii=False)[:600]
-            messages = [*messages, Message("assistant", said), Message("user", f"这个回答不能执行：{e}。重新决定。")]
+            if convo is None:
+                said = json.dumps({"tool": raw.get("tool"), "args": raw.get("args")}, ensure_ascii=False)[:600]
+                messages = [*messages, Message("assistant", said), Message("user", f"这个回答不能执行：{e}。重新决定。")]
+            continue
+        if convo is not None:
+            convo.answered(raw)
+        return decided
     return None

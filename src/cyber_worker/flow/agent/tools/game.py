@@ -101,6 +101,7 @@ class GameTools:
         proc = subprocess.Popen([sys.executable, *GAME_CMD, name, str(rounds)],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                 env={**os.environ, **env}, start_new_session=True)
+        job.pid, job.on_screen = proc.pid, True
         moved_at = time.monotonic()
         lines: queue.Queue[str | None] = queue.Queue()
 
@@ -124,7 +125,7 @@ class GameTools:
         def report() -> None:  # 卡片的进度行：第几局 · 本局几分 · 最高几分
             now = step.facts.get("score") if job.playing > len(scores) else None
             side = " · ".join(x for x in (f"本局 {now} 分" if now else "",
-                                          f"最高 {max(scores)} 分" if scores else "") if x)
+                                          f"最高 {max(scores)} {job.unit}" if scores else "") if x)
             at = min(rounds, max(1, job.playing or len(scores)))
             self._progress(run, card_progress(f"第 {at} / {rounds} 局", done=len(scores), total=rounds, side=side))
 
@@ -178,9 +179,10 @@ class GameTools:
                     self._touch()
                 elif "round" in ev:
                     scores.append(int(ev.get("score") or 0))
+                    job.unit = str(ev.get("unit") or job.unit)
                     if capture is not None:
                         capture.end(score=scores[-1])
-                    step.name = f"玩「{name}」：第 {len(scores)} 局得了 {scores[-1]} 分"
+                    step.name = f"玩「{name}」：第 {len(scores)} 局得了 {scores[-1]} {job.unit}"
                     report()
                     self._touch()
                 elif ev.get("tell"):
@@ -189,7 +191,10 @@ class GameTools:
             # 它开的学世界模型的子进程和它同一个进程组：控制器正常玩完自己退出了，那个子进程还在一直问模型，
             # 占着本地模型让助手下一句排队。所以不管它退没退，整组都结束
             with suppress(ProcessLookupError, PermissionError):
+                if job.paused:  # 暂停着收不到结束信号：先让它继续
+                    os.killpg(proc.pid, signal.SIGCONT)
                 os.killpg(proc.pid, signal.SIGTERM)
+            job.paused = False
             if proc.poll() is None:
                 try:
                     proc.wait(timeout=3)
@@ -204,12 +209,14 @@ class GameTools:
                 display.unshare()
             step.doing = ""
         self._touch()
-        got = f"玩了 {len(scores)} 局，每局得分：{'、'.join(map(str, scores))}" if scores else "一局都没玩完"
+        got = (f"玩了 {len(scores)} 局，每局得分：{'、'.join(map(str, scores))}" if job.unit == "分" else
+               f"玩了 {len(scores)} 局，每局坚持了：{'、'.join(f'{x} {job.unit}' for x in scores)}") if scores else "一局都没玩完"
         if job.stop.is_set():
             return f"中途停掉了，{got}" + (f"。游戏帮手说：{told}" if told else "")
         if not scores and not told:
             step.failed = True
-            return f"play_game 失败：没玩起来（{last or '没有输出'}）。可以自己一步步按键试试，或者用 fail 说明"
+            return (f"play_game 失败：没玩起来（{last or '没有输出'}）。用 fail 照实说卡在哪；"
+                    "实时的游戏别自己一下一下按键代替（每按一下要好几秒，跟不上）")
         return (got + (f"。游戏帮手说：{told}" if told else "")
                 + "。局数、得分以这里为准（游戏窗口上自己显示的局数不算），照实告诉用户玩得怎么样")
 

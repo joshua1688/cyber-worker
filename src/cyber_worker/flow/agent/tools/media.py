@@ -45,7 +45,8 @@ EDIT_CMD = ["-m", "cyber_worker.flow.media.auto_edit"]  # 自动精剪的子进�
 
 # 自动剪辑剪掉的每一类：给模型和页面看的叫法（页面另有自己的一份，assistant.js EDIT_KINDS）
 EDIT_KINDS = {"pause": "停顿", "head": "片头空白", "tail": "片尾空白", "fast_forward": "快进", "idle": "空闲",
-              "hesitation": "卡壳", "filler_only": "口头禅", "retake": "说错重来"}
+              "hesitation": "卡壳", "filler_only": "口头禅", "retake": "说错重来", "manual": "你说剪掉的",
+              "condense": "不太重要的", "wait": "等模型", "retry": "没成重来", "burst": "连着操作加速", "loop": "打转"}
 
 
 VIDEO_OUT = Path("user_data/videos")  # 视频帮手下载、分析的视频（工作室给 video_dir；项目自己的文件夹，不要系统文件夹权限）
@@ -317,13 +318,13 @@ class MediaTools:
                            "finish 只用一两句话说分析好了、讲的是什么，不要再重抄每段话，也不要说卡片在上面还是下面")
 
         if (had := self._brief_without_summary(out, video)) is not None:  # 分析过、只是那时还不存总结：只补写总结，不重切分镜
-            self._begin(run, f"整理视频「{video.stem}」的总结", d.think)
+            self._begin(run, f"整理视频「{library.title_of(video)}」的总结", d.think)
             return told(had)
         self._found.pop(str(out), None)  # 重新分析：镜头号变了，找过的结果作废（文件由分析子进程清掉）
         self._need_models(run, ("shots", "speech", "speakers"), "视频分析",
                           "照样切分镜（准确度差一点），说的话这次不转成文字、不分谁在说")
         told.heard = heard
-        return self._media_job(run, d, "video_brief", f"分析视频「{video.stem}」", video.stem,
+        return self._media_job(run, d, "video_brief", f"分析视频「{library.title_of(video)}」", library.title_of(video),
                                [*VIDEO_CMD, str(video), str(out), models], told, "完成通知里有分镜和文字稿")
 
     def _start_edit(self, run: Run, d) -> str:
@@ -339,9 +340,25 @@ class MediaTools:
         root = library.edits_root(Path(self.video_dir or VIDEO_OUT))
         out = library.folder_for(root, library.safe_name(library.title_of(video)))
         models = str(self.speech_models or Path("user_data/models/speech"))
-        self._need_models(run, ("speech",), "自动剪辑", "照样按声音和画面剪，这次剪不了语气词、结巴和说错重来")
+        if not (d.args.get("cuts") and d.args.get("only", True) and not d.args.get("target")):  # 只剪口述的几段：不用听说话
+            self._need_models(run, ("speech",), "自动剪辑", "照样按声音和画面剪，这次剪不了语气词、结巴和说错重来")
 
         def told(done: dict) -> str:
+            if done.get("choose") and done.get("unsure"):  # 有几段模型拿不准、删了才够时长：没出片，问用户
+                rows = "\n".join(f"- {clock(r['from'])}–{clock(r['to'])}（剪后占 {round(r['save'])} 秒）：{r['text']}"
+                                  + (f"（{r['why']}）" if r.get("why") else "") for r in done["unsure"])
+                return (f"没出片：确定多余的已经删了，现在 {clock(round(float(done.get('kept') or 0)))}，"
+                        f"要的是 {clock(round(float(done.get('target') or 0)))}。下面这几段拿不准该不该删：\n{rows}\n"
+                        "用 ask_user 问用户：about 照上面列出这几段（时间 + 在做什么），选项给「这几段都删」「都留着」，"
+                        "用户也可以只点名删其中几段。问完重新 video_edit：target、limit 照旧，要删的写进 cuts、要留的写进 keep，"
+                        "only 写 false，decided 写 true")
+            if done.get("choose"):  # 上限压不下来：没出片，问用户怎么办
+                said = "；".join(f"「{t}」" for t in done.get("core") or [])
+                return (f"没出片：按要紧程度删完、没说话的部分也快进了，还剩 {clock(round(float(done.get('kept') or 0)))}，"
+                        f"比要的 {clock(round(float(done.get('target') or 0)))} 长。剩下的都是要紧内容"
+                        + (f"（比如 {said}）" if said else "") + "。\n用 ask_user 问用户挑一个："
+                        f"保留要紧内容、出来 {clock(round(float(done.get('kept') or 0)))}（重新 video_edit，target 写这个时长）；"
+                        "或者硬压到要的时长、要紧的也删一些（重新 video_edit，limit 和 force 都写 true）")
             card = edit_card(done, Path(done.get("out") or out), root)
             with self._lock:
                 run.cards.append(card)
@@ -351,15 +368,35 @@ class MediaTools:
             counts = "、".join(f"{EDIT_KINDS.get(k, k)} {n} 处" for k, n in (done.get("counts") or {}).items()) or "没有可剪的"
             retakes = "".join(f"\n删掉的说错重来：「{t}」" for t in (done.get("retakes") or [])[:3])
             saved = float(done.get("duration") or 0) - float(done.get("kept") or 0)
+            goal = ""
+            if done.get("target"):
+                tempo = float(done.get("tempo") or 1)
+                over = float(done.get("kept") or 0) - float(done["target"])
+                sped = f"整体加速到 {tempo:g} 倍（声音不变调）补了差额；" if tempo > 1 else ""
+                short = f"还比目标长 {round(over)} 秒：剩下的都是要紧内容，再删就伤内容了，照实告诉用户" if over > 5 else "到了"
+                goal = f"\n目标 {clock(round(float(done['target'])))}；{sped}{short}"
             return (f"剪好了：{clock(round(float(done.get('duration') or 0)))} → {clock(round(float(done.get('kept') or 0)))}"
-                    f"（省 {round(saved)} 秒）。剪了：{counts}。{retakes}\n剪好的在视频页「剪好的视频」里，原片没动。"
+                    f"（省 {round(saved)} 秒）。剪了：{counts}。{retakes}{goal}\n剪好的在视频页「剪好的视频」里，原片没动。"
                     "结果卡片会接在你的回答前面（有时间条、各类几处、看剪后的、核对剪了哪里）："
                     "finish 只用一两句话说剪好了、主要剪了什么，不要再列每一处，也不要说卡片在上面还是下面"
                     + ("" if done.get("speech_ok", True) else "\n这次语音识别用不了，只按声音和画面剪了停顿和空闲"))
 
         env = self.llm_env() if callable(self.llm_env) else None  # 说错重来要问模型：子进程按设置里的模型连
-        return self._media_job(run, d, "video_edit", f"自动剪辑「{video.stem}」", video.stem,
-                               [*EDIT_CMD, str(video), str(out), models], told, "完成通知里有剪了多少、剪了什么",
+        cuts = d.args.get("cuts") or []  # 口述要剪的几段（检查时已换成秒；None = 剪到结尾）
+        flags = [x for a, b in cuts for x in ("--cut", f"{a:g}-{'end' if b is None else f'{b:g}'}")]
+        only = bool(cuts) and d.args.get("only", True)
+        flags += ["--only"] if only else []
+        target = d.args.get("target")
+        flags += ["--target", f"{target:g}"] if target else []
+        flags += ["--max"] if target and d.args.get("limit") else []
+        flags += ["--force"] if target and d.args.get("force") else []
+        flags += [x for a, b in (d.args.get("keep") or []) for x in ("--keep", f"{a:g}-{'end' if b is None else f'{b:g}'}")]
+        flags += ["--decided"] if target and d.args.get("decided") else []
+        shown = library.title_of(video)  # 给人看的名字：助手的录像用录像的名字（做的那件事），不用文件名
+        name = (f"剪掉{len(cuts)}段「{shown}」" if only
+                else f"压到{clock(round(target))}「{shown}」" if target else f"自动剪辑「{shown}」")
+        return self._media_job(run, d, "video_edit", name, shown,
+                               [*EDIT_CMD, str(video), str(out), models, *flags], told, "完成通知里有剪了多少、剪了什么",
                                child=lambda job, tool, cmd, tld: self._media_child(job, tool, cmd, tld, env))
 
     def _ask_speakers(self, said: list[dict]) -> tuple | None:

@@ -427,7 +427,7 @@ def test_web_pages_open_in_the_assistants_own_browser_when_it_is_built(tmp_path)
     try:
         mac_live.use_browser(None)                                       # 没编好：退回 Safari
         assert mac_live.browser() == (mac_live.SAFARI, None)
-        app = tmp_path / "赛博打工人浏览器.app"
+        app = tmp_path / "浏览器.app"
         mac_live.use_browser(app)                                        # 路径有了但还没编出来：还是 Safari
         assert mac_live.browser() == (mac_live.SAFARI, None)
         (app / "Contents/MacOS").mkdir(parents=True)

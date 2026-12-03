@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -23,8 +24,6 @@ import numpy as np
 from cyber_worker.engine import choice, planner
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import Hunch, echoes
-
-# 旧的导入路径（from cyber_worker.flow.live import …）照用：这些名字已经搬进 flow/agent/
 from cyber_worker.flow.agent.background_io import BackgroundIO  # noqa: F401
 
 # 旧的导入路径（from cyber_worker.flow.live import …）照用：这些名字已经搬进 flow/agent/
@@ -44,6 +43,9 @@ from cyber_worker.flow.agent.capture import (
     CaptureMixin,
     record_title,  # noqa: F401
 )
+
+# 旧的导入路径（from cyber_worker.flow.live import …）照用：这些名字已经搬进 flow/agent/
+from cyber_worker.flow.agent.chat_log import ChatLog
 from cyber_worker.flow.agent.common import new_texts, off_screen, remember_viewed  # noqa: F401
 from cyber_worker.flow.agent.guards.finish import drop_pointers, gives_nothing, left_on_screen, unseen_numbers  # noqa: F401
 from cyber_worker.flow.agent.guards.progress import NO_EFFECT, Attempts, Stuck  # noqa: F401
@@ -143,6 +145,7 @@ from cyber_worker.flow.agent.tools.show import (  # noqa: F401
     ShowTools,
     reading_time,
 )
+from cyber_worker.flow.agent.tools.sweep import SweepTools
 from cyber_worker.flow.agent.tools.web import (  # noqa: F401
     WebTools,
     card_line,
@@ -181,7 +184,7 @@ def _same_program(target: str, programs: set[str]) -> bool:
     return any(t == p.casefold().removesuffix(".app") for p in programs)
 
 
-class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
+class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameTools,
                  AppTools, ShowTools, JobControl, CaptureMixin, SecretsMixin,
                  ScreenTools, FlowTools, RunUpdates, AgentLoop):
     """助手（总管）和它的帮手：一件事一个帮手，可以同时有几个在干（各用各的虚拟屏）。
@@ -251,10 +254,16 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
         self.same_cell: Callable | None = None  # 程序拿不准时问模型：点前点后两张小图 → 还是那张（True）/ 换了（False）
         self.pick_cells: Callable | None = None  # 格子题：标了编号的图 + 题目 + 几格 → 含有它（哪怕一部分）的格子编号
         self.ocr: Callable | None = None  # 认字的小模型（图 → 一行一个框，带把握）：放大看字时先用它
+        self.pick_frame: Callable[..., int | None] | None = None  # 按看到的滑：几张拼成一张 → 最对的那张
+        # 给要说的一句话配表情包：(这句, 用户说的, 说话方式) → (这句（放了 [表情包]）, {src, alt} 或 None)
+        self.react: Callable[[str, str, str], tuple[str, dict | None]] | None = None
+        self.look_whole: Callable[[bytes, str], tuple[str, Any]] | None = None  # 放大看：先看整张，答案或要放大的框
+        self.check_frame: Callable[[bytes, str], bool | None] | None = None  # 按看到的滑：松手前看一眼对不对
         self.look: Callable[[bytes, str], str] | None = None  # 放大看：放大的那块图 + 想看清什么 → 模型看到的（工作室接模型）
         self.locate: Callable[[bytes, str], tuple | None] | None = None  # 放大前定位：整个窗口的截图 + 要看什么 → 框（0–1）
         self.find_moment = None  # 在分析过的视频里找片段（engine/video_find.find，工作室接上模型）
         self._suggested: set[str] = set()  # 提过的建议：不再提第二遍
+        self._you_next: dict[str, float] = {}  # 每个帮手下一声你打字的声音排在什么时候（一个隔 YOU_TYPE_GAP）
         self.answered_as = ""  # 刚才那句回答在聊天里怎么写（回序号时写选的那一项）
         self.web = None  # 上网查（engine/ports/web.WebLookup）：后台搜、后台读网页，不碰用户的浏览器；没接上就说用不了
         self.clipboard: tuple[Callable[[], str], Callable[[str], None]] | None = None  # 剪贴板（读, 写）：各平台自己接
@@ -281,7 +290,8 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
         self._last_was_task = False  # 上一件是动手干活的（不是闲聊）：接着说的话也当干活
         self._history: list[tuple[str, str]] = []
         self.actions = None  # 软件操作清单（studio/actions.Registry）：工作室给，助手的 app_query / app_do 用
-        self._transcript: list[dict] = []  # 这次启动以来聊天窗里的每件事（做完的任务、它主动说的话），换页、刷新时页面照着重画
+        self._transcript: list[dict] = []  # 聊天窗里的每件事（做完的任务、它主动说的话），换页、刷新时页面照着重画
+        self.chat_log: ChatLog | None = None  # 聊天记录落盘：重启后接着用（工作室给）
         self._queued: list[tuple[str, str]] = []  # 它在想怎么回你时你又说的话：回完一句接着回下一句
         self._video_queue: list[tuple[str, str]] = []  # 视频帮手忙时又来的视频活（文字, 说话方式）：先来先做
         self.queued_as, self.queued_place = "", 0  # 排队那句轮到时用的文字；排在第几个（视频的队，正在做的算第 1 个）
@@ -359,7 +369,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
 
     def take_over(self, worker: str = "") -> str:
         """你来操作（take over）：这个帮手正在用的窗口挪到你的屏幕上、放到最前面，它停下来不问模型、不看画面，
-        等你交还。worker 空 = 正看着的那个。返回程序名；没在干活、没有窗口抛 LiveError。"""
+        在画面上按键的后台活（玩游戏）也暂停，等你交还。worker 空 = 正看着的那个。返回程序名；没在干活、没有窗口抛 LiveError。"""
         with self._lock:
             w = self._workers.get(worker or self._focus or "")
             if w is None or w.run is None or w.run.status not in ACTIVE:
@@ -371,6 +381,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
             raise LiveError("它现在没有打开的窗口，没什么可以交给你操作的")
         back = f"{self.handback_url}?worker={w.id}" if self.handback_url else ""
         name = driver.lend(back)
+        self._freeze(w, True)  # 后台在玩游戏的先停手，不跟你抢键盘鼠标
         with self._lock:
             w.run.taken = True
             self.version += 1
@@ -388,6 +399,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
             if driver is not None and hasattr(driver, "take_back"):
                 driver.take_back()
         finally:
+            self._freeze(w, False)
             with self._lock:
                 run = w.run
                 run.taken = False
@@ -449,6 +461,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
                     if c.get("id") == card_id:
                         c.update(fields)
             self.version += 1
+        self._persist()
 
     def run_status(self, run_id: str) -> dict | None:
         """某一次任务现在怎样（status、result、note、error）：还在干的看帮手手上的，做完的看聊天记录；都没有是 None。"""
@@ -477,8 +490,8 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
             return bool(self._busy() or self._queued or self._video_queue)
 
     def transcript(self) -> list[dict]:
-        """这次启动以来聊天窗里的记录，按先后：{"kind": "run", "run": 做完时的样子} / {"kind": "reach", "text": 它主动说的话}。
-        正在做的那件不在里面（页面照常跟上它）。只在内存里，程序重启才清空：刷新、换页都还在，模型记得的最近几轮也一样。"""
+        """聊天窗里的记录，按先后：{"kind": "run", "run": 做完时的样子} / {"kind": "reach", "text": 它主动说的话}。
+        正在做的那件不在里面（页面照常跟上它）。接了 chat_log 就存在硬盘上：重启后也还在，模型记得的最近几轮也一样。"""
         with self._lock:  # 还在干的帮手占好自己的位置：页面接上它时卡片放在这里，不排到最后
             live = [{"kind": "active", "id": w.run.id, "at": w.run.began} for w in self._busy()]
             return sorted([*self._transcript, *live], key=lambda e: e["at"])  # at / end：页面按它们排先后
@@ -488,6 +501,28 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
         with self._lock:
             entry = {**entry, "at": time.monotonic() if at is None else at}
             self._transcript = sorted([*self._transcript, entry], key=lambda e: e["at"])[-TRANSCRIPT:]
+        self._persist()
+
+    def _persist(self) -> None:
+        """聊天记录、最近几轮、正在做的事写到硬盘（接了 chat_log 时）。"""
+        if self.chat_log is None:
+            return
+        with self._lock:
+            transcript = json.loads(json.dumps(self._transcript, ensure_ascii=False, default=str))  # 拷一份再慢慢写
+            history = list(self._history)
+            active = [{"id": w.run.id, "text": w.run.text} for w in self._busy()]
+        self.chat_log.save(transcript, history, active)
+
+    def restore_chat(self) -> None:
+        """启动时读回上次的聊天记录（上次做到一半的事变成一句提醒）。"""
+        if self.chat_log is None:
+            return
+        transcript, history = self.chat_log.load()
+        with self._lock:
+            self._transcript = sorted([*transcript, *self._transcript], key=lambda e: e["at"])[-TRANSCRIPT:]
+            self._history = [*history, *self._history][-HISTORY:]
+            self.version += 1
+        self._persist()  # 打断的那件已经说过了：不再每次启动都说
 
     def reach(self, why: str, persona: str = "") -> str | None:
         """它主动开口（页面定的时机：在线时间、你有一阵没说话）。手上有活、有话排着队就不说；
@@ -579,11 +614,20 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
             answer = self._chat(text, tuple(self._history), self._persona) if self._chat else None
             if answer and not isinstance(answer, Hunch):
                 return "", self._spoke(text, answer, "answered")
+            if not isinstance(answer, Hunch):  # 短路没答上来（出错、读不懂）：不是另一件事，交给眼前的帮手顺口回
+                # （不给在等你回答的那个：总管判断过这句不是回答）
+                return self._tell(next((w for w in busy if w is not asker), busy[0]), text), True
             # 总管判断这句和哪个帮手的事都无关，短路又说要动手（或者拿不准要去查）：是另一件事，另派帮手（塞给眼前的帮手会打断它）
-            got = answer if isinstance(answer, Hunch) else Hunch("")
+            got = answer
             return self._spawn(text, persona, hunch=got.text, intent=got.intent), "dispatched"
         if do == "ask":
             return "", self._spoke(text, picked.text, "asked", list(picked.options))
+        if do == "command":  # 应用自己的命令（我来操作、全屏、停播……）：马上做，帮手接着干它的
+            try:
+                said = self.actions.run(picked.action, picked.args, said=text)["say"] if self.actions else "这里做不了"
+            except (ValueError, KeyError, TypeError) as e:
+                said = f"没做成：{e}"
+            return "", self._spoke(text, said, "answered")
         if do == "stop":
             everyone = picked is not None and picked.all  # 总管看出要全停（「都别做了」）：每个帮手都停，排队的也不做了
             for w in (busy if everyone else [worker]):
@@ -600,6 +644,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
         with self._lock:
             worker.run.told += 1
             worker.run.talk.append({"you": text, "at": len(worker.run.steps), "heard": True, "reply": STOP_REPLY,
+                                    "when": self.spoke_at(worker.run, self._said_at),
                                     "answer": False, "settled": True})
             worker.stopping = True
             self.version += 1
@@ -640,8 +685,13 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
             history_text = answer if not options else shown + "\n" + "\n".join(
                 f"{i}. {o['title']}" for i, o in enumerate(options, 1))
             self._history = [*self._history, (text, with_sticker(history_text, self.spoken_sticker))][-HISTORY:]
-        self._keep({"kind": "chat", "you": text, "text": shown, **({"options": options} if options else {}),
-                    **({"sticker": self.spoken_sticker} if self.spoken_sticker else {})})
+        said = {"you": text, "text": shown, **({"options": options} if options else {}),
+                **({"sticker": self.spoken_sticker} if self.spoken_sticker else {})}
+        with self._lock:  # 帮手们正在干：这一来一回也记在它们这件事上，看着哪个帮手，哪个的录像里就有
+            for w in self._busy():  # 过程记录：录像里你说这句的那一刻（不是回话想好的时候）
+                w.run.chats.append({**said, "when": self.spoke_at(w.run, self._said_at)})
+            self.version += 1
+        self._keep({"kind": "chat", **said})
         return kind
 
     def _decide(self, text: str, busy: list[Worker], fallback: Worker | None = None):
@@ -659,7 +709,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
                 got = None
             if got is not None:
                 self._rename(busy, got.names)
-                if got.do in ("dispatch", "answer", "ask"):
+                if got.do in ("dispatch", "answer", "ask", "command"):
                     return got.do, None, got
                 worker = next((w for w in busy if w.id == got.worker), None)
                 if worker is not None:
@@ -716,6 +766,7 @@ class LiveRunner(LookTools, ReadTools, WebTools, MediaTools, GameTools,
             self._workers[worker.id] = worker
             self.version += 1
         threading.Thread(target=self._bound(worker, self._work, run), daemon=True, name=f"live-{worker.id}").start()
+        self._persist()  # 记下正在做这件：重启打断了下次说一声
         return run.id
 
     def cancel(self, worker: str = "") -> bool:

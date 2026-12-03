@@ -39,6 +39,28 @@ def tight(img: np.ndarray, after: np.ndarray, box) -> tuple[int, int, int, int]:
             x0 + int(xs.max()) + 1 + pad, y0 + int(ys.max()) + 1 + pad)
 
 
+def follow_line(driver, img, area: Rect, waypoints: list[tuple[float, float]],
+                close: bool, sizes: list[float] | None = None) -> tuple[list[tuple[float, float]], float]:
+    """沿着截图里的线，从第一个路标走过每个路标（close 回到起点）。坐标都是屏幕坐标，sizes 是每个路标（色点）的半径；
+    返回 (一路的点, 路上有多少比例贴着线)。截不到图就照路标直连。"""
+    from cyber_worker.flow.vision import line_follow
+
+    geo = getattr(driver, "geometry", None)
+    if img is None or geo is None:
+        return waypoints + waypoints[:1] if close else waypoints, 0.0
+    g = geo()
+    k = img.shape[1] / g.width
+    ax, ay, aw, ah = area
+    x0, y0 = max(0, round((ax - g.x) * k)), max(0, round((ay - g.y) * k))
+    x1, y1 = min(img.shape[1], round((ax + aw - g.x) * k)), min(img.shape[0], round((ay + ah - g.y) * k))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return waypoints + waypoints[:1] if close else waypoints, 0.0
+    crop = img[y0:y1, x0:x1]
+    local = [((x - g.x) * k - x0, (y - g.y) * k - y0) for x, y in waypoints]
+    path, on = line_follow.follow(crop, local, close, [r * k for r in sizes] if sizes else None)
+    return [((px + x0) / k + g.x, (py + y0) / k + g.y) for px, py in path], on
+
+
 def ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
     """画完前后一比：出没出墨、有没有弹出别的东西。看不了就不说。"""
     geo = getattr(driver, "geometry", None)
@@ -79,6 +101,25 @@ def bounced(before: np.ndarray, after: np.ndarray, box, goal=None) -> bool:
             return None
         return float(cv2.absdiff(before[y0:y1, x0:x1], after[y0:y1, x0:x1]).mean()) < BOUNCE_SAME
     return bool(same(box)) and (goal is None or same(goal) is not False)
+
+
+REDRAWN = 0.35  # 要挪的那块和目标之间那一片有这么多像素变了：整块画面换了（多半没过、换了新题），不是弹回
+
+
+def redrawn(before: np.ndarray, after: np.ndarray, box, goal) -> bool:
+    """松手后要挪的那块和目标连起来的那一片（各往外放一块的大小）大半都变了：页面重画了这一块（换了新题），
+    原处碰巧和拖之前一样也不算弹回。框都是截图像素。"""
+    import cv2
+    if after is None or after.shape != before.shape or goal is None:
+        return False
+    H, W = before.shape[:2]
+    w, h = box[2] - box[0], box[3] - box[1]
+    x0, y0 = max(0, int(min(box[0], goal[0]) - w)), max(0, int(min(box[1], goal[1]) - h))
+    x1, y1 = min(W, int(max(box[2], goal[2]) + w)), min(H, int(max(box[3], goal[3]) + h))
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return False
+    moved = cv2.absdiff(before[y0:y1, x0:x1], after[y0:y1, x0:x1]).max(axis=2) >= 30
+    return float(moved.mean()) >= REDRAWN
 
 
 def crop_box(img: np.ndarray, box) -> np.ndarray | None:
@@ -154,6 +195,19 @@ def find_near(img: np.ndarray, patch: np.ndarray, near) -> tuple[float, float] |
     res = cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED)
     _, score, _, loc = cv2.minMaxLoc(res)
     return (x0 + loc[0] + w / 2, y0 + loc[1] + h / 2) if score >= 0.5 else None
+
+
+def followed(before: np.ndarray, after: np.ndarray, box, k: float):
+    """认出的那块（box，截图像素）挪了以后在哪：在挪后的画面里找它原来的样子，回（挪了的 (x, y) 点, box）；
+    没找到、没挪（不到 3 像素）回 None。试挪时变化检测认不出整块平移才用它。"""
+    patch = crop_box(before, box)
+    if patch is None:
+        return None
+    now = find_near(after, patch, box)
+    if now is None:
+        return None
+    tx, ty = now[0] - (box[0] + box[2]) / 2, now[1] - (box[1] + box[3]) / 2
+    return ((tx / k, ty / k), box) if tx * tx + ty * ty >= 9 else None
 
 
 LOOK_SIDE = 12  # 记一块的样子：缩成这么大的灰度小图

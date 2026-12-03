@@ -240,7 +240,14 @@ def _written_call(text: str) -> tuple[str, dict] | None:
 
 
 def _wire(m: Message) -> dict:
-    """一条消息的线上格式；带图片时按 OpenAI 多模态写法拆成文字段 + 图片段（data URL）。"""
+    """一条消息的线上格式；带图片时按 OpenAI 多模态写法拆成文字段 + 图片段（data URL）。
+    工具调用照 OpenAI 的写法：assistant 带 tool_calls，回它的是 role 为 tool、带 tool_call_id 的消息。"""
+    if m.tool_call is not None:
+        name, args = m.tool_call
+        return {"role": "assistant", "content": m.content, "tool_calls": [
+            {"id": m.call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}
+    if m.role == "tool":
+        return {"role": "tool", "tool_call_id": m.call_id, "content": m.content}
     if not m.images:
         return {"role": m.role, "content": m.content}
     parts: list[dict] = [{"type": "text", "text": m.content}]

@@ -41,6 +41,7 @@ class _Recorder:
 
     def send(self, kind, point, **kw):
         self.sent.append((kind, point))
+        self.states = [*getattr(self, "states", []), kw.get("state")]
 
 
 def _app(monkeypatch):
@@ -68,8 +69,10 @@ def test_a_drag_is_one_gesture_from_press_to_release(monkeypatch):
     assert a._held is None
 
 
-def test_double_click_is_not_split_by_the_primer(monkeypatch):
+def test_double_click_is_one_gesture_with_the_click_count_on_each_press(monkeypatch):
+    """双击的两下是同一个手势：只抢一次焦点、只垫一下，第二下标第 2 下，网页才认成双击。"""
     a, made = _app(monkeypatch)
     monkeypatch.setattr(m.time, "sleep", lambda s: None)
     a.click_at(5, 5, count=2)
-    assert [g.primed for g in made] == [1, 0]
+    assert len(made) == 1 and (made[0].focused, made[0].primed) == (1, 1)
+    assert made[0].states == [1, 1, 2, 2]

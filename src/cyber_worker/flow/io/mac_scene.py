@@ -6,10 +6,14 @@ import subprocess
 import time
 from collections.abc import Callable
 
+import cv2
+import numpy as np
+
 from .mac_live import SERIAL, MacVirtualDisplay
 
 SIZE = 1920, 1080
 READY_WAIT = 12  # 场景窗口铺上去、页面画出来最多等几秒
+DARK = 12  # 一帧的平均亮度（0–255）低于它：场景页还没画出帮手的画面（刚打开时整块是黑的）
 SCENE_SERIAL = SERIAL + 0x100  # 场景屏自己的序列号：不和帮手的虚拟屏（SERIAL 起）抢序号、抢位置
 
 
@@ -33,8 +37,10 @@ class MacSceneSource:
         self._display, self._proc = display, proc
         first = display.frame_at()
         deadline = time.monotonic() + READY_WAIT
-        while time.monotonic() < deadline and proc.poll() is None:  # 窗口铺上去以后画面才会变：等到有新帧
-            if display.frame_at() > first + 1.0:
+        # 窗口铺上去以后画面才会变：等到有新帧，再等页面画出帮手的画面（录像这时才切过来，不录进黑的那一下）；
+        # 到点还是暗的（帮手的画面本来就暗）也照常接手
+        while time.monotonic() < deadline and proc.poll() is None:
+            if display.frame_at() > first + 1.0 and has_picture(display.frame()):
                 break
             time.sleep(0.1)
         if proc.poll() is not None:
@@ -59,3 +65,11 @@ class MacSceneSource:
         display, self._display = self._display, None
         if display is not None:
             display.stop()
+
+
+def has_picture(jpeg: bytes | None) -> bool:
+    """这一帧画出东西了没有（不是几乎全黑）：缩成八分之一的灰度图看平均亮度。"""
+    if not jpeg:
+        return False
+    small = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_8)
+    return small is not None and float(small.mean()) >= DARK

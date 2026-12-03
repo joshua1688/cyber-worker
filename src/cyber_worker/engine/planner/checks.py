@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import re
 from collections.abc import Callable
+from dataclasses import replace
 
 from cyber_worker.engine.chat import unescape_breaks
 from cyber_worker.engine.planner.situation import (
@@ -32,7 +33,7 @@ GOAL_MAX = 28  # 任务目标（录像、直播左上角的卡片）一句话最
 PARTS_MAX = 4  # 用户一句话里给了几件事：卡片上最多列几件
 
 
-ZOOM_MAX = 8  # 一件事里最多放大看几次
+ZOOM_MAX = 8  # 连着放大看、一直没进展最多几次（有进展重新数：长任务一关关做下去不会用完）
 
 
 ZOOMED = "放大看「"  # 做过的事里放大看的记录开头：数次数
@@ -379,12 +380,13 @@ def check(raw: dict, s: Situation) -> Decision:
         args = f(tool, args, s)
     if tool == "use_skill":
         args = _use_skill(args, s)
-    _gates(tool, args, s, raw)
+    load = _gates(tool, args, s, raw)
     if tool in ("wait_agent", "job_kill"):
         return decided(raw, s, tool, args, "")
     if (f := RULES.get(tool)) is not None:
         args = f(tool, args, s)
-    return decided(raw, s, tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
+    out = decided(raw, s, tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
+    return replace(out, load=load) if load else out
 
 
 def _use_skill(args: dict, s: Situation) -> dict:
@@ -397,13 +399,18 @@ def _use_skill(args: dict, s: Situation) -> dict:
     return {"name": name}
 
 
-def _gates(tool: str, args: dict, s: Situation, raw: dict) -> None:
-    """所有工具都要过的关卡：本事没加载、后台任务在跑、用户刚插了话。"""
+def _gates(tool: str, args: dict, s: Situation, raw: dict) -> str:
+    """所有工具都要过的关卡：本事没加载、后台任务在跑、用户刚插了话。
+    返回要替模型加载的本事：它用了某项本事的工具却没先加载，而这个工具只属于这一项（程序能办的手续不退回去让它补）。"""
+    load = ""
     if tool in SKILL_TOOLS and tool not in s.allowed_tools:
         owners = [key for key, _, _, tools in s.catalog if tool in tools]
-        if owners:
+        if len(owners) == 1:
+            load = owners[0]
+        elif owners:
             raise Rejected(f"{tool} 是「{owners[0]}」这项本事的工具：先用 use_skill 加载它（name 写 {owners[0]}）")
-        raise Rejected(f"{tool} 这类软件用不上，换别的办法")
+        else:
+            raise Rejected(f"{tool} 这类软件用不上，换别的办法")
     choosing = s.jobs and tool == "app_do" and str(args.get("action") or "") == "video.pick"  # 下载在等用户挑视频
     if s.jobs and tool not in JOB_TOOLS and not choosing:
         raise Rejected("后台任务还在跑：现在只能 wait_agent 等它（插话在 reply 里回一句），用户要停或要换别的事就先 job_kill；"
@@ -413,8 +420,13 @@ def _gates(tool: str, args: dict, s: Situation, raw: dict) -> None:
     if tool == "job_kill" and not (s.new_words or s.steers):
         # 后台任务只能由用户叫停：模型自己觉得「重复了」「该重来」也不停，停了就白跑
         raise Rejected("用户没叫停，后台任务接着跑：用 wait_agent 等它做完")
+    if raw.get("deviates") is True and tool not in ("ask_user", "fail") and not any(x.startswith("问了用户") for x in s.done):
+        # 用户点名的程序、工具、做法做不成：换别的之前先问，不能自己换了再交差
+        raise Rejected("你要换的做法不是用户指定的那种：先用 ask_user 说清楚原来的做不成、为什么，给选项"
+                       "（换成哪种做法 / 我再试试原来的 / 不用了），用户同意了再换；真做不了就用 fail 照实说")
     if s.new_words and tool not in ("finish", "fail", "ask_user", "job_kill") and not str(raw.get("reply") or "").strip():
         raise Rejected("用户刚插了话：在 reply 里回他一句（问进度就照现在的进度答），再接着做")
+    return load
 
 
 # 登记各组工具的规矩（放在最后：它们要用上面定义的东西）

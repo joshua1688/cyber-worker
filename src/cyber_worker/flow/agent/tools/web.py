@@ -514,6 +514,8 @@ class WebTools:
             out += ["最近抓到的清单：", *lists]
         if shown := self.shown_lines():
             out += ["刚给用户看过的卡片（用户只看得到你的回答和这些卡片）：", *shown]
+        if work := self.work_lines():
+            out += ["正在做的事（还没有结果；之前对话里同一件事的成绩、结果是以前做完的那次，不能说成这次的）：", *work]
         if jobs := self.job_lines():
             out += ["还在跑的后台任务：", *jobs]
         return tuple(out)

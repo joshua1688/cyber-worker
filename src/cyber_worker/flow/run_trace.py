@@ -19,6 +19,19 @@ SIDECARS = (TRACE, PROMPTS)  # 录像旁边跟着留、跟着删的文件
 EARLY = 3.0  # 早于录像开头不到这么多秒的一步：就是打开画面的那一步，算第 0 秒
 DID_MAX = 120  # 一步「做了什么」最多几个字
 _ANSWER_TOOLS = ("finish", "show")
+ARG_MAX = 300  # 记下的工具参数里一段字最多几个字
+ARG_ITEMS = 40  # 记下的工具参数里一个列表最多几项
+
+
+def brief_args(x):
+    """工具参数照原样记下来，只把太长的字和太长的列表截短（事后排查用，不撑大记录）。"""
+    if isinstance(x, str):
+        return x if len(x) <= ARG_MAX else x[:ARG_MAX] + "…"
+    if isinstance(x, (list, tuple)):
+        return [brief_args(v) for v in x[:ARG_ITEMS]] + (["…"] if len(x) > ARG_ITEMS else [])
+    if isinstance(x, dict):
+        return {str(k): brief_args(v) for k, v in x.items()}
+    return x if x is None or isinstance(x, (bool, int, float)) else str(x)
 
 
 def _video_time(at: float | None, began: float, recorded: float | None) -> float | None:
@@ -62,10 +75,20 @@ def build(run, recorded: float | None, status: str, answer: str, prompts: bool =
                       "did": did, "ok": ok, "tool": a.get("tool") or "",
                       "think_s": a.get("think"), "act_s": a.get("act"), "read_s": a.get("read"),
                       "pre": pre, "dec": dec, "tokens": (a.get("llm") or {}).get("prompt"),
+                      **({"args": a["args"]} if a.get("args") else {}),
+                      **({"record": a["record"]} if a.get("record") else {}),
                       **({"prompts": True} if prompts and i < len(run.exchanges) and run.exchanges[i] else {})})
+    # 干活时你说的：插话（它回的那句）、随口说的闲话（总管回的那句），按录像里的时刻排进步骤中间
     talk = [{"t": _video_time(t.get("when"), run.began, recorded), "text": t.get("shown") or t["you"],
+             **({"reply": t["reply"]} if t.get("reply") else {}),
+             **({"sticker": t["sticker"]} if t.get("sticker") else {}),
              **({"q": t["q"]} if t.get("answer") and t.get("q") else {})}
             for t in run.talk if t.get("you") and not t.get("secrets") and t.get("when") is not None]
+    talk += [{"t": _video_time(c.get("when"), run.began, recorded), "text": c["you"],
+              **({"reply": c["text"]} if c.get("text") else {}),
+              **({"sticker": c["sticker"]} if isinstance(c.get("sticker"), dict) and c["sticker"].get("src") else {})}
+             for c in getattr(run, "chats", []) if c.get("you") and c.get("when") is not None]
+    talk.sort(key=lambda x: -1.0 if x["t"] is None else x["t"])
     return {"text": run.text, "status": status, "answer": answer, "objective": getattr(run, "objective", ""),
             "steps": steps, "talk": talk}
 

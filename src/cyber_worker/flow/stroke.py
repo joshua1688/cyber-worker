@@ -2,6 +2,7 @@
 
 坐标用某一块的 0–1000（模型按比例说位置最准），程序换成屏幕坐标、按人手的速度连贯走完。
 常用形状由程序展开成点：模型不用报一圈点。画完前后两帧一比，看笔走过的地方出没出墨。
+follow（沿线描）：模型只给起点、终点（描一圈再给一个对面的点），程序在截图里沿着线找路（flow/vision/line_follow）。
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from itertools import pairwise
 
 import numpy as np
 
-SHAPES = ("path", "line", "rect", "ellipse", "polygon")
+SHAPES = ("path", "line", "rect", "ellipse", "polygon", "follow")  # follow：沿画面上的线描，点只是路标
 SCALE = 1000.0  # 坐标范围
 SPACING = 3.0  # 发事件的点间距（屏幕点）：太稀了程序画出来是折线
 SPEED = 450.0  # 一笔走多快（点 / 秒），人手描线的速度
@@ -89,6 +90,8 @@ def expand(shape: str = "path", points=None, box=None, *, smooth: bool = False, 
         raise StrokeError(f"{shape} 至少要两个点（points: [[x, y], …]）")
     if shape == "line":
         pts = pts[:2]
+    if shape == "follow":  # 只是路标：一路怎么走由截图里的线定，首尾相接也交给它
+        return pts
     closed = close or shape == "polygon"
     if smooth and shape != "line":
         return catmull_rom(pts, closed)

@@ -884,3 +884,108 @@ def test_stroke_that_leaves_no_ink_says_so():
     r.start("画条线")
     wait_end(r)
     assert any("没画上" in x for x in asked[3]["done"])
+
+
+def test_stroke_follow_traces_the_line_on_screen_from_two_points():
+    """沿线描：只给起点终点，一路照画面上的线拐过去（V 字的底），不是直线连过去。"""
+    import cv2
+    driver = _Canvas()
+    cv2.polylines(driver.img, [np.array([(10, 10), (50, 90), (90, 10)], np.int32)], False, (120, 120, 120), 3)
+    seen = []
+    mouse = driver.mouse_event
+    driver.mouse_event = lambda kind, x, y, button="left": (seen.append((x - 2000, y - 100)), mouse(kind, x, y, button))
+    r, _, _, asked = agent_runner([D("create_flow", name="描", inputs={}), D("open", target="y"),
+                                   D("stroke", shape="follow", points=[[100, 100], [900, 100]]),
+                                   D("finish", result="描好了")], driver)
+    r.start("沿着线描")
+    wait_end(r)
+    assert max(y for _, y in seen) > 80  # 拐到了 V 字的底
+    said = next(x for x in asked[3]["done"] if x.startswith("沿着线描"))
+    assert "贴着线" in said and "画上了" in said, said
+
+
+def test_stroke_follow_finds_start_and_end_by_how_they_look():
+    """沿线描写 looks：起点、终点按看到的找（不靠模型报坐标），再沿线拐过去。"""
+    import cv2
+    driver = _Canvas()
+    cv2.polylines(driver.img, [np.array([(10, 10), (50, 90), (90, 10)], np.int32)], False, (120, 120, 120), 3)
+    seen = []
+    mouse = driver.mouse_event
+    driver.mouse_event = lambda kind, x, y, button="left": (seen.append((x - 2000, y - 100)), mouse(kind, x, y, button))
+    r, _, _, asked = agent_runner([D("create_flow", name="描", inputs={}), D("open", target="y"),
+                                   D("stroke", shape="follow", looks=["绿点", "红点"]),
+                                   D("finish", result="描好了")], driver)
+    names = []
+    r.locate_many = lambda png, ns: (names.extend(ns), [(0.05, 0.05, 0.15, 0.15), (0.85, 0.05, 0.95, 0.15)])[1]
+    r.start("沿着线描")
+    wait_end(r)
+    assert names == ["绿点", "红点"]
+    assert abs(seen[0][0] - 10) < 6 and abs(seen[0][1] - 10) < 6  # 从找到的绿点出发
+    assert max(y for _, y in seen) > 80
+    assert any(x.startswith("沿着线描") and "贴着线" in x for x in asked[3]["done"])
+
+
+def test_stroke_follow_says_which_end_it_could_not_find():
+    driver = _Canvas()
+    r, _, _, asked = agent_runner([D("create_flow", name="描", inputs={}), D("open", target="y"),
+                                   D("stroke", shape="follow", looks=["绿点", "红点"]),
+                                   D("fail", reason="找不到")], driver)
+    r.locate_many = lambda png, ns: [(0.05, 0.05, 0.15, 0.15), None]
+    r.start("沿着线描")
+    wait_end(r)
+    assert any("没找到「红点」" in x for x in asked[3]["done"])
+
+
+def test_zoom_looks_at_the_whole_window_first_and_answers_in_one_ask_when_it_is_clear():
+    """先看整张：看得清就一次答完，不再另外找位置、截一块放大。"""
+    from types import SimpleNamespace as NS
+
+    from cyber_worker.flow.live import Run
+    img = np.zeros((400, 800, 3), np.uint8)
+    driver = NS(geometry=lambda: NS(x=0.0, y=0.0, width=400.0, height=200.0, scale=2.0), capture=lambda: img)
+    r = LiveRunner(None)
+    calls = []
+    r.look_whole = lambda png, ask: calls.append("whole") or ("选 C：每行从大到小", None)
+    r.locate = lambda png, ask: calls.append("locate") or (0.4, 0.4, 0.6, 0.6)
+    r.look = lambda png, ask: calls.append("look") or "不该走到这里"
+    run = Run("r1", "做题")
+    said = r._zoom(run, type("D", (), {"args": {"ask": "这道题选哪个"}, "think": ""})(), driver)
+    assert calls == ["whole"] and "选 C" in said and "整张看" in said
+    assert run.looked  # 看过的这一块记下了：换题时认得出
+
+
+def test_zoom_uses_the_box_the_whole_look_gave_when_it_was_too_small_to_read():
+    from types import SimpleNamespace as NS
+
+    from cyber_worker.flow.live import Run
+    img = np.zeros((400, 800, 3), np.uint8)
+    driver = NS(geometry=lambda: NS(x=0.0, y=0.0, width=400.0, height=200.0, scale=2.0), capture=lambda: img)
+    r = LiveRunner(None)
+    calls = []
+    r.look_whole = lambda png, ask: calls.append("whole") or ("", (0.4, 0.4, 0.6, 0.6))
+    r.locate = lambda png, ask: calls.append("locate") or None
+    r.look = lambda png, ask: calls.append("look") or "小字：W"
+    said = r._zoom(Run("r1", "看字"), type("D", (), {"args": {"ask": "角上的小字"}, "think": ""})(), driver)
+    assert calls == ["whole", "look"] and "小字：W" in said  # 不再另外问一次在哪
+
+
+
+def test_click_look_double_clicks_when_asked():
+    """要双击的图标没有编号（画在画布上）：按看到的点也能双击，两下一起交给点的那一层。"""
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+
+    from cyber_worker.flow.live import LiveRunner, Run
+    clicks = []
+    driver = NS(geometry=lambda: NS(x=0.0, y=0.0, width=800.0, height=600.0, scale=1.0),
+                capture=lambda: np.zeros((600, 800, 3), np.uint8), elements=lambda: [],
+                click_at=lambda x, y, count=1: clicks.append(count), rect=lambda ref: None)
+    r = LiveRunner(None, sleep=lambda s: None)
+    r.locate = lambda png, ask: (0.25, 0.25, 0.75, 0.75)
+    r.locate_all = lambda png, what, skip=(): [(0.4, 0.4, 0.6, 0.6)]
+    run = Run("r1", "双击樱花")
+    r._click_look(run, NS(tool="click_look", args={"look": "樱花图标", "count": 2}, think=""), driver,
+                  (0.0, 0.0, 1920.0, 1080.0))
+    assert clicks == [2]
+    assert any(s.name.startswith("双击「樱花图标」") for s in run.steps)

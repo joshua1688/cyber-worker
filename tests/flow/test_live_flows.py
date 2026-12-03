@@ -322,3 +322,21 @@ def test_a_task_that_needed_looking_at_the_picture_is_not_saved_as_a_flow():
     st = wait_end(r)
     assert lib.saved is None  # 每次的图都不一样：存下来回放不了
     assert "这次有回放不了的动作（当场看画面、描线），不存流程" in names(st)
+
+
+def test_acting_without_a_flow_starts_one():
+    import threading
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.agent.context import TaskState
+    from cyber_worker.flow.agent.loop import auto_flow
+
+    run = SimpleNamespace(objective="给张三发早上好", text="给张三发早上好")
+    st = TaskState({}, threading.Event(), [])
+    assert auto_flow("click", st, run) and st.building == "给张三发早上好"
+    assert not auto_flow("click", st, run)  # 已经在记了
+    replayed = TaskState({}, threading.Event(), ["回放流程「发消息」（人名=张三）：做完了"])
+    assert not auto_flow("click", replayed, run) and replayed.building is None
+    web = TaskState({}, threading.Event(), ["打开 https://example.com"])
+    assert not auto_flow("click", web, run)
+    assert not auto_flow("open", TaskState({}, threading.Event(), []), run)

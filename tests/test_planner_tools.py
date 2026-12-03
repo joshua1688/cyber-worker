@@ -107,8 +107,6 @@ def test_looking_something_up_on_the_web_needs_no_flow_first():
     assert check({"think": "直接搜", "tool": "open", "args": {"target": url}}, s).tool == "open"
     after = Situation(task="上网查一下长江多长", done=(f"打开 {url}",), screen=(("e1", "长江_百科"),))
     assert check({"think": "点开百科", "tool": "click", "args": {"target": "e1"}}, after).tool == "click"
-    with pytest.raises(Rejected):  # 不是网址的照旧：要先有流程
-        check({"think": "点", "tool": "click", "args": {"target": "e1"}}, Situation(task="点一下", screen=(("e1", "保存"),)))
 
 
 def test_open_takes_a_program_name_not_the_whole_task():
@@ -228,8 +226,8 @@ def test_skills_are_loaded_by_name_from_the_catalog():
         check({"tool": "use_skill", "args": {"name": "videos"}}, s)
     with pytest.raises(Rejected, match="已经在手上"):
         check({"tool": "use_skill", "args": {"name": "video"}}, replace(s, loaded=("video",)))
-    with pytest.raises(Rejected, match="use_skill"):  # 工具属于没加载的技能：告诉它先加载哪项
-        check({"tool": "video_find", "args": {"what": "绿色头发的男人"}}, s)
+    # 工具只属于一项没加载的技能：程序替它加载，这一步照常做
+    assert check({"tool": "video_find", "args": {"what": "绿色头发的男人"}}, s).load == "video"
     assert "use_skill" in {t["function"]["name"] for t in tool_specs(s)}
     assert "use_skill" not in {t["function"]["name"] for t in tool_specs(Situation(task="x"))}
 
@@ -356,6 +354,9 @@ def test_click_look_takes_several_things_to_click_in_order():
         check({"tool": "click_look", "args": {"looks": ["足球", "删除按钮"]}}, s)
     with pytest.raises(Rejected):
         check({"tool": "click_look", "args": {}}, s)
+    assert check({"tool": "click_look", "args": {"look": "樱花图标", "count": "2"}}, s).args["count"] == 2  # 双击
+    with pytest.raises(Rejected):
+        check({"tool": "click_look", "args": {"look": "樱花图标", "count": 9}}, s)
 
 
 def test_web_list_takes_known_addresses_and_caps_the_pages():
@@ -390,3 +391,49 @@ def test_a_link_written_differently_or_with_a_typo_becomes_the_one_seen():
                                               "  2. 乙 — https://ex.com/v/2"))
     assert check({"tool": "web_fetch", "args": {"url": "https://ex.com/v/2"}}, listed).tool == "web_fetch"  # 清单里的算见过
     assert "最近抓到的清单" in planner.describe(listed) and "乙 — https://ex.com/v/2" in planner.describe(listed)
+
+
+def test_spoken_times_for_video_edit_become_seconds():
+    from cyber_worker.engine.planner.tools.media import seconds_of
+    assert seconds_of("1:20") == 80 and seconds_of("01:02:03") == 3723 and seconds_of("1分20秒") == 80
+    assert seconds_of("2分钟") == 120 and seconds_of(45) == 45 and seconds_of("一会儿") is None
+    cuts = [["1:20", "end"], ["0:10", "0:20"]]
+    d = planner.check({"tool": "video_edit", "think": "剪掉", "args": {"path": "/a.mp4", "cuts": cuts}},
+                      Situation(task="把 1 分 20 秒以后的剪掉，10 到 20 秒也不要", allowed_tools=("video_edit",)))
+    assert d.args["cuts"] == [[80.0, None], [10.0, 20.0]] and d.args["only"] is True
+    with pytest.raises(Rejected):
+        planner.check({"tool": "video_edit", "think": "剪", "args": {"path": "/a.mp4", "cuts": [["2:00", "1:00"]]}},
+                      Situation(task="剪掉", allowed_tools=("video_edit",)))
+
+
+def test_video_edit_target_means_auto_edit_down_to_that_length():
+    d = planner.check({"tool": "video_edit", "think": "压短", "args": {"path": "/a.mp4", "target": "5分钟"}},
+                      Situation(task="把这个视频压到 5 分钟", allowed_tools=("video_edit",)))
+    assert d.args["target"] == 300
+    with pytest.raises(Rejected):
+        planner.check({"tool": "video_edit", "think": "压短", "args": {"path": "/a.mp4", "target": "短一点"}},
+                      Situation(task="压短一点", allowed_tools=("video_edit",)))
+
+
+def test_zoom_cap_counts_only_since_the_last_progress():
+    """放大看的上限防的是原地反复放大：程序数的「上次有进展以来」没到上限，整件事放大过再多也能看。"""
+    from cyber_worker.engine.planner import ZOOM_MAX, ZOOMED
+    done = tuple(f"{ZOOMED}第{i}关」，看到：…" for i in range(ZOOM_MAX + 3))
+    s = Situation(task="闯关", done=done, zooms=1)
+    ask = {"tool": "zoom", "args": {"ask": "图里的字"}}
+    assert check(ask, s).tool == "zoom"
+    assert check(ask, replace(s, zooms=0)).tool == "zoom"  # 刚有进展（0）：不能当成没数、按整件事算
+    with pytest.raises(Rejected, match="不要猜"):
+        check(ask, replace(s, zooms=ZOOM_MAX))
+    with pytest.raises(Rejected):  # 没数的（老调用）照旧按整件事算
+        check(ask, replace(s, zooms=None))
+
+
+def test_going_public_needs_the_user_to_say_so_or_be_asked():
+    acts = (*ACTIONS, ("stream.start", "开播", "public"))
+    go = {"tool": "app_do", "think": "开播", "args": {"action": "stream.start"}}
+    with pytest.raises(Rejected, match="公开出去"):
+        check(go, Situation(task="把直播窗放大一点", actions=acts))
+    assert check(go, Situation(task="开播吧", actions=acts)).args["action"] == "stream.start"
+    asked = Situation(task="帮我弄一下", actions=acts, done=("问了用户「要开播吗？」，用户回答：开",))
+    assert check(go, asked).args["action"] == "stream.start"

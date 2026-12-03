@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -15,6 +16,7 @@ from cyber_worker.flow.agent.common import (
     on_screen,
 )
 from cyber_worker.flow.agent.state import (
+    ACTIVE,
     OPS_KEEP,
     Run,
     Step,
@@ -22,6 +24,9 @@ from cyber_worker.flow.agent.state import (
 from cyber_worker.flow.media import library
 from cyber_worker.flow.workers import SHORT_MAX, Worker
 
+YOU_TYPE_GAP = 0.15  # 你打的字一个隔多久响一声：照人打字的速度（输入法一次上屏一整段，挤在一起响像乱敲）
+YOU_TYPE_MAX = 3.0  # 一次进来的一段最多响多久：字多才打快点
+YOU_KEYS_MAX = 40  # 你一次改了很多字（粘贴、全选删掉）：只记这么多下
 MOVE_GAP = 0.04  # 按着挪的位置最多每这么多秒记一条（中间的只留最新的）
 
 
@@ -63,7 +68,7 @@ class RunUpdates:
             # 只回了个序号（「1」「选二」）：聊天里写选的那一项，单看记录也看得懂；说了别的话就照原话
             self.answered_as = run.options[at]["title"] if at is not None and choice.by_number(text) else text
             run.talk.append({"you": text, "at": len(run.steps), "heard": False, "reply": "",
-                             "when": round(time.monotonic() - run.began, 1),  # 过程记录：录像里哪一刻说的
+                             "when": self.spoke_at(run),  # 过程记录：录像里哪一刻说的（开始打字那一刻）
                              "answer": asked,  # answer：回答它问的问题，照常进聊天框
                              "q": run.note if asked else "",  # 答的哪个问题：刷新、别处打开时照记录画「问题 → 你的回答」
                              "shown": self.answered_as})
@@ -149,7 +154,7 @@ class RunUpdates:
             run.progress = progress
             self.version += 1
 
-    def _op(self, run: Run, kind: str, info: dict) -> None:
+    def _op(self, run: Run, kind: str, info: dict, at: float | None = None) -> None:
         """记一个真实操作（驱动每做一下就报一下）：直播页面和录像按它一下一声。
         按着挪（move）不出声，只带光标在画面上的位置（0–1）：光标跟着走，长按挪开了就换成拖动。"""
         if kind == "move":
@@ -157,10 +162,49 @@ class RunUpdates:
             return
         with self._lock:
             run.ops_n += 1
-            run.ops.append({"n": run.ops_n, "kind": kind, "t": time.monotonic(),
-                            **{k: v for k, v in info.items() if k in ("label", "text", "dy", "dx", "button")}})
+            run.ops.append({"n": run.ops_n, "kind": kind, "t": time.monotonic() if at is None else at,
+                            **{k: v for k, v in info.items() if k in ("label", "text", "dy", "dx", "button", "you")}})
             del run.ops[:-OPS_KEEP]
             self.version += 1
+
+    def spoke_at(self, run: Run, said: float | None = None) -> float:
+        """你这句话在这件事里第几秒说的（过程记录、录像上的标记）：从开始打第一个字算；没看到打字就用说话那一刻。
+        调用时要拿着 _lock；用过就清掉，下一句重新算。"""
+        at = run.typing_at if run.typing_at is not None else (said if said is not None else time.monotonic())
+        run.typing_at = None
+        return round(at - run.began, 1)
+
+    def you_typed(self, worker: str, before: str, after: str, sent: bool = False) -> None:
+        """你在输入框里打字（全屏底栏、助手窗）：每个键记成一下操作（you），录像和直播照助手打字那样一下一声；
+        打一个字一声，删一个字轻一声，发出去一声回车。不画在帮手的光标上（标签由场景页画在输入框的光标旁边）。"""
+        w = self._workers.get(worker)
+        run = w.run if w is not None else None
+        if run is None or run.status not in ACTIVE:
+            return
+        # 开始往空输入框里打字：记下这一刻，这句发出去后录像里标在这里
+        # 中途全删掉重打也从最早那一刻算（删掉的那段也是这句话的一部分）
+        with self._lock:
+            if not before and after and run.typing_at is None:
+                run.typing_at = time.monotonic()
+        # 和帮手打字一样匀速：一次报来好几个字，一个隔 YOU_TYPE_GAP 一声（场景页同样的节奏一个一个打出来）
+        at = max(time.monotonic(), self._you_next.get(worker, 0.0))
+        if sent:
+            self._op(run, "key", {"label": "Enter", "you": True}, at=at)
+            self._you_next[worker] = at + YOU_TYPE_GAP
+            return
+        # 按真正改动的字算（回头改中间一个字只响那一两下，不把后面没动的字当成删了重打）
+        keys: list[tuple[str, dict]] = []
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+            if op in ("delete", "replace"):
+                keys += [("key", {"label": "Backspace", "you": True})] * (i2 - i1)
+            if op in ("insert", "replace"):
+                keys += [("type", {"text": ch, "you": True}) for ch in after[j1:j2]]
+        keys = keys[:YOU_KEYS_MAX]  # 一次粘贴很多字：只响前几下
+        gap = min(YOU_TYPE_GAP, YOU_TYPE_MAX / max(len(keys), 1))  # 和帮手打一段字一样：字多就打快点
+        for kind, info in keys:
+            self._op(run, kind, info, at=at)
+            at += gap
+        self._you_next[worker] = at
 
     def _moved(self, run: Run, x: float, y: float) -> None:
         screen = run.screen

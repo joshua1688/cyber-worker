@@ -1,0 +1,67 @@
+"""工具的能力声明（self-describing tools）：每个工具自己写明会不会动屏幕、能不能放进连着做、能不能存进流程……
+
+主循环、守卫、检查要的工具名单（`STEP_TOOLS`、`BATCH_TOOLS`、`JOB_TOOLS`、`OFF_SCREEN` ……）都由这张表算出来，
+不再各写一份：加一个新工具只在这里写一行，漏写了 `tests/test_tool_traits.py` 会报出来。
+没写的项按保守的默认值（fail-safe default）：当作要在屏幕上做、不能连着做、不能存、后台任务时不能用。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Traits:
+    screen: bool = True  # 要用虚拟显示器（第一次用时才开直播窗、开始录像）；False = 后台、聊天、查询这类
+    step: bool = False  # 能记进流程、回放（新建流程时用得上）
+    batch: bool = False  # 能放进 steps 一口气连着做（键盘、鼠标这类动作）
+    acts: bool = False  # 真的在画面上动手：结果和打算对不上要提醒，算「第几次尝试」
+    rereads: bool = False  # 动手前要重新读一遍画面、核对编号还指着原来的控件
+    during_job: bool = False  # 后台任务在跑时也能用
+    replayable: bool = True  # 记进流程以后能原样回放（当场看画面定位置的、描线的不能）
+
+
+_OFF = Traits(screen=False)
+_STEP = Traits(step=True)  # 能记进流程、但不算在画面上动手（读、找、开标签页列表）
+_HAND = Traits(step=True, batch=True, acts=True)  # 键盘鼠标动作
+_PRESS = Traits(step=True, batch=True, acts=True, rereads=True)  # 按到某个控件上的：动手前核对编号
+_JOB = Traits(screen=False, during_job=True)
+
+
+TRAITS: dict[str, Traits] = {
+    # 屏幕上的键盘鼠标动作
+    "click": _PRESS, "type": _PRESS, "press_key": _PRESS, "select_option": _PRESS, "drag": _PRESS,
+    "hover": _HAND, "scroll": _HAND, "wait": _HAND, "hold_key": _HAND,
+    "go_back": _HAND, "go_forward": _HAND, "reload": _HAND, "switch_tab": _HAND,
+    "stroke": Traits(step=True, batch=True, acts=True, replayable=False),
+    "click_look": Traits(batch=True, acts=True, rereads=True, replayable=False),
+    "drag_look": Traits(acts=True, rereads=True, replayable=False),
+    "sweep_look": Traits(acts=True, rereads=True, replayable=False),
+    "steps": Traits(acts=True, rereads=True),
+    # 屏幕上读、找、跑小工具（能记进流程）
+    "read": _STEP, "find": _STEP, "read_all": _STEP, "extract": _STEP, "wait_for": _STEP,
+    "list_tabs": _STEP, "close_tab": _STEP, "get_dropdown_options": _STEP,
+    "grid": _STEP, "route": _STEP, "walk": _STEP, "play_game": _STEP, "open": _STEP,
+    # 屏幕上的其他事
+    "zoom": Traits(), "download_file": Traits(),
+    "reuse_flow": Traits(), "create_flow": Traits(), "save_flow": Traits(), "use_skill": Traits(),
+    # 不用屏幕的
+    "finish": _OFF, "fail": _OFF, "to_review": _OFF, "show": _OFF,
+    "app_query": _OFF, "app_do": _OFF, "calc": _OFF,
+    "read_clipboard": _OFF, "write_clipboard": _OFF,
+    "web_search": _OFF, "read_result": _OFF, "web_fetch": _OFF, "web_list": _OFF,
+    "video_download": _OFF, "video_brief": _OFF, "video_edit": _OFF, "video_find": _OFF,
+    "ask_user": _JOB, "wait_agent": _JOB, "job_kill": _JOB,
+}
+
+DEFAULT = Traits()
+
+
+def of(tool: str) -> Traits:
+    """一个工具的能力；表里没有的（写错的名字）按保守的默认值。"""
+    return TRAITS.get(tool, DEFAULT)
+
+
+def having(**want: bool) -> frozenset[str]:
+    """能力符合的工具名，如 having(batch=True)。"""
+    return frozenset(name for name, t in TRAITS.items() if all(getattr(t, k) == v for k, v in want.items()))

@@ -115,14 +115,14 @@ def host_of(url: str) -> str:
     return host.removeprefix("www.")
 
 
-OWN_BROWSER, OWN_BROWSER_NAME = "com.cyberworker.browser", "赛博打工人浏览器"
+OWN_BROWSER, OWN_BROWSER_NAME = "com.cyberworker.browser", "浏览器"
 
 
 browser_app: Path | None = None  # 助手自己的浏览器（studio/cover 编的 .app）；没编好就退回 Safari
 
 
 def use_browser(app: Path | None) -> None:
-    """打开网址用助手自己的浏览器（不碰用户的浏览器，每次全新）。工作室编好以后告诉这里。"""
+    """打开网址用助手自己的浏览器（不碰用户的浏览器；记住登录状态，不留上次的网页）。工作室编好以后告诉这里。"""
     global browser_app
     browser_app = app
 

@@ -7,6 +7,7 @@ import re
 
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine import planner
+from cyber_worker.engine.planner.tools import traits
 
 # 卡住了先提醒（换路、问用户、交出已有的），阶梯最后一级才叫停
 SAME_LADDER = (3, 6, 9)  # 同一个动作连着几次
@@ -81,7 +82,7 @@ class Stuck:
 NO_EFFECT = re.compile(r"失败|没有变化|没跟着动|没点上|弹回|只能往.挪|错误|不正确|没通过|请重试|重新输入")
 
 
-_NOT_A_WAY = frozenset({*planner.CARD_FIELDS, "reply", "note", "suggest", "name"})  # 不算做法的字段：写到卡片上的、回话、记下的
+_NOT_A_WAY = frozenset({*planner.DECISION_FIELDS, "reply", "note", "suggest", "name"})  # 不算做法的字段：卡片上的、回话、记下的
 
 
 class Attempts:
@@ -129,7 +130,7 @@ MISMATCH_NOTE = ("提醒：刚才这一下和预想的不一样。先别照原�
 MISMATCH_GAP = 4  # 最近这几行里已经提醒过就不再说
 
 
-SCREEN_ACTS = planner.BATCH_TOOLS | {"drag_look", "steps"}  # 在画面上动手的工具（打开程序、回放流程、改设置失败不是认错了东西）
+SCREEN_ACTS = traits.having(acts=True)  # 在画面上动手的工具（打开程序、回放流程、改设置失败不是认错了东西）
 
 
 def mismatch(result: str) -> bool:
