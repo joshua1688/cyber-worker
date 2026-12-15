@@ -66,10 +66,10 @@ def test_the_catalog_matches_whole_names_and_aliases_only():
 
 
 def test_every_catalog_icon_exists_and_opens():
-    for names in app_icons._names().values():
-        for icon in names:
-            if icon:
-                assert app_icons.tidy((app_icons.ICONS / icon).read_bytes())
+    for items in app_icons._names().values():
+        for item in items:
+            if item.get("icon"):
+                assert app_icons.tidy((app_icons.ICONS / item["icon"]).read_bytes())
 
 
 def test_browsers_do_not_count_as_the_app():
@@ -115,3 +115,17 @@ def test_an_unknown_app_has_no_icon_and_a_custom_one_wins(studio):
     assert opened(studio.app_icon("我的博客")).getpixel((64, 64))[:3] == (255, 0, 0)
     studio.reset_app_icon("我的博客")
     assert studio.app_icon("我的博客") is None
+
+
+def test_built_in_apps_with_the_same_name_follow_the_system():
+    mac, win = app_icons.find(["计算器"], "mac"), app_icons.find(["计算器"], "windows")
+    assert mac and win and mac != win
+    assert app_icons.find(["Calculator"], "mac") == mac
+    assert app_icons.find(["CalculatorApp"], "mac") == win  # 只有 Windows 叫这个名字，在哪都认得
+    assert app_icons.find(["notepad"]) is not None and app_icons.find(["WINWORD"]) == app_icons.find(["Word"])
+
+
+def test_the_program_reader_gets_the_usual_window_title(studio):
+    flow(studio, "计算器", "ApplicationFrameHost", "计算器")
+    studio.app_icon("计算器")
+    assert studio.app.io.icon_titles == {"ApplicationFrameHost": "计算器"}

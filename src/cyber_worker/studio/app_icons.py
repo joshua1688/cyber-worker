@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import sys
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
@@ -24,6 +25,11 @@ BROWSERS = {"googlechrome", "chrome", "safari", "microsoftedge", "msedge", "edge
             "brave", "bravebrowser", "opera", "vivaldi", "360se", "360chrome", "qqbrowser", "ucbrowser"}
 
 
+def this_system() -> str | None:
+    """图标表里 os 字段的写法：两个系统同名的自带应用（「计算器」「地图」）按这个挑。"""
+    return {"darwin": "mac", "win32": "windows"}.get(sys.platform)
+
+
 def app_key(name: str) -> str:
     """比较用：全半角、大小写、空格都不算，程序的 .exe / .app 也不算。"""
     key = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name or "")).casefold()
@@ -36,25 +42,29 @@ def is_browser(app: str) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _names() -> dict[str, tuple[str | None, ...]]:
+def _names() -> dict[str, tuple[dict, ...]]:
     table: dict[str, list[dict]] = {}
     for item in json.loads((ICONS / "catalog.json").read_text(encoding="utf-8")):
-        for name in {item["name"], *item.get("aka", [])}:
-            table.setdefault(app_key(name), []).append(item)
+        for key in {app_key(n) for n in (item["name"], *item.get("aka", []))}:
+            table.setdefault(key, []).append(item)
     out = {}
     for key, items in table.items():
         chosen = [i for i in items if i.get("hand")] or items  # 人工整理的优先，同一层重名就都留着，find 不猜
-        out[key] = tuple(i.get("icon") for i in chosen)
+        out[key] = tuple(chosen)
     return out
 
 
-def find(names: list[str]) -> Path | None:
-    """第一个对上的名字；没有图标（还在等干净的版本）或几个应用同名，都算没有。"""
+def find(names: list[str], system: str | None = None) -> Path | None:
+    """第一个对上的名字；没有图标（还在等干净的版本）或几个应用同名，都算没有。
+    同名的是两个系统各自的自带应用时，取 system（默认本机）那个。"""
+    system = system or this_system()
     table = _names()
     for name in names:
-        hits = table.get(app_key(name))
-        if hits and len(hits) == 1 and hits[0]:
-            return ICONS / hits[0]
+        hits = table.get(app_key(name), ())
+        if len(hits) > 1:
+            hits = tuple(i for i in hits if i.get("os") in (None, system))
+        if len(hits) == 1 and hits[0].get("icon"):
+            return ICONS / hits[0]["icon"]
     return None
 
 

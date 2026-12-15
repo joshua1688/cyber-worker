@@ -4235,7 +4235,10 @@
 "bundle": "com.microsoft.msedge",
 "icon": "1288723196.webp",
 "domains": [],
-"aka": [],
+"aka": [
+"msedge",
+"Edge"
+],
 "group": "日常",
 "hand": false
 },
@@ -4943,7 +4946,10 @@
 "outlook.com"
 ],
 "aka": [
-"Outlook"
+"Outlook",
+"olk",
+"Outlook for Windows",
+"新版 Outlook"
 ],
 "group": "国外工具办公",
 "hand": true,
@@ -4959,7 +4965,8 @@
 "teams.microsoft.com"
 ],
 "aka": [
-"Teams"
+"Teams",
+"ms-teams"
 ],
 "group": "国外工具办公",
 "hand": true,
@@ -5448,5 +5455,1088 @@
 "group": "国外商城",
 "hand": true,
 "region": "intl"
+},
+{
+"name": "访达",
+"title": "访达",
+"seller": "Apple Inc.",
+"bundle": "com.apple.finder",
+"icon": "mac-finder.webp",
+"domains": [],
+"aka": [
+"Finder"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "Safari浏览器",
+"title": "Safari浏览器",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Safari",
+"icon": "mac-safari.webp",
+"domains": [],
+"aka": [
+"Safari"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "邮件",
+"title": "邮件",
+"seller": "Apple Inc.",
+"bundle": "com.apple.mail",
+"icon": "mac-mail.webp",
+"domains": [],
+"aka": [
+"Mail"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "信息",
+"title": "信息",
+"seller": "Apple Inc.",
+"bundle": "com.apple.MobileSMS",
+"icon": "mac-mobilesms.webp",
+"domains": [],
+"aka": [
+"Messages"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "FaceTime通话",
+"title": "FaceTime通话",
+"seller": "Apple Inc.",
+"bundle": "com.apple.FaceTime",
+"icon": "mac-facetime.webp",
+"domains": [],
+"aka": [
+"FaceTime"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "日历",
+"title": "日历",
+"seller": "Apple Inc.",
+"bundle": "com.apple.iCal",
+"icon": "mac-ical.webp",
+"domains": [],
+"aka": [
+"Calendar"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "联系人",
+"title": "联系人",
+"seller": "Apple Inc.",
+"bundle": "com.apple.AddressBook",
+"icon": "mac-addressbook.webp",
+"domains": [],
+"aka": [
+"Contacts",
+"通讯录"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "提醒事项",
+"title": "提醒事项",
+"seller": "Apple Inc.",
+"bundle": "com.apple.reminders",
+"icon": "mac-reminders.webp",
+"domains": [],
+"aka": [
+"Reminders"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "备忘录",
+"title": "备忘录",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Notes",
+"icon": "mac-notes.webp",
+"domains": [],
+"aka": [
+"Notes"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "地图",
+"title": "地图",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Maps",
+"icon": "mac-maps.webp",
+"domains": [],
+"aka": [
+"Maps"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "照片",
+"title": "照片",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Photos",
+"icon": "mac-photos.webp",
+"domains": [],
+"aka": [
+"Photos"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "音乐",
+"title": "音乐",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Music",
+"icon": "mac-music.webp",
+"domains": [],
+"aka": [
+"Apple Music",
+"Music"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "播客",
+"title": "播客",
+"seller": "Apple Inc.",
+"bundle": "com.apple.podcasts",
+"icon": "mac-podcasts.webp",
+"domains": [],
+"aka": [
+"Apple Podcasts",
+"Podcasts"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "TV",
+"title": "TV",
+"seller": "Apple Inc.",
+"bundle": "com.apple.TV",
+"icon": "mac-tv.webp",
+"domains": [],
+"aka": [
+"Apple TV"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "图书",
+"title": "图书",
+"seller": "Apple Inc.",
+"bundle": "com.apple.iBooksX",
+"icon": "mac-ibooksx.webp",
+"domains": [],
+"aka": [
+"Apple Books",
+"Books"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "App Store",
+"title": "App Store",
+"seller": "Apple Inc.",
+"bundle": "com.apple.AppStore",
+"icon": "mac-appstore.webp",
+"domains": [],
+"aka": [],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "系统设置",
+"title": "系统设置",
+"seller": "Apple Inc.",
+"bundle": "com.apple.systempreferences",
+"icon": "mac-systempreferences.webp",
+"domains": [],
+"aka": [
+"System Preferences",
+"System Settings",
+"系统偏好设置"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "计算器",
+"title": "计算器",
+"seller": "Apple Inc.",
+"bundle": "com.apple.calculator",
+"icon": "mac-calculator.webp",
+"domains": [],
+"aka": [
+"Calculator"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "词典",
+"title": "词典",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Dictionary",
+"icon": "mac-dictionary.webp",
+"domains": [],
+"aka": [
+"Dictionary",
+"字典"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "预览",
+"title": "预览",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Preview",
+"icon": "mac-preview.webp",
+"domains": [],
+"aka": [
+"Preview"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "文本编辑",
+"title": "文本编辑",
+"seller": "Apple Inc.",
+"bundle": "com.apple.TextEdit",
+"icon": "mac-textedit.webp",
+"domains": [],
+"aka": [
+"TextEdit"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "QuickTime Player",
+"title": "QuickTime Player",
+"seller": "Apple Inc.",
+"bundle": "com.apple.QuickTimePlayerX",
+"icon": "mac-quicktimeplayerx.webp",
+"domains": [],
+"aka": [],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "截屏",
+"title": "截屏",
+"seller": "Apple Inc.",
+"bundle": "com.apple.screenshot.launcher",
+"icon": "mac-screenshot.launcher.webp",
+"domains": [],
+"aka": [
+"Screenshot",
+"截图"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "终端",
+"title": "终端",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Terminal",
+"icon": "mac-terminal.webp",
+"domains": [],
+"aka": [
+"Terminal"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "活动监视器",
+"title": "活动监视器",
+"seller": "Apple Inc.",
+"bundle": "com.apple.ActivityMonitor",
+"icon": "mac-activitymonitor.webp",
+"domains": [],
+"aka": [
+"Activity Monitor"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "磁盘工具",
+"title": "磁盘工具",
+"seller": "Apple Inc.",
+"bundle": "com.apple.DiskUtility",
+"icon": "mac-diskutility.webp",
+"domains": [],
+"aka": [
+"Disk Utility"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "天气",
+"title": "天气",
+"seller": "Apple Inc.",
+"bundle": "com.apple.weather",
+"icon": "mac-weather.webp",
+"domains": [],
+"aka": [
+"Weather"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "时钟",
+"title": "时钟",
+"seller": "Apple Inc.",
+"bundle": "com.apple.clock",
+"icon": "mac-clock.webp",
+"domains": [],
+"aka": [
+"Clock"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "快捷指令",
+"title": "快捷指令",
+"seller": "Apple Inc.",
+"bundle": "com.apple.shortcuts",
+"icon": "mac-shortcuts.webp",
+"domains": [],
+"aka": [
+"Shortcuts"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "无边记",
+"title": "无边记",
+"seller": "Apple Inc.",
+"bundle": "com.apple.freeform",
+"icon": "mac-freeform.webp",
+"domains": [],
+"aka": [
+"Freeform"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "股市",
+"title": "股市",
+"seller": "Apple Inc.",
+"bundle": "com.apple.stocks",
+"icon": "mac-stocks.webp",
+"domains": [],
+"aka": [
+"Stocks"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "语音备忘录",
+"title": "语音备忘录",
+"seller": "Apple Inc.",
+"bundle": "com.apple.VoiceMemos",
+"icon": "mac-voicememos.webp",
+"domains": [],
+"aka": [
+"VoiceMemos"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "查找",
+"title": "查找",
+"seller": "Apple Inc.",
+"bundle": "com.apple.findmy",
+"icon": "mac-findmy.webp",
+"domains": [],
+"aka": [
+"FindMy",
+"查找我的"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "密码",
+"title": "密码",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Passwords",
+"icon": "mac-passwords.webp",
+"domains": [],
+"aka": [
+"Passwords"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "便笺",
+"title": "便笺",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Stickies",
+"icon": "mac-stickies.webp",
+"domains": [],
+"aka": [
+"Stickies"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "字体册",
+"title": "字体册",
+"seller": "Apple Inc.",
+"bundle": "com.apple.FontBook",
+"icon": "mac-fontbook.webp",
+"domains": [],
+"aka": [
+"Font Book"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "电话",
+"title": "电话",
+"seller": "Apple Inc.",
+"bundle": "com.apple.mobilephone",
+"icon": "mac-mobilephone.webp",
+"domains": [],
+"aka": [
+"Phone"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "手记",
+"title": "手记",
+"seller": "Apple Inc.",
+"bundle": "com.apple.journal",
+"icon": "mac-journal.webp",
+"domains": [],
+"aka": [
+"Journal"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "iPhone镜像",
+"title": "iPhone镜像",
+"seller": "Apple Inc.",
+"bundle": "com.apple.ScreenContinuity",
+"icon": "mac-screencontinuity.webp",
+"domains": [],
+"aka": [
+"iPhone Mirroring"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "Photo Booth",
+"title": "Photo Booth",
+"seller": "Apple Inc.",
+"bundle": "com.apple.PhotoBooth",
+"icon": "mac-photobooth.webp",
+"domains": [],
+"aka": [],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "图像捕捉",
+"title": "图像捕捉",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Image_Capture",
+"icon": "mac-image_capture.webp",
+"domains": [],
+"aka": [
+"Image Capture"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "时间机器",
+"title": "时间机器",
+"seller": "Apple Inc.",
+"bundle": "com.apple.backup.launcher",
+"icon": "mac-backup.launcher.webp",
+"domains": [],
+"aka": [
+"Time Machine"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "家庭",
+"title": "家庭",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Home",
+"icon": "mac-home.webp",
+"domains": [],
+"aka": [
+"Home"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "News",
+"title": "News",
+"seller": "Apple Inc.",
+"bundle": "com.apple.news",
+"icon": "mac-news.webp",
+"domains": [],
+"aka": [],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "提示",
+"title": "提示",
+"seller": "Apple Inc.",
+"bundle": "com.apple.helpviewer",
+"icon": "mac-helpviewer.webp",
+"domains": [],
+"aka": [
+"Tips"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "国际象棋",
+"title": "国际象棋",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Chess",
+"icon": "mac-chess.webp",
+"domains": [],
+"aka": [
+"Chess"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "Pages文稿",
+"title": "Pages文稿",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Pages",
+"icon": "mac-pages.webp",
+"domains": [],
+"aka": [
+"Pages",
+"Pages Creator Studio"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "Numbers表格",
+"title": "Numbers表格",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Numbers",
+"icon": "mac-numbers.webp",
+"domains": [],
+"aka": [
+"Numbers",
+"Numbers Creator Studio"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "Keynote讲演",
+"title": "Keynote讲演",
+"seller": "Apple Inc.",
+"bundle": "com.apple.Keynote",
+"icon": "mac-keynote.webp",
+"domains": [],
+"aka": [
+"Keynote",
+"Keynote Creator Studio"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "iMovie 剪辑",
+"title": "iMovie 剪辑",
+"seller": "Apple Inc.",
+"bundle": "com.apple.iMovieApp",
+"icon": "mac-imovieapp.webp",
+"domains": [],
+"aka": [
+"iMovie"
+],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "GarageBand",
+"title": "GarageBand",
+"seller": "Apple Inc.",
+"bundle": "com.apple.garageband10",
+"icon": "mac-garageband10.webp",
+"domains": [],
+"aka": [],
+"group": "Mac 自带",
+"hand": true,
+"os": "mac"
+},
+{
+"name": "Microsoft Word",
+"title": "Microsoft Word",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.Word",
+"icon": "462054704.webp",
+"domains": [],
+"aka": [
+"Word",
+"WINWORD"
+],
+"group": "国外工具办公",
+"hand": true
+},
+{
+"name": "Microsoft Excel",
+"title": "Microsoft Excel",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.Excel",
+"icon": "462058435.webp",
+"domains": [],
+"aka": [
+"Excel"
+],
+"group": "国外工具办公",
+"hand": true
+},
+{
+"name": "Microsoft PowerPoint",
+"title": "Microsoft PowerPoint",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.Powerpoint",
+"icon": "462062816.webp",
+"domains": [],
+"aka": [
+"PowerPoint",
+"POWERPNT"
+],
+"group": "国外工具办公",
+"hand": true
+},
+{
+"name": "Microsoft OneNote",
+"title": "Microsoft OneNote",
+"seller": "Microsoft Corporation",
+"bundle": "com.microsoft.onenote.mac",
+"icon": "784801555.webp",
+"domains": [],
+"aka": [
+"OneNote"
+],
+"group": "国外工具办公",
+"hand": true
+},
+{
+"name": "计算器",
+"title": "Windows 计算器",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfhvn5.webp",
+"domains": [],
+"aka": [
+"Calculator",
+"Windows 计算器",
+"CalculatorApp",
+"calc"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "记事本",
+"title": "Windows Notepad",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsNotepad_8wekyb3d8bbwe",
+"icon": "win-9msmlrh6lzf3.webp",
+"domains": [],
+"aka": [
+"Notepad",
+"Windows Notepad"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "画图",
+"title": "Paint",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.Paint_8wekyb3d8bbwe",
+"icon": "win-9pcfs5b6t72h.webp",
+"domains": [],
+"aka": [
+"Paint",
+"mspaint"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "照片",
+"title": "Windows 照片查看器",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.Windows.Photos_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfjbh4.webp",
+"domains": [],
+"aka": [
+"Photos",
+"Microsoft Photos",
+"Microsoft.Photos"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "截图工具",
+"title": "截图和草图",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.ScreenSketch_8wekyb3d8bbwe",
+"icon": "win-9mz95kl8mr0l.webp",
+"domains": [],
+"aka": [
+"Snipping Tool",
+"SnippingTool",
+"截图和草图",
+"ScreenSketch"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "终端",
+"title": "Windows Terminal",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
+"icon": "win-9n0dx20hk701.webp",
+"domains": [],
+"aka": [
+"Windows Terminal",
+"WindowsTerminal",
+"Terminal"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "时钟",
+"title": "Windows 闹钟和时钟",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsAlarms_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfj3pr.webp",
+"domains": [],
+"aka": [
+"Clock",
+"闹钟和时钟",
+"Alarms & Clock",
+"Time"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "媒体播放器",
+"title": "Windows 媒体播放器",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.ZuneMusic_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfj3pt.webp",
+"domains": [],
+"aka": [
+"Media Player",
+"Microsoft.Media.Player"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "天气",
+"title": "MSN 天气",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.BingWeather_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfj3q2.webp",
+"domains": [],
+"aka": [
+"Weather",
+"MSN 天气",
+"MSN Weather",
+"Microsoft.Msn.Weather"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "地图",
+"title": "Windows 地图",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsMaps_8wekyb3d8bbwe",
+"icon": "win-9wzdncrdtbvb.webp",
+"domains": [],
+"aka": [
+"Maps",
+"Windows 地图"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "邮件和日历",
+"title": "邮件和日历",
+"seller": "Microsoft Corporation",
+"bundle": "microsoft.windowscommunicationsapps_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfhvqm.webp",
+"domains": [],
+"aka": [
+"邮件",
+"日历",
+"Mail",
+"Calendar",
+"HxOutlook",
+"HxCalendarAppImm"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "录音机",
+"title": "Windows 录音机",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfhwkn.webp",
+"domains": [],
+"aka": [
+"Sound Recorder",
+"SoundRec",
+"Voice Recorder"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "相机",
+"title": "Windows 相机",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.WindowsCamera_8wekyb3d8bbwe",
+"icon": "win-9wzdncrfjbbg.webp",
+"domains": [],
+"aka": [
+"Camera",
+"WindowsCamera"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "Microsoft To Do",
+"title": "Microsoft To Do: Lists, Tasks & Reminders",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.Todos_8wekyb3d8bbwe",
+"icon": "win-9nblggh5r558.webp",
+"domains": [],
+"aka": [
+"To Do",
+"Todo",
+"微软待办"
+],
+"group": "Windows 自带",
+"hand": true
+},
+{
+"name": "便笺",
+"title": "Microsoft 便笺",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe",
+"icon": "win-9nblggh4qghw.webp",
+"domains": [],
+"aka": [
+"Sticky Notes",
+"Microsoft 便笺",
+"Microsoft Sticky Notes",
+"Microsoft.Notes"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "手机连接",
+"title": "手机连接",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.YourPhone_8wekyb3d8bbwe",
+"icon": "win-9nmpj99vjbwv.webp",
+"domains": [],
+"aka": [
+"Phone Link",
+"PhoneExperienceHost",
+"连接手机"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "Clipchamp",
+"title": "Microsoft Clipchamp",
+"seller": "Microsoft Corp.",
+"bundle": "Clipchamp.Clipchamp_yxz26nhyzhsrt",
+"icon": "win-9p1j8s7ccwwt.webp",
+"domains": [],
+"aka": [
+"Microsoft Clipchamp"
+],
+"group": "Windows 自带",
+"hand": true
+},
+{
+"name": "Xbox",
+"title": "XBOX",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.GamingApp_8wekyb3d8bbwe",
+"icon": "win-9mv0b5hzvk9z.webp",
+"domains": [],
+"aka": [
+"XboxPcApp"
+],
+"group": "Windows 自带",
+"hand": true
+},
+{
+"name": "快速助手",
+"title": "快速助手",
+"seller": "Microsoft Corp.",
+"bundle": "MicrosoftCorporationII.QuickAssist_8wekyb3d8bbwe",
+"icon": "win-9p7bp5vnwkx5.webp",
+"domains": [],
+"aka": [
+"Quick Assist",
+"QuickAssist"
+],
+"group": "Windows 自带",
+"hand": true,
+"os": "windows"
+},
+{
+"name": "Microsoft 365 Copilot",
+"title": "Microsoft 365 Copilot",
+"seller": "Microsoft Corporation",
+"bundle": "Microsoft.MicrosoftOfficeHub_8wekyb3d8bbwe",
+"icon": "win-9wzdncrd29v9.webp",
+"domains": [],
+"aka": [
+"Microsoft 365",
+"Office"
+],
+"group": "Windows 自带",
+"hand": true
 }
 ]
