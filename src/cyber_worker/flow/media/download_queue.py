@@ -23,6 +23,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from cyber_worker.engine.units import file_size
 from cyber_worker.flow.media import disk, library
 
 EVENT = "@cw "
@@ -244,7 +245,7 @@ class DownloadQueue:
             left = self.free_space(self.out_dir)
             if not disk.fits(total - got, left):  # 放不下：现在就停，别写满磁盘；已经下的留着，腾出地方再下接着下
                 item.status, item.nospace, item.free = "failed", total, left
-                item.error = f"电脑磁盘放不下：这个视频约 {total / disk.GB:.1f} GB，磁盘只剩 {left / disk.GB:.1f} GB"
+                item.error = f"电脑磁盘放不下：这个视频约 {file_size(total)}，磁盘只剩 {file_size(left)}"
                 _kill(item._proc)
         self.on_change()
 

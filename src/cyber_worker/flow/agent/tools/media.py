@@ -15,6 +15,7 @@ from pathlib import Path
 
 from cyber_worker.engine import choice, planner
 from cyber_worker.engine.links import find_links
+from cyber_worker.engine.units import file_size
 from cyber_worker.engine.video_find import Hit
 from cyber_worker.flow.agent.jobs import (
     job_progress,
@@ -240,6 +241,8 @@ HIT_ROWS = 3  # 找到的超过这么多处：交给 show（拼图）给用户�
 
 ANALYSED_SHOWN = 8  # 找片段没对上视频名：把做过分析的这么多个告诉模型
 
+DOWNLOADING = "⬇️ 正在下载"  # 聊天软件状态消息第一行：真在下（有字节了）才这么写
+
 
 class MediaTools:
     """LiveRunner 的一部分（mixin）：视频：下载、分析、找片段、剪辑、视频库"""
@@ -320,6 +323,18 @@ class MediaTools:
         if (had := self._brief_without_summary(out, video)) is not None:  # 分析过、只是那时还不存总结：只补写总结，不重切分镜
             self._begin(run, f"整理视频「{library.title_of(video)}」的总结", d.think)
             return told(had)
+        if not d.args.get("again") and (done := self._brief_done(out, video)) is not None:
+            # 分析过了：直接把现成的分镜卡片拿出来（聊天窗口里和推送里都有），说「重新分析」才重切
+            self._begin(run, f"拿出视频「{library.title_of(video)}」的分镜和文字稿", d.think)
+            summary = library.load_json(out, library.SUMMARY)
+            with self._lock:
+                run.cards.append(video_card(done, out, root, summary if isinstance(summary, dict) else None))
+                self.version += 1
+            self._last_brief = out
+            return ("这个视频之前分析过，现成的分镜和文字稿已经做成卡片，接在你的回答后面显示（不用重新分析；"
+                    "用户明说要重新分析才带 again: true 再调一次）。\n" + brief_text(done, out)
+                    + (f"\n总结：{summary['overall']}" if isinstance(summary, dict) and summary.get("overall") else "")
+                    + "\nfinish 只用一两句话说讲的是什么，不要重抄每段话，也不要说卡片在上面还是下面")
         self._found.pop(str(out), None)  # 重新分析：镜头号变了，找过的结果作废（文件由分析子进程清掉）
         self._need_models(run, ("shots", "speech", "speakers"), "视频分析",
                           "照样切分镜（准确度差一点），说的话这次不转成文字、不分谁在说")
@@ -473,6 +488,14 @@ class MediaTools:
                 skipped.add(todo)
             stop.wait(tick)
         return done
+
+    @staticmethod
+    def _brief_done(out: Path, video: Path) -> dict | None:
+        """这个视频已经分析好了（分析结果在、对得上这个视频）：返回分析结果；没有就 None。"""
+        brief = library.load_json(out, library.BRIEF)
+        if not brief or Path(str(brief.get("video") or "")).name != video.name or not brief.get("shots"):
+            return None
+        return {**brief, "speech_ok": bool(brief.get("speech", True))}
 
     def _brief_without_summary(self, out: Path, video: Path) -> dict | None:
         """这个视频的分析结果在、总结不在（存总结以前分析的）：返回分析结果（和分析子进程交回来的一样）；别的情况 None。"""
@@ -722,7 +745,7 @@ class MediaTools:
         if not lack:
             return not self.models.missing(keys)
         size = sum(m.size for m in lack)
-        mb = f"{max(1, round(size / 1_000_000))} MB"
+        mb = file_size(size)
         uses = "；".join(m.purpose for m in lack)  # 说用来做什么，不重复模型名（名字常和要做的事一样，读着像说了两遍）
         options = [{"title": "下载", "detail": f"共约 {mb}，下完接着做，以后不用再下"},
                    {"title": "先不用", "detail": f"{without}；以后可以在 设置 › 功能组件 里下"}]
@@ -737,6 +760,7 @@ class MediaTools:
             return False
         step = self._begin(run, "下载本机模型", "下载" + "、".join(f"「{m.title}」" for m in lack))
         step.doing = "等待中"
+        self._status(run)
         began, base = time.monotonic(), 0
         try:
             for m in lack:
@@ -823,12 +847,17 @@ class MediaTools:
                 return "停掉了"
             if item.status == "choose":  # 网页里有好几个视频：聊天里出挑选卡片（和视频页弹窗里的是同一项），等用户挑
                 job.step.name = "找视频"
+                job.step.verb = "👆 等你挑要下哪几个"
                 if not asked:
                     asked = True
                     with self._lock:
                         run.cards.append({"kind": "pick", "id": item.id, "title": item.page_title, "page": item.url,
                                           "items": list(item.choices)})
                         self.version += 1
+                    # 聊天软件里也出同一张挑选卡片（窗口里就在这时出现），回序号就是挑
+                    card = self._push_cards(run)
+                    if card:
+                        self._emit("ask", run_id=run.id, title=run.text, text="", options=[], **card)
                     job.note = (f"网页里有 {len(item.choices)} 个视频，等用户在卡片上勾选"
                                 "（用户说了要哪几个就用 app_do video.pick）："
                                 + "；".join(f"{k}. {pick_label(c)}" for k, c in enumerate(item.choices, 1)))
@@ -836,13 +865,17 @@ class MediaTools:
                 job.step.progress = {"pct": None, "text": "等你挑要下哪几个", "step": True}
             elif item.status == "queued":
                 job.note = ""
-                job.step.progress = {"pct": None, "text": "排队中：视频页里还有视频在下", "step": True}
+                job.step.verb = "⏳ 排队中"
+                job.step.progress = {"pct": None, "text": "视频页里还有视频在下", "step": True}
             elif item.status == "running" and item.got:
                 job.step.name = "下载视频"  # 标题跟着现在在做的：找到了、开始下了
+                job.step.verb, job.step.subject = DOWNLOADING, item.name
+                job.step.count = (1, len(also) + 1) if also else None
                 eta = (item.total - item.got) / item.speed if item.speed > 0 and item.total else None
                 job.step.progress = job_progress({"got": item.got, "total": item.total, "eta": eta})
             elif item.status == "running" and item.stage:
                 job.step.name = "找视频"  # 还在网页里找、看清晰度：标题别写「下载视频」，和下面那行对不上
+                job.step.verb = "🔎 正在找视频"  # 小字写在找什么（打开网页、看清晰度…），没有进度条
                 job.step.think = item.stage
                 job.step.progress = {"pct": None, "text": item.stage, "step": True}
             elif item.status == "done":
@@ -851,7 +884,14 @@ class MediaTools:
                     sync()  # 最后一个刚下完：卡片上那一行也写成下好了
                     return self._fetched_all(item, also or [], told)
                 n = len(also) + 1
-                job.step.progress = {"pct": None, "text": f"下好 {n - len(waiting)} / {n} 个，还在下其余的", "step": True}
+                now_on = next((i for i in waiting if i.status == "running" and i.got), None)
+                job.step.count = (n - len(waiting) + 1, n)  # 状态消息第一行：正在下载 2/3
+                if now_on is not None:  # 挑中的另几个在下：进度跟着正在下的那个
+                    eta = (now_on.total - now_on.got) / now_on.speed if now_on.speed > 0 and now_on.total else None
+                    job.step.verb, job.step.subject = DOWNLOADING, now_on.name
+                    job.step.progress = job_progress({"got": now_on.got, "total": now_on.total, "eta": eta})
+                else:
+                    job.step.progress = {"pct": None, "text": f"下好 {n - len(waiting)} / {n} 个，还在下其余的", "step": True}
             elif item.status == "stopped":
                 job.stop.set()  # 在视频页停下的：这件事算停掉了
                 return ("停掉了：用户自己在视频页把这次下载停掉了，不是下不了。照实告诉用户已经停了，不要猜别的原因；"

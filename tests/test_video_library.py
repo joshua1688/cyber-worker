@@ -186,3 +186,27 @@ def test_a_video_is_found_by_a_name_copied_with_different_quotes(tmp_path):
     assert library.by_name(tmp_path, f"/somewhere/{folder.name.replace('’', chr(39))}.mp4") == video
     assert library.by_name(tmp_path, "日常vlog 叫我去喝酒就Let's go") == video
     assert library.by_name(tmp_path, "日常") is None
+
+
+def test_deleting_the_last_episode_takes_the_empty_series_along(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, "to_trash", lambda: True)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / ".Trash").mkdir()
+    root = tmp_path / "videos"
+    series = library.make_series(root, "山野厨房", "山野厨房")
+    (series / ".sniff").mkdir()
+    one, two = _video(series / "第01集"), _video(series / "第02集")
+    assert library.holder_of(one) == one.parent
+    library.trash(library.holder_of(one))
+    assert library.holder_of(two) == series   # 最后一集：连剧集文件夹一起
+    binned = library.trash(series)
+    assert not series.exists()
+    library.untrash(binned, series)
+    assert [v.name for v in library.videos(root)] == [two.name]
+
+
+def test_listing_skips_a_video_removed_meanwhile(tmp_path):
+    a, b = _video(tmp_path / "家庭聚会"), _video(tmp_path / "周末徒步")
+    import shutil
+    shutil.rmtree(a.parent)
+    assert library.videos(tmp_path) == [b]

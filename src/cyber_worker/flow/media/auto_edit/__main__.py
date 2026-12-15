@@ -5,14 +5,13 @@
 --max：target 是上限；--force：要紧的也删；--keep 开始-结束：用户说要留的一段；--decided：用户挑过了，不再问。
 
 一行一个 `@cw {json}`：step（在做什么）、progress（{pct, stage, eta}）、error、done（结果）。
-说错重来要问模型：地址从环境变量 CW_LLM_URL / CW_LLM_MODEL / CW_LLM_KEY 来（父进程按 设置 › 模型服务 给），
+说错重来要问模型：按环境变量 CW_LLM_PROVIDER / CW_LLM_URL / CW_LLM_MODEL / CW_LLM_KEY 建（父进程按 设置 › 模型服务 给），
 没有就不删说错重来。
 输出目录里：<视频名>.mp4、cover.jpg、edit.json（剪辑计划 + 每一处剪了什么）、info.json（标题、原片）。
 """
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from collections.abc import Sequence
@@ -68,13 +67,12 @@ class Meter:
 
 def _ask_model():
     """说错重来的确认：按环境变量连模型；没配就 None。"""
-    url, model = os.environ.get("CW_LLM_URL", ""), os.environ.get("CW_LLM_MODEL", "")
-    if not url or not model:
-        return None
     from cyber_worker.engine.llm import ask_json
     from cyber_worker.engine.ports.llm import Message
-    from cyber_worker.infra.llm.client import OpenAICompatLLM
-    llm = OpenAICompatLLM(url, model, api_key=os.environ.get("CW_LLM_KEY") or None, timeout=60)
+    from cyber_worker.infra.llm.build import from_env
+    llm = from_env()
+    if llm is None:
+        return None
     return lambda system, user: ask_json(llm, [Message("system", system), Message("user", user)], think=False, temperature=0)
 
 
@@ -240,6 +238,7 @@ def _render(video: Path, out: Path, p: plan.Plan, meter: Meter) -> float:
 def _finish(video: Path, out: Path, p: plan.Plan, seconds: float, speech_ok: bool, target: float | None = None) -> dict:
     file = out / f"{video.stem}.mp4"
     data = p.to_json()
+    data["planned"], data["kept"] = data["kept"], round(seconds, 2)  # 片长写出片的实际长度：按计划算的会差一两秒（帧取整）
     (out / EDIT).write_text(json.dumps({**data, "source": str(video.resolve()), "speech_ok": speech_ok},
                                        ensure_ascii=False, indent=1), encoding="utf-8")
     (out / INFO).write_text(json.dumps({"title": library.title_of(video), "source": str(video.resolve()),

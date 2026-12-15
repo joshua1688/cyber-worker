@@ -6,6 +6,8 @@
 只读公开网页（不带登录状态），不点按钮、不填表；要登录或有版权加密的照旧下不了。
 
   collect：在后台网页里跑脚本，收集地址（最多等 WAIT 秒；找到以后 SETTLE 秒没有新的就收）；
+           后台网页走抓包代理时，这段时间里它（各层子网页、播放器的 worker）请求过的视频也从抓包记录里补进来——
+           脚本看不到的（播放器自己 fetch 的播放列表、跨站子网页里的）记录里都有，类型按服务器说的认；
   find：去掉 HLS 的分片、DASH（.mpd，还下不了）、重复的；每个读出时长、清晰度、大小，截一张缩略图（PyAV）；
         短于 MIN_SECONDS 的（广告、片头）不要；同一个播放器里时长差不多的算同一个视频的几种清晰度，留最清楚的；
         按网页上的先后排（一部剧的几集：页面上第一个就是第一集），不按谁先加载出来、也不按长短。
@@ -16,6 +18,7 @@ import hashlib
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass
@@ -39,8 +42,10 @@ USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1
 class Found:
     url: str
     page: str    # 在哪一层网页找到的（下载时当 Referer）
-    how: str     # net：网络请求；tag：<video> 的地址；og：og:video；page：写在网页里的（播放器设置、属性、参数）
+    how: str     # net：网络请求；tag：<video> 的地址；og：og:video；page：写在网页里的（播放器设置、属性、参数）；
+                 # capture：抓包记录里的
     order: tuple = ()  # 在网页上的位置：(第几个播放器, 里面第几个, …, 找到的先后)；排序用
+    mime: str = ""     # 服务器说的类型（抓包记录里才有）：地址没有扩展名时靠它认播放列表
 
 
 @dataclass
@@ -63,11 +68,17 @@ def available(path: str | None = None) -> bool:
     return headless.available(path)
 
 
-def collect(url: str, path: str | None = None, wait: float = WAIT, settle: float = SETTLE) -> tuple[list[Found], str]:
+# 抓包记录里查视频请求：(从, 到) 两个时间（time.time）→ [(地址, 发起的网页, 类型)]
+CaptureLookup = Callable[[float, float], list[tuple[str, str, str]]]
+
+
+def collect(url: str, path: str | None = None, wait: float = WAIT, settle: float = SETTLE,
+            captured: CaptureLookup | None = None) -> tuple[list[Found], str]:
     """在后台网页里跑找视频的脚本：（找到的地址, 网页标题）。这个平台没有后台网页就是空的。"""
     found: dict[str, Found] = {}
     layouts: dict[str, list[str]] = {}  # 每一层网页里的播放器，按页面上的先后
     title, last = "", None
+    began = time.time()
     with closing(headless.run(url, SCRIPT, wait, path)) as rows:
         for row in rows:
             if found and last is not None and time.monotonic() - last >= settle:
@@ -81,6 +92,8 @@ def collect(url: str, path: str | None = None, wait: float = WAIT, settle: float
                 last = time.monotonic()
             elif row.get("title"):
                 title = str(row["title"])
+    if captured is not None:
+        _add_captured(found, captured, began, url, layouts)
     out = list(found.values())
     for k, f in enumerate(out):
         f.order = (*place(f.page, f.url, layouts), k)
@@ -90,10 +103,33 @@ def collect(url: str, path: str | None = None, wait: float = WAIT, settle: float
 BEYOND = 10**6  # 在页面上找不到位置的：排在找得到的后面
 
 
+def _add_captured(found: dict[str, Found], captured: CaptureLookup, began: float, url: str,
+                  layouts: dict[str, list[str]]) -> None:
+    """抓包记录里这段时间的视频请求：只要由这个网页（或它里面的子网页、脚本找到的视频所在网页）发起的，
+    别的窗口同时在看的网页不算。脚本已经找到的地址补上类型。"""
+    # 跨站请求浏览器默认只带来源网站（https://站点/）当 Referer：按完整地址或来源网站认
+    pages = {key for p in [url, *layouts, *(f.page for f in found.values())] for key in (_same(p), _origin(p))}
+    try:
+        rows = captured(began - 1, time.time() + 1)
+    except Exception:  # noqa: BLE001 - 记录读不了：只用脚本找到的
+        return
+    for media, page, mime in rows:
+        if not page or (_same(page) not in pages and _origin(page) not in pages):
+            continue
+        if media in found:
+            found[media].mime = found[media].mime or mime
+        else:
+            found[media] = Found(media, page, "capture", mime=mime)
+
+
 def _same(url: str) -> str:
     """比地址用：不管 http / https、结尾的斜杠。"""
     u = urllib.parse.urlparse(url)
     return (u.netloc + u.path).rstrip("/") + (f"?{u.query}" if u.query else "")
+
+
+def _origin(url: str) -> str:
+    return urllib.parse.urlparse(url).netloc + "/"
 
 
 def place(page: str, url: str, layouts: dict[str, list[str]]) -> tuple:
@@ -111,20 +147,25 @@ def place(page: str, url: str, layouts: dict[str, list[str]]) -> tuple:
     return (*frame_at(page, 0), own.index(_same(url)) if _same(url) in own else BEYOND)
 
 
-def _kind(url: str) -> str:
+def _kind(url: str, mime: str = "") -> str:
     path = urllib.parse.urlparse(url).path.lower()
     for ext, kind in ((".m3u8", "hls"), (".mpd", "dash"), (".ts", "seg"), (".m4s", "seg"),
                       (".jpg", "image"), (".jpeg", "image"), (".png", "image"), (".webp", "image"), (".gif", "image")):
         if path.endswith(ext):
+            return kind
+    m = mime.lower()
+    for part, kind in (("mpegurl", "hls"), ("dash+xml", "dash"), ("mp2t", "seg"), ("iso.segment", "seg"),
+                       ("image/", "image"), ("audio/", "audio")):
+        if part in m:
             return kind
     return "file"
 
 
 def usable(found: list[Found]) -> list[Found]:
     """能下的那几个：HLS 播放列表和视频文件；HLS 旁边同一个目录里的 .mp4 多半是它的分片，不要；DASH 还下不了。"""
-    lists = [f for f in found if _kind(f.url) == "hls"]
+    lists = [f for f in found if _kind(f.url, f.mime) == "hls"]
     dirs = {f.url.rsplit("/", 1)[0] for f in lists}
-    files = [f for f in found if _kind(f.url) == "file" and f.url.rsplit("/", 1)[0] not in dirs]
+    files = [f for f in found if _kind(f.url, f.mime) == "file" and f.url.rsplit("/", 1)[0] not in dirs]
     return (lists + files)[:MAX_PROBE]
 
 
@@ -168,7 +209,7 @@ def describe(f: Found, thumb_dir: Path) -> Candidate | None:
 
     from cyber_worker.flow.media import hls
     thumb = thumb_dir / (hashlib.sha1(f.url.encode()).hexdigest()[:16] + ".jpg")
-    is_hls = _kind(f.url) == "hls"
+    is_hls = _kind(f.url, f.mime) == "hls"
     media, bandwidth = f.url, 0
     try:
         if is_hls:
@@ -194,9 +235,10 @@ def describe(f: Found, thumb_dir: Path) -> Candidate | None:
     return Candidate(f.url, f.page, round(seconds, 1), w, h, size, is_hls, thumb.name if ok else "", f.order)
 
 
-def find(url: str, thumb_dir: Path, path: str | None = None, say=lambda **kw: None) -> tuple[list[Candidate], str]:
+def find(url: str, thumb_dir: Path, path: str | None = None, say=lambda **kw: None,
+         captured: CaptureLookup | None = None) -> tuple[list[Candidate], str]:
     """网页里能下的视频（长的在前）和网页标题。"""
-    found, title = collect(url, path)
+    found, title = collect(url, path, captured=captured)
     return candidates(found, thumb_dir, say), title
 
 

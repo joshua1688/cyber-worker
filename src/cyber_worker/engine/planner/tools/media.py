@@ -41,6 +41,25 @@ def seconds_of(value) -> float | None:
     return None
 
 
+@form("subtitle_stack")
+def _subtitle_stack_form(tool: str, args: dict, s: Situation) -> dict:
+    """叠字幕图：from / to 换成秒；没时间也没引台词就不知道做哪几句。"""
+    out = dict(args)
+    for key in ("from", "to"):
+        if out.get(key) in (None, ""):
+            out.pop(key, None)
+            continue
+        sec = seconds_of(out[key])
+        if sec is None:
+            raise Rejected(f"认不出 {key} 的时间「{out[key]}」：写秒数或 8:46 这样的")
+        out[key] = sec
+    if "from" not in out and not str(out.get("said") or "").strip():
+        raise Rejected("subtitle_stack 要写 from（大概几分几秒）或 said（用户引的台词），至少一个")
+    if "to" in out and "from" not in out:
+        out["from"] = out.pop("to")
+    return out
+
+
 @form("video_edit")
 def _video_edit_form(tool: str, args: dict, s: Situation) -> dict:
     """口述剪辑：cuts 里的时间换成秒（结束写 end = 剪到结尾）；only 只剪这几段；target 压到多长（秒）。"""

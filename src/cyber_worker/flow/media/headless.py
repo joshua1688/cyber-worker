@@ -38,14 +38,15 @@ def available(path: str | None = None) -> bool:
     return bool(path) and Path(path).is_file()
 
 
-def run(url: str, script: Path, wait: float, path: str | None = None) -> Iterator[dict | None]:
+def run(url: str, script: Path, wait: float, path: str | None = None, snap_to: str = "") -> Iterator[dict | None]:
     """打开网页跑脚本：交回每一行（dict），没有新的一行时每 TICK 秒交回 None。
+    snap_to：网页报 {"snap": 位置} 时外壳把那一块截成 PNG 存到这里，交回 {"snapped": 路径}。
     外壳退出或到时间就结束；调用方提前不要了就 close()（用 contextlib.closing），外壳随即收掉。"""
     path = path or os.environ.get(ENV)
     if not available(path):
         return
     try:
-        proc = subprocess.Popen([path, url, str(wait), str(script)], stdout=subprocess.PIPE,
+        proc = subprocess.Popen([path, url, str(wait), str(script), *([snap_to] if snap_to else [])], stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True)
     except OSError:
         return

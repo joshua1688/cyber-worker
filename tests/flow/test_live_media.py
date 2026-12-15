@@ -322,7 +322,13 @@ def test_an_old_analysis_without_a_summary_only_gets_the_summary_written(tmp_pat
     said = r._start_video(run, SimpleNamespace(think="", args={"path": str(video)}))
     assert asked == ["徒步记录"] and "早上出发去爬山" in said and not r._running_jobs()  # 没开后台分析，直接写总结
     assert library.load_json(folder, library.SUMMARY)["overall"] == "早上出发去爬山"
-    assert r._brief_without_summary(folder, video) is None  # 有总结了：下次要分析就是真的重新分析
+    assert r._brief_without_summary(folder, video) is None
+    # 分析过、总结也在：再要视频分析直接出现成的卡片，不开后台重切；明说重新分析（again）才重切
+    run2 = Run("r2", "把徒步记录的分镜和文字稿给我看看")
+    said = r._start_video(run2, SimpleNamespace(think="", args={"path": str(video)}))
+    assert "之前分析过" in said and not r._running_jobs()
+    assert run2.cards[-1]["kind"] == "video" and run2.cards[-1]["summary"]["overall"] == "早上出发去爬山"
+    assert asked == ["徒步记录"]  # 没再请模型写总结
 
 
 def test_a_question_without_a_video_name_means_the_video_we_were_just_on(tmp_path):
@@ -709,10 +715,44 @@ def test_a_web_flow_opens_its_start_url_with_the_variables_filled():
 
 def test_parts_become_a_checklist_and_part_done_ticks_one():
     r, *_ = agent_runner(_built(G("click", goal="买菜和做饭", parts=["买菜", "做饭"], target="e1"),
-                                G("click", part_done=1, target="e2")))
+                                G("click", part_done=1, target="e2"), D("fail", reason="没菜了")))
     r.start("先买菜再做饭")
     st = wait_end(r)
-    assert st["parts"] == [{"text": "买菜", "done": True}, {"text": "做饭", "done": False}]
+    assert st["parts"] == [{"text": "买菜", "done": True}, {"text": "做饭", "done": False}]  # 没做成：不替它补勾
+
+
+def test_a_finished_task_ticks_the_parts_the_model_forgot_to_report():
+    r, *_ = agent_runner(_built(G("click", goal="买菜和做饭", parts=["买菜", "做饭"], target="e1"),
+                                G("click", part_done=1, target="e2"), D("finish", result="都做好了")))
+    r.start("先买菜再做饭")
+    st = wait_end(r)
+    assert st["status"] == "done"
+    assert [p["done"] for p in st["parts"]] == [True, True]
+
+
+def test_a_model_server_that_restarts_is_waited_for_and_the_task_goes_on(monkeypatch):
+    from cyber_worker.flow.agent import jobs as jobs_mod
+    from cyber_worker.flow.live import LiveModelDown
+    monkeypatch.setattr(jobs_mod, "MODEL_RETRY", 0.0)
+    down = LiveModelDown("模型服务正忙或者在重启", "等一两分钟再试一次。")
+    r, *_ = agent_runner([down, down, D("finish", result="都好了")])
+    r.start("看看天气")
+    st = wait_end(r)
+    assert st["status"] == "done"
+    waits = [s for s in st["steps"] if s["name"] == "等模型服务恢复"]
+    assert len(waits) == 1 and not waits[0]["doing"]  # 一步就够，好了以后不再显示「等待中」
+
+
+def test_a_model_server_that_never_comes_back_ends_the_task(monkeypatch):
+    from cyber_worker.flow.agent import jobs as jobs_mod
+    from cyber_worker.flow.live import LiveModelDown
+    monkeypatch.setattr(jobs_mod, "MODEL_RETRY", 0.0)
+    monkeypatch.setattr(jobs_mod, "MODEL_WAIT", -1.0)
+    down = LiveModelDown("模型服务正忙或者在重启", "等一两分钟再试一次。")
+    r, *_ = agent_runner([down, down, down])
+    r.start("看看天气")
+    st = wait_end(r)
+    assert st["status"] == "failed" and "没恢复" in st["error"]
 
 
 def test_a_helper_that_did_a_background_job_shows_its_screen_again_once_it_works_on_screen():

@@ -23,6 +23,8 @@ import sys
 import unicodedata
 from pathlib import Path
 
+from cyber_worker.engine.units import file_size
+
 MEDIA_EXT = (".mp4", ".m4v", ".webm", ".mov", ".mkv", ".flv")
 COVER, INFO, TRANSCRIPT, BRIEF, SHOTS = "cover.jpg", "info.json", "transcript.md", "brief.json", "shots"
 SERIES = "series.json"  # 剧集文件夹（一次抓了好几个）：{title}；里面每集一个视频文件夹，结构和单个视频一样
@@ -43,13 +45,8 @@ TITLE_MAX = 60  # 文件夹 / 文件名最多几个字
 
 
 def size_text(n: int | float) -> str:
-    """文件大小给人看：满 1 GB 按 GB（一位小数），满 1 MB 按整数 MB，再小按 KB（和视频页一样）。"""
-    n = max(0, int(n or 0))
-    if n >= 1 << 30:
-        return f"{n / (1 << 30):.1f} GB"
-    if n >= 1 << 20:
-        return f"{round(n / (1 << 20))} MB"
-    return f"{max(1, round(n / 1024))} KB"
+    """文件大小给人看（engine/units.file_size）。"""
+    return file_size(n)
 
 def safe_name(title: str) -> str:
     """能当文件夹名、文件名的名字：系统不许的字符换成空格。"""
@@ -260,9 +257,18 @@ def move_to(video: Path, parent: Path) -> Path:
     if (folder / BRIEF).exists():
         _repath(folder / BRIEF, {str(old / video.name): str(new), str(old): str(folder)})
     left = old.parent
-    if is_series(left) and not any(d.is_dir() for d in left.iterdir()):
+    if is_series(left) and not any(d.is_dir() and not d.name.startswith(".") for d in left.iterdir()):
         shutil.rmtree(left, ignore_errors=True)
     return new
+
+
+def holder_of(video: Path) -> Path:
+    """删这个视频时要挪走的文件夹：它自己的文件夹；剧集里的最后一集 = 整个剧集文件夹（不留空壳）。"""
+    series = series_of(video)
+    if series is None:
+        return video.parent
+    others = [d for d in series.iterdir() if d.is_dir() and not d.name.startswith(".") and d != video.parent]
+    return video.parent if others else series
 
 
 def video_id(video: Path) -> str:
@@ -294,8 +300,14 @@ def by_name(root: Path, name: str) -> Path | None:
 
 def videos(root: Path) -> list[Path]:
     """视频库里下好的视频（有 info.json 的），新的在前。"""
-    out = [v for d in folders(root) if (d / INFO).exists() and (v := video_in(d)) is not None]
-    return sorted(out, key=lambda v: (v.parent / INFO).stat().st_mtime, reverse=True)
+    out: list[tuple[float, Path]] = []
+    for d in folders(root):
+        try:
+            if (v := video_in(d)) is not None:
+                out.append(((d / INFO).stat().st_mtime, v))
+        except OSError:  # 没 info.json（还没下完），或列的同时正被删掉 / 挪走
+            continue
+    return [v for _, v in sorted(out, key=lambda t: t[0], reverse=True)]
 
 
 def info_of(video: Path) -> Path:

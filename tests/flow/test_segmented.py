@@ -10,6 +10,8 @@ import pytest
 from cyber_worker.flow.media import segmented
 from cyber_worker.flow.media import video_fetch as vf
 
+PROBES = ("bytes=0-0", "bytes=0-63")  # 探有没有 Range、看开头是不是播放列表：不是下内容的分块
+
 DATA = os.urandom(300_000)
 
 
@@ -82,7 +84,7 @@ def test_splits_into_pieces_on_several_connections(tmp_path, ranged):
     dest = tmp_path / "v.mp4"
     seen = _get(f"{ranged}/file", dest)
     assert dest.read_bytes() == DATA
-    pieces = [r for p, r in _Ranged.hits if r and r != "bytes=0-0"]
+    pieces = [r for p, r in _Ranged.hits if r and r not in PROBES]
     assert len(pieces) == -(-len(DATA) // segmented.PIECE)   # 每块一个请求
     assert seen[-1] == (len(DATA), len(DATA))
     assert not (tmp_path / "v.mp4.part").exists() and not (tmp_path / "v.mp4.part.json").exists()
@@ -98,7 +100,7 @@ def test_small_files_are_not_split(tmp_path, ranged, monkeypatch):
     monkeypatch.setattr(segmented, "SPLIT_MIN", len(DATA) + 1)
     dest = tmp_path / "v.mp4"
     _get(f"{ranged}/file", dest)
-    assert dest.read_bytes() == DATA and not [r for _, r in _Ranged.hits if r and r != "bytes=0-0"]
+    assert dest.read_bytes() == DATA and not [r for _, r in _Ranged.hits if r and r not in PROBES]
 
 
 def test_resume_fetches_only_the_missing_pieces(tmp_path, ranged):
@@ -110,7 +112,7 @@ def test_resume_fetches_only_the_missing_pieces(tmp_path, ranged):
     (tmp_path / "v.mp4.part.json").write_text(f'{{"total": {len(DATA)}, "piece": {piece}, "done": [0, 1, 2]}}')
     _get(f"{ranged}/file", dest)
     assert dest.read_bytes() == DATA
-    assert len([r for _, r in _Ranged.hits if r and r != "bytes=0-0"]) == count - 3
+    assert len([r for _, r in _Ranged.hits if r and r not in PROBES]) == count - 3
 
 
 def test_an_old_single_connection_part_keeps_its_whole_pieces(tmp_path, ranged):
@@ -118,7 +120,7 @@ def test_an_old_single_connection_part_keeps_its_whole_pieces(tmp_path, ranged):
     (tmp_path / "v.mp4.part").write_bytes(DATA[:segmented.PIECE * 2 + 5])
     _get(f"{ranged}/file", dest)
     assert dest.read_bytes() == DATA
-    assert len([r for _, r in _Ranged.hits if r and r != "bytes=0-0"]) == -(-len(DATA) // segmented.PIECE) - 2
+    assert len([r for _, r in _Ranged.hits if r and r not in PROBES]) == -(-len(DATA) // segmented.PIECE) - 2
 
 
 def test_a_piece_that_breaks_is_retried(tmp_path, ranged):

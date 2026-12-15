@@ -67,3 +67,26 @@ def test_same_player_near_same_length_is_one_video_in_two_qualities(tmp_path, mo
         f.url, f.page, 100.0, 1920 if "1080" in f.url else 1280, 1080 if "1080" in f.url else 720, 1, False, "", f.order))
     assert [c.url for c in sniff.candidates(found, tmp_path / "t")] == ["https://cdn.example.com/a-1080.mp4",
                                                                          "https://cdn.example.com/b.mp4"]
+
+
+def test_capture_records_add_what_the_script_never_saw(tmp_path):
+    """播放器自己请求的播放列表（地址没有 .m3u8）脚本看不到，抓包记录里有：按类型认成播放列表；别的网页同时请求的不算。"""
+    top = "https://example.com/v"
+    frame = "https://player.example.com/embed/9"
+    rows = [{"layout": [frame], "page": top}, {"url": "https://cdn.example.com/a.mp4", "how": "tag", "page": frame}]
+    seen = [("https://cdn.example.com/a.mp4", frame, "video/mp4"),
+            ("https://cdn.example.com/play?id=9", frame + "/", "application/vnd.apple.mpegurl"),
+            ("https://other.example.org/x.m3u8", "https://other.example.org/", "application/x-mpegurl")]
+    found, _ = sniff.collect(top, path=_shell(tmp_path, rows), wait=3, settle=0.3, captured=lambda a, b: seen)
+    got = {f.url: (f.how, f.mime) for f in found}
+    assert got == {"https://cdn.example.com/a.mp4": ("tag", "video/mp4"),
+                   "https://cdn.example.com/play?id=9": ("capture", "application/vnd.apple.mpegurl")}
+    assert next(f.url for f in sniff.usable(found)) == "https://cdn.example.com/play?id=9"
+
+
+def test_broken_capture_records_fall_back_to_the_script(tmp_path):
+    def broken(a, b):
+        raise OSError("db locked")
+    rows = [{"url": "https://cdn.example.com/a.mp4", "how": "net", "page": "https://example.com/v"}]
+    found, _ = sniff.collect("https://example.com/v", path=_shell(tmp_path, rows), wait=3, settle=0.3, captured=broken)
+    assert [f.url for f in found] == ["https://cdn.example.com/a.mp4"]

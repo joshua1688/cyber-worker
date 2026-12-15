@@ -235,10 +235,22 @@ def _open(req: urllib.request.Request):
         raise ValueError("连不上这个网站：检查一下链接和网络") from e
 
 
+def _playlist_without_ext(url: str) -> bool:
+    """地址没有视频扩展名时看一眼开头：播放列表（抓包记录里按类型认出来的）要按 HLS 下。"""
+    if urllib.parse.urlparse(url).path.lower().endswith(MEDIA_EXT):
+        return False
+    try:
+        req = urllib.request.Request(url, headers={**HEADERS, "Range": "bytes=0-63"})
+        with _open(req) as r:
+            return hls.is_hls(url, r.headers.get("Content-Type", "")) or r.read(64).lstrip().startswith(b"#EXTM3U")
+    except Exception:  # noqa: BLE001 - 看不了就当普通文件下
+        return False
+
+
 def download_direct(url: str, path: Path, progress=None) -> Path:
     """直链下载：服务器支持按范围下就分段多连接同时下（segmented），不支持就单连接；断了都能接着下（.part）。
-    HLS 播放列表：分片多连接同时下，封装成 mp4。"""
-    if hls.is_hls(url):
+    HLS 播放列表：分片多连接同时下，封装成 mp4（地址没有 .m3u8 的按服务器说的类型、内容开头认）。"""
+    if hls.is_hls(url) or _playlist_without_ext(url):
         try:
             return hls.Hls(dict(HEADERS), _open, progress).download(url, path)
         except OSError as e:
@@ -346,6 +358,7 @@ class Fetcher:
         self.title = ""  # 网页上的标题：下下来的文件用它起名
         self.link = ""
         self.page_media: list[str] = []  # 网页源码里读到的视频地址
+        self.captured: sniff.CaptureLookup | None = None  # 抓包记录里查后台网页请求过的视频（没开抓包是 None）
 
     def progress(self, got: int, total: int) -> None:
         now = time.monotonic()
@@ -375,6 +388,10 @@ class Fetcher:
         lookup = None
         if not is_media_url(url):
             self.say(step=FINDING_TEXT)
+            if not on_site(host_of(url), PARSE_SITES):  # 分享出来的短链接（各家常换域名）：跳过去落在大站上就按大站办
+                landed = final_url(url)
+                if on_site(host_of(landed), PARSE_SITES):
+                    url = landed
             if on_site(host_of(url), PARSE_SITES):  # 大站网页里不会有：不读，直接交给解析地址
                 url = final_url(url)
                 lookup = None if self.title else page_title.Lookup(url)  # 网页引擎在后台读标题，和下载同时跑
@@ -417,7 +434,7 @@ class Fetcher:
             found = sniff.candidates([sniff.Found(u, url, "page") for u in urls], self.out_dir / SNIFF_DIR, self.say)
         else:
             self.say(step="正在打开网页找视频")
-            found, title = sniff.find(url, self.out_dir / SNIFF_DIR, say=self.say)
+            found, title = sniff.find(url, self.out_dir / SNIFF_DIR, say=self.say, captured=self.captured)
             self.title = self.title or page_title.clean(title, url)
         if len(found) > 1:
             raise NeedChoice(found, self.title, url)
@@ -455,6 +472,24 @@ class Fetcher:
         return _file_first(self.page_media), final
 
 
+def _capture_lookup(user_data: Path) -> sniff.CaptureLookup | None:
+    """抓包记录（工作室开着抓包时后台网页的请求都在里面）：查一段时间里的视频请求。没有记录就不查。"""
+    db = user_data / "netcap"
+    if not (db / "netcap.db").exists():
+        return None
+
+    def lookup(since: float, until: float) -> list[tuple[str, str, str]]:
+        from cyber_worker.flow.netcap.query import Query
+        from cyber_worker.infra.sqlite.netcap_store import SqliteExchangeStore
+        store = SqliteExchangeStore(db)
+        try:
+            rows = store.rows(Query(kinds={"media"}, since=since, until=until, limit=500))
+        finally:
+            store.close()
+        return [(r.url, r.page_url, r.mime) for r in reversed(rows) if r.status < 400 and r.method == "GET"]
+    return lookup
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print("用法：python -m cyber_worker.flow.media.video_fetch 链接 输出目录", file=sys.stderr)
@@ -471,6 +506,7 @@ def main(argv: list[str]) -> int:
         services = os.environ.get("CW_PARSE_FILE")  # parse_service.ENV
         fetcher = Fetcher(out_dir, services=Path(services) if services else None)
         fetcher.title = opts.get("--title", "")
+        fetcher.captured = _capture_lookup(Path(services).parent) if services else None
         path = fetcher.fetch(url)
         meta = verify(path)
     except NeedChoice as e:

@@ -476,3 +476,24 @@ def test_what_a_parse_page_says_is_reported_instead_of_guessing_a_human_check(mo
     checks, said = [], []
     parse_service.best("https://v.example.com/1", ["https://parse.example.com/"], checks=checks, said=said)
     assert checks == [] and said == ["解析网站（https://parse.example.com/）说：每日免费次数已用完"]
+
+
+def test_capture_lookup_lists_media_requests_with_the_page_that_asked(tmp_path):
+    import time as _t
+
+    from cyber_worker.flow.media import video_fetch
+    from cyber_worker.flow.netcap.model import Captured, Exchange
+    from cyber_worker.infra.sqlite.netcap_store import SqliteExchangeStore
+    store = SqliteExchangeStore(tmp_path / "netcap")
+    now = _t.time()
+    for i, (url, kind, status) in enumerate([("https://cdn.example.com/p?id=1", "media", 200),
+                                             ("https://cdn.example.com/api", "api", 200),
+                                             ("https://cdn.example.com/gone.mp4", "media", 404)]):
+        ex = Exchange(id=f"e{i}", started=now, method="GET", url=url, status=status,
+                      req_headers=[("Referer", "https://example.com/v")], ended=now)
+        store.put(Captured(ex, None, "cdn.example.com", "example.com", "", "example.com", kind,
+                           "application/x-mpegurl" if kind == "media" else "application/json"))
+    store.close()
+    lookup = video_fetch._capture_lookup(tmp_path)
+    assert lookup is not None and video_fetch._capture_lookup(tmp_path / "nothing") is None
+    assert lookup(now - 5, now + 5) == [("https://cdn.example.com/p?id=1", "https://example.com/v", "application/x-mpegurl")]
