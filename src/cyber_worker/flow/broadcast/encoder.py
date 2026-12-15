@@ -1,4 +1,6 @@
 """H.264 视频输出：编码器按平台回退，容器按目标选（本地文件 → fragmented MP4，RTMP / RTMPS → FLV）。
+本地文件写的时候是 fragmented MP4（中途断了也能播），close 时再无损转封装成普通 MP4（moov 在前、时长写在文件头）：
+分片文件头里时长是 0，聊天软件等按文件头读时长的地方显示不出来。
 
 兼容性取向：H.264 High、yuv420p、恒定帧率、固定 GOP（默认 2 秒，直播平台要求）、无 B 帧（低延迟，各平台与播放器通用）。
 每个输出各自持有编码器（录像 VBR 质量优先、推流 CBR），可独立开关。
@@ -79,7 +81,7 @@ class VideoWriter:
         import av
         self.spec = spec.even()
         self.url = url
-        live = url.startswith(("rtmp://", "rtmps://"))
+        live = self.live = url.startswith(("rtmp://", "rtmps://"))
         self.container = av.open(url, "w", format="flv" if live else "mp4",
                                  options={} if live else {"movflags": "frag_keyframe+empty_moov+default_base_moof"},
                                  timeout=timeout)
@@ -128,7 +130,8 @@ class VideoWriter:
                 self.bytes += p.size
                 self.container.mux(p)
 
-    def close(self) -> None:
+    def close(self, keep: bool = True) -> None:
+        """keep=False：这个文件马上要删（录像作废），不再转封装。"""
         try:
             for p in self.stream.encode(None):
                 self.container.mux(p)
@@ -138,3 +141,33 @@ class VideoWriter:
                     self.container.mux(p)
         finally:
             self.container.close()
+        if keep and not self.live:
+            progressive(self.url)
+
+
+def progressive(path: str) -> bool:
+    """fragmented MP4 → 普通 MP4（stream copy，不重新编码；+faststart：moov 挪到最前，时长、索引都在文件头）。
+    原地替换；转不成就留着原来的分片文件（照样能播），回 False。"""
+    import os
+    from pathlib import Path
+
+    import av
+    src_path = Path(path)
+    tmp = src_path.with_name(src_path.name + ".remux")  # 不以 .mp4 结尾：列视频的地方不会把它当一个视频
+    try:
+        with av.open(str(src_path)) as src, av.open(str(tmp), "w", format="mp4",
+                                                     options={"movflags": "+faststart"}) as dst:
+            pairs = {}
+            for s in src.streams:
+                if s.type in ("video", "audio"):
+                    pairs[s.index] = dst.add_stream_from_template(s)
+            for packet in src.demux(*[src.streams[i] for i in pairs]):
+                if packet.dts is None:
+                    continue
+                packet.stream = pairs[packet.stream.index]
+                dst.mux(packet)
+        os.replace(tmp, src_path)
+        return True
+    except Exception:  # noqa: BLE001 —— 转不成不影响原文件
+        tmp.unlink(missing_ok=True)
+        return False

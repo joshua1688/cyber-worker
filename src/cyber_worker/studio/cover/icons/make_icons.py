@@ -1,0 +1,310 @@
+"""画辅助程序的图标，一套样子（照「黑屏」原来那张）：深灰圆角底、铝质物件、只用一种点缀色。
+改了画法就跑一次：uv run python src/cyber_worker/studio/cover/icons/make_icons.py，写出 <名字>.icns。
+只在改图标时用，studio 运行时不画（编辑助程序时把 .icns 放进去）。"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+HERE = Path(__file__).parent
+K = 2                      # 放大两倍画再缩小：边缘平滑
+S = 1024 * K
+Color = tuple[int, int, int]
+ALU: tuple[Color, Color] = ((214, 217, 224), (150, 153, 162))      # 铝：上亮下暗
+ALU_DARK: tuple[Color, Color] = ((150, 153, 162), (112, 115, 124))
+GLASS: tuple[Color, Color] = ((22, 23, 27), (2, 2, 3))             # 黑玻璃
+WHITE: Color = (236, 238, 243)
+RED: Color = (240, 68, 64)
+
+
+def px(*v: float) -> tuple[int, ...]:
+    return tuple(round(a * K) for a in v)
+
+
+def grad(box, top: Color, bot: Color) -> Image.Image:
+    """竖直渐变，铺满画布（再用形状裁）。"""
+    g = Image.new("RGBA", (S, S))
+    d = ImageDraw.Draw(g)
+    y0, y1 = box[1], box[3]
+    for y in range(int(y0), int(y1) + 1):
+        t = (y - y0) / max(1, y1 - y0)
+        d.line((box[0], y, box[2], y), fill=(*(int(a + (b - a) * t) for a, b in zip(top, bot, strict=True)), 255))
+    return g
+
+
+def solid(c: Color, alpha: int = 255) -> Image.Image:
+    return Image.new("RGBA", (S, S), (*c, alpha))
+
+
+def shape(draw: Callable[[ImageDraw.ImageDraw], object]) -> Image.Image:
+    m = Image.new("L", (S, S), 0)
+    draw(ImageDraw.Draw(m))
+    return m
+
+
+def masked(fill: Image.Image, mask: Image.Image) -> Image.Image:
+    f = fill.copy()
+    f.putalpha(ImageChops.multiply(f.getchannel("A"), mask))
+    return f
+
+
+def paint(img: Image.Image, mask: Image.Image, fill: Image.Image) -> None:
+    img.alpha_composite(masked(fill, mask))
+
+
+def shadow(img: Image.Image, mask: Image.Image, offset: float, blur: float, alpha: int) -> None:
+    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    a = mask.point(lambda v: v * alpha // 255)
+    sh.putalpha(ImageChops.offset(a, 0, int(offset * K)).filter(ImageFilter.GaussianBlur(blur * K)))
+    img.alpha_composite(sh)
+
+
+def glow(img: Image.Image, mask: Image.Image, color: Color, blur: float, alpha: int) -> None:
+    g = Image.new("RGBA", (S, S), (*color, 0))
+    g.putalpha(mask.filter(ImageFilter.GaussianBlur(blur * K)).point(lambda v: v * alpha // 255))
+    img.alpha_composite(g)
+
+
+def layer() -> Image.Image:
+    return Image.new("RGBA", (S, S), (0, 0, 0, 0))
+
+
+def tile() -> Image.Image:
+    """深灰圆角底，上沿一道淡淡的高光。"""
+    img = layer()
+    pad, r = 100, 185
+    box = px(pad, pad, 1024 - pad, 1024 - pad)
+    t = shape(lambda d: d.rounded_rectangle(box, r * K, fill=255))
+    shadow(img, t, 14, 18, 110)
+    paint(img, t, grad(box, (96, 98, 107), (36, 37, 42)))
+    rim = ImageChops.subtract(t, ImageChops.offset(t, 0, 3 * K))
+    hl = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    hl.putalpha(rim.point(lambda v: v * 50 // 255))
+    img.alpha_composite(hl)
+    return img
+
+
+def sheen(img: Image.Image, glass: Image.Image, box, strength: int = 14) -> None:
+    """玻璃上一道斜着的反光，几乎看不出来。"""
+    x0, y0, x1, y1 = box
+    w = x1 - x0
+    s = shape(lambda d: d.polygon(px(x0, y0, x0 + w * 0.57, y0, x0 + w * 0.22, y1, x0, y1), fill=255))
+    o = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    o.putalpha(ImageChops.multiply(s, glass).point(lambda v: v * strength // 255))
+    img.alpha_composite(o)
+
+
+def plate(img: Image.Image, box, r: float, colors: tuple[Color, Color] = ALU, depth: float = 10) -> Image.Image:
+    m = shape(lambda d: d.rounded_rectangle(px(*box), r * K, fill=255))
+    shadow(img, m, depth, depth * 1.4, 130)
+    paint(img, m, grad(px(*box), *colors))
+    return m
+
+
+def monitor(img: Image.Image, on_glass: Callable[[Image.Image, tuple], None] | None = None) -> None:
+    """黑屏那台显示器；on_glass(图层, 玻璃框) 画屏幕里显示的东西。"""
+    neck = shape(lambda d: d.polygon(px(468, 640, 556, 640, 584, 776, 440, 776), fill=255))
+    paint(img, neck, grad(px(0, 640, 1024, 776), *ALU_DARK))
+    fb = px(352, 768, 672, 800)
+    foot = shape(lambda d: d.rounded_rectangle(fb, 16 * K, fill=255))
+    shadow(img, foot, 6, 8, 120)
+    paint(img, foot, grad(fb, (196, 199, 207), (128, 131, 140)))
+    plate(img, (172, 220, 852, 708), 38)
+    box = (190, 238, 834, 662)
+    gm = shape(lambda d: d.rounded_rectangle(px(*box), 22 * K, fill=255))
+    paint(img, gm, grad(px(*box), *GLASS))
+    if on_glass:
+        top = layer()
+        on_glass(top, box)
+        img.alpha_composite(masked(top, gm))
+    sheen(img, gm, box)
+
+
+def globe(img: Image.Image, cx: float, cy: float, r: float, w: float, color: Color, alpha: int = 255) -> None:
+    """线条画的地球：外圈、经线、赤道、两条纬线。"""
+    lw = int(w * K)
+    def draw(d: ImageDraw.ImageDraw) -> None:
+        d.ellipse(px(cx - r, cy - r, cx + r, cy + r), outline=255, width=lw)
+        d.ellipse(px(cx - r * 0.45, cy - r, cx + r * 0.45, cy + r), outline=255, width=lw)
+        d.line(px(cx, cy - r, cx, cy + r), fill=255, width=lw)
+        d.line(px(cx - r, cy, cx + r, cy), fill=255, width=lw)
+        d.arc(px(cx - r * 0.95, cy - r * 1.35, cx + r * 0.95, cy - r * 0.2), 35, 145, fill=255, width=lw)
+        d.arc(px(cx - r * 0.95, cy + r * 0.2, cx + r * 0.95, cy + r * 1.35), 215, 325, fill=255, width=lw)
+
+    m = shape(draw)
+    paint(img, m, solid(color, alpha))
+
+
+# ---------- 各个程序 ----------
+
+def blackout() -> Image.Image:
+    """黑屏：一台黑着的显示器。"""
+    img = tile()
+    monitor(img)
+    return img
+
+
+def cover() -> Image.Image:
+    """全屏：显示器上四个角往外撑。"""
+    img = tile()
+
+    def corners(top: Image.Image, box: tuple) -> None:
+        x0, y0, x1, y1 = box
+        arm, w, inset = 92, 30, 58
+        for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            ex = x0 + inset if sx < 0 else x1 - inset
+            ey = y0 + inset if sy < 0 else y1 - inset
+            pts = [(ex, ey - sy * arm), (ex, ey), (ex - sx * arm, ey)]
+            def arm_of(d: ImageDraw.ImageDraw, p: list = pts) -> None:
+                d.line([px(*q) for q in p], fill=255, width=int(w * K), joint="curve")
+                for q in p:
+                    d.ellipse(px(q[0] - w / 2, q[1] - w / 2, q[0] + w / 2, q[1] + w / 2), fill=255)
+
+            m = shape(arm_of)
+            glow(top, m, (120, 220, 210), 10, 90)
+            paint(top, m, solid(WHITE))
+    monitor(img, corners)
+    return img
+
+
+def scene() -> Image.Image:
+    """直播画面：显示器中间一个红点，两边往外发信号。"""
+    img = tile()
+
+    def on_air(top: Image.Image, box: tuple) -> None:
+        cx, cy = 512, 450
+        dot = shape(lambda d: d.ellipse(px(cx - 52, cy - 52, cx + 52, cy + 52), fill=255))
+        glow(top, dot, RED, 24, 170)
+        paint(top, dot, grad(px(cx - 52, cy - 52, cx + 52, cy + 52), (255, 110, 100), (214, 44, 44)))
+        for r, a in ((118, 255), (186, 190)):
+            for start, end in ((140, 220), (-40, 40)):
+                def wave(d: ImageDraw.ImageDraw, r: int = r, s: int = start, e: int = end) -> None:
+                    d.arc(px(cx - r, cy - r, cx + r, cy + r), s, e, fill=255, width=int(26 * K))
+
+                arc = shape(wave)
+                paint(top, arc, solid(WHITE, a))
+    monitor(img, on_air)
+    return img
+
+
+def window(img: Image.Image, box, content: tuple[Color, Color] = GLASS) -> tuple[tuple, Image.Image]:
+    """铝框窗口（左上三个圆点），返回内容区的框和形状。"""
+    x0, y0, x1, y1 = box
+    plate(img, box, 40)
+    for i, c in enumerate(((255, 96, 88), (255, 190, 60), (60, 200, 90))):
+        def light(d: ImageDraw.ImageDraw, i: int = i) -> None:
+            d.ellipse(px(x0 + 34 + i * 44, y0 + 26, x0 + 62 + i * 44, y0 + 54), fill=255)
+
+        dot = shape(light)
+        paint(img, dot, solid(c))
+    cb = (x0 + 18, y0 + 80, x1 - 18, y1 - 18)
+    cm = shape(lambda d: d.rounded_rectangle(px(*cb), 24 * K, fill=255))
+    paint(img, cm, grad(px(*cb), *content))
+    return cb, cm
+
+
+def headless() -> Image.Image:
+    """后台网页：半隐半现的浏览器窗口，外面一圈虚线（没人看的网页）。"""
+    img = tile()
+    ghost = layer()
+    cb, cm = window(ghost, (190, 230, 834, 780))
+    top = layer()
+    globe(top, 512, 518, 150, 18, (140, 200, 255))
+    ghost.alpha_composite(masked(top, cm))
+    sheen(ghost, cm, cb)
+    ghost.putalpha(ghost.getchannel("A").point(lambda v: v * 150 // 255))
+    img.alpha_composite(ghost)
+    x0, y0, x1, y1 = 176, 216, 848, 794
+    step, seg, w = 46, 26, int(9 * K)
+    dash = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(dash)
+    for x in range(x0 + 40, x1 - 40, step):
+        for y in (y0, y1):
+            d.line(px(x, y, min(x + seg, x1 - 40), y), fill=255, width=w)
+    for y in range(y0 + 40, y1 - 40, step):
+        for x in (x0, x1):
+            d.line(px(x, y, x, min(y + seg, y1 - 40)), fill=255, width=w)
+    paint(img, dash, solid((190, 194, 204), 200))
+    return img
+
+
+def audio_tap() -> Image.Image:
+    """录音：黑屏上一段绿色声波，角上一个录制红点（录的是程序的声音，不是麦克风）。"""
+    img = tile()
+    plate(img, (172, 260, 852, 764), 46)
+    gb = (194, 282, 830, 742)
+    gm = shape(lambda d: d.rounded_rectangle(px(*gb), 28 * K, fill=255))
+    paint(img, gm, grad(px(*gb), *GLASS))
+    top = layer()
+    heights = (0.22, 0.42, 0.7, 0.95, 0.6, 0.82, 0.5, 0.3, 0.62, 0.38, 0.2)
+    w, gap = 30, 20
+    x = 512 - (len(heights) * w + (len(heights) - 1) * gap) / 2
+    bars = Image.new("L", (S, S), 0)
+    bd = ImageDraw.Draw(bars)
+    for h in heights:
+        hh = h * 330
+        bd.rounded_rectangle(px(x, 512 - hh / 2, x + w, 512 + hh / 2), 15 * K, fill=255)
+        x += w + gap
+    glow(top, bars, (90, 220, 170), 16, 120)
+    paint(top, bars, grad(px(0, 340, 1024, 690), (130, 240, 200), (40, 180, 140)))
+    dot = shape(lambda d: d.ellipse(px(746, 300, 800, 354), fill=255))
+    glow(top, dot, RED, 12, 160)
+    paint(top, dot, solid(RED))
+    img.alpha_composite(masked(top, gm))
+    sheen(img, gm, gb)
+    return img
+
+
+def browser() -> Image.Image:
+    """浏览器：铝圈里一颗蓝色地球。"""
+    img = tile()
+    cx, cy, r = 512, 512, 310
+    ball = shape(lambda d: d.ellipse(px(cx - r, cy - r, cx + r, cy + r), fill=255))
+    shadow(img, ball, 14, 18, 150)
+    paint(img, ball, grad(px(cx - r, cy - r, cx + r, cy + r), *ALU))
+    ri = r - 34
+    sea = shape(lambda d: d.ellipse(px(cx - ri, cy - ri, cx + ri, cy + ri), fill=255))
+    paint(img, sea, grad(px(cx - ri, cy - ri, cx + ri, cy + ri), (80, 170, 250), (24, 80, 190)))
+    top = layer()
+    globe(top, cx, cy, ri - 6, 14, (255, 255, 255), 150)
+    img.alpha_composite(masked(top, sea))
+    hl = shape(lambda d: d.ellipse(px(cx - ri * 0.8, cy - ri * 0.95, cx + ri * 0.5, cy - ri * 0.15), fill=255))
+    hl = ImageChops.multiply(hl, sea).filter(ImageFilter.GaussianBlur(20 * K)).point(lambda v: v * 60 // 255)
+    o = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    o.putalpha(hl)
+    img.alpha_composite(o)
+    return img
+
+
+ICONS: dict[str, Callable[[], Image.Image]] = {
+    "blackout": blackout, "cover": cover, "scene": scene, "headless": headless, "audio_tap": audio_tap,
+    "browser": browser,
+}
+
+
+def write_icns(name: str, img: Image.Image) -> Path:
+    out = HERE / f"{name}.icns"
+    with tempfile.TemporaryDirectory() as tmp:
+        iconset = Path(tmp) / f"{name}.iconset"
+        iconset.mkdir()
+        for size in (16, 32, 128, 256, 512):
+            for k in (1, 2):
+                n = size * k
+                img.resize((n, n), Image.Resampling.LANCZOS).save(iconset / f"icon_{size}x{size}{'@2x' if k == 2 else ''}.png")
+        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
+    return out
+
+
+def main(names: list[str]) -> None:
+    for name in names or list(ICONS):
+        img = ICONS[name]().resize((1024, 1024), Image.Resampling.LANCZOS)
+        print(write_icns(name, img).name)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

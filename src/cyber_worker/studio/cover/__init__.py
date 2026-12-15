@@ -4,6 +4,9 @@
   单独的桌面空间，那时后台打开的程序读不到窗口，助手搬不动它；盖满屏幕的普通窗口没有这个问题。
 - 直播场景窗口（scene.swift）：放在一块专用虚拟屏上的只读页面（同 OBS 的浏览器源），录像和推流抓这块屏。
 - 后台网页（headless.swift）：macOS 外壳，看不见的网页里跑共用脚本（找视频 sniff.js、读标题 page_title.js），按行报回来。
+- 按进程抓声音（audio_tap.swift）：录像、推流要带上某个程序的声音（投屏的手机）。录系统声音的权限只给带用途说明的
+  应用，所以它是个 .app、由系统启动，声音写进命名管道。
+- 黑屏（blackout.swift）：把所有屏幕调成全黑（伽马曲线清零，屏幕其实开着，录屏照常），有真实的鼠标、键盘输入就亮回来。
 - 助手的浏览器（browser.swift）：助手打开网页用的独立浏览器（不碰用户的浏览器；记住登录，不留网页）。界面（标签条、地址栏）
   是各平台共用的 browser/chrome.html，外壳只管窗口和每个标签页的网页组件。
 """
@@ -36,13 +39,24 @@ class Helper:
     bundle: str
     title: str
     resources: tuple[Path, ...] = ()  # 一起放进 Contents/Resources 的文件（各平台共用的网页界面）
+    audio_use: str = ""  # 要录系统声音：系统问权限时给用户看的用途（Info.plist NSAudioCaptureUsageDescription）
+    icon: Path | None = None  # 程序图标（.icns，icons/ 下；画法见同名的 make_ 脚本）
 
 
-COVER = Helper(HERE / "cover.swift", "赛博打工人全屏.app", "cover", "com.cyberworker.cover", "赛博打工人全屏")
-SCENE = Helper(HERE / "scene.swift", "赛博打工人直播画面.app", "scene", "com.cyberworker.scene", "赛博打工人直播画面")
-HEADLESS = Helper(HERE / "headless.swift", headless.APP, headless.EXE, "com.cyberworker.headless", "赛博打工人后台网页")
+COVER = Helper(HERE / "cover.swift", "赛博打工人全屏.app", "cover", "com.cyberworker.cover", "赛博打工人全屏",
+               icon=HERE / "icons" / "cover.icns")
+SCENE = Helper(HERE / "scene.swift", "赛博打工人直播画面.app", "scene", "com.cyberworker.scene", "赛博打工人直播画面",
+               icon=HERE / "icons" / "scene.icns")
+SHARED_SHIM = HERE.parent.parent / "flow" / "netcap" / "shared_worker_shim.js"
+HEADLESS = Helper(HERE / "headless.swift", headless.APP, headless.EXE, "com.cyberworker.headless", "赛博打工人后台网页",
+                  (SHARED_SHIM,), icon=HERE / "icons" / "headless.icns")
+AUDIO_TAP = Helper(HERE / "audio_tap.swift", "赛博打工人录音.app", "audiotap", "com.cyberworker.audiotap", "赛博打工人录音",
+                   audio_use="录像和直播里要带上手机投屏等程序自己的声音", icon=HERE / "icons" / "audio_tap.icns")
+BLACKOUT = Helper(HERE / "blackout.swift", "赛博打工人黑屏.app", "blackout", "com.cyberworker.blackout", "赛博打工人黑屏",
+                  icon=HERE / "icons" / "blackout.icns")
 BROWSER = Helper(HERE / "browser.swift", "浏览器.app", "browser", "com.cyberworker.browser", "浏览器",
-                 (HERE / "browser" / "chrome.html", HERE.parent.parent / "flow" / "media" / "sniff.js"))
+                 (HERE / "browser" / "chrome.html", HERE.parent.parent / "flow" / "media" / "sniff.js", SHARED_SHIM),
+                 icon=HERE / "icons" / "browser.icns")
 
 _building = threading.Lock()
 
@@ -51,20 +65,27 @@ def app_path(user_data: Path, helper: Helper = COVER) -> Path:
     return user_data / "bin" / helper.app_name
 
 
+# 网页内容不走系统的 ATS 检查（浏览器都这么设）：不然抓包代理签的证书即使网页窗口自己信了，系统也照样拒
+ATS = {"NSAllowsLocalNetworking": True, "NSAllowsArbitraryLoadsInWebContent": True}
+
+
 def _source_hash(helper: Helper) -> str:
-    """源码和要放进去的文件一起算：哪个变了都重编。"""
-    h = hashlib.sha256(helper.source.read_bytes())
-    for f in helper.resources:
+    """源码、要放进去的文件和 ATS 设定一起算：哪个变了都重编。"""
+    h = hashlib.sha256(helper.source.read_bytes() + repr(sorted(ATS.items())).encode() + helper.audio_use.encode())
+    for f in (*helper.resources, *([helper.icon] if helper.icon else [])):
         h.update(f.read_bytes())
     return h.hexdigest()[:16]
 
 
 def _plist(helper: Helper) -> bytes:
-    return plistlib.dumps({
+    extra = {"NSAudioCaptureUsageDescription": helper.audio_use} if helper.audio_use else {}
+    if helper.icon:
+        extra["CFBundleIconFile"] = helper.icon.stem
+    return plistlib.dumps({**extra,
         "CFBundleDisplayName": helper.title, "CFBundleName": helper.title, "CFBundleExecutable": helper.exe,
         "CFBundleIdentifier": helper.bundle, "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0",
         "LSMinimumSystemVersion": "12.0", "NSHighResolutionCapable": True, "LSUIElement": True,
-        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "NSAppTransportSecurity": ATS,
         "CWSourceHash": _source_hash(helper),
     })
 
@@ -94,9 +115,10 @@ def install(user_data: Path, helper: Helper = COVER) -> bool:
                 subprocess.run(["swiftc", "-O", str(helper.source), "-o", str(app / "Contents/MacOS" / helper.exe)],
                                capture_output=True, timeout=COMPILE_TIMEOUT, check=True)
                 (app / "Contents/Info.plist").write_bytes(_plist(helper))
-                if helper.resources:
+                files = (*helper.resources, *([helper.icon] if helper.icon else []))
+                if files:
                     (app / "Contents/Resources").mkdir()
-                    for f in helper.resources:
+                    for f in files:
                         shutil.copyfile(f, app / "Contents/Resources" / f.name)
                 subprocess.run(["codesign", "--force", "--sign", "-", str(app)],
                                capture_output=True, timeout=60, check=True)
@@ -130,15 +152,55 @@ def cover_open(user_data: Path) -> bool:
     """全屏窗口还开着没有（用 open 打开的，工作室手里没有它的进程：按可执行文件的路径找）。"""
     if sys.platform != "darwin":
         return False
-    exe = app_path(user_data) / "Contents/MacOS" / COVER.exe
+    return _running(user_data, COVER)
+
+
+def _exe(user_data: Path, helper: Helper) -> Path:
+    return app_path(user_data, helper) / "Contents/MacOS" / helper.exe
+
+
+def _running(user_data: Path, helper: Helper) -> bool:
     try:
-        return subprocess.run(["pgrep", "-f", str(exe)], capture_output=True, timeout=3).returncode == 0
+        return subprocess.run(["pgrep", "-f", str(_exe(user_data, helper))], capture_output=True,
+                              timeout=3).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
+def blackout_on(user_data: Path) -> bool:
+    """黑屏（已经黑着就不再开一个）。还没编好：后台开始编，这次返回 False。"""
+    if sys.platform != "darwin":
+        return False
+    if _running(user_data, BLACKOUT):
+        return True
+    if not ready(user_data, BLACKOUT):
+        threading.Thread(target=install, args=(user_data, BLACKOUT), daemon=True).start()
+        return False
+    try:
+        subprocess.run(["open", "-n", "-g", str(app_path(user_data, BLACKOUT))], capture_output=True, timeout=10,
+                       check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def blackout_running(user_data: Path) -> bool:
+    return sys.platform == "darwin" and _running(user_data, BLACKOUT)
+
+
+def blackout_off(user_data: Path) -> bool:
+    """亮回来：让黑屏程序自己恢复再退出（SIGTERM）。本来就没黑返回 False。"""
+    if not blackout_running(user_data):
+        return False
+    try:
+        subprocess.run(["pkill", "-TERM", "-f", str(_exe(user_data, BLACKOUT))], capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def install_all(user_data: Path) -> None:
-    for helper in (COVER, SCENE, HEADLESS, BROWSER):
+    for helper in (COVER, SCENE, HEADLESS, BROWSER, AUDIO_TAP, BLACKOUT):
         install(user_data, helper)
 
 

@@ -77,6 +77,19 @@ def test_task_recording_has_no_round_and_can_be_discarded(tmp_path):
     assert not rec.recording and not list(tmp_path.rglob("*.*"))
 
 
+def test_a_finished_task_recording_is_named_after_its_goal(tmp_path):
+    clock = Clock()
+    rec = RoundRecorder(tmp_path, VideoSpec(64, 48, fps=10), clock=clock, now=lambda: dt.datetime(2026, 11, 16, 9, 0, 1))
+    rec.start("打开把2", None, "打开 http://… 从第 1 关一直过到第 23 关")
+    for _ in range(3):
+        rec.push(np.zeros((48, 64, 3), np.uint8))
+        clock.t += 0.1
+    path = rec.end(title="从第1关过到第23关")
+    assert path.name == "从第1关过到第23关-090001.mp4"
+    assert sorted(f.name for f in path.parent.iterdir()) == [
+        "从第1关过到第23关-090001.jpg", "从第1关过到第23关-090001.json", "从第1关过到第23关-090001.mp4"]
+
+
 def _video(day_dir, name, size, mtime):
     day_dir.mkdir(parents=True, exist_ok=True)
     v = day_dir / f"{name}.mp4"

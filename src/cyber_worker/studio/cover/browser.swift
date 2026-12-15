@@ -5,12 +5,77 @@
 // 网址由工作室用 `open -g -a 本程序 网址` 交过来（application(_:open:)），在新标签页打开（当前是空白页就用它）。
 // 下载（WKDownload）：网页发起的下载（附件、download 属性、本地生成的文件、表单返回的文件）都接住，
 // 每个存进 user_data/downloads/.inbox/<编号>/，开始、进度、完成、失败按行写进 .inbox/events.jsonl，工作室读了再挪到该放的地方。
+// 抓包：走工作室的本机代理（只给这个浏览器设，不改系统代理），只额外信工作室的根证书；工作室关了就直连。
 // 嗅探：每个标签页放进共用的找视频脚本（sniff.js，只看不动），网络请求、接口回答、网页里出现的视频地址也写进同一份记录（op: found）。
 import Cocoa
+import Network
 import WebKit
 
 let SAFARI_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 let CHROME_HEIGHT: CGFloat = 78  // 标签条 38 + 工具栏 40（chrome.html 里的高度）
+
+// ---------- 抓包（docs/network-capture.md）：走工作室的本机代理，只额外信它那张根证书（不装进系统） ----------
+// 工作室开着时写 user_data/netcap/proxy.json {port, ca}；端口连得上才用，连不上直连（工作室没开时网页照常能用）。
+let CAPTURE_FILE = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+  .appendingPathComponent("netcap/proxy.json")
+var captureAnchor: SecCertificate?
+var capturePort = 0
+
+func portOpen(_ port: Int) -> Bool {
+  let fd = socket(AF_INET, SOCK_STREAM, 0)
+  guard fd >= 0 else { return false }
+  defer { close(fd) }
+  var addr = sockaddr_in()
+  addr.sin_family = sa_family_t(AF_INET)
+  addr.sin_port = in_port_t(UInt16(port).bigEndian)
+  addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+  return withUnsafePointer(to: &addr) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
+  }
+}
+
+// 现在该用的代理端口（0 = 直连），顺带读好根证书
+func captureSettings() -> Int {
+  guard let data = try? Data(contentsOf: CAPTURE_FILE),
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let port = obj["port"] as? Int, port > 0, portOpen(port) else { return 0 }
+  if let path = obj["ca"] as? String, let pem = try? String(contentsOfFile: path, encoding: .utf8) {
+    let b64 = pem.components(separatedBy: "\n").filter { !$0.hasPrefix("-----") }.joined()
+    if let der = Data(base64Encoded: b64) { captureAnchor = SecCertificateCreateWithData(nil, der as CFData) }
+  }
+  return captureAnchor == nil ? 0 : port
+}
+
+// 给这份网页数据设上 / 去掉代理；返回用的端口
+@discardableResult
+func applyCapture(_ store: WKWebsiteDataStore) -> Int {
+  let port = captureSettings()
+  if #available(macOS 14.0, *) {
+    if port != capturePort {
+      store.proxyConfigurations = port > 0
+        ? [ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!))]
+        : []
+    }
+    capturePort = port
+    return port
+  }
+  return 0
+}
+
+// 证书检查：系统照常认；另外认我们的根证书签的（只在走代理时）
+func captureTrust(_ c: URLAuthenticationChallenge,
+                  _ done: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+  guard c.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        let trust = c.protectionSpace.serverTrust, capturePort > 0, let anchor = captureAnchor else {
+    done(.performDefaultHandling, nil); return
+  }
+  SecTrustSetAnchorCertificates(trust, [anchor] as CFArray)
+  SecTrustSetAnchorCertificatesOnly(trust, false)
+  var err: CFError?
+  if SecTrustEvaluateWithError(trust, &err) { done(.useCredential, URLCredential(trust: trust)) } else {
+    done(.cancelAuthenticationChallenge, nil)
+  }
+}
 
 final class Tab {
   let id: String
@@ -24,6 +89,8 @@ let INBOX = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathCo
   .appendingPathComponent("downloads/.inbox", isDirectory: true)
 let PROGRESS_GAP = 0.5  // 进度最多每这么多秒报一次
 let SNIFF = (Bundle.main.url(forResource: "sniff", withExtension: "js")).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+let SHARED_SHIM = Bundle.main.url(forResource: "shared_worker_shim", withExtension: "js")
+  .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
 final class Fetch {
   let id: String
@@ -77,6 +144,11 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
       parts.queryItems = [URLQueryItem(name: "os", value: "mac")]
       chrome.loadFileURL(parts.url!, allowingReadAccessTo: page.deletingLastPathComponent())
     }
+    applyCapture(store)
+    Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in  // 工作室重启、关了：跟着换
+      guard let self else { return }
+      applyCapture(self.store)
+    }
     window.center()
     window.orderFront(nil)
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.shortcut(e) ?? e }
@@ -93,7 +165,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     pages.forEach { openExternal($0) }
   }
 
-  // 工作室发来的指令：cwbrowser://lent?back=…（交给你操作了）、cwbrowser://returned（交还了）
+  // 工作室发来的指令：cwbrowser://lent?back=…（交给你操作了）、cwbrowser://returned（交还了）、cwbrowser://tidy（收拾标签页）
   func order(_ url: URL) {
     switch url.host {
     case "lent":
@@ -108,6 +180,8 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
       if let s = q?.first(where: { $0.name == "url" })?.value, let target = URL(string: s), let web = active?.web ?? tabs.first?.web {
         web.startDownload(using: URLRequest(url: target)) { [weak self] d in self?.adopt(d) }
       }
+    case "tidy":  // 一件事做完：只留正在看的那一页，别的标签页关掉（不然越积越多，后台的视频还在放、拖慢新网页）
+      tabs.filter { $0 !== active }.forEach { close($0) }
     case "download-stop":
       let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value
       if let f = fetches.first(where: { $0.id == id }) { f.download.cancel { _ in } }
@@ -141,6 +215,9 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
       cfg.userContentController.add(self, name: "cw")
       cfg.userContentController.addUserScript(WKUserScript(source: "window.__cwSniffBrowser = true;\n" + sniff,
                                                            injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
+    if capturePort > 0, let shim = SHARED_SHIM {  // 走抓包代理：子框架的共享后台脚本换成普通的，不然证书被拒
+      cfg.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
     let web = WKWebView(frame: area.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]
@@ -308,6 +385,11 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     let stopped = (e as NSError).code == NSURLErrorCancelled
     if !f.refused { note(["op": stopped ? "stopped" : "fail", "id": f.id, "error": e.localizedDescription]) }
     fetches.removeAll { $0 === f }
+  }
+
+  func webView(_ w: WKWebView, didReceive c: URLAuthenticationChallenge,
+               completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    captureTrust(c, completionHandler)
   }
 
   // 网页自己关自己（window.close）：关这个标签页

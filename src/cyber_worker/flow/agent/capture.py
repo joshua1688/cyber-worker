@@ -27,6 +27,7 @@ FRAME_GAP = 1 / 25  # 两帧之间至少隔多久
 CAP_CPS = 40     # 页面字幕每秒打几个字（assistant.js 的 CAP_CPS）：录像结尾等它打完
 
 
+SOUND_TICK = 1.0  # 秒：收声的程序名单多久对一次屏幕
 TAIL_HOLD = 3.0  # 字幕打完再多录几秒
 
 
@@ -62,6 +63,60 @@ class CaptureMixin:
         if capture is not None:
             run.capture, run.recorded = capture, time.monotonic()
             capture.start(self._w.short or short_of(run.text), None, record_title(run.text, self._w.title))
+            self._program_sound()
+
+    def _program_sound(self) -> None:
+        """这个帮手屏幕上的程序（正在用的、借来的、投屏的设备）放的声音送进它的录像和推流：连浏览器放网页声音的
+        辅助进程一起收。开始录像、开程序、借窗口时都叫一下：已经在收就不再开，名单每 SOUND_TICK 秒跟着屏幕换。
+        抓不了（没有录系统声音的权限、不是 macOS）就只有画面。"""
+        me, driver = self._w, self._w.driver
+        shown = getattr(driver, "shown_pids", None)
+        if me.sound is not None or shown is None:
+            return
+        run = me.run
+        if (run is None or run.capture is None) and not self.audio.active:  # 没在录也没在推流：没人听
+            return
+
+        def heard(at, pcm) -> None:
+            now = me.run.capture if me.run is not None else None
+            if now is not None:
+                now.audio(at, pcm)
+            self.audio.push(at, pcm)
+
+        def names() -> set[int]:
+            try:
+                return set(shown()) - me.own_sound   # 游戏那条路自己在收的不重复收
+            except Exception:  # noqa: BLE001 —— 程序刚关掉之类：这一轮当没有
+                return set()
+
+        tap = self._process_sound(names(), heard)
+        if tap is None:
+            return
+        me.sound = tap
+
+        def follow() -> None:
+            while me.sound is tap:
+                time.sleep(SOUND_TICK)
+                tap.follow(names())
+
+        threading.Thread(target=follow, daemon=True, name="program-sound").start()
+
+    def _process_sound(self, pids, on_audio):
+        """按程序抓（命令行程序也行、网页的辅助进程也收）；辅助应用没装好、抓不了就没有声音。"""
+        if sys.platform != "darwin" or self.audio_tap_app is None:
+            return None
+        from cyber_worker.flow.io.mac.process_audio import ProcessAudioTap
+        tap = ProcessAudioTap(self.audio_tap_app, pids, on_audio)
+        if tap.start():
+            return tap
+        print(f"没抓到程序的声音：{tap.error}", file=sys.stderr)
+        return None
+
+    def _quiet_programs(self) -> None:
+        sound, self._w.sound = self._w.sound, None
+        if sound is not None:
+            with suppress(Exception):
+                sound.stop()
 
     def _tail(self, capture, reason: str | None, answer: str, held: dict | None, title: str = "",
               trace: tuple[dict, list] | None = None) -> None:

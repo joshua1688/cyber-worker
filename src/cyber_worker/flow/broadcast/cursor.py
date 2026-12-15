@@ -169,7 +169,7 @@ class CursorTrack:
             at = o.get("t") if isinstance(o.get("t"), float) and now - 1.0 <= o["t"] <= now + AHEAD else now + n * gap
             made = self._sound(o.get("kind", "click"), at, label=o.get("label", ""), text=o.get("text", ""),
                                dy=int(o.get("dy") or 0) or (0 if o.get("dx") else 3), dx=int(o.get("dx") or 0),
-                               button=o.get("button") or "left")
+                               button=o.get("button") or "left", count=int(o.get("count") or 1))
             out += [(t, w * YOU_GAIN) for t, w in made] if o.get("you") else made
         return out
 
@@ -467,7 +467,7 @@ def _ripple(put, x: float, y: float, t: float, s: float, color=CLICK_COLOR, doub
 
 
 def _press(put, pts: list, pr: dict, s: float) -> None:
-    """按住：挪开了是拖动（起点一个点、沿路的线、末端一个圈），原地是长按（淡淡一圈 + 一秒一圈的进度弧 + 中心点）。"""
+    """按住：挪开了是拖动（起点一个点、沿路的线、末端一个圈），原地是长按（淡淡一圈 + 一秒转满的进度弧，满了停着 + 中心点）。"""
     color, a = tuple(pr["color"]), max(0.0, float(pr["a"]))
     (x0, y0), (x1, y1) = pts[0], pts[-1]
     if pr["dragged"] and len(pts) > 1:
@@ -479,7 +479,7 @@ def _press(put, pts: list, pr: dict, s: float) -> None:
         return
     r = 16 * s
     put(_ring(x0, y0, r, 2 * s, (*color, int(255 * 0.35 * a))))
-    turn = 360 * (pr["held"] % 1.0) if pr["held"] < 30 else 360
+    turn = 360 * min(1.0, pr["held"])
     box = (x0 - r - 2 * s, y0 - r - 2 * s, x0 + r + 2 * s, y0 + r + 2 * s)
     put(lambda g: g.arc(box, -90, -90 + max(2.0, turn), fill=(*color, int(255 * a)), width=max(1, round(4 * s))))
     put(_dot(x0, y0, 5 * s, (*color, int(255 * a))))

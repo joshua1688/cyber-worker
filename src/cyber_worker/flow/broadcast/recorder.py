@@ -26,6 +26,24 @@ def _safe(name: str) -> str:
 
 
 
+NAME_MAX = 40  # 录像文件名里的任务目标最多几个字
+
+
+def named_after(path: Path, title: str) -> Path:
+    """录像连同旁边的 .json / .jpg 改名成「任务目标-时分秒」（时分秒照旧，同一天按时间排）；重名加 -2。"""
+    stamp = path.stem.rsplit("-", 1)[-1]
+    base = _safe(title)[:NAME_MAX].strip("_") or path.stem.rsplit("-", 1)[0]
+    new, n = path.with_name(f"{base}-{stamp}.mp4"), 2
+    if new == path:
+        return path
+    while any(new.with_suffix(s).exists() for s in (".mp4", ".json", ".jpg")):
+        new, n = path.with_name(f"{base}-{stamp}-{n}.mp4"), n + 1
+    for s in (".mp4", ".json", ".jpg"):
+        if path.with_suffix(s).exists():
+            path.with_suffix(s).rename(new.with_suffix(s))
+    return new
+
+
 def top_marks(marks: list[dict], keep: int = MAX_MARKS) -> list[dict]:
     """一局只留最精彩的几个（按时间顺序返回）。"""
     rank = {"best": 1000, "big": 500}
@@ -132,7 +150,7 @@ class RoundRecorder:
         """不要这一段了：关掉并删掉已经写的文件。"""
         if not self.writer:
             return
-        self.writer.close()
+        self.writer.close(keep=False)
         self.writer = None
         for s in (".mp4", ".json", ".jpg"):
             self.path.with_suffix(s).unlink(missing_ok=True)
@@ -157,4 +175,6 @@ class RoundRecorder:
             for s in (".mp4", ".json", ".jpg"):
                 self.path.with_suffix(s).unlink(missing_ok=True)
             return None
+        if title and self.meta.get("round") is None:  # 一件事的录像：文件名用任务目标，不用开始时先起的短名
+            self.path = named_after(self.path, title)
         return self.path
