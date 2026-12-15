@@ -7,9 +7,16 @@ license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "av==18.1.0",
+    "brotli>=1.2.1",
+    "certifi>=2024.2",
+    "claude-agent-sdk>=0.2.191",
+    "cryptography>=42",
     "dingtalk-stream>=0.24.3",
     "fastapi>=0.110",
+    "jsonschema>=4",
     "lark-oapi>=1.7.5",
+    "mcp>=2.3",
+    "msgpack>=1.2.4",
     "numpy>=1.26",
     "onnxruntime>=1.20",
     "opencv-python-headless>=4.13,<4.14",  # 4.14 和 5.0 的 cv2.resize 在某些尺寸会把进程搞崩（1031×1027 → 1024×1024 实测），4.13 / 5.1 没有
@@ -19,11 +26,17 @@ dependencies = [
     "pynput>=1.8",
     "pyobjc-framework-coremedia>=13.0 ; sys_platform == 'darwin'",
     "pyobjc-framework-screencapturekit>=13.0 ; sys_platform == 'darwin'",
+    "pypinyin>=0.55.0",
     "pyyaml>=6.0",
+    "rapidfuzz>=3.14.7",
     "rapidocr>=3.10",
     "sherpa-onnx>=1.10",
     "sounddevice>=0.5 ; sys_platform == 'darwin'",
+    "torch>=2.15",
+    "torchvision>=0.29.2",
+    "transformers>=5.23",
     "uvicorn[standard]>=0.29",
+    "websockets>=13",
 ]
 
 [project.scripts]
@@ -82,7 +95,6 @@ module = [
     "cyber_worker.engine.cite",
     "cyber_worker.engine.coordinator",
     "cyber_worker.engine.extract",
-    "cyber_worker.engine.humanize",
     "cyber_worker.engine.memory",
     "cyber_worker.engine.notify",
     "cyber_worker.engine.passages",

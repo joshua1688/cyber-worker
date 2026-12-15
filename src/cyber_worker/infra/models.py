@@ -16,6 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from cyber_worker.engine.units import file_size
+
 HOSTS = ("https://huggingface.co", "https://hf-mirror.com")  # 国外、国内各一个：先探一下哪个快，快的先用，另一个备用
 TIMEOUT = 60
 PROBE = 5  # 秒：开下之前同时探各个地址，最多等这么久
@@ -57,6 +59,7 @@ _SENSE = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 _CLIP = "Xenova/clip-vit-base-patch32"
 _BGE = "Xenova/bge-small-zh-v1.5"
 _VOICE = "csukuangfj/speaker-embedding-models"
+_SAM = "jetjodh/sam3"  # 和官方 facebook/sam3 同一份文件，不用申请
 _DINO = "onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX"
 MODELS = {m.key: m for m in (
     Model("speech", "语音识别", "把视频里说的话转成文字", (
@@ -77,6 +80,11 @@ MODELS = {m.key: m for m in (
     Model("bge", "按意思找", "聊天时按意思挑表情包", (
         File("tokenizer.json", 439_125, _hf(_BGE, "tokenizer.json")),
         File("onnx/model_quantized.onnx", 24_010_842, _hf(_BGE, "onnx/model_quantized.onnx")))),
+    Model("sam3", "认整体", "认出画面上一样东西的完整轮廓", tuple(
+        File(n, size, _hf(_SAM, n)) for n, size in (
+            ("config.json", 25_843), ("processor_config.json", 1_712), ("tokenizer.json", 3_642_073),
+            ("tokenizer_config.json", 799), ("special_tokens_map.json", 588), ("vocab.json", 862_328),
+            ("merges.txt", 524_619), ("model.safetensors", 3_439_938_512)))),
     Model("dino", "以图搜图", "看出两张图是不是同样的内容", (
         File("onnx/model.onnx", 137_969, _ms(_DINO, "onnx/model.onnx")),
         File("onnx/model.onnx_data", 86_347_776, _ms(_DINO, "onnx/model.onnx_data")))),
@@ -98,7 +106,7 @@ def missing(root: Path, keys) -> list[Model]:
 
 
 def mb(size: int) -> str:
-    return f"{max(1, round(size / 1_000_000))} MB"
+    return file_size(size)
 
 
 def download(root: Path, key: str, progress: Callable[[int, int], None] = lambda got, total: None,

@@ -13,6 +13,24 @@ from cyber_worker.infra import models
 TINY = models.Model("bge", "按意思找", "聊天时按意思挑表情包", (models.File("m.bin", 8, ("x",)),))
 
 
+class _Packs:
+    """资源包都装好了（测的是模型那部分；资源包自己的测试在 tests/infra/test_resources.py）。"""
+    def status(self, keys):
+        return {"state": "ok", "size": 0}
+
+    def start(self, keys): ...
+    def cancel(self, keys): ...
+    def remove(self, keys): ...
+
+    def used(self):
+        return 0
+
+
+@pytest.fixture(autouse=True)
+def installed_packs(client):  # noqa: F811
+    client.app.state.studio.packs = _Packs()
+
+
 @pytest.fixture
 def slow(monkeypatch):
     """下载要等 gate 放行；calls 记下真下了几次。"""
@@ -50,7 +68,8 @@ def wait(c, want, fid="stickers"):
 
 def test_features_are_listed_without_model_names(client):  # noqa: F811
     got = client.get("/api/models").json()
-    assert [f["title"] for f in got["features"]] == ["视频分析", "以图搜图", "文字搜图", "聊天发表情包"]
+    assert [f["title"] for f in got["features"]] == [
+        "视频分析", "语音识别", "认整体", "以图搜图", "文字搜图", "发表情包", "移动设备"]
     assert all(f["state"] == "no" and f["size"] > 0 for f in got["features"])
 
 
@@ -99,7 +118,26 @@ def test_stickers_ask_to_download_only_once(tmp_path, monkeypatch):
     from cyber_worker.studio.wiring import stickers
     monkeypatch.setattr(stickers, "offered", lambda emoji: True)
     kit = stickers.StickerKit(SimpleNamespace(user_data=tmp_path, persona_store=None))
-    assert not kit.ask_first()  # 没有表情包库：不问
+    assert kit.ask_first() and not kit.ask_first()  # 表情包图片（资源包）和模型都没有：第一次问，之后不再问
     (tmp_path / "stickers").mkdir()
     (tmp_path / "stickers" / "index.json").write_text("[]")
-    assert kit.ask_first() and not kit.ask_first()  # 第一次问，之后不再问
+    monkeypatch.setattr(stickers.models, "ready", lambda root, key: True)
+    (tmp_path / stickers.StickerKit.ASKED).unlink()
+    assert not kit.ask_first()  # 图片和模型都有了：不问
+
+
+def test_video_row_counts_only_its_own_size_and_shares_speech(client, monkeypatch):  # noqa: F811
+    for key in ("shots", "speech", "speakers"):
+        size = 8 if key == "speech" else 2
+        monkeypatch.setitem(models.MODELS, key, models.Model(key, key, key, (models.File("m.bin", size, ("x",)),)))
+    root = client.app.state.studio.models.root
+    for key in ("shots", "speech", "speakers"):
+        d = models.folder(root, key)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "m.bin").write_bytes(b"x" * models.MODELS[key].size)
+    v = state(client, "video")
+    assert v["state"] == "ok" and v["size"] == 4  # 分镜 + 分说话人，语音识别算在它自己那一行
+    assert client.delete("/api/models/speech").status_code == 200  # 共用的也能删
+    assert state(client, "video")["state"] == "no"  # 缺了语音识别：视频分析要再点下载补上
+    assert client.delete("/api/models/video").status_code == 200
+    assert not models.ready(root, "shots")

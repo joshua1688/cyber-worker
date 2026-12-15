@@ -12,7 +12,7 @@ def test_a_model_is_ready_only_when_every_file_has_the_right_size(tmp_path):
     with open(f, "r+b") as h:
         h.truncate(shots.files[0].size)
     assert models.ready(tmp_path, "shots") and models.missing(tmp_path, ["shots"]) == []
-    assert models.mb(shots.size) == "31 MB"
+    assert models.mb(shots.size) == "30 MB"
 
 
 def test_the_dino_model_comes_from_modelscope_first_and_is_not_used_before_it_is_downloaded(tmp_path):
@@ -24,3 +24,9 @@ def test_the_dino_model_comes_from_modelscope_first_and_is_not_used_before_it_is
     assert all(f.urls[0].startswith("https://modelscope.cn/") and len(f.urls) == 3 for f in m.files)
     with pytest.raises(EmbedUnavailable, match="还没下载"):
         Dino(tmp_path / "dino").arrays([])
+
+
+def test_file_size_unit_follows_the_size():
+    from cyber_worker.engine.units import file_size
+    assert [file_size(n) for n in (500, 2048, 404 << 20, 3_444_996_474, 1023.7 * (1 << 20), 12 << 30)] == \
+        ["500 B", "2 KB", "404 MB", "3.2 GB", "1 GB", "12 GB"]
