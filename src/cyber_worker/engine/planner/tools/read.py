@@ -32,3 +32,10 @@ def _wait_for_form(tool: str, args: dict, s: Situation) -> dict:
     if not str(args.get("text") or "").strip() and args.get("state") != "load":
         raise Rejected("wait_for 要写 text（等哪段字出现 / 消失）；等网页加载完写 state: \"load\"")
     return args
+
+
+@form("list_files", "read_file")
+def _local_file_form(tool: str, args: dict, s: Situation) -> dict:
+    if not str(args.get("path") or "").strip():
+        raise Rejected(f"{tool} 要写 path：完整路径（工具结果、清单里写着的照抄）")
+    return args

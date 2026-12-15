@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 
 import numpy as np
@@ -557,6 +558,13 @@ def test_screens_are_joined_by_their_overlap_and_same_words_are_not_merged():
     assert not live_module.merge_screen(acc, ["姐姐 晚饭吃饺子"])  # 和上一屏没有重合：中间可能漏了
 
 
+def test_yesterday_as_a_marker_also_matches_how_feeds_write_it():
+    """朋友圈不写「昨天」写「1天前」：边界写「昨天」也认得出过了今天。"""
+    m = live_module.marker("昨天")
+    assert all(m.search(t) for t in ("昨天 18:20", "1天前", "3 天前"))
+    assert not m.search("16小时前")
+
+
 def test_the_range_between_two_markers_and_which_way_time_runs():
     page = ["没有更早的消息了", "前天", "a", "昨天", "b", "b", "c", "今天", "d"]
     lines = live_module.content_lines(page)
@@ -615,3 +623,171 @@ def test_an_alarming_status_that_never_changes_while_the_screen_does_is_marked_a
     for _ in range(4):
         got = calm.mark((("e1", "密码错误"), ("e2", "登录")))
     assert "可能是旧的" not in got[0][1]  # 画面一直没变：那就是现在的状态
+
+
+def _picture_driver(rows: int = 3000, per_point: float = 2.0):
+    """从截图上认字的程序（微信这类）：控件读得到一堆字，但都是认出来的；按点滚，1 点 = per_point 像素。"""
+    content = np.random.default_rng(5).integers(0, 255, (rows, 100, 3), dtype=np.uint8)
+    driver = FakeDriver(page=(("e1", "认出来的字" * 10),))
+    top, dists = {"y": 0.0}, []
+    driver.from_picture = lambda: True
+    driver.view_height = lambda ref=None: 150.0
+    driver.capture = lambda: content[int(top["y"]):int(top["y"]) + 300]
+
+    def scroll_by(direction, points, ref=None):
+        dists.append(points)
+        moved = points * per_point * (1 if direction == "down" else -1)
+        top.update(y=max(0.0, min(top["y"] + moved, rows - 300)))
+
+    driver.scroll_by = scroll_by
+    return driver, top, dists
+
+
+def test_text_read_off_the_screen_is_read_as_one_long_shot_scrolled_by_the_visible_height():
+    driver, _top, dists = _picture_driver()
+    heights = []
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), D("read_all"), D("finish", result="好")],
+                                  driver)
+    r._read_text = lambda image: heights.append(image.shape[0]) or "张三：周六爬山"
+    r.start("看看朋友圈")
+    assert wait_end(r)["status"] == "done"
+    assert heights == [3000]  # 整页拼成一张，最后只认一次，不是每屏认一遍
+    assert dists[0] == pytest.approx(90)  # 第一下滚六成
+    assert dists[1] == pytest.approx(120)  # 量出 1 点 = 2 像素，往后每下滚看得见的八成（240 / 300 像素）
+    assert any("截长图读全部" in x and "到头了" in x for x in asked[-1]["done"])
+
+
+def test_a_range_read_stops_as_soon_as_the_end_marker_shows_up():
+    driver, _top, dists = _picture_driver()
+    strips = []
+
+    def read(image):
+        if image.shape[0] > 300:  # 最后整张认一次
+            return "张三：今天的\n李四：也是今天的\n昨天\n王五：昨天的"
+        strips.append(image.shape[0])
+        return "昨天" if len(strips) == 3 else "今天的"
+
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), D("read_all", to="昨天"),
+                                   D("finish", result="好")], driver)
+    r._read_text = read
+    r.start("看看今天的朋友圈")
+    assert wait_end(r)["status"] == "done"
+    assert dists[0] == 150 and len(dists) == 3  # 先往上翻到顶（已经在顶上：一下就知道），往下第二下就看到「昨天」：不再翻
+    done = next(x for x in asked[-1]["done"] if "按范围读" in x)
+    assert "读了 2 条" in done and "读全了" in done
+
+
+def test_reading_since_today_stops_at_the_first_older_item_however_the_app_writes_time():
+    """朋友圈不写「昨天」，写「16小时前」「1天前」：since 今天 按时间认，比今天早的那条就是尽头。"""
+    driver, _top, dists = _picture_driver()
+    strips = []
+
+    def read(image):
+        if image.shape[0] > 300:
+            return "张三：今天的\n2分钟前\n李四：也是今天的\n1天前\n王五：昨天的"
+        strips.append(image.shape[0])
+        return "1天前" if len(strips) == 3 else "2分钟前"
+
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), D("read_all", since="今天"),
+                                   D("finish", result="好")], driver)
+    r._read_text = read
+    r.start("看看今天的朋友圈")
+    assert wait_end(r)["status"] == "done"
+    assert len(dists) == 3  # 先到顶，往下第二下就看到比今天早的：不再翻
+    done = next(x for x in asked[-1]["done"] if "按范围读" in x)
+    assert "读了 3 条" in done and "读全了" in done, done
+
+
+def test_after_reading_a_long_feed_it_jumps_straight_back_to_one_item():
+    driver, top, dists = _picture_driver()
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), D("read_all"),
+                                   D("scroll_to_item", item="黄润兰"), D("finish", result="好")], driver)
+    r._read_text = lambda image: ""
+    r.read_placed = lambda image: [("张三：早", 100.0, 40.0), ("黄润兰：吃饭了\n配图", 1600.0, 80.0),
+                                   ("李四：晚安", 2800.0, 40.0)]
+    r.start("看看朋友圈")
+    assert wait_end(r)["status"] == "done"
+    assert any("滚到了「黄润兰：吃饭了」" in x for x in asked[-1]["done"])
+    assert top["y"] <= 1600 <= top["y"] + 300 - 40  # 那一条真在画面上
+    assert dists[-1] > 500  # 一下滚回去，不是一屏屏翻
+
+
+def test_a_long_feed_read_keeps_each_posts_pictures_for_the_answer(tmp_path):
+    """截长图读动态：每条的配图从长图里切下来存进图片库，编号写在那一条后面，模型能图文一起给用户看。"""
+    from cyber_worker.flow.media import captures
+
+    driver, _top, _dists = _picture_driver()
+    r, _, _, asked = agent_runner([D("create_flow", name="x", app="朋友圈", inputs={}), D("read_all"),
+                                   D("finish", result="好")], driver)
+    r.capture_dir = tmp_path
+    r._read_text = lambda image: ""
+    r.read_placed = lambda image: [("张三：早", 100.0, 40.0, ()),
+                                   ("黄润兰：吃饭了\n[图片]", 1600.0, 200.0, ((10.0, 1650.0, 60.0, 120.0),)),
+                                   ("李四：晚安", 2800.0, 40.0)]
+    r.start("看看朋友圈")
+    assert wait_end(r)["status"] == "done"
+    done = next(x for x in asked[-1]["done"] if "截长图" in x)
+    assert "存好了 1 张" in done and "\"type\": \"read\"" in done and "读到的 3 条" in done
+    seen = "\n".join(asked[-1]["viewed"]) if isinstance(asked[-1].get("viewed"), list) else str(asked[-1])
+    rel = re.search(r"黄润兰：吃饭了（配图：截图编号 (\S+?)）", seen).group(1)
+    meta = captures.meta(tmp_path, rel)
+    assert (meta["w"], meta["h"]) == (60, 120) and meta.get("from")  # 切的是那张图，带着整条动态的样子
+
+
+def test_jumping_to_something_never_read_says_to_read_first():
+    from cyber_worker.flow.agent.scroll_index import Placed, ScrollIndex
+
+    items = [Placed("黄润兰：吃饭了", 600, 40), Placed("黄润兰：又吃饭了", 900, 40), Placed("张三：早", 100, 40)]
+    index = ScrollIndex("微信", items, view=0, height=300, per_point=2.0)
+    assert index.find("黄润兰") == [0, 1] and index.find("张 三") == [2]
+    assert index.find("黄润蓝：吃饭了") == [0]  # 认字错了一个字也认得出
+    assert index.find("王五") == []
+    assert index.distance(0) == (600 - 75) / 2  # 放在看得见的四分之一处，按量好的比例换成点
+
+
+def test_controls_read_while_scrolling_keep_their_place_in_the_whole_content():
+    from cyber_worker.flow.agent.tools.places import ScreenPlaces
+
+    places = ScreenPlaces(top=100.0)
+    places.add([("e1", "张三：早"), ("e2", "李四：好")], {"e1": (0, 120, 10, 20), "e2": (0, 400, 10, 20)}.get)
+    places.add([("e2", "李四：好"), ("e3", "王五：晚安")], {"e2": (0, 150, 10, 20), "e3": (0, 450, 10, 20)}.get)  # 滚了 250
+    index = places.index("微信", 400.0, None)
+    assert [(p.text, p.top, p.ref) for p in index.items] == [("张三：早", 120, "e1"), ("李四：好", 400, "e2"),
+                                                            ("王五：晚安", 700, "e3")]
+    assert index.view == 350  # 画面顶上现在在内容的 350 处
+
+
+def test_only_the_scrolling_pane_is_stitched_when_a_side_column_stays_put():
+    from cyber_worker.flow.vision.longshot import Long
+
+    feed = np.random.default_rng(7).integers(0, 255, (1200, 300, 3), dtype=np.uint8)
+    nav = np.random.default_rng(8).integers(0, 255, (300, 100, 3), dtype=np.uint8)  # 左边的导航栏一直不动
+
+    def screen(y):
+        return np.hstack([nav, feed[y:y + 300]])
+
+    long = Long()
+    long.add(screen(0))
+    for y in (200, 400, 600):
+        long.add(screen(y))
+    assert long.gaps == 0 and long.shift == 200  # 每一下都接上了
+    assert long.span[0] >= 96 and long.image().shape == (900, long.span[1] - long.span[0], 3)  # 只拼了在滚的那一栏
+
+
+def test_a_playing_video_in_the_overlap_does_not_break_the_long_shot():
+    """朋友圈里的视频自己在播：两屏重叠里那一块换了画面，还是接得上。"""
+    from cyber_worker.flow.vision.longshot import Long
+
+    rng = np.random.default_rng(3)
+    feed = rng.integers(0, 255, (1400, 400), dtype=np.uint8)
+    video = (slice(380, 560), slice(60, 240))     # 内容里视频所在的那块
+
+    def screen(y, frame):
+        page = feed.copy()
+        page[video] = np.random.default_rng(frame).integers(0, 255, (180, 180), dtype=np.uint8)
+        return page[y:y + 400]
+
+    long = Long()
+    long.add(screen(0, 1))
+    long.add(screen(200, 2))
+    assert long.shift == 200 and long.gaps == 0

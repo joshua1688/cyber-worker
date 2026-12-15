@@ -493,6 +493,19 @@ def test_unread_thing_under_a_name_is_a_sticker_or_picture_by_size(tall, want):
     assert [(b.who, b.text) for b in said] == [("望", want)]
 
 
+def test_a_post_keeps_where_its_photos_are():
+    """动态：名字、正文、正下方的两张配图归这一条，配图的框也跟着这一条（读长内容时能切下来给用户看）。"""
+    lh = 16.0
+    avatar = Block("image", "", 14, 20, 32, 32)
+    name = Block("text", "张三", 54, 20, 30, 16)
+    text = Block("text", "今天去爬山", 54, 44, 80, 16)
+    photos = [Block("image", "[图片]", 54, 70, 90, 90), Block("image", "[图片]", 150, 70, 90, 90)]
+    said, _ = messages([name, text, *photos], [(avatar, "left")], lh)
+    assert [(b.who, b.pics) for b in said] == [("张三", ((54, 70, 90, 90), (150, 70, 90, 90)))]
+    timed, _ = messages([name, text, *photos, Block("text", "2小时前", 54, 166, 50, 14)], [(avatar, "left")], lh)
+    assert timed[0].when == "2小时前" and "2小时前" not in timed[0].text  # 时间不算内容，但要留着：读到哪停靠它
+
+
 def test_name_row_with_only_a_title_uses_the_title():
     """空白昵称：名字栏里只有一个「LV32」等级标签。标签是满底色、和字一样高的小块（气泡比字高一圈）；
     没有别的名字时拿它当名字，同一个人每次都一样。"""
@@ -660,3 +673,14 @@ def test_a_fancy_bubble_with_sentences_is_not_a_picture():
     photo[40:200, 40:460] = noise(420, 160, 5)
     assert not fancy_bubble(cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), (40, 40, 420, 160), lines)
     assert not fancy_bubble(g, (40, 40, 420, 160), lines[:1])  # 只有一行：可能是视频封面上的标题
+
+
+def test_a_photo_touching_the_window_border_is_still_a_photo():
+    """窗口边框、动态之间的分隔线是贯穿整块的直线：挨着它的照片不能和它连成一整块被丢掉。"""
+    from cyber_worker.flow.vision.read import find_images
+    crop = np.full((400, 600, 3), 30, np.uint8)
+    crop[396, :] = 200                                    # 窗口底边
+    crop[:, 596] = 200                                    # 窗口右边
+    crop[300:396, 100:220] = np.random.default_rng(1).integers(0, 255, (96, 120, 3), dtype=np.uint8)
+    got = find_images(crop, [], 1.0)
+    assert any(abs(x - 100) <= 4 and abs(w - 120) <= 8 for x, y, w, h in got), got

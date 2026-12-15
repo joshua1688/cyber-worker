@@ -39,7 +39,8 @@ CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$"
 # 「展开 2 条回复」留着：跟在那条评论后面，看得出下面还有没展开的回复
 # 内容下面的发布时间那一行（「2026-10-11 20:51」「6天前」「昨天 15:13 重庆 回复」「4月5日」）
 META = re.compile(r"^\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}|^\d+\s*(秒|分钟|小时|天|周)前"
-                  r"|^(昨天|前天|今天|刚刚)|^\d{1,2}\s*月\s*\d{1,2}\s*日|^\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}")
+                  r"|^(昨天|前天|今天|刚刚)(?=\s|\d|$)|^\d{1,2}\s*月\s*\d{1,2}\s*日|^\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}")
+# 「今天」「昨天」后面跟着空格、钟点或什么也没有才是时间：「今天去爬山」是正文
 MIN_COLUMN = 40  # 分出来的一栏至少这么宽（点），太窄的是滚动条、细边框，不算一栏
 
 
@@ -54,6 +55,11 @@ class Block:
     w: float
     h: float
     who: str | None = None  # 谁说的：名字；自己发的是「我」，私聊里没写名字的是「对方」
+    pics: tuple[tuple[float, float, float, float], ...] = ()  # 这一条里的图（x, y, w, h，和上面同一套坐标）：动态的配图
+    when: str = ""  # 这一条写的时间（「2小时前」「昨天 18:20」）：不算内容，读到哪停、什么时候发的要用
+
+
+RULE_SHARE = 0.8  # 一行（一列）这么多都是边：是一条贯穿的线
 
 
 def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float]], scale: float) -> list[tuple]:
@@ -67,6 +73,9 @@ def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float
         above = edges[top:max(top, int(ty) - 1), x0:x1]
         if above.size == 0 or above.mean() < 0.1 * 255:
             edges[max(0, int(ty) - 1):int(ty + th) + 2, max(0, x0 - 1):x1 + 2] = 0
+    # 贯穿整块的长直线（窗口边框、一条条动态之间的分隔线）不是哪张图的边：挨着它的图会和它连成一整块被丢掉
+    edges[(edges > 0).mean(axis=1) > RULE_SHARE] = 0
+    edges[:, (edges > 0).mean(axis=0) > RULE_SHARE] = 0
     edges = cv2.dilate(edges, np.ones((5, 5), np.uint8))
     contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     side, area = MIN_IMAGE * scale, crop.shape[0] * crop.shape[1]
@@ -409,6 +418,8 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
             names = row  # 名字栏里只有头衔、没写名字（空白昵称只显示「LV32」）：拿头衔当名字，每条都有名字、同一个人每次一样
         named = bool(names)
         body = [p for p in parts if p not in row] if named else parts
+        stamps = [m.group(0) for p in body if p.kind == "text" and (m := META.match(p.text.strip()))]
+        when = stamps[-1] if stamps else ""  # 发布时间在一条的最下面：正文开头写的日期（「2027年1月1日起…」）不算
         body = [p for p in body if p.kind == "image" or not META.match(p.text.strip())]  # 发布时间、点赞数那一行
         if len(body) > 1:  # 内容里单独一个字的行：引用框角上的图标认成的「不」
             body = [p for p in body if p.kind == "image" or len(p.text.strip()) > 1] or body
@@ -430,7 +441,9 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
         kind = "image" if len(body) == 1 and body[0].kind == "image" else "text"
         x, y = min(p.x for p in parts), min(p.y for p in parts)
         right, bottom = max(p.x + p.w for p in parts), max(p.y + p.h for p in parts)
-        out.append(Block(kind, "\n".join(p.text for p in body), x, y, round(right - x, 1), round(bottom - y, 1), who))
+        pics = tuple((p.x, p.y, p.w, p.h) for p in body if p.kind == "image")
+        out.append(Block(kind, "\n".join(p.text for p in body), x, y, round(right - x, 1), round(bottom - y, 1), who, pics,
+                         when))
     return out, loose
 
 

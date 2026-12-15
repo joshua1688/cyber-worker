@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from contextlib import suppress
+from pathlib import Path
 
 import numpy as np
 
@@ -25,14 +26,14 @@ from cyber_worker.flow.agent.common import (
     FIND_INLINE,
     FIND_SHOW,
     left,
-    remember_viewed,
 )
 from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
     Step,
-    marker,
 )
+from cyber_worker.flow.agent.tools.feed_pics import feed_items, pics_note, save_pics, with_pics
+from cyber_worker.flow.agent.tools.places import program_of, view_of
 from cyber_worker.flow.vision.longshot import Long
 
 _FOLD = re.compile(r"展开|点击查看|查看更多|更多回复|条回复|加载更多|下一页")
@@ -63,6 +64,24 @@ _CLOCK = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
 
 
 LONG_MAX = 40  # 截长图最多滚多少屏：再长的先交出读到的，告诉模型没读完
+
+
+SAME_SCREEN = 1.0  # 前后两屏的平均像素差不到这么多：画面没动（翻到头了）
+
+
+SHARE = 0.8  # 截长图每下滚看得见的这么多：留两成重叠好拼
+FIRST_SHARE = 0.6  # 第一下还不知道顶上、底下有多少不动的栏：滚少一点，保证接得上
+
+
+def next_distance(dist: float, shift: int | None, body: int, height: float) -> float:
+    """下一下滚多远（点）：这一下滚了 dist 点，拼图量出内容走了 shift 像素，滚动的那块高 body 像素。
+    让下一下走 SHARE 个 body；没接上（滚过头了）就少滚一些；一直在 [一成, 整块] 之间。"""
+    low, high = height * 0.1, height
+    if shift is None:
+        return max(low, dist * 0.6)
+    if shift <= 0 or body <= 0:
+        return dist
+    return max(low, min(high, dist * SHARE * body / shift))
 
 
 LONG_STILL = 1.5  # 滚完最多等这么久让画面停下来（图片、评论还在加载）
@@ -146,7 +165,8 @@ def entries(seen: dict, groups: dict) -> list[tuple[str, str]]:
         g = groups.get(ref)
         if g is None or g != last or not out:
             out.append((ref, []))
-        out[-1][1].append(text)
+        if not out[-1][1] or out[-1][1][-1] != text:  # 链接和它里面的字各读到一遍（「首页 | 首页」）：只留一个
+            out[-1][1].append(text)
         last = g
     return [(ref, " | ".join(texts)) for ref, texts in out]
 
@@ -205,11 +225,19 @@ def merge_screen(acc: list[str], screen: list[str]) -> bool:
 
 
 def between(lines: list[str], start: re.Pattern | None, stop: re.Pattern | None) -> tuple[list[str], bool, bool]:
-    """按页面顺序取两个标记中间的（不含标记那一行）：(内容, 看到了开头标记, 看到了结尾标记)。
+    """按页面顺序取两个标记中间的（不含标记那一行）：(内容, 看到了开头标记, 看到了结尾标记)。"""
+    lo, hi, a_ok, b_ok = bounds(lines, start, stop)
+    part = [t for t in lines[lo:hi] if not (start and start.search(t))]  # 这一段里同一天的其他时间标签不算内容
+    return part, a_ok, b_ok
+
+
+def bounds(lines: list[str], start: re.Pattern | None, stop: re.Pattern | None) -> tuple[int, int, bool, bool]:
+    """两个标记中间是第几行到第几行（lines[lo:hi]）、两头的标记看没看到。
     每条算在它上面最近的那个时间标签里（QQ、微信隔一阵才标一个时间）：开头标记之后、第一个结尾标记之前的都算，
     中间又出现的开头那种标签（「昨天 23:10」）不算内容。结尾标记只在开头之后找；开头后面没有、上面有的
     （新的在上面的列表）两头对调。没写的那头就是这一头的尽头。"""
-    a = next((i for i, t in enumerate(lines) if start and start.search(t)), None)
+    hits = [i for i, t in enumerate(lines) if start and start.search(t)]
+    a = (hits[-1] if getattr(start, "last", False) else hits[0]) if hits else None  # 按时间的开头：最后一条旧的之后才是要的
     b = next((i for i, t in enumerate(lines) if stop and stop.search(t) and (a is None or i > a)), None)
     if a is not None and b is None:  # 开头后面没有结尾标记：结尾在开头上面（新的在上面的列表）就两头对调
         before = [i for i, t in enumerate(lines[:a]) if stop and stop.search(t)]
@@ -219,8 +247,7 @@ def between(lines: list[str], start: re.Pattern | None, stop: re.Pattern | None)
     hi = b if b is not None else len(lines)
     if b is not None and a is None and start is not None:
         lo = hi  # 写了开头却没看到：不算读到了
-    part = [t for t in lines[lo:hi] if not (start and start.search(t))]  # 这一段里同一天的其他时间标签不算内容
-    return part, a is not None, b is not None
+    return lo, hi, a is not None, b is not None
 
 
 def range_report(part: list[str], start, stop, start_ok: bool, end_ok: bool, gaps: int) -> str:
@@ -241,6 +268,15 @@ def range_report(part: list[str], start, stop, start_ok: bool, end_ok: bool, gap
 def blind(screen) -> bool:
     """控件里几乎读不到字：这个程序的内容要靠看画面。"""
     return sum(len(text.strip()) for _, text in screen) < BLIND_CHARS
+
+
+def from_picture(driver) -> bool:
+    """当前画面是从截图上认出来的（程序读不到控件，微信这类）：每屏都要整窗认字，慢又对不齐，改截长图。"""
+    check = getattr(driver, "from_picture", None)
+    try:
+        return bool(check()) if callable(check) else False
+    except LiveError:
+        return False
 
 
 def keep_in_order(viewed: dict[str, None], lines) -> None:
@@ -510,77 +546,6 @@ class ReadTools:
         return (f"walk：按了 {' '.join(pressed)}（前进 {ahead} 下）"
                 + (f"，停下：{why}" if why else ("，到了" if to else "，按满了还没遇到岔路")) + where)
 
-    def _read_all(self, run: Run, d, driver: Driver, viewed: dict) -> str:
-        """一直读到头：先点开这一屏的「展开」「更多回复」「下一页」，没有了就滚一屏，滚不动又没有可点的就是到头了。
-        给了范围（from / to：画面上会出现的字，如「昨天」「今天」）：先翻到开头那条标记（往哪边翻看日期顺序，看不出先往上），
-        再往下读到结尾标记；两头都看到（或到了尽头）才算读全，照实说。每一屏和上一屏按重合的那段接上，同样的话不合并。"""
-        direction = "up" if str(d.args.get("direction", "")).casefold() == "up" else "down"
-        target = str(d.args.get("target", "")) or None
-        start, stop = marker(str(d.args.get("from") or "")), marker(str(d.args.get("to") or ""))
-        ranged = start is not None or stop is not None
-        step = self._begin(run, "按范围读" if ranged else "从头读到尾", d.think, "scroll")
-        if self._read_text is not None and (d.args.get("picture") or blind(driver.elements())):
-            return self._read_long(driver, viewed, "up" if ranged else direction, target, step, start, stop)
-        top = False  # 翻到过最上面（开头那头的尽头）
-        if ranged:
-            where = self._seek(run, driver, start, target)
-            if where == "lost":
-                self._touch()
-                return (f"按范围读：上下都翻到头了也没看到「{start.pattern}」，没有读。"
-                        "看看画面上这个标记实际是怎么写的（日期的写法、名字），换个写法再读")
-            top, direction = where == "top", "down"
-        opened: set[str] = set()
-        began = time.monotonic()
-        acc: list[str] = []  # 读到的每一条（同一条的字连成一行），按读的方向
-        gaps, stalls, ended = 0, 0, False
-        for _ in range(READ_ALL_MAX):
-            self._check()
-            seen = dict(driver.elements())
-            got = entries(seen, getattr(driver, "groups", dict)())
-            remember_viewed(viewed, got)
-            lines = content_lines([t for _, t in got])
-            had = len(acc)
-            if not merge_screen(acc, lines[::-1] if direction == "up" else lines) and had:
-                gaps += 1
-            self._progress(run, read_progress(len(acc), self._where(driver, direction, target), began))
-            if ranged and stop is not None and between(acc, start, stop)[2]:
-                break  # 结尾标记已经读到了
-            fold = next((r for r, t in seen.items() if _FOLD.search(t) and not _NOT_FOLD.search(t)
-                         and f"{r}{t}" not in opened), None)
-            if fold:
-                opened.add(f"{fold}{seen[fold]}")
-                try:
-                    driver.click(fold)
-                except LiveError:
-                    continue
-                self._settled(driver, seen)
-                continue
-            ref = next((r for r, t in seen.items() if target in (r, t)), None) if target else None
-            driver.scroll(direction, 5, ref)
-            if self._settled(driver, seen) and not self._wait_loading(driver):
-                stalls += 1
-                if stalls >= 2:  # 滚了两次都不动、也没在加载：到头了
-                    ended = True
-                    break
-            else:
-                stalls = 0
-        else:
-            step.think = "读了很多还没到头"
-        page = acc[::-1] if direction == "up" else acc
-        keep_in_order(viewed, page)
-        self._touch()
-        miss = f"；有 {gaps} 处前后两屏没接上，那里可能漏了" if gaps else ""
-        if not ranged:
-            self._progress(run, card_progress(f"读完了 {len(acc)} 条", pct=100))
-            if not ended:
-                return f"滚动读全部：读了 {READ_ALL_MAX} 次还没到头，内容可能一直加载不完。看过的内容见上面{miss}"
-            return (f"滚动读全部（{END_MARK}，点开了 {len(opened)} 处折叠，{COUNT_NOTE.format(n=len(acc))}{miss}）："
-                    f"看过的内容都在「这件事里看过的内容」里（按页面从上到下排），照着回答{both_ends(page)}")
-        part, a_ok, b_ok = between(page, start, stop)
-        keep_in_order(viewed, part)
-        self._progress(run, card_progress(f"读完了 {len(part)} 条", pct=100))
-        return range_report(part, start, stop, a_ok or (start is None and top), b_ok or (stop is None and ended), gaps)
-
     def _seek(self, run: Run, driver: Driver, start: re.Pattern | None, target: str | None) -> str:
         """翻到范围的开头：看到开头标记就停（found）；没写开头就翻到最上面（top）。往哪边翻看日期顺序
         （要的比画面上的早：聊天往上、新的在上面的往下），看不出先往上，到头没有再往下；都没有是 lost。"""
@@ -608,9 +573,10 @@ class ReadTools:
                     return "found"
         return "lost"
 
-    def _wait_loading(self, driver: Driver) -> bool:
-        """画面上写着「正在加载」：等它加载完（最多 LOAD_WAIT 秒）。等到了新内容 True；没在加载 False。"""
-        if not any(_LOADING.search(t) for t in dict(driver.elements()).values()):
+    def _wait_loading(self, driver: Driver, now: dict | None = None) -> bool:
+        """画面上写着「正在加载」：等它加载完（最多 LOAD_WAIT 秒）。等到了新内容 True；没在加载 False。
+        now：刚读到的这一屏（给了就不再读一遍）。"""
+        if not any(_LOADING.search(t) for t in (now if now is not None else dict(driver.elements())).values()):
             return False
         end = time.monotonic() + LOAD_WAIT
         while time.monotonic() < end:
@@ -630,45 +596,107 @@ class ReadTools:
         return None if frac is None else (1 - frac if direction == "up" else frac)
 
     def _read_long(self, driver: Driver, viewed: dict, direction: str, target: str | None, step: Step,
-                   start: re.Pattern | None = None, stop: re.Pattern | None = None) -> str:
+                   start: re.Pattern | None = None, stop: re.Pattern | None = None, run: Run | None = None) -> str:
         """控件里读不到字的：一屏一屏滚着截图，拼成一张长图，再一次认完。中间不问模型。
-        给了范围：从这里往上一直截到头（聊天记录这类，打开时在最新的那头），认完再取两个标记中间的。"""
+        每下按看得见的高度滚（留一截重叠好拼），滚了多少照拼图量出来的修正下一下。
+        给了范围：每屏只认新露出来的那一条，读的方向那头的标记一出现就停（往下读看结尾标记，往上读看开头标记）。"""
         long = Long(down=direction == "down")
-        long.add(self._still(driver))
         seen = dict(driver.elements())
         ref = next((r for r, t in seen.items() if target in (r, t)), None) if target else None
-        stalls, ended = 0, False
+        by = getattr(driver, "scroll_by", None)
+        height = view_of(driver, ref) if by is not None else 0.0
+        first = self._still(driver)
+        if direction == "down" and start is None and stop is not None:  # 只写了结尾（今天的读到「昨天」）：从最上面读起
+            first = self._to_top(driver, ref, height, first)
+        long.add(first)
+        far = stop if direction == "down" else start  # 读到这个就到了这一段的尽头
+        reached = far is not None and bool(far.search(self._read_text(first)))
+        dist = height * FIRST_SHARE if height > 0 else 0.0
+        stalls, ended, rates = 0, False, []
         for _ in range(LONG_MAX):
+            if reached:
+                break
             self._check()
-            driver.scroll(direction, 5, ref)
-            if long.add(self._still(driver)):
+            if dist:
+                by(direction, dist, ref)
+            else:
+                driver.scroll(direction, 5, ref)
+            expect = round(dist * sorted(rates)[len(rates) // 2]) if dist and rates else None  # 滚了这么远，内容大概走这么多像素
+            got = long.add(self._still(driver), expect)
+            if dist:
+                if long.shift:
+                    rates.append(long.shift / dist)  # 滚 1 点内容走几个像素：跳回某一条时按它换算
+                dist = next_distance(dist, long.shift, long.body, height)
+            if got:
                 stalls = 0
+                if far is not None and long.fresh is not None:
+                    reached = bool(far.search(self._read_text(long.fresh)))
                 continue
             stalls += 1
             if stalls >= 2:  # 滚了两次都没有新内容：到头了
                 ended = True
                 break
         step.name = "截长图读到尾"
-        text = self._read_text(long.image())
-        lines = [x.strip() for x in text.splitlines() if x.strip()]
+        img = long.image()
+        saved: dict[int, list[str]] = {}
+        if self.read_placed is not None:  # 认字时连位置一起：每一条在哪记下来，之后能一下滚回去
+            placed, posts, items = [], [], []
+            for got in self.read_placed(img):
+                t, y, h = got[:3]
+                rows = [r.strip() for r in t.splitlines() if r.strip()]  # 一条几行：和只认字时一样一行一行交给模型
+                if rows:  # 一条一条记下（第几行到第几行），show 的 read 积木原样放
+                    items.append({**(got[4] if len(got) > 4 else {"text": t}), "rows": (len(placed), len(placed) + len(rows))})
+                if len(got) > 3 and got[3] and rows:  # 这一条有配图：记下它是第几行、在长图哪里
+                    posts.append((len(placed), y, h, got[3]))
+                placed += [(r, y + h * k / len(rows), h / len(rows)) for k, r in enumerate(rows)]
+            lines = [t for t, _y, _h in placed]
+            self._long_places(driver, long, img, placed, sorted(rates)[len(rates) // 2] if rates else None, target)
+            if posts:
+                with suppress(OSError, ValueError):
+                    saved = save_pics(Path(self.capture_dir or "user_data/captures"), img, posts, program_of(driver))
+                lines = with_pics(lines, saved)
+        else:
+            lines = [x.strip() for x in self._read_text(img).splitlines() if x.strip()]
         keep_in_order(viewed, lines)
         self._touch()
+        if self.read_placed is not None and run is not None:
+            run.page = None
+            run.feed = feed_items(items, lines, saved, bounds(lines, start, stop)[:2] if start or stop else None,
+                                  (start, stop))
+        note = pics_note(saved, len(run.feed) if run else 0)
         if not lines:
             return "截长图读全部：什么字也没认出来。可能这一块是图片或视频，换个地方看，或者照实说读不到"
         if start is not None or stop is not None:
             part, a_ok, b_ok = between(lines, start, stop)
             keep_in_order(viewed, part)
-            return "截长图" + range_report(part, start, stop, a_ok or (start is None and ended), b_ok or stop is None,
-                                         long.gaps) + "。字是从画面上认出来的，数字、人名拿不准就照实说"
+            here = direction == "down"  # 往下读：从现在这里读起，开头就是这里
+            report = range_report(part, start, stop, a_ok or (start is None and (ended or here)), b_ok or stop is None,
+                                  long.gaps)
+            return "截长图" + report + note + "。字是从画面上认出来的，数字、人名拿不准就照实说"
         gaps = f"，有 {long.gaps} 处没接上，那里可能漏了或重了几行" if long.gaps else ""
         if long.unsure:  # 一样的内容刷了好几屏：从画面上分不出滚了多少
             gaps += f"，有 {long.unsure} 处内容重复、接得拿不准，一共多少条可能不准（内容本身没漏）"
         if not ended:
             return (f"截长图读全部：滚了 {LONG_MAX} 屏还没到头，先读到这里（{COUNT_NOTE.format(n=len(lines))}{gaps}）。"
-                    "读到的在「这件事里看过的内容」里；回答时照实说只看了前面这些")
+                    "读到的在「这件事里看过的内容」里；回答时照实说只看了前面这些" + note)
         return (f"截长图读全部（{END_MARK}，{COUNT_NOTE.format(n=len(lines))}{gaps}）："
-                f"看过的内容都在「这件事里看过的内容」里（按页面从上到下排），照着回答{both_ends(lines)}。"
+                f"看过的内容都在「这件事里看过的内容」里（按页面从上到下排），照着回答{both_ends(lines)}{note}。"
                 "字是从画面上认出来的，数字、人名拿不准就照实说")
+
+    def _to_top(self, driver: Driver, ref: str | None, height: float, shot: np.ndarray) -> np.ndarray:
+        """往上翻到画面不再变（到顶了），返回最上面那一屏。"""
+        by = getattr(driver, "scroll_by", None)
+        for _ in range(LONG_MAX):
+            self._check()
+            if by is not None and height:
+                by("up", height, ref)
+            else:
+                driver.scroll("up", 5, ref)
+            again = self._still(driver)
+            if again.shape == shot.shape and float(np.abs(again.astype(np.int16) - shot).mean()) < SAME_SCREEN:
+                return again
+            shot = again
+        return shot
 
     def _still(self, driver: Driver) -> np.ndarray:
         """等画面停下来再截：连着两张一样才算（刚滚完还在动、图片还在加载）。等满了就用最后一张。"""

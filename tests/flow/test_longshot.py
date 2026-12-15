@@ -76,3 +76,47 @@ def test_repeating_content_is_never_lost_and_says_it_is_unsure():
     got = long.image()[HEAD:]
     assert len(got) >= len(content) and long.unsure > 0
     assert np.array_equal(got[:200], content[:200]) and np.array_equal(got[-200:], content[-200:])
+
+
+def test_photos_redrawn_a_shade_different_still_join():
+    """照片每次重画明暗差一两个色阶：还是同一个位置，不算没接上。"""
+    content = page()
+    a, b = frames(content, [0, 250])
+    b = b.copy()
+    b[HEAD:VIEW - FOOT] = np.clip(b[HEAD:VIEW - FOOT].astype(int) + 2, 0, 255).astype(np.uint8)  # 整块亮了 2 个色阶
+    long = Long()
+    long.add(a)
+    long.add(b)
+    assert long.gaps == 0 and long.shift == 250
+
+
+def test_a_plain_overlap_joins_where_the_scroll_said_it_would():
+    """重叠处几乎是空白（字很少），按图样搜不到：按滚的距离估的位置核对，对上了就接。"""
+    content = np.full((2000, W, 3), 30, np.uint8)
+    content[::37, :] = 33                    # 深色底上淡淡几条线：图样搜不出位置
+    content[1200:1300] = page(100, seed=2)  # 上一屏露出来的一条动态
+    content[1600:1700] = page(100, seed=3)  # 这一屏新露出来的一条
+    a, b = frames(content, [1150, 1430])   # 重叠的那 50 行是空白
+    plain = Long()
+    plain.add(a)
+    plain.add(b)
+    assert plain.gaps == 1                   # 不知道滚了多少：接不上
+    long = Long()
+    long.add(a)
+    long.add(b, expect=280)
+    assert long.gaps == 0 and long.shift == 280
+
+
+def test_a_video_changing_in_the_overlap_still_joins_where_the_scroll_said():
+    """重叠的那截正好是一段视频，滚的时候它在加载、换了样子：其余部分对上了就按滚的距离接上（拿不准）。"""
+    content = np.full((2000, W, 3), 30, np.uint8)
+    content[::9, :] = page(2000)[::9, :]               # 背景上零零碎碎的字
+    a, b = frames(content, [500, 780])
+    b = b.copy()
+    b[HEAD:HEAD + 50, 100:180] = page(50, seed=4)[:, :80]  # 重叠处的视频换了一帧
+    a = a.copy()
+    a[VIEW - FOOT - 50:VIEW - FOOT, 100:180] = page(50, seed=5)[:, :80]
+    long = Long()
+    long.add(a)
+    long.add(b, expect=280)
+    assert long.gaps == 0 and long.shift == 280
