@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
+from cyber_worker.flow.act import human
 from cyber_worker.flow.io.base import ScreenIO
 
 Point = tuple[float, float]
@@ -118,6 +119,21 @@ def _hold(io: ScreenIO, button: str, seconds: float, sleep, check) -> None:
         io.mouse_up(button)
 
 
+NEAR = 1.5  # 不知道东西多大时，落点在要点的位置附近浮动的标准差（点）
+NEAR_MAX = 4.0
+OFF_MAX = 0.3  # 知道多大时：偏离要点的位置不超过它宽 / 高的这么多（要点的位置可能本来就不在正中间）
+
+
+def landing(point: Point, size: tuple[float, float] | None, rng: random.Random) -> Point:
+    """这一下实际落在哪：在要点的位置附近按正态分布散开，像人每次点得都不完全一样。"""
+    def axis(at: float, length: float | None) -> float:
+        if not length:
+            return at + max(-NEAR_MAX, min(NEAR_MAX, rng.gauss(0.0, NEAR)))
+        cap = length * OFF_MAX
+        return at + max(-cap, min(cap, rng.gauss(0.0, length * human.SPREAD)))
+    return axis(point[0], size[0] if size else None), axis(point[1], size[1] if size else None)
+
+
 def click(
     io: ScreenIO,
     target: Point,
@@ -125,15 +141,16 @@ def click(
     rng: random.Random,
     sleep: Callable[[float], None],
     *,
-    jitter: float = 1.0,
+    size: tuple[float, float] | None = None,
     check: Callable[[], None] = lambda: None,
     count: int = 1,
     hold: float = 0.0,
     modifiers: Sequence[str] = (),
 ) -> None:
-    landed = (target[0] + rng.uniform(-jitter, jitter), target[1] + rng.uniform(-jitter, jitter))
+    """size：要点的那个东西多大（点）：落点在它里面按人的分布散开；不知道多大就只在附近一两点内浮动。"""
+    landed = landing(target, size, rng)
     move(io, landed, rng, sleep, check=check)
-    sleep(rng.uniform(0.05, 0.15))
+    sleep(human.settle(rng))
     with held_keys(io, modifiers):
         if hold > 0:
             check()
@@ -144,7 +161,7 @@ def click(
             io.click(button)
             if i < count - 1:
                 # 双击：原地、间隔远小于系统双击时间（Windows / macOS 默认约 0.5 秒）
-                sleep(rng.uniform(0.06, 0.12))
+                sleep(human.double_gap(rng))
 
 
 def drag(
