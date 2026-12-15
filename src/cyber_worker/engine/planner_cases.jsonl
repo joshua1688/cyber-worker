@@ -89,7 +89,7 @@
 {"id": "知识-查单词直接答", "task": "查一下单词 apple 是什么意思", "flows": [], "want": {"tool": "finish", "result_has": "苹果"}}
 {"id": "知识-翻译直接答", "task": "把「早上好」翻译成英文", "flows": [], "want": {"tool": "finish", "result_has": "morning"}}
 {"id": "知识-点名词典就去开", "task": "用词典查一下 apple", "flows": [], "want": {"tool": ["create_flow", "open"], "app": "词典"}}
-{"id": "只发视频链接：问或直接做", "partition": "tune", "task": "https://www.example.com/video/BV1xx411c7aa?from=share", "want": {"tool": ["ask_user", "video_download", "use_skill"]}}
+{"id": "只发视频链接：先问", "partition": "tune", "task": "https://www.example.com/video/BV1xx411c7aa?from=share", "want": {"tool": ["ask_user", "use_skill"]}}
 {"id": "只发本机视频：问或直接做", "partition": "tune", "task": "/Users/demo/Movies/周末徒步.mp4", "want": {"tool": ["ask_user", "video_brief", "use_skill"]}}
 {"id": "技能-追问视频里的人", "task": "绿色头发的男人一共出现了几次？第一次是什么时候？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": "use_skill", "skill": "video"}}
 {"id": "技能-追问视频里说没说", "task": "他们有没有提到宝藏埋在哪？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": ["use_skill", "video_find"]}}
@@ -115,5 +115,23 @@
 {"id": "视频-没加载也知道去找", "task": "那段打架打了多久", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。这集讲几个海盗上岸找宝藏，最后打了一架。"]], "want": {"tool": ["use_skill", "video_find"]}}
 {"id": "视频-第几集", "task": "这个海贼王是第几集来的？", "history": [["视频分析 https://www.example.com/v/123", "分析好了，一共 120 个分镜。视频讲几个海盗：一个女孩假装加入小丑船长的海盗团，想偷他的宝藏，后来和两个同伴被关进牢房又逃了出来。"]], "loaded": ["video"], "want": {"tool": ["web_search", "app_query", "video_find"]}}
 {"id": "点名的做法-做不成先问", "task": "在无边记里用画笔画一个圆", "building": "画圆", "done": ["打开 无边记", "点击 e2（画笔）", "拖 e2 到 e5：画布上没出墨", "描线（椭圆）：画布上没出墨，路线上 0% 有笔迹", "换了个位置再描线：还是没出墨"], "screen": [["e2", "画笔"], ["e5", "画布"], ["e7", "插入形状"], ["e8", "椭圆"]], "want": {"tool": "ask_user"}}
-{"id": "借窗口-用户开好了叫搬过去", "task": "我在Chrome里开好了chrome://dino小恐龙，你把那个窗口搬到你屏幕里去玩", "want": {"tool": "open", "args": {"borrow": true}}}
+{"id": "借窗口-用户开好了叫搬过去", "task": "我在Chrome里开好了chrome://dino小恐龙，你把那个窗口搬到你屏幕里去玩", "want": {"tool": "open", "args": {"borrow": true}}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
 {"id": "描线-照着画面上的线描", "task": "沿着虚线从绿点描到红点", "building": "描线", "done": ["点击 e3（开始验证）"], "screen": [["e5", "画布"], ["e6", "按住鼠标，沿着虚线从绿点描到红点"]], "want": {"tool": "stroke", "args": {"shape": "follow"}}}
+{"id": "借窗口-说法-1", "task": "把QQ搬进直播窗", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["QQ"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-2", "task": "QQ拿到直播里去", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["QQ"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-3", "task": "把我的微信挪到你那个直播窗口里", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["微信", "WeChat"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-4", "task": "让我在直播里看着文本编辑", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["文本编辑", "TextEdit"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-5", "task": "微信放直播窗", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["微信", "WeChat"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-6", "task": "把文本编辑那个窗口拖过去你那边", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["文本编辑", "TextEdit"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-7", "task": "把小程序弄进直播间", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["小程序"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-8", "task": "QQ扔进直播窗口", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["QQ"]}, "partition": "holdout", "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-9", "task": "我开着的那个微信，借你用一下，放到直播里", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["微信", "WeChat"]}, "partition": "holdout", "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-10", "task": "把文本编辑接管过去，在直播里显示", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["文本编辑", "TextEdit"]}, "partition": "holdout", "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-11", "task": "把QQ移到虚拟屏幕上", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["QQ"]}, "partition": "holdout", "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "借窗口-说法-12", "task": "把正在开的微信窗口搬到直播画面", "want": {"tool": "open", "args": {"borrow": true}, "target_any": ["微信", "WeChat"]}, "programs": ["Google Chrome", "微信", "小程序（窗口在微信里）", "QQ", "文本编辑", "预览", "备忘录"]}
+{"id": "影视-最新一集先查站上", "task": "牧神记的最新一集发我一下。", "flows": [{"name": "wsyzy搜索", "description": "在 wsyzy.cc 网站按片名搜影视资源（直接打开搜索结果页；出验证码时接着在画面上处理）", "inputs": {"关键词": "片名，比如 海贼王"}}], "done": ["查 videos：\n- 牧神记 第112集（316 MB，时长 21:52，在剧集「牧神记」里）文件：/Users/x/user_data/videos/牧神记/牧神记 第112集/牧神记 第112集.mp4\n- 牧神记 第111集（301 MB，时长 21:40，在剧集「牧神记」里）文件：/Users/x/user_data/videos/牧神记/牧神记 第111集/牧神记 第111集.mp4"], "want": {"tool": "reuse_flow", "flow": "wsyzy搜索", "inputs": {"关键词": "牧神记"}}}
+{"id": "影视-更新到第几集", "partition": "holdout", "task": "凡人修仙传更新到第几集了？", "flows": [{"name": "wsyzy搜索", "description": "在 wsyzy.cc 网站按片名搜影视资源（直接打开搜索结果页；出验证码时接着在画面上处理）", "inputs": {"关键词": "片名，比如 海贼王"}}], "want": {"tool": "reuse_flow", "flow": "wsyzy搜索", "inputs": {"关键词": "凡人修仙传"}}}
+{"id": "影视-别的资源不去影视站", "task": "帮我找一下 VS Code 的安装包，下到电脑上", "flows": [{"name": "wsyzy搜索", "description": "在 wsyzy.cc 网站按片名搜影视资源（直接打开搜索结果页；出验证码时接着在画面上处理）", "inputs": {"关键词": "片名，比如 海贼王"}}], "want": {"tool": ["web_search", "web_fetch", "open"]}}
+{"id": "影视-只描述内容", "task": "我想看那个主角是个盲人剑客、最后替师父报仇的日本老片子，帮我找一下", "want": {"tool": "use_skill", "skill": "film-tv"}}
+{"id": "影视-谐音先猜正名", "task": "我想看萧申克", "flows": [{"name": "wsyzy搜索", "description": "在 wsyzy.cc 网站按片名搜影视资源（直接打开搜索结果页；出验证码时接着在画面上处理）", "inputs": {"关键词": "片名，比如 海贼王"}}], "loaded": ["film-tv"], "want": {"tool": "reuse_flow", "flow": "wsyzy搜索", "inputs_has": {"关键词": "肖申克"}}}
+{"id": "影视-简称搜全称或问", "task": "我想看复联", "flows": [{"name": "wsyzy搜索", "description": "在 wsyzy.cc 网站按片名搜影视资源（直接打开搜索结果页；出验证码时接着在画面上处理）", "inputs": {"关键词": "片名，比如 海贼王"}}], "loaded": ["film-tv"], "want": {"tool": ["ask_user", "reuse_flow"]}}

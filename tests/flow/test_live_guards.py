@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from live_fakes import (
     D,
     FakeDriver,
@@ -130,6 +132,21 @@ def test_revisits_flag_a_position_seen_a_third_time_but_not_counters():
     assert r.after([]) == ""
 
 
+def test_revisits_with_a_picture_do_not_count_the_same_words_over_new_pictures():
+    """字一样、图换了新的（点过的格子换图）：不算回到老样子；样子也一样才算。"""
+    import numpy as np
+
+    from cyber_worker.flow.live import Revisits
+    r = Revisits()
+    words = ["请点击所有包含 钟 的图片", "验证"]
+    rng = np.random.default_rng(1)
+    pics = [np.kron(rng.integers(0, 255, (5, 8, 3), dtype=np.uint8), np.ones((40, 40, 1), np.uint8)) for _ in range(4)]
+    assert all(r.after(words, None, p) == "" for p in pics)
+    same = pics[0]
+    assert r.after(words, None, same) == ""  # 第二次
+    assert "出现过 2 次" in r.after(words, None, same)
+
+
 def test_retro_keeps_each_thought_next_to_what_happened():
     from cyber_worker.flow.live import Run, retro
     run = Run("r", "走迷宫")
@@ -152,6 +169,10 @@ def test_saying_done_while_the_screen_says_not_yet_is_sent_back():
     assert left_on_screen("占位", hud) == "还空着 10 格"  # 没说做完也是交差：核对一次
     assert left_on_screen("全部正确", ["第 3 关"]) == ""
     assert left_on_screen("我赢了", ["你赢了！一共出了 5 手", "右家还剩 5 张，左家还剩 7 张"]) == ""  # 剩的是对手的牌
+    # 游戏顶上的命、机会是剩下的本钱，不是没做完的活
+    assert left_on_screen("一共 39 块砖", ["打掉 1 块 还剩 3 条命 最高 0 第 1 局"]) == ""
+    assert left_on_screen("好了", ["还有 2 次机会", "剩余 3 条命"]) == ""
+    assert left_on_screen("好了", ["还剩 3 条命，还剩 4 块"]) == "还剩 4 块"
 
 
 def test_every_ask_is_timed_and_handed_over_when_the_task_ends():
@@ -344,3 +365,80 @@ def test_a_result_that_copies_the_pages_you_is_sent_back_once_to_say_i():
     r.start("做一下这个测试")
     st = wait_end(r)
     assert "照搬了画面上的话" in asked[-1]["done"][-1] and st["note"] == "我做完了，得分 145"
+
+
+def test_attempts_go_back_to_one_as_soon_as_the_act_made_progress():
+    """第 7 关第 2 次尝试过了，看到第 8 关时卡片就该回到 1，不等下一下动手。"""
+    from cyber_worker.flow.agent.guards.chain import Guards
+    g, done = Guards(3), []
+    g.attempts.step("drag_look", {"target": "滑块"}, done)
+    done.append("按住拖了，但「拼图块」没跟着动")
+    assert g.attempts.step("drag_look", {"target": "滑轨上的滑块"}, done) == 2
+    done.append("拖了 275, 0 点（新出现：第 8 / 23 关）")
+    g.after_look(done, ((1, "第 8 / 23 关"),), None, "拖滑块")
+    assert g.attempts.n == 1
+    assert g.attempts.step("click_look", {"target": "图片"}, done) == 1
+
+
+def test_a_borrowed_window_left_in_the_live_window_is_not_handed_over_with_words():
+    """借来的窗口留在直播窗里：用户的屏幕上没有它，「你接着玩吧」做不到，退回一次，让它说怎么拿回去。"""
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.agent.context import TaskState
+    from cyber_worker.flow.agent.guards.finish import HANDED_OVER, before_finish
+    run = SimpleNamespace(text="开一局斗地主", steps=[], task=True, cards=[], found=None, sources={})
+    st = TaskState(held={}, stop=None, done=[], driver=SimpleNamespace(borrowed=lambda: ["微信"]))
+    c = SimpleNamespace(run=run, task=st, seen=[], args={})
+    rt = SimpleNamespace(keep_display=True, _history=[], _video_facts=lambda: [])
+    assert before_finish(rt, c, "", "开好了，牌发下来了，你接着玩吧") == HANDED_OVER
+    assert before_finish(rt, c, "", "开好了，牌发下来了，你接着玩吧") is None  # 坚持就放行
+    st2 = TaskState(held={}, stop=None, done=[], driver=SimpleNamespace(borrowed=lambda: ["微信"]))
+    assert before_finish(rt, SimpleNamespace(run=run, task=st2, seen=[], args={}),
+                         "", "开好了。要自己玩就说「还给我」") is None
+    rt.keep_display = False  # 不留虚拟屏：做完窗口就还回去了，用户真能接着玩
+    st3 = TaskState(held={}, stop=None, done=[], driver=SimpleNamespace(borrowed=lambda: ["微信"]))
+    assert before_finish(rt, SimpleNamespace(run=run, task=st3, seen=[], args={}), "", "你接着玩吧") is None
+
+
+def test_a_finish_the_judge_calls_not_possible_earns_no_xp():
+    """「打不开，没有标题」也是交差：结果判定说办不成，不给修为；办成的照给。"""
+    for verdict, earns in (("not_possible", False), ("done", True)):
+        driver = FakeDriver(page=(("e1", "按钮"),))
+        r, _, _, _ = agent_runner([D("click", target="e1"), D("finish", result="打不开")], driver)
+        got = []
+        r._judge = lambda goal, answer, v=verdict: v
+        r.growth = lambda work, text, got=got: got.append(text) or {"points": 10}
+        r.start("打开那个网站看标题")
+        assert wait_end(r)["status"] == "done"
+        for _ in range(50):
+            if got:
+                break
+            time.sleep(0.02)
+        assert bool(got) == earns, verdict
+
+
+def test_repeated_answer_spots_copied_old_answer():
+    from cyber_worker.flow.agent.guards.finish import repeated_answer
+    old = "前30条主要是：讨论Matt和土豆姐的Skill仓库实用性（哪些skill真有用、哪些是摆设）、强模型vs弱模型跑skill的差异。"
+    assert repeated_answer(old, ["随便聊聊", old + "\n（给用户看了一张卡片「评论区」：30 条）"])
+    assert not repeated_answer("前30条里大家主要在问程序员会不会失业，还有几个人在找视频里提到的仓库地址和下载方法。", [old])
+    assert not repeated_answer("好了", ["好了"])
+
+
+def test_a_login_wall_seen_on_screen_is_asked_about_before_finishing():
+    """画面上写着「登录后查看更多」，回答说要登录却没问过用户：退回去先问；问过了就放行。"""
+    from types import SimpleNamespace
+
+    from cyber_worker.flow.agent.context import TaskState
+    from cyber_worker.flow.agent.guards.finish import before_finish
+    run = SimpleNamespace(text="读 30 条评论", steps=[], task=True, cards=[], found=None, sources={}, talk=[])
+    rt = SimpleNamespace(keep_display=False, _history=[], _video_facts=lambda: [])
+
+    def check(answer, talk=()):
+        run.talk = list(talk)
+        st = TaskState(held={}, stop=None, done=["读到 9 条"], driver=SimpleNamespace(borrowed=lambda: []))
+        return before_finish(rt, SimpleNamespace(run=run, task=st, seen=[(1, "登录后查看更多评论")], args={}), "", answer)
+
+    assert "ask_user" in (check("不登录只能看到前 9 条，你说一声我就去登") or "")
+    assert check("不登录只能看到前 9 条", [{"q": "要登录才能看全，怎么登？"}]) is None
+    assert check("读到 9 条评论") is None

@@ -6,6 +6,7 @@ import datetime
 from dataclasses import dataclass, field
 
 from cyber_worker.engine import grit as effort
+from cyber_worker.engine.ports.mcp import ToolInfo
 from cyber_worker.engine.ports.platform import Operation
 
 STRATEGY_MAX = 12  # 策略名最多几个字（模型报的办法名，卡片上悬停看得到）
@@ -41,11 +42,15 @@ class Situation:
     memory: tuple[str, ...] = ()  # 用户以前说过的、以后用得上的事
     persona: str = ""  # 用户设定的个性
     model: str = ""  # 设置 › 模型服务 里接的模型（问到时照实说）
+    source: str = ""  # 这句话从哪个聊天软件发来的（Telegram、飞书……）；空 = 在电脑上的助手窗里说的
     grit: int = effort.DEFAULT  # 用户设定的勤奋（1–10）：出错后自己试几次才问
     now: datetime.datetime | None = None  # 现在几点（测试用；None = 真的现在）
     habit: str = ""  # 这种情况（只发来一个链接这类）用户连着几次都选的那项：照做，不再问
     schedules: tuple[tuple[int, str], ...] = ()  # 已有的定时任务：（编号, 一行说明），改、停、删时用编号
     actions: tuple[tuple[str, str, str], ...] = ()  # 软件操作清单：（名字, 说明, 风险档 change / delete / send），app_do 用
+    mcp: tuple[ToolInfo, ...] = ()  # 接上的 MCP 服务器的工具（设置 › MCP 里开着、连上了的）：mcp_call 用
+    programs: tuple[str, ...] = ()  # 用户电脑上开着的程序（名字）：说「把某某搬进直播窗」时对照
+    glance_ok: tuple[str, ...] = ()  # 用户同意过直接看一眼的程序（glance）
     videos: tuple[str, ...] = ()  # 分析过的视频（名字：一句话）：用户提到的人和事先对一下是不是在说其中一个
     shown: tuple[str, ...] = ()  # 最近给用户看过的卡片，一张一行（只放名称）：用户只看得到回答和卡片
     lists: tuple[str, ...] = ()  # 最近抓到的清单（web_list），一份一段：追问「下第 3 个」「下他的」从这里拿链接
@@ -64,6 +69,7 @@ class Decision:
     note: str = ""  # 模型记下来以后要用的内容：画面翻走就看不到了
     reply: str = ""  # 用户干活时插了话：回他的一句（冒在头顶的气泡里）
     goal: str = ""  # 这件事的一句目标（objective）：第一步定，用户改了要求时重写；空 = 不变
+    task_title: str = ""  # 和 goal 一起给的短标题（任务名，≤ TITLE_MAX 字）：聊天软件状态消息「规划中：」后面用；空 = 不变
     parts: tuple[str, ...] = ()  # 用户一句话里明确给的几件事（checklist）：只在第一步给
     part_done: int | None = None  # 小清单里刚做完第几件（从 1 数）
     strategy: str = ""  # 这一步用的策略（整体的办法，不是下一步）；和现在的一样或空 = 没换

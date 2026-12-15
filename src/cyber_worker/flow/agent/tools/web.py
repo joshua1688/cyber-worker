@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from cyber_worker.engine import passages, planner
+from cyber_worker.engine.chat import JOB_HEAD, WORK_HEAD
+from cyber_worker.engine.units import file_size
 from cyber_worker.flow.agent.base import (
     LiveError,
 )
@@ -23,6 +25,7 @@ from cyber_worker.flow.agent.state import (
     Job,
     Run,
 )
+from cyber_worker.flow.agent.tools.attach import file_row as local_row
 from cyber_worker.flow.media import library
 
 READ_MAX = 3000  # 读到的字最多给模型多少
@@ -183,12 +186,7 @@ LINKS_TOLD = 8  # 一次最多告诉模型几个能下载的链接
 
 
 def human_size(n: int) -> str:
-    if n < 0:
-        return ""
-    for unit, k in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
-        if n >= k:
-            return f"{n / k:.1f} {unit}"
-    return f"{n} B"
+    return file_size(n) if n >= 0 else ""
 
 
 def hls_url(url: str) -> bool:
@@ -515,9 +513,9 @@ class WebTools:
         if shown := self.shown_lines():
             out += ["刚给用户看过的卡片（用户只看得到你的回答和这些卡片）：", *shown]
         if work := self.work_lines():
-            out += ["正在做的事（还没有结果；之前对话里同一件事的成绩、结果是以前做完的那次，不能说成这次的）：", *work]
+            out += [WORK_HEAD, *work]
         if jobs := self.job_lines():
-            out += ["还在跑的后台任务：", *jobs]
+            out += [JOB_HEAD, *jobs]
         return tuple(out)
 
     def list_lines(self, links: bool = True) -> tuple[str, ...]:
@@ -612,9 +610,9 @@ class WebTools:
         return str(path)
 
     def list_file(self, key: str) -> dict | None:
-        """下载卡片上抓取清单那一行现在的样子（文件挪走了就没了）。"""
+        """下载卡片上抓取清单 / 附上的文件那一行现在的样子（文件挪走了就没了）。"""
         path = self._list_files.get(key)
-        return list_row(key, Path(path)) if path and Path(path).exists() else None
+        return local_row(key, Path(path)) if path and Path(path).exists() else None
 
 
 @tool("web_search", "web_fetch", "web_list")

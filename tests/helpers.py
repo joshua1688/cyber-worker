@@ -33,3 +33,10 @@ def make_book(tmp: Path, page: str = "compose", patch: np.ndarray | None = None,
     ])})
     book.dump(tmp / "pages.yaml")
     return PageBook.load(tmp / "pages.yaml")
+
+
+class Steady(__import__("random").Random):
+    """手很稳的随机数：落点不散开（gauss 总是 0），别的照常随机。测「点在哪」的测试用。"""
+
+    def gauss(self, mu=0.0, sigma=1.0):
+        return mu

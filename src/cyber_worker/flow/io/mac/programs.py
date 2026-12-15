@@ -11,8 +11,11 @@ import time
 from pathlib import Path
 
 import Quartz
-from AppKit import NSRunningApplication
+from AppKit import NSRunningApplication, NSWorkspace
+from Foundation import NSBundle
 
+from cyber_worker.engine import fuzzy
+from cyber_worker.flow.io.android.adb import device_labels
 from cyber_worker.flow.io.mac import ax
 from cyber_worker.flow.io.mac.web import (
     browser,
@@ -27,6 +30,86 @@ def launch(bundle: str, new: bool = False) -> None:
     own, app = browser()
     subprocess.run(["open", "-g", *(["-n"] if new else []),
                     *(["-a", str(app)] if bundle == own and app is not None else ["-b", bundle])], capture_output=True)
+
+
+# 自己装的、不是 Mac 程序包的进程：给人看的名字（它们的窗口标题和进程名改不了）
+MOBILE = "移动设备"  # 投屏窗口的名字：手机还是平板、叫什么，从设备上读（adb.device_label）
+MOBILE_WORDS = ("移动设备", "平板", "手机")  # 用户、模型对它的叫法
+SHOWN_NAMES = {"scrcpy": MOBILE}  # 投屏过来的真手机 / 平板：指针类型 touch（app_touch）
+
+
+def is_mobile(name: str) -> bool:
+    """说的是投屏的手机 / 平板（「平板」「手机（vivo Pad3 Pro）」「移动设备」）。"""
+    return re.sub(r"（[^（）]*）$", "", name.strip()).casefold() in MOBILE_WORDS
+
+
+def shown_name(app) -> str:
+    raw = str(app.localizedName() or "")
+    return SHOWN_NAMES.get(raw, raw)
+
+
+def running_named(name: str) -> list:
+    """按显示名找开着的程序（装在别的程序里面的帮手程序也算，mdfind 找不到它们，比如微信的「小程序」；
+    投屏软件这类没有程序包的进程按 SHOWN_NAMES 里的名字也认）。"""
+    want = MOBILE.casefold() if is_mobile(name) else name.strip().casefold()  # 「平板（vivo Pad3 Pro）」按「移动设备」认
+    found = [a for a in NSWorkspace.sharedWorkspace().runningApplications()
+             if not ended(a) and want in (str(a.localizedName() or "").casefold(), shown_name(a).casefold())]
+    if found:
+        return found
+    # 工作室开着以后才启动的、没有程序包的进程：这个长开的进程里 runningApplications 不一定刷新，按进程名找
+    return [a for raw, shown in SHOWN_NAMES.items() if shown.casefold() == want for pid in pids_named(raw)
+            if (a := NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)) is not None and not ended(a)]
+
+
+def pids_named(process: str) -> list[int]:
+    try:
+        out = subprocess.run(["pgrep", "-x", process], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(x) for x in out.split() if x.isdigit()]
+
+
+def windows_elsewhere(pids: list[int]) -> list[str]:
+    """这些进程在别的桌面上（或全屏）的窗口标题：辅助功能只报当前桌面的窗口，窗口列表里还看得到它们。"""
+    import Quartz
+    rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []
+    return [str(w.get("kCGWindowName")) for w in rows
+            if w.get("kCGWindowOwnerPID") in pids and w.get("kCGWindowLayer") == 0 and w.get("kCGWindowName")
+            and not w.get("kCGWindowIsOnscreen") and float(w["kCGWindowBounds"]["Height"]) >= SMALLEST_WINDOW]
+
+
+SMALLEST_WINDOW = 100  # 再矮的是菜单栏、提示条这类，不算窗口
+
+
+def open_programs(skip: frozenset = frozenset()) -> list[str]:
+    """用户电脑上开着的程序（程序坞里亮着的那些），按名字，给模型对照用户说的「把某某搬进直播窗」。
+    自己没窗口、窗口挂在别的程序名下的帮手写明在哪（「小程序（窗口在微信里）」）；skip = 不能碰的 bundle id。
+    只要名字，不带窗口标题（标题里常有聊天对象的名字）。"""
+    apps = [a for a in NSWorkspace.sharedWorkspace().runningApplications()
+            if a.activationPolicy() == 0 and not ended(a) and str(a.bundleIdentifier() or "") not in skip]
+    names = {str(a.bundleIdentifier() or ""): str(a.localizedName() or "") for a in apps}
+    out: list[str] = []
+    for a in apps:
+        name = shown_name(a)
+        if name == MOBILE:  # 投屏的手机 / 平板：是什么、叫什么从设备上读（「平板（vivo Pad3 Pro）」），接着几台列几台
+            out += [x for x in device_labels() or [MOBILE] if x not in out]
+            continue
+        host = host_bundle(a)
+        line = f"{name}（窗口在{names[host]}里）" if host and names.get(host) else name
+        if name and line not in out:
+            out.append(line)
+    return out
+
+
+def host_bundle(app) -> str:
+    """装在另一个程序里面的帮手程序（X.app/Contents/…/Y.app）→ 外面那个程序的 bundle id；不是就返回空字符串。
+    这类帮手自己常常没有窗口，窗口挂在外面那个程序名下。"""
+    path = str(app.bundleURL().path() if app.bundleURL() else "")
+    cut = path.find(".app/Contents/")
+    if cut < 0:
+        return ""
+    outer = NSBundle.bundleWithPath_(path[:cut + 4])
+    return str(outer.bundleIdentifier() or "") if outer else ""
 
 
 def bundle_of(name: str) -> str:
@@ -75,6 +158,26 @@ def bundle_by_chinese_name(name: str, dirs=APP_DIRS) -> str:
                 except (OSError, ValueError, plistlib.InvalidFileException):
                     continue
     return ""
+
+
+def installed_names(dirs=APP_DIRS) -> list[str]:
+    """电脑上装着的程序叫什么：文件名和自带的中文名都算（模糊找名字的名单）。"""
+    names: dict[str, None] = {}
+    for folder in dirs:
+        for app in sorted(Path(folder).glob("*.app")):
+            names[app.stem] = None
+            for cn in chinese_names(app):
+                names[cn] = None
+    return list(names)
+
+
+def close_to(target: str) -> str:
+    """打不开时：装着的、开着的程序里和它接近的，给模型看的一句；没有接近的回空。"""
+    try:
+        names = [*installed_names(), *open_programs()]
+    except OSError:
+        return ""
+    return fuzzy.hint(target, fuzzy.rank(target, names, limit=3))
 
 
 def screen_locked() -> bool:

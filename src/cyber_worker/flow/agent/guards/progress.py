@@ -79,6 +79,14 @@ class Stuck:
 
 # 「做了但和预期不一样」的说法：自己的工具报的（点了那一块没变化、拖了没跟着动、拖完弹回原处、只能往一边挪、画面没变、失败），
 # 和动手后页面冒出来的报错（错误、不正确、请重试）
+UNCHANGED = "（画面没有变化）"  # 动手的结果后面带这句 = 按下去了、画面没变
+
+
+def came_to_nothing(line: str) -> bool:
+    """这一条动手的结果没做成事：按了画面没变，或者回放流程失败了（回放失败不算失败的一步）。"""
+    return line.endswith(UNCHANGED) or (line.startswith("回放流程") and "失败" in line)
+
+
 NO_EFFECT = re.compile(r"失败|没有变化|没跟着动|没点上|弹回|只能往.挪|错误|不正确|没通过|请重试|重新输入")
 
 
@@ -106,6 +114,10 @@ class Attempts:
     def result(done: list[str]) -> str:
         """最近一下动手的结果：跳过程序后来加的提醒、记下的话。"""
         return next((x for x in reversed(done) if not x.startswith(("提醒", "记下"))), "")
+
+    def progressed(self) -> None:
+        """刚才那下动手起了作用（换了关、画面变了）：这个地方做成了，从头数。"""
+        self.n, self.ways = 1, set()
 
     def step(self, tool: str, args: dict, done: list[str], renamed: bool = False) -> int:
         if self.acted:

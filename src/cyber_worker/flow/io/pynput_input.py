@@ -6,10 +6,15 @@ Windows（进程开启 DPI 感知后）是物理像素，两者之间差一个 i
 
 from __future__ import annotations
 
+import random
 import sys
 import threading
 import time
 from collections.abc import Callable
+
+from cyber_worker.flow.act import human
+
+_RNG = random.Random()
 
 
 def _lock_objc_lazy_imports() -> None:
@@ -117,7 +122,13 @@ class PynputInput:
         self._mouse.position = (round(x * f), round(y * f))
 
     def click(self, button: str) -> None:
-        self._mouse.click(_button(button))
+        """按下、按住一小会儿（像人：不是瞬间按下松开）、松开。"""
+        b = _button(button)
+        self._mouse.press(b)
+        try:
+            time.sleep(human.press_dwell(_RNG))
+        finally:
+            self._mouse.release(b)
 
     def mouse_down(self, button: str) -> None:
         self._mouse.press(_button(button))
@@ -126,7 +137,14 @@ class PynputInput:
         self._mouse.release(_button(button))
 
     def type_char(self, ch: str) -> None:
-        self._kb.type(ch)
+        if len(ch) != 1:
+            self._kb.type(ch)
+            return
+        self._kb.press(ch)  # 按住一小会儿再松，像人按键
+        try:
+            time.sleep(human.key_dwell(_RNG))
+        finally:
+            self._kb.release(ch)
 
     def press_combo(self, combo: str) -> None:
         keys = [_key(k) for k in combo.split("+")]
@@ -135,6 +153,7 @@ class PynputInput:
             for k in keys:
                 self._kb.press(k)
                 pressed.append(k)
+            time.sleep(human.key_dwell(_RNG))
         finally:
             for k in reversed(pressed):
                 self._kb.release(k)

@@ -101,8 +101,9 @@ class ScreenIO(Protocol):
         监听看不到它按下，不问一下就会把后面的字母当成普通输入录进去。"""
         ...
 
-    def app_icon(self, app: str) -> bytes | None:
-        """程序自带的图标（图片文件内容）；找不到或只有系统默认图标时返回 None。"""
+    def app_icon(self, app: str, title: str | None = None) -> bytes | None:
+        """程序自带的图标（图片文件内容）；找不到或只有系统默认图标时返回 None。
+        title 是这个程序常见的窗口标题：Windows 上新式应用的窗口都属于同一个外壳进程，靠它认出是哪个应用。"""
         ...
 
     def chime(self, kind: str) -> None:

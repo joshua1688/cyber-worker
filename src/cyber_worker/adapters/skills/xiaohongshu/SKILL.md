@@ -9,6 +9,9 @@ metadata:
   - xhs
   - xiaohongshu
   - xiaohongshu.com
+  read:
+    end:
+    - THE END
 ---
 ## 是什么
 内容社区，在电脑上用浏览器打开 https://www.xiaohongshu.com 。

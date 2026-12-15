@@ -13,6 +13,8 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
+from typing import Any
 
 import numpy as np
 import objc
@@ -23,6 +25,7 @@ from Foundation import NSPoint
 from cyber_worker.flow.agent.tools.screen import TOGGLE_OFF, TOGGLE_ON  # noqa: F401
 from cyber_worker.flow.io.base import WindowGeometry
 from cyber_worker.flow.io.mac import ax
+from cyber_worker.flow.io.mac.app_borrowed import BorrowedMixin
 from cyber_worker.flow.io.mac.app_browser import (  # noqa: F401
     DROPDOWN_WAIT,
     TAB_CLOSE,
@@ -77,6 +80,7 @@ from cyber_worker.flow.io.mac.app_scroll import (  # noqa: F401
     PAGE_KEYS,
     ScrollMixin,
 )
+from cyber_worker.flow.io.mac.app_touch import TouchMixin
 from cyber_worker.flow.io.mac.app_windows import (  # noqa: F401
     ACTIVE_TRIES,
     APP_NAMES,
@@ -157,6 +161,7 @@ from cyber_worker.flow.io.mac.display import (  # noqa: F401
     restore_arrangement,
     system_cursor,
 )
+from cyber_worker.flow.io.mac.file_panel import FilePanelMixin
 from cyber_worker.flow.io.mac.programs import (  # noqa: F401
     APP_DIRS,
     LEDGER,
@@ -244,7 +249,7 @@ from cyber_worker.flow.io.mac.web import (  # noqa: F401
     use_browser,
     web_page,
 )
-from cyber_worker.flow.live import LiveError, Rect
+from cyber_worker.flow.live import LiveCancelled, LiveError, Rect
 from cyber_worker.flow.vision.change import (
     Change,  # noqa: F401
     ChangeFeed,
@@ -260,7 +265,7 @@ QUOTE_HEAD = 16  # 关键句跨了好几个控件（网页里一段话被链接�
 
 
 class MacApp(BrowserMixin, ScrollMixin, ChangesMixin, ReadMixin, InputMixin,
-                 WindowsMixin):
+                 WindowsMixin, BorrowedMixin, FilePanelMixin, TouchMixin):
     """模型操作的程序（辅助功能）：读控件、按控件、给输入框写字，不动鼠标键盘，也不改程序的设定。"""
 
     def __init__(self, capture) -> None:
@@ -284,6 +289,7 @@ class MacApp(BrowserMixin, ScrollMixin, ChangesMixin, ReadMixin, InputMixin,
         self._input = None
         self._screen_at: tuple[float, float] | None = None  # 窗口该在虚拟屏的哪儿
         self._fresh = False  # 刚点进输入框，还没写字
+        self._all = False  # 输入框里全选了（下一个字替换整框，删除键清空）
         self._text_doc = False
         self._refs: dict[object, str] = {}  # 控件 → 编号：同一个控件一直是同一个编号，编号也不会给别的控件
         self._unsure = None  # 上一下发出去了但画面没变；模型看过画面还要再来，才换到前台做
@@ -301,6 +307,9 @@ class MacApp(BrowserMixin, ScrollMixin, ChangesMixin, ReadMixin, InputMixin,
 
 
     on_op: Callable[[str, dict], None] | None = None  # 每做一个真实操作叫一次（LiveRunner 接上）：直播、录像按它出声
+    # 点、滚、拖之前叫一次（LiveRunner 接上）：(要去的那块, 是否游过去)。光标先游到那里再按；
+    # False = 只记下光标到了这儿（拖完松手）
+    before_op: Callable[[Rect, bool], None] | None = None
 
 
     _secret = ""  # 正在写的密码框里写了什么（框里读回来是圆点）
@@ -316,22 +325,47 @@ class MacApp(BrowserMixin, ScrollMixin, ChangesMixin, ReadMixin, InputMixin,
 _OPS = threading.local()  # 这个线程里正在做的操作种类：同一种套在里面的（点不中换坐标再点）不重复记
 
 
-def _operation(kind: str, info: Callable[[tuple, dict], dict | None] = lambda a, k: {}):
+def _reach(app, where: Callable, a: tuple, k: dict) -> None:
+    """动手前让光标先到要去的地方（看得见的手）：哪个工具点、滚、拖都一样。光标只是给人看的，算不出位置照样做。"""
+    got = None
+    with suppress(Exception):
+        got = where(app, a, k)
+    if got is None:
+        return
+    rect, glide = got if isinstance(got[1], bool) else (got, True)
+    try:
+        app.before_op(rect, glide)
+    except LiveCancelled:  # 等光标时叫停了：这一下不做
+        raise
+    except Exception:  # noqa: BLE001,S110
+        pass
+
+
+def _operation(kind: str, info: Callable[[tuple, dict], dict | None] = lambda a, k: {},
+               where: Callable[[Any, tuple, dict], Any] | None = None):
     """包一个操作方法：一进来就记一条操作（on_op），直播、录像按它一下一声、画一下特效。
     kind 是一类（同一类套在里面的不重复记）；info 可以带 "kind" 细分成 double / press / release / hover，
-    返回 None = 这一下不算（拖动途中；长按、拖动由里面的按下、松开记）。"""
+    返回 None = 这一下不算（拖动途中；长按、拖动由里面的按下、松开记）。
+    where(app, args, kwargs) 说这一下在屏幕上哪块（Rect，或 (Rect, 是否游过去)）：有就先叫 before_op 让光标过去。"""
     def wrap(fn):
         @functools.wraps(fn)
         def go(self, *a, **k):
+            now = getattr(self, "_now", None) or {}
+            instead = None  # 触屏窗口上换成发给设备的做法（打字、按键）
+            if now.get("borrowed") and self.touch():
+                instead = self.touch_gate(fn.__name__, kind, a, k)
+            call = instead or (lambda: fn(self, *a, **k))
             busy = _OPS.__dict__.setdefault("kinds", set())
+            if kind not in busy and where is not None and self.before_op is not None:
+                _reach(self, where, a, k)
             extra = info(a, k)
             if kind in busy or extra is None:
-                return fn(self, *a, **k)
+                return call()
             busy.add(kind)
             try:
                 extra = dict(extra)
                 self._op(extra.pop("kind", kind), extra)  # 同一类里细分（双击、按下、松开、悬停）
-                return fn(self, *a, **k)
+                return call()
             finally:
                 busy.discard(kind)
         return go
@@ -343,7 +377,8 @@ _arg = lambda a, k, i, name, default: a[i] if len(a) > i else k.get(name, defaul
 
 
 def _clicked(button: str, count: int) -> dict:
-    return {"kind": "double" if int(count or 1) >= 2 else "click", "button": str(button or "left")}
+    n = int(count or 1)
+    return {"kind": "double" if n >= 2 else "click", "button": str(button or "left"), **({"count": n} if n >= 2 else {})}
 
 
 def _mouse(a: tuple, k: dict) -> dict | None:
@@ -363,24 +398,65 @@ def _toward(direction: str, amount: int) -> dict:
     return {"dy": {"down": amount, "up": -amount}.get(direction, 0), "dx": {"right": amount, "left": -amount}.get(direction, 0)}
 
 
-for _name, _kind, _info in (
-    ("click", "click", lambda a, k: {"button": "left"}),
+POINT = 8.0  # 按坐标的一下当成这么大的一小块（点）
+
+
+def _dot(x: float, y: float) -> Rect:
+    return (float(x) - POINT / 2, float(y) - POINT / 2, POINT, POINT)
+
+
+def _at_xy(app, a: tuple, k: dict) -> Rect:
+    return _dot(_arg(a, k, 0, "x", 0.0), _arg(a, k, 1, "y", 0.0))
+
+
+def _at_ref(app, a: tuple, k: dict) -> Rect | None:
+    return app.rect(str(_first(a, k, "ref")))
+
+
+def _at_part(app, a: tuple, k: dict) -> Rect | None:
+    return app.part_rect(str(_first(a, k, "ref")), str(_arg(a, k, 1, "part", "")))
+
+
+def _at_press(app, a: tuple, k: dict):
+    """按下：游过去；松开：光标就在这儿了（拖完），不再游；拖着走的途中不管（页面跟着 move 走）。"""
+    what = _first(a, k, "kind")
+    if what == "drag":
+        return None
+    rect = _dot(_arg(a, k, 1, "x", 0.0), _arg(a, k, 2, "y", 0.0))
+    return rect, what == "down"
+
+
+def _at_scroll(app, a: tuple, k: dict) -> Rect:
+    """滚哪块：给了编号对着它，没给对着内容（和滚轮落点一样）。"""
+    return _dot(*app.scroll_point(_arg(a, k, 2, "ref", None)))
+
+
+def _at_edge(app, a: tuple, k: dict) -> Rect:
+    return _dot(*app.scroll_point(_arg(a, k, 1, "ref", None)))
+
+
+for _name, _kind, _info, _where in (
+    ("click", "click", lambda a, k: {"button": "left"}, _at_ref),
+    ("click_part", "click", lambda a, k: {"button": "left"}, _at_part),
     ("click_with", "click", lambda a, k: None if float(_arg(a, k, 3, "hold", 0.0) or 0)
-     else _clicked(_arg(a, k, 1, "button", "left"), _arg(a, k, 2, "count", 1))),
-    ("click_at", "click", lambda a, k: _clicked(_arg(a, k, 2, "button", "left"), _arg(a, k, 3, "count", 1))),
-    ("press_at", "click", lambda a, k: {"button": "left"}), ("select_option", "click", lambda a, k: {"button": "left"}),
-    ("drag", "click", lambda a, k: None),
-    ("mouse_event", "click", _mouse),
-    ("hover", "hover", lambda a, k: {"kind": "hover"}), ("hover_at", "hover", lambda a, k: {"kind": "hover"}),
-    ("type_char", "type", lambda a, k: {"text": str(_first(a, k, "ch"))}),
-    ("tap", "key", lambda a, k: {"label": str(_first(a, k, "key"))}),
-    ("press_key", "key", lambda a, k: {"label": str(_first(a, k, "key"))}),
-    ("hold_key", "key", lambda a, k: {"label": str(_first(a, k, "key"))}),
-    ("scroll", "scroll", lambda a, k: _toward(_first(a, k, "direction"), int(_arg(a, k, 1, "amount", 5)))),
-    ("scroll_at", "scroll", lambda a, k: _wheel(int(_arg(a, k, 2, "dy", 0)), int(_arg(a, k, 3, "dx", 0)))),
-    ("scroll_edge", "scroll", lambda a, k: _toward(_first(a, k, "direction"), 5)),
+     else _clicked(_arg(a, k, 1, "button", "left"), _arg(a, k, 2, "count", 1)), _at_ref),
+    ("click_at", "click", lambda a, k: _clicked(_arg(a, k, 2, "button", "left"), _arg(a, k, 3, "count", 1)), _at_xy),
+    ("press_at", "click", lambda a, k: {"button": "left"}, _at_xy),
+    ("select_option", "click", lambda a, k: {"button": "left"}, _at_ref),
+    ("drag", "click", lambda a, k: None, _at_ref),
+    ("mouse_event", "click", _mouse, _at_press),
+    ("hover", "hover", lambda a, k: {"kind": "hover"}, _at_ref),
+    ("hover_at", "hover", lambda a, k: {"kind": "hover"}, _at_xy),
+    ("type_char", "type", lambda a, k: {"text": str(_first(a, k, "ch"))}, None),
+    ("tap", "key", lambda a, k: {"label": str(_first(a, k, "key"))}, None),
+    ("press_key", "key", lambda a, k: {"label": str(_first(a, k, "key"))}, None),
+    ("hold_key", "key", lambda a, k: {"label": str(_first(a, k, "key"))}, None),
+    ("scroll", "scroll", lambda a, k: _toward(_first(a, k, "direction"), int(_arg(a, k, 1, "amount", 5))), _at_scroll),
+    ("scroll_by", "scroll", lambda a, k: None, _at_scroll),  # 它自己记操作（按划的那几下）：这里只让光标先过去
+    ("scroll_at", "scroll", lambda a, k: _wheel(int(_arg(a, k, 2, "dy", 0)), int(_arg(a, k, 3, "dx", 0))), _at_xy),
+    ("scroll_edge", "scroll", lambda a, k: _toward(_first(a, k, "direction"), 5), _at_edge),
 ):
-    setattr(MacApp, _name, _operation(_kind, _info)(getattr(MacApp, _name)))
+    setattr(MacApp, _name, _operation(_kind, _info, _where)(getattr(MacApp, _name)))
 
 
 class MacCalculator:

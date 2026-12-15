@@ -1,6 +1,5 @@
 """按文字找点击：比对规则、选哪一处、runner 里的找 / 等 / 中止，以及 OCR 模型的下载和字表。"""
 
-import random
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from fakes import FakeIO, MemoryAudit
+from helpers import Steady
 from pydantic import ValidationError
 
 from cyber_worker.flow.audit.logger import StepStatus
@@ -220,7 +220,7 @@ def env(tmp_path):
         io = FakeIO(lambda: BLANK)
         audit = MemoryAudit()
         slept = []
-        runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=random.Random(0),
+        runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=Steady(0),
                         sleep=slept.append, now=lambda: datetime(2026, 10, 30, 9, 0), ocr=ocr)
         return io, audit, runner, slept
     return make

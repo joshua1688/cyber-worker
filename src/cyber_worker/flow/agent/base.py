@@ -24,6 +24,10 @@ class LiveError(RuntimeError):
         self.hint = hint
 
 
+class LiveModelDown(LiveError):
+    """模型服务暂时答不了（正在重启、卡住，或这件事里本来连得上、现在断了）：等它恢复再接着做，不算这件事失败。"""
+
+
 class LiveBusy(RuntimeError):
     """已经有一个任务在跑。"""
 

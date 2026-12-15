@@ -33,6 +33,15 @@ class TaskState:
     acted: bool = False  # 真看过 / 做过：画面上的不是上次留下的
     asked: list[str] = field(default_factory=list)  # 问过用户的问题
     once: set[str] = field(default_factory=set)  # 交差前的核对，每样只退回一次
+    # 用户刚选了模型推荐的那条路（第一个选项）：(选项, 当时做过几步)；一步没照着做就收尾时退回一次
+    pick: tuple[str, int] | None = None
+
+    def ignored_pick(self, steps: int) -> str:
+        """用户选了推荐的做法，之后一步都没做：返回退回给模型的话（只退一次），否则空。"""
+        if self.pick is None or steps > self.pick[1] or not self.first("follow_pick"):
+            return ""
+        return (f"用户刚选了你推荐的「{self.pick[0]}」，你还一步没照着做就要收尾。先照「{self.pick[0]}」去做；"
+                "真做了不成，再照实说是哪一步、怎么不成的（没试过的不能说试过）")
 
     def first(self, check: str) -> bool:
         """这项核对第一次碰到：记下，返回 True（退回一次）；已经退回过就放行。"""

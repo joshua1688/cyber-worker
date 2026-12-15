@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from cyber_worker.engine import choice
 from cyber_worker.engine.chat import safe_suggest
 from cyber_worker.engine.planner.checks import (
@@ -36,6 +38,7 @@ from cyber_worker.engine.planner.checks import (
 from cyber_worker.engine.planner.prompt import only_input
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import SECRET_KINDS
+from cyber_worker.engine.voice import occasions
 
 
 @form("ask_user")
@@ -62,6 +65,8 @@ def _ask_user_form(tool: str, args: dict, s: Situation) -> dict:
         if kinds:
             fixed.append({"title": f"告诉你{'、'.join(kinds)}，你来填", "detail": SECRET_DETAIL, "secrets": list(kinds),
                           **({} if fixed else {"recommend": True})})
+        if args.get("qr"):  # 扫码放在最上面（就是推荐的那个办法）：下面的选项是扫不了时的备选，先填账号密码、再我来操作
+            fixed = [{k: v for k, v in o.items() if k != "recommend"} for o in reversed(fixed)]
         rest = [o for o in choice.clean_options(args.get("options"))
                 if not TAKE_WORDS.search(o["title"]) and not TELL_WORDS.search(o["title"])][:choice.MAX_OPTIONS - len(fixed)]
         return {**{k: v for k, v in args.items() if k != "secrets"},
@@ -101,7 +106,18 @@ def _ask_user(tool: str, args: dict, s: Situation) -> dict:
 def _finish_form(tool: str, args: dict, s: Situation) -> dict:
     if args.get("suggest"):  # 建议只是顺带的：不合适就不带，不为它退回重问
         args = {**args, "suggest": safe_suggest(args["suggest"])}
+    if "files" in args:
+        args = {**args, "files": files_form(args["files"])}
     return args
+
+
+def files_form(files) -> list[str]:
+    """finish / show 的 files：一组路径（在不在、能不能发由程序交差前查）。"""
+    if isinstance(files, str):
+        files = [files]
+    if not isinstance(files, list):
+        raise Rejected("files 是一组路径（数组）")
+    return [str(f).strip().strip("「」\"'") for f in files if str(f).strip()][:10]
 
 
 @rule("finish")
@@ -129,6 +145,18 @@ def _finish(tool: str, args: dict, s: Situation) -> dict:
 
 @rule("to_review")
 def _to_review(tool: str, args: dict, s: Situation) -> dict:
+    occasion = str(args.get("occasion") or "")
+    if occasion and occasion not in occasions.ALL:
+        raise Rejected(f"occasion 只能是 {'、'.join(occasions.ALL)}")
+    if occasion in occasions.WRITTEN:
+        place = occasions.of(occasion)
+        if not str(args.get("gist") or args.get("text") or "").strip() and not (place.media and args.get("media")):
+            raise Rejected(f"{place.name}要写 gist：想表达的意思（一两句），程序照用户的人格写成稿")
+        if args.get("media") and not place.media:
+            raise Rejected(f"{place.name}不配图、视频，media 去掉")
+        if occasion == "comment" and not args.get("post") and not str(args.get("said") or "").strip():
+            raise Rejected("评论要写 post：评论的是哪条（{read: 第几条}，或 {who, text}）")
+        return args
     if not str(args.get("text", "")).strip() or not str(args.get("to", "")).strip():
         raise Rejected("进审核要写清楚发给谁（to）和内容（text）")
     if args.get("flow") and not any(o.name == args["flow"] and o.sends for o in s.operations):
@@ -165,16 +193,31 @@ def offers_lookup(result: str, s: Situation) -> bool:
     return bool(OFFER_LOOKUP.search(last)) and not any(x.startswith(SEARCHED) for x in s.done)
 
 
+SPAN = re.compile(r"今天|昨天|前天|最近\s*[0-9一二两三四五六七八九十几]*\s*(?:天|周|个月|小时)?|这几天|这周|本周|这个月|本月"
+                  r"|[0-9一二两三四五六七八九十]+\s*(?:天|周|个月|小时)(?:内|以内|里|来)|以来")
+
+
+# 用户口述要发、要写的内容（「说今天好累」「发：……」、引号里的）：里面的「今天」「看」是内容，不是要它去读
+DICTATED = re.compile(r"「[^」]*」|“[^”]*”|\"[^\"]*\"|(?<!说)说(?!说)[:：]?[^，。！？,!?\n]*|[:：][^，。！？,!?\n]*")
+
+
 def not_read_through(args: dict, s: Situation) -> str:
     """用户要的是全部、到底：没滚到头、画面上还有没展开的，就不能说看完了。看不完的（信息流）照实说就行。"""
     if not s.screen and not any(x.startswith("滚动") for x in s.done):
         return ""  # 这件事没在画面上翻过内容（答案来自查视频、查网页、查软件）：没有「滚到头」这回事
-    if not ALL.search(s.task) or not READING.search(s.task) or ENDLESS.search(str(args.get("result", ""))):
+    task = DICTATED.sub(" ", s.task)
+    span = SPAN.search(task)  # 「最近三天的」「今天的」：一段时间里的全部，也要读到那段的头
+    if not (ALL.search(task) or span) or not READING.search(task) or ENDLESS.search(str(args.get("result", ""))):
         return ""  # 只管「看全部、读完」这类：吃掉所有果子、删掉所有已取消的订单不是要读到头
     scrolls = [x for x in s.done if x.startswith("滚动")]
     folded = [t for _, t in s.screen if FOLDED.search(t) and len(t) <= 20]
-    if folded and any(w in s.task for w in ("全部", "所有", "展开", "看完", "读完")):
+    if folded and any(w in task for w in ("全部", "所有", "展开", "看完", "读完")):
         return f"画面上还有「{folded[0]}」没点开，用户要看全部。点开看完再回答；看不完就照实说看到了哪里"
+    if any(x.startswith("截长图") and ("到头了" in x or "读全了" in x) for x in s.done):
+        return ""  # 截长图读完了：到了底，或者要的那一段两头都看到了
+    if span and not any(x.startswith("截长图") for x in s.done):
+        return (f"用户要的是「{span.group(0)}」这一段里的全部，画面上露出来的只是一部分（可能还停在上次看到的地方）："
+                f"用 read_all 写 since（「{span.group(0)}」）从最新的那头读，程序读到比它早的才停，照读到的回答")
     if not any("到头了" in x for x in scrolls) and len(scrolls) < SCROLL_ENOUGH:
         return ("用户要的是全部或最后的内容，可还没确认到头：一直往下（聊天记录往上）滚，滚到写着「到头了」再回答。"
                 "内容一直加载不完，就照实说看了多少、还没看完")

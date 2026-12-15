@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from cyber_worker.engine import choice
+from cyber_worker.engine.planner import blocks
 from cyber_worker.engine.planner.situation import (
     Situation,
 )
@@ -32,7 +33,11 @@ TOOLS = {"steps", "reuse_flow", "create_flow", "open", "click", "hover", "drag",
          "save_flow",
          "to_review", "app_query", "app_do", "ask_user", "finish", "fail",
          "wait_agent", "job_kill", "use_skill", "show", "web_search", "web_fetch", "web_list", "zoom", "click_look",
-         "drag_look", "sweep_look", "read_result"}
+         "drag_look", "sweep_look", "read_result", "screenshot", "count_look", "listen", "scroll_to_item",
+         "choose_file", "see_image", "glance", "mcp_call", "list_files", "read_file"}
+
+
+EN_MAX = 3  # count_look 一次最多试几种英文说法
 
 
 QUERIES_MAX = 3  # 一次 web_search 最多带几种搜法（同时搜，合成一份结果）
@@ -47,13 +52,15 @@ VIDEO_FIELDS = ("name", "summary", "length")  # 列下载的视频时每条可�
 LIST_LAYOUTS = choice.PREVIEWS  # 同一批条目的排法，模型按内容自己挑：一行一条 / 大图卡片 / 表格
 
 
-SHOW_KINDS = ("grid", "list", "table", "image")  # show 的几种给人看的方式：拼图 / 列表 / 表格 / 大图
+SHOW_KINDS = ("blocks", "grid", "list", "table", "image")  # show 的几种给人看的方式：积木自己搭 / 拼图 / 列表 / 表格 / 大图
 
 
-APP_QUERIES = ("persona", "settings", "memory", "schedule", "review", "videos", "monitors", "apps", "audit")  # app_query 能查的
+APP_QUERIES = ("persona", "settings", "memory", "schedule", "review", "videos", "monitors", "apps", "audit",
+               "wingman")  # app_query 能查的
 
 
-# 后台任务（background job）：跑很久的工具（play_game、video_download、video_brief、video_edit、video_find）一开始就返回任务编号，
+# 后台任务（background job）：跑很久的工具（play_game、play_cards、video_download、video_brief、video_edit、video_find）
+# 一开始就返回任务编号，
 # 主循环空出来接用户的话；
 # 等它用 wait_agent（有新输入就醒：用户的话、完成通知），停它用 job_kill。任务在跑时只做这两件事和问用户
 JOB_TOOLS = having(during_job=True)
@@ -77,6 +84,11 @@ SKILL_TOOLS = {
                  "跟用户说时就说「我来玩」，不说控制器。"
                  "这是后台任务：一开始就返回任务编号，程序会等它打完再叫你（完成通知里有每局得分）。"
                  "args 可选 `rounds`（玩几局，默认 3，最多 10）。打开游戏以后用它，不要自己一下下按方向键",
+    "play_cards": "比大小、出完牌赢的牌（斗地主、跑得快这类）交给后台自己打：认牌桌、按规则算出牌、点牌、点出牌，"
+                  "叫地主按牌好坏，充值购买的框只关不点。每手都问你来不及出牌倒计时，打开牌桌以后用它，不要自己一张张点。"
+                  "跟用户说时就说「我来打」。这是后台任务：一开始就返回任务编号，程序会等它打完再叫你（完成通知里有输赢）。"
+                  "args 可选 `rounds`（打几局，默认 1，最多 10）、`game`（游戏名，程序名里看不出是斗地主还是跑得快时写）、"
+                  "`rules`（程序不认得的牌：照规则写一份；不写就照游戏自己的「提示」出）",
     "video_download": "把网上的一个公开视频下到本机（放在视频页「下载的视频」里；视频文件的直接链接、网页里直接放着视频的，"
                       "都找不到时自己用 设置 › 解析服务 里的解析地址试）：args `url`（链接）。下不了就照实告诉用户原因。"
                       "这件事里一次下好几个、是同一部剧 / 同一个系列的，每个都带同一个 `series`（剧名，不带「第几集」）"
@@ -85,6 +97,8 @@ SKILL_TOOLS = {
                       "要登录、没权限的下不了，照实告诉用户，不要绕过",
     "video_brief": "视频分析：按镜头切出一张张分镜图、拼成网格图，再把视频里说的话原样转成文字（不翻译，用户要求才翻成中文），"
                    "按时间放进对应的镜头。args `path`（本机上的视频文件路径）。"
+                   "分析过的视频直接拿出现成的分镜卡片（要看分镜和文字稿就用它，不用 app_do 在页面上打开）；"
+                   "用户明说重新分析才带 `again: true`。"
                    "这是后台任务：一开始就返回任务编号，程序会等它做完再叫你（完成通知里有每个镜头说了什么）。"
                    "做完总结和分镜卡片会接在回答后面显示，"
                    "finish 只用一两句话说一共几个镜头、视频讲的是什么，不要说卡片在上面还是下面",
@@ -100,6 +114,15 @@ SKILL_TOOLS = {
                   "用户说剪一下、剪短、精剪、去掉停顿 / 口头禅 / 废话时用。"
                   "这是后台任务：一开始就返回任务编号，程序会等它做完再叫你（完成通知里有剪了多少、剪了什么）。"
                   "做完结果卡片会接在回答前面显示，finish 只用一两句话说剪好了、主要剪了什么，不要说卡片在上面还是下面",
+    "to_tablet": "把视频 / 图片放进用数据线接着的手机 / 平板的相册（平板版微信发朋友圈视频能到 5 分钟，电脑版只有 30 秒）。"
+                 "放好后把平板窗口借过来，自己在平板上打开微信发。"
+                 "args `path`（本机文件的完整路径，从 / 开头）、可选 `text`（要配的字：放进剪贴板，用户在平板上粘贴）",
+    "subtitle_stack": "叠字幕图：做过视频分析的视频里连着的几句台词，做成一张图——第一句用整张画面，后面每句只截字幕那一条，"
+                      "依次叠在下面。画面里自带字幕就截画面上的（比文字稿准），没有就把台词写上去。几秒就好，不用先 video_find。"
+                      "args `video`（视频名，不写是最近在聊的那个）、`from` / `to`（用户说的大概时间，如 \"8:46\"）、"
+                      "`said`（用户引的台词原话，照抄；可以只有其中几句、和文字稿有出入，程序会把对上的第一句到最后一句中间的都收进去）。"
+                      "`from` 和 `said` 至少写一个。用户要放进「下载」（下载文件夹）写 `save`: true。"
+                      "做好图片卡片接在回答后面，finish 一两句说做了哪几句",
     "video_find": "在做过视频分析的视频里找东西、找片段，或者回答关于画面的问题，不用重新分析视频。"
                   "用户随口怎么问都按意思填这几个 args（不确定的就不写）："
                   "`what`（找什么：人、东西、事，或者用户描述的那一段，照用户的意思写）；"
@@ -117,6 +140,25 @@ SKILL_TOOLS = {
                   "找到的片段带分镜图显示在回答后面，finish 一两句话回答用户问的（几分几秒、几次、什么颜色）",
     "calc": "算数，不要心算：args `expr`（只能有数字和 + - * / ( )，如 \"12+3+8\"），"
             "或 `numbers`（数字列表）加 `op`（sum / min / max）",
+    "net_list": "看网络记录：你打开的网页在后台发了哪些请求、收到了什么（所有 HTTP / HTTPS / WebSocket 都记着）。"
+                "args 都可选：`site`（网站，如 bilibili.com）、`kinds`（资源类型列表：document 网页 / api 接口 / image 图片 / "
+                "media 音视频 / script / style / font / ws）、`contents`（认出的内容类型列表：comment 评论 / post 帖子 / "
+                "video 视频 / product 商品 / user 用户 / message 消息 / article 文章）、`text`（关键字）加 `scopes`（在哪找："
+                "url / req_headers / req_body / resp_headers / resp_body，默认只找网址）、`minutes`（最近几分钟，默认全部）、"
+                "`status_from` / `status_to`、`errors`（true = 只要出错的）。回每条的编号、方法、状态、类型、大小、网址",
+    "net_get": "看一条网络请求的详情：args `id`（net_list 给的编号）、`part`（body 响应正文，默认；有认出的一条条就给"
+               "一条条：谁、说了什么、时间、赞数、头像网址；headers 请求和响应头；request 请求正文；items 只要认出的）。"
+               "屏幕上读不全、读不到的（完整评论、头像、准确时间、视频真实地址），先在这里找",
+    "net_save": "把一条网络请求的响应正文存成文件（图片、视频、接口数据）：args `id`。存好给路径，要给用户用 finish 的 files",
+    "click_capture": "点一下画面上的控件，同时看它引出的网络请求：args `target`（控件编号）、`wait`（最多等几秒，默认 4）。"
+                     "数据藏在按钮后面时用（展开回复、加载更多、下一页、切到「最新」、点开详情）：回这一下新来的请求、"
+                     "认出的一条条（谁、说了什么、时间、赞数），和接口还有没有下一页。比点完再滚屏读快得多",
+    "net_more": "照抓到的接口直接要后面几页，不再一屏屏点、滚：args `id`（net_list / click_capture / read_all 给的、"
+                "说了「后面还有」的那条请求编号）、`pages`（要几页，默认 5，最多 20）、"
+                "`limit`（最多多少条，默认 100，最多 1000）。"
+                "GET 和查数据用的 POST（翻页写在请求正文里、GraphQL 查询）都行，会改东西的请求不重放；"
+                "只读数据，用网页窗口现在的登录状态；网站拒了（地址带签名、要登录）会说，"
+                "就改用 click_capture 点「下一页 / 加载更多」",
 }
 TOOLS |= set(SKILL_TOOLS)
 
@@ -154,6 +196,8 @@ DICT = {"type": "object", "additionalProperties": {"type": "string"}}
 
 
 # 原生 tool calling 用的工具定义（OpenAI 格式的 JSON Schema）。详细用法在提示词「工具」一节，这里只给参数。
+FILES = {"type": "array", "items": {"type": "string"}, "maxItems": 10,
+         "description": "要把文件本身给用户的（「发我」「把文件给我」）：本机文件的完整路径，程序把文件传过去"}
 SUGGEST = {"type": "string", "description": "可选：用户接下来多半会说的一句（用他的口吻，像他自己打的字），"
             "只在做完的事顺带出一件很可能要做的小事、你又有把握时写；拿不准就不写。不建议发消息、付钱、删除这类"}
 
@@ -167,8 +211,12 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                              "写 true：直播窗不自动弹出给用户看；要用户看着、跟着学的不写"},
               "borrow": {"type": "boolean",
                          "description": "用用户已经开着的这个程序的窗口：搬到你屏幕上用，做完放回去、程序不关。"
-                                        "用户说了要你用他开着的窗口（搬过来、借过来、用我开好的）才写 true；target 写程序名"},
-              "window": {"type": "string", "description": "borrow 时程序开着好几个窗口：要借的那个窗口标题里的几个字"}},
+                                        "用户说了要你用他开着的窗口（搬过来、搬进直播窗、借过来、用我开好的）"
+                                        "才写 true；target 写程序名"},
+              "window": {"type": "string", "description": "borrow 时程序开着好几个窗口：要借的那个窗口标题里的几个字"},
+              "again": {"type": "boolean",
+                        "description": "关掉重新打开（只能是你自己开的程序，用户的不碰）：程序停在结束画面、"
+                                       "找不到重新开始的按钮、刷新也没用时写 true"}},
              ["target"]),
     "click": ({"target": STR, "count": {"type": "integer"}, "button": {"type": "string", "enum": ["left", "right", "middle"]},
                "hold": {"type": "number"}, "modifiers": {"type": "array", "items": STR}}, ["target"]),
@@ -185,16 +233,45 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
               "text": {"type": "boolean", "description": "要认的是字、数字（小字、验证码、图上印的字）写 true："
                                                          "先交给认字的小模型，快得多；它没把握才再交给你看。看图里是什么东西就不写"}},
              ["ask"]),
+    "count_look": ({"look": {"type": "string", "description": "要数的是什么（中文，给人看）：苹果、红色的车"},
+                    "en": {"type": "array", "items": {"type": "string"}, "maxItems": EN_MAX,
+                           "description": "同一样东西的 1–3 个英文说法，按顺序试，用第一个数出东西的："
+                                          "先写它的名字（apple、red car），"
+                                          "游戏、图标、画出来的东西再加一个按样子说的（颜色 + 形状：colored block、round icon），"
+                                          "真实名字常认不出它们"},
+                    "within": {"type": "string", "description": "可选：只数这一块里的（如「题目下面那张图」）"},
+                    "name": NAME}, ["look", "en"]),
+    "listen": ({"target": {"type": "string", "description": "那条语音（语音消息、语音条）的编号"},
+                "look": {"type": "string", "description": "没有编号时：是画面上哪一条语音（最下面张三发的那条语音）"},
+                "name": NAME}, []),
+    "see_image": ({"capture": {"type": "string", "description": "那张图的截图编号（用户发来的图写在「附图：截图编号 …」里）"},
+                   "ask": {"type": "string", "description": "要从图里看出什么（照用户的话问）；不写就说清是什么图、有什么"}},
+                  ["capture"]),
+    "glance": ({"program": {"type": "string", "description": "要看的程序，照「用户电脑上开着的程序」里的名字写"},
+                "window": {"type": "string", "description": "可选：它开着好几个窗口时，要看的那个标题里的几个字"},
+                "ask": {"type": "string", "description": "要从画面里看出什么（照用户的话问）"}},
+               ["program"]),
+    "choose_file": ({"path": {"type": "string",
+                              "description": "要选的本机文件的完整路径，照给你的原样（从 / 开头），一个字不改不补"}}, ["path"]),
+    "screenshot": ({"target": {"type": "string", "description": "要截的那一项的编号（一张图、一条消息）：用它自己的边框截，最准"},
+                    "look": {"type": "string", "description": "没有编号时：要截的是画面上什么样的东西（第二条动态里的海边照片）"},
+                    "name": NAME}, []),
     "click_look": ({"look": {"type": "string", "description": "要点的是画面上什么样的东西：有汽车的图片、宫格图里的第三张"},
                     "name": NAME,
                     "task": {"type": "string",
                              "description": "画面上是一道要点图的题（依次点击某几个字 / 图标、选出所有…）："
                                             "把题目原文一字不改抄进来，不写 look；"
-                                            "程序把题目和图一起交给看图的模型做、按顺序点完"},
+                                            "程序把题目和图一起交给看图的模型做、按顺序点完。"
+                                            "要在一格一格的图里按一道题挑的（选出所有…）也这样写、加 all，"
+                                            "程序按格子一次挑完、点完，换了新图的格子再挑，比一格一格按描述去找快得多"},
                     "looks": {"type": "array", "items": {"type": "string"},
                               "description": "依次点好几样时（点选验证：按顺序点足球、甜甜圈、蝴蝶）一次写全，"
                                              "按顺序点；不写 look"},
                     "all": {"type": "boolean", "description": "符合的全部都点（选图验证：选出所有有汽车的）；不写只点最像的一个"},
+                    "cells": {"type": "array", "items": {"type": "integer"},
+                              "description": "一格一格的画面里要点哪几格：格子号按行从左到右、从上到下数，1 开始"
+                                             "（4×4 的第 3 行第 2 列是 10）；look 写格子所在的那一块（如「图片格子」）。"
+                                             "一样东西跨了好几格（大图切成的格子）就这样按格子点，别按东西的某一部分去找"},
                     "within": {"type": "string", "description": "可选：在画面哪一块里找（那几张图所在的地方）；不写程序自己找"},
                     "again": {"type": "boolean", "description": "点过的不再点（再点会取消选中）；真要取消选中才写 true"},
                     "count": {"type": "integer", "description": "每处连点几下：要双击写 2；不写点一下"}},
@@ -206,9 +283,15 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                                                                    "按行从左到右、从上到下数，1 开始；"
                                                                    "写了它就不写 to_look，look 写格子所在的那一块"},
                    "to_cell": {"type": "integer", "description": "和 from_cell 一起用：拖到第几格"},
+                   "restore": {"type": "boolean",
+                               "description": "一张图切成格子、被打乱了（换了两块或好几块）要拼回原样：写 true，"
+                                              "look 写拼图那一块，不写格子号；每块该在哪由程序比接缝算，一块块拖好"},
                    "path": {"type": "boolean", "description": "要沿着通道一路拖过去、中途不能碰墙（走迷宫、沿路拖到终点）："
                                                             "写 true，to_look 写终点；路由程序照画面找，不用自己看路线"},
-                   "within": {"type": "string", "description": "可选，和 path 一起用：通道在画面哪一块（那个迷宫）"}},
+                   "within": {"type": "string", "description": "可选，和 path 一起用：通道在画面哪一块（那个迷宫）"},
+                   "around": {"type": "string", "description": "转到某个角度时：绕着转的中心（表盘中心、旋钮中心）"},
+                   "angle": {"type": "number", "description": "和 around 一起用：转到几度，从正上方（12 点）顺时针数，0–360；"
+                                                             "写了它就不写 to_look"}},
                   ["look"]),
     "sweep_look": ({"look": {"type": "string", "description": "按住滑的是画面上哪个东西：滑块、把手"},
                     "to_look": {"type": "string", "description": "滑轨的另一头（滑到底的地方）：滑轨最右端"},
@@ -240,7 +323,20 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                   "picture": {"type": "boolean", "description": "控件里的字不全、和画面对不上时写 true：按画面截长图认字"},
                   "from": {"type": "string", "description": "可选：只读一段时，开头的标记（画面上会出现的字）。"
                                                            "读昨天的消息：{\"from\": \"昨天\", \"to\": \"今天\"}"},
-                  "to": {"type": "string", "description": "可选：结尾的标记（如「今天」）；不写读到最后"}}, []),
+                  "to": {"type": "string", "description": "可选：结尾的标记（如「今天」、某人的名字）；不写读到最后"},
+                  "since": {"type": "string",
+                            "description": "可选：只要这个时间以来的（「今天」「昨天」「3天」「本周」「12月1日」）："
+                                           "程序认每条的时间，读到比它早的就停，不管画面上怎么写时间"},
+                  "limit": {"type": "integer", "description": "可选：读够这么多条就停（「前 30 条评论」写 30）；不写读到头"},
+                  "seconds": {"type": "number", "description": "可选：最多读多少秒，不写 600"},
+                  "replies": {"type": ["string", "integer"],
+                              "description": "可选：楼中楼（一条下面的回复）点不点开：none 不点；all 全点；"
+                                             "数字 = 回复不超过这么多条的才点开；不写 20"},
+                  "sort": {"type": "string", "description": "可选：读之前换成这个排序（页面上排序按钮的字，如「最新」「最热」）"},
+                  "more": {"type": "boolean", "description": "可选：接着上次停下的地方往下读（读过的不再算），配 limit 用"}}, []),
+    "scroll_to_item": ({"item": {"type": "string", "description": "那一条里原样出现的几个字（名字、开头几个字）"},
+                        "nth": {"type": "integer", "description": "好几条都对得上时去第几条（从 1 数），不写去第一条"}},
+                       ["item"]),
     "go_back": ({}, []),
     "go_forward": ({}, []),
     "reload": ({}, []),
@@ -261,8 +357,27 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                    "参数里的 {n} 每轮换成当前的数，程序按 n 依次展开"}},
         ["list"]),
     "save_flow": ({}, []),
-    "to_review": ({"to": STR, "text": STR, "said": STR, "why": STR, "flow": STR}, ["to", "text"]),
-    "app_query": ({"what": {"type": "string", "enum": list(APP_QUERIES)}}, ["what"]),
+    "to_review": ({"to": STR, "text": STR, "said": STR, "why": STR, "flow": STR,
+                   "occasion": {"type": "string", "enum": ["chat", "group", "comment", "post", "moments"],
+                                "description": "场合：私聊 / 群聊回消息不写；"
+                                               "评论别人的内容 comment、发帖 post、发朋友圈 moments"},
+                   "gist": {"type": "string",
+                            "description": "评论、发帖、朋友圈：想表达的意思（一两句，不是成稿），程序按用户的人格写成稿"},
+                   "platform": {"type": "string", "description": "发到哪：微信朋友圈、小红书、微博……"},
+                   "media": {"type": "array", "items": {"type": "object"},
+                             "description": "发帖、朋友圈配的图 / 视频，每项 {capture: 截图编号}、{file: 本机完整路径}"
+                                            " 或 {video: 视频页上的名字}（下载的、助手的录像、剪好的都找；"
+                                            "几栏同名时加 from: 下载的 / 助手的录像 / 剪好的）；纯文字不写"},
+                   "post": {"type": "object",
+                            "description": "评论的是哪条：{read: 刚读到的第几条}，或 {who, text, time, images}"},
+                   "at": {"type": "string", "description": "用户已经说了什么时候发（20:00 或完整时间）才写"},
+                   "audience": {"type": "string", "description": "谁能看，用户说了才写：仅自己可见 / 部分人可见 / 公开…"}}, []),
+    "mcp_call": ({"server": {"type": "string", "description": "MCP 清单里的服务器编号"},
+                  "tool": {"type": "string", "description": "那个服务器的工具名（照清单原样写）"},
+                  "args": {"type": "object", "description": "这个工具的参数，按清单里写的参数名填"}}, ["server", "tool"]),
+    "app_query": ({"what": {"type": "string", "enum": list(APP_QUERIES)},
+                   "name": {"type": "string", "description": "只要名字里带这些字的（如一部剧的名字），不写列全部"}},
+                  ["what"]),
     "app_do": ({"action": STR, "args": {"type": "object", "description": "这一项要的参数，见软件操作清单"},
                 "more": {"type": "array", "items": {"type": "object", "properties": {"action": STR, "args": {"type": "object"}}},
                          "description": "接着一起做的几项（同样 {action, args}）：要做好几项时一次写完，不用一项问一次"},
@@ -273,6 +388,9 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                   "secrets": {"type": "array", "items": {"type": "string", "enum": list(SECRET_KINDS)},
                               "description": "要用户的账号、密码才能往下做时写要哪几样：多一项「告诉你…，你来填」，"
                               "账号、验证码照原文给你，密码只拿到代号（{密码1}），type 写代号；不写在 question 里让用户直接打"},
+                  "qr": {"type": "boolean", "description": "要登录、登录页上看得到登录二维码时写 true：程序把码截下来放在问题下面"
+                         "（聊天软件里也发过去）给用户扫，盯着登录页（过期了自己点刷新），码不见了就当用户答了「扫码登录好了」；"
+                         "同时带上 secrets / takeover 当扫不了时的备选"},
                   "takeover": {"type": "boolean", "description": "付款要用户自己来，写 true："
                                "第一项自动是「我来操作」（窗口交到用户屏幕上，他弄完交还给你），options 只写别的做法"},
                   "options": {"type": "array", "items": {"type": "object", "properties": {
@@ -285,13 +403,23 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                   "questions": QUESTIONS}, ["question"]),
     "finish": ({"result": STR, "sure": {"type": "boolean"}, "suggest": SUGGEST,
                 "attach": {"type": "string", "enum": ["found"],
-                           "description": "found：把最近一次 find 找到的原文全部附在回答后面（程序贴，你不用抄）"}}, ["result"]),
+                           "description": "found：把最近一次 find 找到的原文全部附在回答后面（程序贴，你不用抄）"},
+                "files": FILES}, ["result"]),
     "fail": ({"reason": STR}, ["reason"]),
     "grid": ({"find": {"type": "array", "items": STR}}, ["find"]),
     "route": ({"to": STR, "me": STR, "avoid": {"type": "array", "items": STR}}, ["to"]),
     "walk": ({"dir": STR, "to": STR, "turn": STR, "max": {"type": "integer"}, "key": STR}, []),
     "play_game": ({"rounds": {"type": "integer"}}, []),
-    "video_brief": ({"path": STR}, ["path"]),
+    "play_cards": ({"rounds": {"type": "integer"}, "game": STR,
+                    "rules": {"type": "object", "description":
+                              "程序不认得的牌才写：照画面上 / 网上的规则写一份。字段（都可选）：players、hand_size、"
+                              "deck（整副牌的点数列表，3…10，J=11 Q=12 K=13 A=14 2=15 小王=16 大王=17）、"
+                              "kinds（single pair triple triple_single triple_pair straight pair_chain plane "
+                              "plane_singles plane_pairs four_two_singles four_two_pairs bomb rocket 里能出的）、"
+                              "straight_min、pair_chain_min、must_beat（压得过必须压）、team_of_first（一个打两个）、"
+                              "note（一句话说规则）"}}, []),
+    "video_brief": ({"path": STR, "again": {"type": "boolean", "description": "用户明说要重新分析：重切分镜、重转文字"}},
+                    ["path"]),
     "video_edit": ({"path": STR,
                     "cuts": {"type": "array", "items": {"type": "array", "items": STR, "minItems": 2, "maxItems": 2},
                              "description": "用户口述要剪掉的几段，每段 [开始, 结束]：时间写秒数或 \"1:20\"，"
@@ -309,6 +437,12 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                     "decided": {"type": "boolean", "description": "拿不准的几段已经问过用户、照用户挑的写好了 cuts / keep："
                                                                   "写 true，不再问"}}, ["path"]),
     "video_download": ({"url": STR, "series": STR, "episode": {"type": "integer"}}, ["url"]),
+    "to_tablet": ({"path": {"type": "string", "description": "要放进平板相册的本机文件完整路径（从 / 开头）"},
+                   "text": {"type": "string", "description": "可选：要配的字，放进剪贴板让用户在平板上粘贴"},
+                   "device": {"type": "string",
+                              "description": "可选：接着好几台时放进哪台，写它的叫法，如「平板（vivo Pad3 Pro）」"}},
+                  ["path"]),
+    "subtitle_stack": ({"video": STR, "from": STR, "to": STR, "said": STR, "save": {"type": "boolean"}}, []),
     "video_find": ({"what": STR, "said": STR, "looks": STR, "after": STR, "before": STR,
                     "span": {"type": "array", "items": {"type": "number"}},
                     "order": {"type": "string", "enum": ["match", "time"]},
@@ -323,7 +457,9 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
     "wait_agent": ({"timeout_ms": {"type": "integer", "description": "最多等多久（毫秒），默认 600000"}}, []),
     "job_kill": ({"job": STR}, ["job"]),
     "use_skill": ({"name": {"type": "string", "description": "技能目录里的英文名"}}, ["name"]),
-    "show": ({"kind": {"type": "string", "enum": list(SHOW_KINDS)}, "title": STR, "video": STR,
+    "show": ({"kind": {"type": "string", "enum": list(SHOW_KINDS)}, "files": FILES, "title": STR, "video": STR,
+              "blocks": {"type": "array", "items": blocks.BLOCK,
+                         "description": "kind=blocks：用积木自己搭卡片（怎么排、放什么都由你挑）"},
               "groups": {"type": "array", "items": {"type": "object", "properties": {
                   "title": STR, "note": STR, "shots": {"type": "array", "items": {"type": "integer"}},
                   "video": {"type": "string", "description": "这组镜头是哪个视频的（几个视频放一起时写）"}}},
@@ -365,8 +501,22 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
     "web_list": ({"url": {"type": "string", "description": "用户给的、搜到的、或前面抓到 / 读到的网址"},
                   "pages": {"type": "integer", "description": f"从这一页起往后抓几页，默认 1；超过 {LIST_PAGES} 页转成后台任务、"
                                                              "抓完存成表格；-1 = 抓到最后一页"}}, ["url"]),
+    "list_files": ({"path": {"type": "string", "description": "文件夹的完整路径"},
+                    "pattern": {"type": "string", "description": "只要符合的（glob，如 *.json；**/*.srt 连子文件夹一起找）"}},
+                   ["path"]),
+    "read_file": ({"path": {"type": "string", "description": "文件的完整路径"},
+                   "from": {"type": "integer", "description": "从第几行起，不写从头"},
+                   "lines": {"type": "integer", "description": "读几行，不写读一页"},
+                   "ask": {"type": "string", "description": "图片文件：要看出什么"}}, ["path"]),
     "read_result": ({"id": {"type": "integer", "description": "结果编号（#后面的数）"},
                      "from": {"type": "integer", "description": "从第几个字起，不写从头"}}, ["id"]),
+    "net_list": ({"site": STR, "kinds": {"type": "array", "items": STR}, "contents": {"type": "array", "items": STR},
+                  "text": STR, "scopes": {"type": "array", "items": STR}, "minutes": {"type": "number"},
+                  "status_from": {"type": "integer"}, "status_to": {"type": "integer"}, "errors": {"type": "boolean"}}, []),
+    "net_get": ({"id": STR, "part": {"type": "string", "enum": ["body", "headers", "request", "items"]}}, ["id"]),
+    "net_save": ({"id": STR}, ["id"]),
+    "click_capture": ({"target": STR, "wait": {"type": "number"}}, ["target"]),
+    "net_more": ({"id": STR, "pages": {"type": "integer"}, "limit": {"type": "integer"}}, ["id"]),
     "calc": ({"expr": STR, "numbers": {"type": "array", "items": {"type": "number"}},
               "op": {"type": "string", "enum": ["sum", "min", "max"]}}, []),
 }
@@ -384,7 +534,8 @@ def tool_specs(s: Situation) -> list[dict]:
     names = [t for t in PARAMS if t != "use_skill" or s.catalog]  # 技能目录每次都一样：有就一直有
     out = []
     # think / note / reply / goal 怎么写在提示词里讲过一遍：每个工具都重复一遍说明太占地方
-    talk = {"reply": {"type": "string"}, "goal": {"type": "string"}, "strategy": {"type": "string"},
+    talk = {"reply": {"type": "string"}, "goal": {"type": "string"}, "task_title": {"type": "string"},
+            "strategy": {"type": "string"},
             "deviates": {"type": "boolean"},
             "parts": {"type": "array", "items": {"type": "string"}}, "part_done": {"type": "integer"}}
     for name in names:

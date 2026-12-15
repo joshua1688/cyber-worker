@@ -15,6 +15,7 @@ from contextlib import suppress
 from cyber_worker.engine import planner
 from cyber_worker.flow.agent.base import (
     LiveError,
+    LiveModelDown,
 )
 from cyber_worker.flow.agent.common import (
     left,
@@ -31,10 +32,17 @@ from cyber_worker.flow.workers import Worker, short_of
 THOUGHTS, THOUGHT_CHARS = 3, 240  # 带给下一步的前几步判断：几条、每条多长
 
 
+MODEL_RETRY, MODEL_WAIT = 15.0, 600.0  # 模型服务答不了时：隔几秒再问一次、最多等几秒（重启加载模型常要一两分钟）
 WAIT_MS, WAIT_MAX_MS = 600_000, 3_600_000  # wait_agent 默认等多久、最多等多久：有新情况马上回来
 
 
 GAME_EVENT = "@cw "  # 游戏智能体输出里给工作室的那几行（cyber_worker.game.play.EVENT）
+
+
+JOB_VERBS = {  # 后台任务 → 聊天软件里状态消息的第一行（和上传、分割同一个排法）
+    "video_download": "🔎 正在找视频",  # 真开始下了（有字节）才换成「⬇️ 正在下载」
+    "video_brief": "🔍 正在分析视频", "video_edit": "🎬 正在剪辑",
+    "video_find": "🔍 正在找片段", "subtitle_stack": "🖼️ 正在做字幕图", "web_list": "📋 正在抓列表"}
 
 
 def job_progress(p: dict) -> dict:
@@ -61,16 +69,19 @@ class JobControl:
         """你接手操作（on）/ 交还：这个帮手在画面上按键、点鼠标的后台活（玩游戏）整组暂停 / 接着跑，
         不跟你抢键盘鼠标。下载、分析这类不碰画面的照常跑。"""
         with self._lock:
-            jobs = [j for j in worker.jobs.values() if j.status == "running" and j.on_screen and j.pid and j.paused != on]
+            jobs = [j for j in worker.jobs.values() if j.status == "running" and j.on_screen and j.paused != on]
         for j in jobs:
+            if not j.pid:  # 本进程里的线程（打牌）：只立个标记，它每次歇一下时看到就停着等
+                j.paused = on
+                continue
             with suppress(ProcessLookupError, PermissionError, AttributeError):
                 os.killpg(j.pid, signal.SIGSTOP if on else signal.SIGCONT)
                 j.paused = on
 
     def work_lines(self) -> tuple[str, ...]:
         """正在做、还没做完的事，一行一件：聊天时分得清哪件事还在做（同一件事以前做过，结果是那次的，不是这次的）。"""
-        with self._lock:
-            runs = [w.run for w in self._busy()]
+        with self._lock:  # 还没认定是干活的那件（正在想这句怎么回，聊天就是在回它）不算：不然模型以为它已经在跑
+            runs = [w.run for w in self._busy() if w.run is not None and (w.run.task or w.run.steps)]
         return tuple(f"「{r.objective or r.text}」（做到第 {len(r.steps)} 步，还没做完）" for r in runs)
 
     def job_lines(self) -> tuple[str, ...]:
@@ -99,6 +110,8 @@ class JobControl:
             capture.close()
         step = self._begin(run, title, d.think)
         step.doing = "等待中"  # 在等后台做完，自己没在动手
+        step.verb, step.subject = JOB_VERBS.get(tool, ""), short
+        self._status(run)  # 聊天软件里那条状态消息也改成「等待中」
         # 一开始就算「在跑的后台任务」：页面转圈，不等第一个进度数字（不然先画成打勾的一步、再变成圆环，闪一下）
         step.progress = {"pct": None, "text": "", "step": True}
         self._job_seq += 1
@@ -181,24 +194,65 @@ class JobControl:
                       fresh, thoughts, new_words, jobs, zooms: int = 0):
         """问模型下一步。后台任务（游戏）还在跑时这一步没想出来，不能把整件事判失败、连游戏一起停掉：当成接着等。"""
         self._hold(run)
+        down: float | None = None  # 模型服务从什么时候起答不了
+        while True:
+            try:
+                d = self._ask_plan(run, building, variables, done, seen, operations, steers, driver, viewed,
+                                   fresh, thoughts, new_words, jobs, zooms)
+            except LiveModelDown:
+                if self._running_jobs():
+                    return planner.Decision("后台任务还在跑，接着等", "wait_agent", {})
+                down = self._model_down(run, down)
+                continue
+            except LiveError:
+                if not self._running_jobs():
+                    raise
+                return planner.Decision("后台任务还在跑，接着等", "wait_agent", {})
+            if down is not None:
+                self._model_back(run)
+            return d
+
+    def _model_down(self, run: Run, since: float | None) -> float:
+        """模型服务暂时答不了：链上放一步「等模型服务恢复」，隔 MODEL_RETRY 秒再问；等满 MODEL_WAIT 还不行才算这件事失败。"""
+        now = time.monotonic()
+        if since is None:
+            step = self._begin(run, "等模型服务恢复", "模型服务正忙或者在重启，等它好了我接着做")
+            step.doing = "等待中"
+            since = now
+        elif now - since > MODEL_WAIT:
+            raise LiveError(f"模型服务 {round(MODEL_WAIT / 60)} 分钟都没恢复", "看看放模型的那台电脑怎么了，好了再叫我。")
+        self._phase(run, "act")
+        end = time.monotonic() + MODEL_RETRY
+        while time.monotonic() < end:
+            self._check()  # 点了停：马上停
+            self._sleep(0.2)
+        return since
+
+    def _model_back(self, run: Run) -> None:
+        """模型服务好了：那一步记下用时，接着想下一步。"""
+        with self._lock:
+            self._finish_step(run)
+            if run.steps:
+                run.steps[-1].doing = ""
+            self.version += 1
+        self._phase(run, "think")
+
+    def _ask_plan(self, run: Run, building, variables, done, seen, operations, steers, driver, viewed,
+                  fresh, thoughts, new_words, jobs, zooms: int = 0):
         hide = self._seal
         secrets = {"secrets": self._secret_lines()} if self._w.secrets else {}
-        try:
-            goal = {"goal": run.objective, "parts": tuple(f"{i}. {x['text']}" + ("（已做完）" if x["done"] else "")
-                                                          for i, x in enumerate(run.parts, 1))} if run.objective else {}
-            if run.strategies:  # 用过的策略：最后一个是现在的，换掉的带上当时的结果
-                goal["tried"] = hide(tuple(x["name"] + (f"（{x['why']}）" if x["why"] else "") for x in run.strategies))
-            return self._plan(run.text, building, hide(variables), hide(run.results.fold(done)), hide(seen), operations,
-                              hide(tuple(self._history)), steers=hide(tuple(steers)), persona=self._persona, **goal,
-                              note=hide("；".join(x for x in (driver.screen_note(), self._map.summary()) if x)) if seen else "",
-                              viewed=hide(off_screen(viewed, seen)),
-                              groups=hide(getattr(driver, "groups", dict)()) if seen else {},
-                              fresh=fresh, thoughts=tuple(thoughts[-THOUGHTS:]), new_words=hide(tuple(new_words)),
-                              **hide(jobs), **secrets, zooms=zooms)  # 0 也要传：不传会被当成按整件事数
-        except LiveError:
-            if not self._running_jobs():
-                raise
-            return planner.Decision("后台任务还在跑，接着等", "wait_agent", {})
+        goal = {"goal": run.objective, "parts": tuple(f"{i}. {x['text']}" + ("（已做完）" if x["done"] else "")
+                                                      for i, x in enumerate(run.parts, 1))} if run.objective else {}
+        if run.strategies:  # 用过的策略：最后一个是现在的，换掉的带上当时的结果
+            goal["tried"] = hide(tuple(x["name"] + (f"（{x['why']}）" if x["why"] else "") for x in run.strategies))
+        return self._plan(run.text, building, hide(variables), hide(run.results.fold(done)), hide(seen), operations,
+                          hide(tuple(self._history)), steers=hide(tuple(steers)), persona=self._persona, **goal,
+                          note=hide("；".join(x for x in (driver.screen_note(), self._map.summary()) if x)) if seen else "",
+                          viewed=hide(off_screen(viewed, seen)),
+                          groups=hide(getattr(driver, "groups", dict)()) if seen else {},
+                          fresh=fresh, thoughts=tuple(thoughts[-THOUGHTS:]), new_words=hide(tuple(new_words)),
+                          **hide(jobs), **secrets, zooms=zooms,  # 0 也要传：不传会被当成按整件事数
+                          **({"source": run.source} if run.source else {}))
 
     def _quiet_job(self) -> bool:
         """有后台任务在跑，又没有新情况（完成通知、你说的话）：这时问模型，它只会说接着等。"""

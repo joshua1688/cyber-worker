@@ -8,6 +8,8 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from cyber_worker.engine.chat import unescape_breaks
+from cyber_worker.engine.links import complete_links
+from cyber_worker.engine.planner.prompt import only_input
 from cyber_worker.engine.planner.situation import (
     Decision,
     Rejected,
@@ -28,6 +30,7 @@ REPLY_MAX = 40  # 干活时回用户的一句话：冒在头顶的气泡里，�
 
 
 GOAL_MAX = 28  # 任务目标（录像、直播左上角的卡片）一句话最多几个字
+TITLE_MAX = 8  # 任务短标题（聊天软件状态消息「规划中：」后面）最多几个字
 
 
 PARTS_MAX = 4  # 用户一句话里给了几件事：卡片上最多列几件
@@ -51,7 +54,7 @@ LIST_ALL = 2000  # 页数多的转成后台任务（抓完存成表格），最�
 LISTED = "抓列表 "  # 做过的事里抓列表的记录开头
 
 
-SHOW_NAMES = {"grid": "拼图", "list": "列表", "table": "表格", "image": "大图"}
+SHOW_NAMES = {"blocks": "卡片", "grid": "拼图", "list": "列表", "table": "表格", "image": "大图"}
 
 
 SHOWN = "已经给用户看了："  # show 做完记进「已做」的开头（后面接哪一种）：同一种不给第二遍
@@ -103,6 +106,8 @@ MAX_UNSURE_SENDS = 2  # 发送动作画面都没变，最多试几次：再按�
 
 # 退出、注销、强制退出、锁屏。多按别的修饰键通常还是这件事，所以只要包含这些就拦
 BLOCKED_KEYS = (({"cmd"}, "q"), ({"cmd", "alt"}, "esc"), ({"cmd", "shift"}, "delete"), ({"alt"}, "f4"))
+# 系统的切换程序键：助手在虚拟屏上干活，按了没用，还可能把用户自己屏幕上的程序切走
+SWITCH_KEYS = (({"cmd"}, "tab"), ({"alt"}, "tab"), ({"cmd"}, "`"))
 
 
 KEY_NAMES = {"command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "⌥": "alt", "escape": "esc",
@@ -116,13 +121,35 @@ OP_WORDS = re.compile(r"乘以|除以|加上|减去")
 OPS = str.maketrans({"乘": "×", "*": "×", "x": "×", "除": "÷", "/": "÷", "加": "+", "减": "-"})
 
 
-def blocked_key(combo: str) -> bool:
+
+PAIRS = {"「": "」", "【": "】", "《": "》", "（": "）", "(": ")", "“": "”", "『": "』"}
+
+
+def closed(text: str) -> str:
+    """截短后没配对的括号、引号补上收尾（「下载「英伟达巨变…」），不留半边。"""
+    tail = []
+    for ch in text:
+        if ch in PAIRS:
+            tail.append(PAIRS[ch])
+        elif tail and ch == tail[-1]:
+            tail.pop()
+    return text + "".join(reversed(tail))
+
+def _combo_in(combo: str, table) -> bool:
     parts = [p.strip().casefold() for p in combo.replace("＋", "+").split("+") if p.strip()]
     parts = [KEY_NAMES.get(p, p) for p in parts]
     if not parts:
         return False
     mods, key = set(parts[:-1]), parts[-1]
-    return any(key == k and need <= mods for need, k in BLOCKED_KEYS)
+    return any(key == k and need <= mods for need, k in table)
+
+
+def blocked_key(combo: str) -> bool:
+    return _combo_in(combo, BLOCKED_KEYS)
+
+
+def switch_key(combo: str) -> bool:
+    return _combo_in(combo, SWITCH_KEYS)
 
 
 def squeeze(text: str) -> str:
@@ -258,6 +285,14 @@ def tool_name() -> re.Pattern:
     return re.compile(rf"{lead}`?(?<![A-Za-z_])({names})(?![A-Za-z_])`?(?:\s*(?:工具|来))?\s*")
 
 
+@functools.cache
+def param_name() -> re.Pattern:
+    """参数名（target、to_look…）：连同前面的「做 / 当 / 填进」一起删（「用它的编号做 target」）。"""
+    names = sorted({k for props, _ in PARAMS.values() for k in props} - set(PARAMS), key=len, reverse=True)
+    lead = r"(?:(?:做|当作|当|作为|填进|填|写进|写成|传给|传|设成|放进)\s*)?"
+    return re.compile(rf"{lead}`?(?<![A-Za-z_])({'|'.join(names)})(?![A-Za-z_])`?(?:\s*(?:参数|字段|里|的值))?\s*")
+
+
 CJK = "\u3400-\u9fff\uff00-\uffef（）：，。、"
 
 
@@ -282,13 +317,22 @@ def plain_think(text: str) -> str:
         near = "`" in whole or whole != name + whole[len(name):] or any(
             c and re.match(f"[{CJK}]", c) for c in (before, after, whole[:1]))
         return "" if "_" in name or near else whole
-    return re.sub(r"\s{2,}", " ", tool_name().sub(drop, text)).strip()
+    text = tool_name().sub(drop, text)
+    text = re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", param_name().sub(drop, text))
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
 def decided(raw: dict, s: Situation, tool: str, args: dict, note: str) -> Decision:
     goal, parts, part_done = objective(raw, s)
-    return Decision(plain_think(str(raw.get("think", ""))), tool, args, note, reply(raw, s), goal, parts, part_done,
-                    strategy(raw))
+    return Decision(plain_think(str(raw.get("think", ""))), tool, args, note, reply(raw, s), goal,
+                    task_title(raw), parts, part_done, strategy(raw))
+
+
+def task_title(raw: dict) -> str:
+    """短标题：一行、去引号和网址；超长的不截半句（截出来常是半句话），就当没给。"""
+    text = " ".join(str(raw.get("task_title") or "").split()).strip("「」“”\"'《》 。")
+    text = re.sub(r"https?://\S+", "", text).strip()
+    return text if len(text) <= TITLE_MAX else ""
 
 
 PART_FROM = 0.7  # 小清单的一件，这么多的字要出自用户的原话：模型自己想的步骤（「打开贪吃蛇」「后台玩3局」）不算
@@ -305,7 +349,7 @@ def objective(raw: dict, s: Situation) -> tuple[str, tuple[str, ...], int | None
     parts 只在还没有目标时收（≤ PARTS_MAX 件，少于两件不算清单），part_done 是第几件做完了。"""
     def short(x, room: int) -> str:
         text = " ".join(str(x or "").split()).strip("「」“”\"'《》 。")
-        return text if len(text) <= room else text[:room - 1] + "…"
+        return text if len(text) <= room else closed(text[:room - 1] + "…")
 
     goal = short(raw.get("goal"), GOAL_MAX)
     if goal == s.goal:
@@ -399,6 +443,15 @@ def _use_skill(args: dict, s: Situation) -> dict:
     return {"name": name}
 
 
+BARE_LINK_TOOLS = ("ask_user", "use_skill", "app_query", "fail")  # 只发来链接时，问之前还能用的（查查已有的、加载本事）
+
+
+def bare_link(s: Situation) -> bool:
+    """整句只有一个网址，没别的话，没插话，也没有用户的习惯。"""
+    return (not s.habit and not s.steers and not s.new_words and only_input(s.task)
+            and "://" in complete_links(s.task))
+
+
 def _gates(tool: str, args: dict, s: Situation, raw: dict) -> str:
     """所有工具都要过的关卡：本事没加载、后台任务在跑、用户刚插了话。
     返回要替模型加载的本事：它用了某项本事的工具却没先加载，而这个工具只属于这一项（程序能办的手续不退回去让它补）。"""
@@ -424,7 +477,13 @@ def _gates(tool: str, args: dict, s: Situation, raw: dict) -> str:
         # 用户点名的程序、工具、做法做不成：换别的之前先问，不能自己换了再交差
         raise Rejected("你要换的做法不是用户指定的那种：先用 ask_user 说清楚原来的做不成、为什么，给选项"
                        "（换成哪种做法 / 我再试试原来的 / 不用了），用户同意了再换；真做不了就用 fail 照实说")
-    if s.new_words and tool not in ("finish", "fail", "ask_user", "job_kill") and not str(raw.get("reply") or "").strip():
+    if bare_link(s) and tool not in BARE_LINK_TOOLS and not any(x.startswith("问了用户") for x in s.done):
+        # 只发来一个链接、没说做什么、也没记下用户的习惯：先问，不能凭之前聊过什么自己定（模型会编出「老规矩」）
+        raise Rejected("用户只发来一个链接、没说要做什么，也没有记下的习惯：先用 ask_user 问要怎么处理"
+                       "（给你有工具能做的几种，例如视频分析 / 只下载 / 打开网页看看），不要照之前聊过的自己定")
+    answered = {x.rsplit("用户回答：", 1)[-1].strip() for x in s.done if "用户回答：" in x}
+    fresh_words = [w for w in s.new_words if w.strip() not in answered]  # 刚回答过问题的那句又到了一遍：不是插话
+    if fresh_words and tool not in ("finish", "fail", "ask_user", "job_kill") and not str(raw.get("reply") or "").strip():
         raise Rejected("用户刚插了话：在 reply 里回他一句（问进度就照现在的进度答），再接着做")
     return load
 
@@ -435,7 +494,9 @@ from cyber_worker.engine.planner.tools import (  # noqa: E402, F401
     control,
     flows,
     look,
+    mcp,
     media,
+    network,
     read,
     screen,
     show,

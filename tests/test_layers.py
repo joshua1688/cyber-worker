@@ -19,6 +19,8 @@ FORBIDDEN = {
 ENTRY_POINTS = {  # 子进程入口（python -m …）：这个进程自己的接线点
     "flow/media/video_brief.py",
     "flow/media/auto_edit/__main__.py",
+    "flow/media/split_video.py",
+    "flow/media/video_fetch.py",
 }
 
 

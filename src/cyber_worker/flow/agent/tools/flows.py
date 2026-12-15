@@ -31,6 +31,7 @@ from cyber_worker.flow.agent.state import (
     Run,
     Step,
 )
+from cyber_worker.flow.agent.tools import api_list
 from cyber_worker.flow.agent.tools.screen import (
     TYPE_GAP,
     place,
@@ -72,6 +73,7 @@ class FlowTools:
         with self._lock:
             run.task = True
             self.version += 1
+        self._working(run)
         name = run.flow
         found = self._library.backstage(name)
         if found is None:
@@ -132,7 +134,7 @@ class FlowTools:
 
     def _worth_keeping(self, run: Run, rec: Recording, variables: dict, goal: str, done: list[str]) -> list[Recorded]:
         """只存做对了、下次还用得上的步骤：走错的、绕路的、只对这一次才对的都不要。"""
-        steps = rec.fixed(variables)
+        steps = rec.fixed(variables, said=goal)
         if not self._tidy or not steps:
             return steps
         step = self._begin(run, "整理这次的步骤", "只留下次还能用的，走错的不存")
@@ -201,7 +203,8 @@ class FlowTools:
         recorded.append(press("按 =", "等于", "按等号出结果"))
         shown = self._verify(run, screen, target, parts)
         self._begin(run, "保存流程", "算对了才保存，下次填上算式就能复用")
-        flow_id = self._library.save_built(FLOW_NAME, target.app_name(), geo, reference, anchor, recorded)
+        flow_id = self._library.save_built(FLOW_NAME, target.app_name(), geo, reference, anchor, recorded,
+                                           description="用计算器算一个算式")
         return {"result": shown, "flow_id": flow_id,
                 "note": f"算出来是 {shown}。流程已保存，下次填上新的算式直接回放，不用再让模型操作。"}
 
@@ -265,12 +268,19 @@ def uses(steps: list[Recorded], variable: str) -> bool:
     return any(f"{{{variable}}}" in s.text for s in steps)
 
 
+# 发帖、评论、朋友圈：正文、配图、可见范围每次都不同，存下来的路会把这次的内容重放出去
+ONE_OFF_NOTE = "这次是发一条新内容（帖子、评论、朋友圈），不用、也不存流程：直接在画面上一步步做"
+
+
 @tool("reuse_flow")
 def _do_reuse_flow(rt, c: Turn) -> None:
     """复用现成的流程：助手自己建的在虚拟屏里回放，别的交给流程库跑。"""
     run, d, a, st = c.run, c.d, c.args, c.task
     done, held, stop = st.done, st.held, st.stop
     name, inputs = str(a.get("flow", "")), a.get("inputs") or {}
+    if run.one_off:
+        done.append(ONE_OFF_NOTE)
+        return
     filled = "，".join(f"{k}={v}" for k, v in inputs.items())
     step = rt._begin(run, f"用现有流程「{name}」" + (f"（{filled}）" if filled else ""), d.think)
     backstage = rt._library.backstage(name)
@@ -286,6 +296,7 @@ def _do_reuse_flow(rt, c: Turn) -> None:
             st.ready = True
             with rt._lock:
                 rt._w.programs.add(app)
+            rt._wire(run, st.driver)  # 驱动可能是刚拿的（留着的屏上一件事的）：操作记到这件事上，录像才有声音和波纹
             status, detail = rt._replay_backstage(run, st.screen, st.driver, flow_used, app, inputs, name)
         except LiveError as e:
             status, detail = "failed", str(e)
@@ -311,6 +322,9 @@ def _do_reuse_flow(rt, c: Turn) -> None:
 def _do_create_flow(rt, c: Turn) -> None:
     """开始新建流程：记下名字、变量和说明；说了要操作哪个程序就顺手打开。"""
     run, d, a, st = c.run, c.d, c.args, c.task
+    if run.one_off:
+        st.done.append(ONE_OFF_NOTE)
+        return
     st.building, st.variables = str(a.get("name", "")), {k: str(v) for k, v in (a.get("inputs") or {}).items()}
     st.description = str(a.get("description", ""))
     rt._begin(run, f"新建流程「{st.building}」", d.think)
@@ -326,6 +340,10 @@ def _do_save_flow(rt, c: Turn) -> None:
     """存下新建的流程：只存值得下次用的固定步骤；跨程序、要当场看画面的不存。"""
     run, d, st = c.run, c.d, c.task
     done, rec = st.done, st.rec
+    if run.one_off:
+        done.append(ONE_OFF_NOTE + "（不要说已保存）")
+        st.building = None
+        return
     step = rt._begin(run, f"保存流程「{st.building}」", d.think)
     if not rec.steps or rec.mixed or rec.unreplayable:  # 只是打开一下、跨了程序、要当场看画面：没有能存的，不算失败
         step.name = ("这次操作了不止一个程序，不存流程" if rec.mixed else
@@ -361,6 +379,11 @@ def _do_open(rt, c: Turn) -> None:
         target = rt._fill(target, st.variables)
     st.driver, st.screen, st.ready = rt._open_program(run, target, d.think, st.done, st.held, st.stop,
                                                       st.driver, st.screen, st.ready, borrow=bool(a.get("borrow")),
-                                                      window=str(a.get("window") or ""))
+                                                      window=str(a.get("window") or ""), again=bool(a.get("again")))
     if "://" in target and st.ready and "失败" not in st.done[-1]:
         st.acted = True  # 打开网址就是这次做的事：画面上的搜索结果不是上次留下的
+        page = getattr(st.driver, "page_url", lambda: "")() or target
+        kind = api_list.wanted_kind(run.text)  # 要读评论这类才等页面要数据，也只说这种
+        if kind and (note := api_list.summary(getattr(rt, "netcap", None), page, api_list.wall_start(run),
+                                              kind=kind)):
+            st.done[-1] += note  # 内容已经在接口里了：模型直接 read_all，不用一轮轮滚过去找

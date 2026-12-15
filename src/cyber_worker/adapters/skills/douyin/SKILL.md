@@ -8,6 +8,9 @@ metadata:
   - 抖音
   - douyin
   - douyin.com
+  read:
+    replies:
+    - 展开更多回复
 ---
 ## 是什么
 短视频平台，在电脑上用浏览器打开 https://www.douyin.com ，或用抖音电脑版。

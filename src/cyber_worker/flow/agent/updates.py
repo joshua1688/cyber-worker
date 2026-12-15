@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import difflib
+import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
 
 from cyber_worker.engine import choice
+from cyber_worker.engine.shown import for_user
 from cyber_worker.flow.agent.base import (
     LiveCancelled,
     LiveError,
@@ -20,6 +22,7 @@ from cyber_worker.flow.agent.state import (
     OPS_KEEP,
     Run,
     Step,
+    fallback_objective,
 )
 from cyber_worker.flow.media import library
 from cyber_worker.flow.workers import SHORT_MAX, Worker
@@ -30,7 +33,13 @@ YOU_KEYS_MAX = 40  # 你一次改了很多字（粘贴、全选删掉）：只�
 MOVE_GAP = 0.04  # 按着挪的位置最多每这么多秒记一条（中间的只留最新的）
 
 
+REPEAT_GAP = 2.0  # 同一句话这么多秒内又交给同一个帮手：当成同一次（两个页面、连点），不算新插话
 WHY_MAX = 40  # 换掉的策略记下的结果最多几个字（之后每一步告诉模型）
+
+
+# 推送到手机的这些字给人看：去掉内部参数
+NOTICE_TEXT = ("text", "body", "reply_body", "result", "error", "question", "title", "lead")
+STILL_CHANGING = ("files",)  # 干到一半还在变的卡片（下载进度一行一行跟着走）：等结束时按最后的样子发
 
 
 class RunUpdates:
@@ -39,11 +48,54 @@ class RunUpdates:
     def _emit(self, kind: str, **payload) -> None:
         """发一条通知事件；没接推送或推送出错都不影响任务本身。"""
         if self.notify is not None:
+            shown = {k: for_user(v, strict=False) if isinstance(v, str) and k in NOTICE_TEXT else v for k, v in payload.items()}
             with suppress(Exception):
-                self.notify(kind, payload)
+                self.notify(kind, shown)
+
+    def _push_cards(self, run: Run) -> dict:
+        """问你之前：窗口里新出现、还没推到聊天软件的卡片（写好的帖子、一组图、挑视频…）按结束时同一套样子转好，
+        跟问题一起发（lead 放在问题前面）。没有就回空。"""
+        from cyber_worker.flow.agent.notice_cards import body_of
+        if getattr(self, "notify", None) is None:  # 没接聊天软件
+            return {}
+        with self._lock:
+            new = [c for c in run.cards if id(c) not in run.pushed and c.get("kind") not in STILL_CHANGING]
+            run.pushed.update(id(c) for c in new)
+        if not new:
+            return {}
+        lead, images, videos, _ = body_of("", new, getattr(self, "video_dir", None), getattr(self, "capture_dir", None),
+                                          sent=True, snap=getattr(self, "card_snap", None))
+        return {"lead": lead, "images": images, "videos": videos} if lead.strip() else {}
+
+    def _working(self, run: Run) -> None:
+        """这件事确定是要动手干的活（不是闲聊、只看图）：告诉推送。派活的聊天会话里出一条状态消息
+        （渠道改不了已发的消息就回一句「开始做：…」），之后 _status 跟着阶段改它。"""
+        self._emit("working", run_id=run.id, title=run.objective or fallback_objective(run.text), goal=run.objective,
+                   short=run.task_title)
+
+    def _status(self, run: Run) -> None:
+        """干活时的阶段（和页面上思考链最后一行一样）：规划中 → 思考中 / 操作中 / 等待中：哪一步。推送只在变了时改字。"""
+        if not run.task:
+            return
+        if not run.steps:
+            phase, step = "plan", ""
+        elif run.phase == "think":
+            phase, step = "think", ""
+        elif run.steps[-1].doing == "等待中":  # 在等后台的活（下载、视频分析）
+            phase, step = "wait", run.steps[-1].name
+        else:
+            phase, step = "act", run.steps[-1].name
+        got = run.steps[-1].progress if phase == "wait" else None
+        progress = ({"pct": got.get("pct"), "text": str(got.get("text") or "")}
+                    if isinstance(got, dict) and not got.get("step") else None)  # 还没有真进度的占位不算
+        last = run.steps[-1] if run.steps else None
+        job = ({"verb": last.verb, "subject": last.subject, "count": list(last.count) if last.count else None}
+               if phase == "wait" and last is not None and last.verb else {})
+        self._emit("status", run_id=run.id, phase=phase, text=step, progress=progress, **job,
+                   title=run.objective or fallback_objective(run.text), goal=run.objective, short=run.task_title)
 
     def _card(self, w: Worker) -> dict:
-        last = w.run.steps[-1].name if w.run and w.run.steps else ""
+        last = for_user(w.run.steps[-1].name) if w.run and w.run.steps else ""
         return {"id": w.id, "kind": w.kind, "short": w.short, "title": w.title, "icon": w.icon,
                 "status": w.run.status if w.run else "", "progress": last, "focus": w.id == self._focus,
                 "seen": w.seen, "side": w.side,
@@ -62,6 +114,10 @@ class RunUpdates:
         """交给这个帮手：干活时是插话，它问了问题时是回答。"""
         run = worker.run
         with self._lock:
+            last = run.talk[-1] if run.talk else None
+            when = last.get("when") if last else None
+            if last and last["you"] == text and when is not None and time.monotonic() - run.began - when < REPEAT_GAP:
+                return run.id  # 同一句话两秒内又交了一遍（两个页面、连点）：已经交过了
             run.told += 1
             asked = run.status == "waiting"
             at = choice.pick(text, run.options) if asked and run.options else None
@@ -82,6 +138,15 @@ class RunUpdates:
         with self._lock:
             self._w.last_activity = time.monotonic()
             self.version += 1
+        run = getattr(self._w, "run", None)
+        if run is not None and run.task and run.steps and run.steps[-1].doing == "等待中":
+            told = getattr(self, "_told_progress", None)
+            if told is None:
+                told = self._told_progress = {}
+            now = run.steps[-1].progress
+            if told.get(run.id) != now:  # 后台活的进度变了：聊天软件里状态消息的进度条跟着走
+                told[run.id] = dict(now) if isinstance(now, dict) else now
+                self._status(run)
 
     def _check(self) -> None:
         if self._cancel.is_set():
@@ -95,16 +160,22 @@ class RunUpdates:
             self._finish_step(run)
             run.steps.append(step)
             run.marks = []  # 画面要动了：标注不追着跑，淡出
+            run.progress = None  # 上一步工具报的进度（找到几处、读了几行）不挂到新的一步上；后台活下次报进度时再写上
             self.version += 1
         self._step_began = time.monotonic()
+        self._status(run)
         return step
 
     def _objective(self, run: Run, d) -> None:
         """模型给的目标、小清单：写到卡片上。第一次定不算「更新」，之后改了页面播「目标更新」。"""
         goal, parts, part_done = getattr(d, "goal", ""), getattr(d, "parts", ()), getattr(d, "part_done", None)
-        if not (goal and goal != run.objective) and not parts and part_done is None:
+        title = getattr(d, "task_title", "")
+        if not (goal and goal != run.objective) and not (title and title != run.task_title) and not parts \
+                and part_done is None:
             return
         with self._lock:
+            if title:
+                run.task_title = title
             if goal and goal != run.objective:
                 run.objective = goal
                 run.objective_n += 1
@@ -112,6 +183,40 @@ class RunUpdates:
                 run.parts = [{"text": t, "done": False} for t in parts]
             if part_done is not None and 1 <= part_done <= len(run.parts):
                 run.parts[part_done - 1]["done"] = True
+            self.version += 1
+        if goal or title:
+            self._status(run)  # 聊天软件里「规划中…」换成短标题
+            self._name_worker(run)
+
+    def _name_worker(self, run: Run) -> None:
+        """帮手栏上的简称：规划出任务名以后在后台起一个（≤4 字），只起一次；总管、游戏名起过的不动。"""
+        namer = getattr(self, "namer", None)
+        with self._lock:
+            w = next((w for w in self._workers.values() if w.run is run), None)
+            if namer is None or w is None or not w.auto_short or w.named:
+                return
+            w.named = True
+            title, goal = run.task_title, run.objective
+
+        def work() -> None:
+            try:
+                name = namer(title, goal)
+            except Exception:  # noqa: BLE001 —— 起不出来就留着种类名
+                return
+            with self._lock:
+                if name and w.auto_short:
+                    w.short = name[:SHORT_MAX]
+                    self.version += 1
+
+        threading.Thread(target=work, daemon=True, name="worker-name").start()
+
+    def _tick_parts(self, run: Run) -> None:
+        """交差且办成了：清单上模型没报 part_done 的项也算做完（它常常漏报）。"""
+        if not any(not p["done"] for p in run.parts):
+            return
+        with self._lock:
+            for p in run.parts:
+                p["done"] = True
             self.version += 1
 
     def _strategy(self, run: Run, d, done: list) -> bool:
@@ -163,7 +268,7 @@ class RunUpdates:
         with self._lock:
             run.ops_n += 1
             run.ops.append({"n": run.ops_n, "kind": kind, "t": time.monotonic() if at is None else at,
-                            **{k: v for k, v in info.items() if k in ("label", "text", "dy", "dx", "button", "you")}})
+                            **{k: v for k, v in info.items() if k in ("label", "text", "dy", "dx", "button", "you", "count")}})
             del run.ops[:-OPS_KEEP]
             self.version += 1
 
@@ -227,6 +332,8 @@ class RunUpdates:
         """让驱动的每个真实操作都记到这件事上（换了驱动、换了一件事都重新接）。"""
         if driver is not None and hasattr(driver, "on_op"):
             driver.on_op = lambda kind, info, run=run: self._op(run, kind, info)
+        if driver is not None and hasattr(driver, "before_op"):  # 哪个工具点、滚、拖，光标都先过去
+            driver.before_op = lambda rect, glide, run=run: self._go_to(run, rect, glide)
 
     def _quietly(self, fn: Callable[[], None]) -> None:
         """标注线：停下（取消）就不再标，不把错误抛到别的线程里。"""
@@ -239,6 +346,7 @@ class RunUpdates:
             with self._lock:
                 run.phase = phase
                 self.version += 1
+            self._status(run)
 
     def _finish_step(self, run: Run) -> None:
         if run.steps and run.steps[-1].sec is None:

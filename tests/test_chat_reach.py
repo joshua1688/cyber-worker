@@ -4,12 +4,16 @@ from cyber_worker.engine.chat import history_lines, reach_out
 class FakeLLM:
     model = "m"
 
-    def __init__(self, answer):
-        self.answer, self.asked = answer, []
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    @property
+    def answer(self):
+        return self.answers[0]
 
     def chat(self, messages, **kw):
         self.asked.append(messages)
-        return self.answer
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
 def test_reach_out_says_one_short_message():
@@ -104,3 +108,47 @@ def test_quick_chat_can_guess_the_next_line_but_never_a_risky_one():
     assert got == "讲的是去理塘的一路" and got.suggest == "把 player-3 改名叫理塘之旅"
     risky = quick_chat(FakeLLM('{"route": "chat", "answer": "好", "suggest": "把它删了"}'), "嗯")
     assert risky == "好" and not getattr(risky, "suggest", "")
+
+
+def test_claiming_work_in_progress_with_nothing_on_hand_is_asked_again():
+    from cyber_worker.engine.chat import JOB_HEAD, Hunch, quick_chat
+    history = (("把这个视频自动剪一下", "（没做成：连不上放模型的那台电脑）"),)
+    llm = FakeLLM('{"route": "chat", "answer": "这活已经在跑了 等它弄完我喊你"}',
+                  '{"route": "task", "intent": "把今天那个视频压到5分钟以内"}')
+    assert quick_chat(llm, "把今天那个视频压缩到5分钟以内", history=history) == Hunch("", "把今天那个视频压到5分钟以内")
+    busy = FakeLLM('{"route": "chat", "answer": "还在跑 等它弄完我喊你"}')
+    assert quick_chat(busy, "好了没", on_hand=(JOB_HEAD, "剪视频 40%")) == "还在跑 等它弄完我喊你"
+    # 问过一次还说在跑 / 已经打开了：不信，交给干活那一路照原话去做
+    stubborn = FakeLLM('{"route": "chat", "answer": "已经在跑了 刚启动还没出结果"}',
+                       '{"route": "chat", "answer": "已经打开了，你直接看就行"}')
+    assert quick_chat(stubborn, "对这个视频做一下视频分析") == Hunch("", "对这个视频做一下视频分析")
+    marked = FakeLLM('{"route": "chat", "answer": "还在后台磨呢 没跑完", "claims": false}',
+                     '{"route": "chat", "answer": "快好了别急", "claims": true}')  # 字面没认出也算：模型自己标了
+    assert quick_chat(marked, "做一下视频分析") == Hunch("", "做一下视频分析")
+    plain = FakeLLM('{"route": "chat", "answer": "我现在没在跑任何东西，闲着呢"}')
+    assert quick_chat(plain, "你在忙啥", deai=False) == "我现在没在跑任何东西，闲着呢"
+
+
+def test_claims_work_ignores_negations():
+    from cyber_worker.engine.chat import claims_work
+    assert claims_work("已经帮你打开了") and claims_work("下载好了，去看看") and claims_work("在跑着呢")
+    assert not claims_work("我现在没在跑任何东西") and not claims_work("今天天气不错")
+
+
+def test_say_keeps_the_indent_of_points_under_points():
+    """分点下面再分点：缩进是层级，留着；第一行的缩进和字中间多的空格照样去掉。"""
+    from cyber_worker.engine.chat import say
+    text = "  1. 基本功\n   - 番茄炒蛋   要嫩\n      - 先炒蛋\n2. 煮"
+    assert say(text) == "1. 基本功\n   - 番茄炒蛋 要嫩\n      - 先炒蛋\n2. 煮"
+
+
+def test_the_message_being_answered_is_not_work_in_progress():
+    """你的话一到就开了帮手、还没认定是干活：聊天时它不算「在做的事」（不然模型说「后台还在跑」）。"""
+    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.flow.workers import Worker
+    r = LiveRunner(None)
+    deciding = Run("r1", "对这个视频做一下视频分析")
+    r._workers["w1"] = Worker("w1", run=deciding)
+    assert r.work_lines() == ()
+    deciding.task = True  # 认定是干活了
+    assert r.work_lines() == ("「对这个视频做一下视频分析」（做到第 0 步，还没做完）",)

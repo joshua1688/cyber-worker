@@ -309,7 +309,7 @@ def test_every_real_operation_is_recorded_for_the_sounds():
     r.start("点一下再输入12")
     st = wait_end(r)
     assert [(o["kind"], o.get("text")) for o in st["ops"]] == [("click", None), ("type", "1"), ("type", "2")]
-    assert [o["n"] for o in st["ops"]] == [1, 2, 3] and "t" not in st["ops"][0]  # 页面按编号只放新的
+    assert [o["n"] for o in st["ops"]] == [1, 2, 3] and "t" not in st["ops"][0] and st["ops"][0]["age"] >= 0
 
 
 def test_a_task_that_needed_looking_at_the_picture_is_not_saved_as_a_flow():
@@ -331,7 +331,7 @@ def test_acting_without_a_flow_starts_one():
     from cyber_worker.flow.agent.context import TaskState
     from cyber_worker.flow.agent.loop import auto_flow
 
-    run = SimpleNamespace(objective="给张三发早上好", text="给张三发早上好")
+    run = SimpleNamespace(objective="给张三发早上好", text="给张三发早上好", one_off=False)
     st = TaskState({}, threading.Event(), [])
     assert auto_flow("click", st, run) and st.building == "给张三发早上好"
     assert not auto_flow("click", st, run)  # 已经在记了
@@ -340,3 +340,36 @@ def test_acting_without_a_flow_starts_one():
     web = TaskState({}, threading.Event(), ["打开 https://example.com"])
     assert not auto_flow("click", web, run)
     assert not auto_flow("open", TaskState({}, threading.Event(), []), run)
+    post = SimpleNamespace(objective="发朋友圈", text="发朋友圈，正文：今天去爬山了", one_off=True)
+    assert not auto_flow("click", TaskState({}, threading.Event(), []), post)  # 发帖、朋友圈：一次性的，不记
+
+
+def test_typed_content_from_the_users_words_is_not_saved():
+    from cyber_worker.flow.agent.base import Recorded
+    from cyber_worker.flow.agent.recording import Recording
+
+    shot = np.zeros((10, 10, 3), np.uint8)
+    rec = Recording()
+    rec.steps = [Recorded("点「朋友圈」", shot, (0, 0, 5, 5), shot[:5, :5]),
+                 Recorded("输入 朋友圈", shot, text="朋友圈"),
+                 Recorded("输入 今天 去爬山了", shot, text="今天 去爬山了"),
+                 Recorded("点「发表」", shot, (0, 0, 5, 5), shot[:5, :5])]
+    said = "发朋友圈，正文：今天去爬山了"
+    assert [s.label for s in rec.fixed({}, said=said)] == ["点「朋友圈」", "输入 朋友圈"]
+    rec.steps[2] = Recorded("输入 {正文}", shot, text="{正文}")  # 写成变量的照存
+    assert len(rec.fixed({"正文": "今天去爬山了"}, said=said)) == 4
+
+
+def test_giving_up_right_after_the_user_picked_the_recommended_way_is_sent_back_once():
+    import threading
+
+    from cyber_worker.flow.agent.context import TaskState
+
+    st = TaskState({}, threading.Event(), [])
+    assert st.ignored_pick(0) == ""  # 没问过
+    st.pick = ("搬过来", 2)
+    assert "搬过来" in st.ignored_pick(2)
+    assert st.ignored_pick(2) == ""  # 只退一次
+    st2 = TaskState({}, threading.Event(), [])
+    st2.pick = ("搬过来", 2)
+    assert st2.ignored_pick(3) == ""  # 照着做过了

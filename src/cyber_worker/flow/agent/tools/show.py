@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cyber_worker.engine import planner
 from cyber_worker.engine.chat import SUGGEST_BACK, echoes
+from cyber_worker.engine.planner import blocks as block_rules
 from cyber_worker.flow.agent.base import (
     LiveError,
     Rect,
@@ -17,6 +18,8 @@ from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
     Run,
 )
+from cyber_worker.flow.agent.tools import show_blocks
+from cyber_worker.flow.agent.tools.feed_pics import expand_read, read_count
 from cyber_worker.flow.agent.tools.media import (
     ANALYSED_SHOWN,
     VIDEO_OUT,
@@ -191,6 +194,21 @@ class ShowTools:
     def _show_card(self, run: Run, a: dict) -> str:
         """show：按模型挑的方式（拼图 / 列表 / 表格 / 大图）做一张卡片，接在回答后面。图是分析过的视频里的镜头。"""
         kind = str(a.get("kind") or "")
+        if kind == "blocks":  # 积木自己搭：图换成真的图，别的照模型写的画
+            try:  # 「放刚读到的那几条」换成一条条消息，再照常检查（放满了留前面的）
+                tree = expand_read(a.get("blocks") or [], run.feed, run.page)
+                a = {**a, "blocks": block_rules.check(tree, extra=read_count(tree))}
+            except (ValueError, block_rules.BlockError) as e:
+                return str(e)
+            built, why = show_blocks.build(self, a)
+            if built is None:
+                return why
+            with self._lock:
+                run.cards.append(built)
+                run.auto_show = None
+                self.version += 1
+            return (f"{planner.SHOWN}{planner.SHOW_NAMES[kind]}（卡片接在你的回答后面）。"
+                    "下一步就用 finish 用一两句话回答用户问的，不要再 show，不要把卡片里的内容抄一遍，也不要说卡片在上面还是下面")
         card: dict = {"kind": "show", "view": kind, "heading": str(a.get("title") or "")[:60]}
         if a.get("layout") in planner.LIST_LAYOUTS:  # 用户说了要什么样（大图卡片 / 一行一个）；没说页面按条数自己定
             card["layout"] = a["layout"]
@@ -325,4 +343,5 @@ def _do_show(rt, c: Turn) -> None:
     if failed or not answer:
         return
     # 带了回答：给完就交差，不再单独问一次 finish
-    c.redo = planner.Decision(d.think, "finish", {"result": answer, "suggest": a.get("suggest") or ""})
+    c.redo = planner.Decision(d.think, "finish", {"result": answer, "suggest": a.get("suggest") or "",
+                                                  **({"files": a["files"]} if a.get("files") else {})})

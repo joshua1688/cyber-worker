@@ -8,9 +8,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from cyber_worker.engine.chat import GENTLE, STICKER_TEXT_MAX, no_emoji, put_mark, sticker_of, style_block, without_said
-from cyber_worker.engine.humanize import place_sticker
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, LLMTooLong, LLMUnavailable, Message
+from cyber_worker.engine.voice.humanize import place_sticker
 
 WAIT = 20  # 秒：配图是顺带的，等不到就不配
 

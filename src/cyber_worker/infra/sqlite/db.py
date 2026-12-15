@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS review_queue (
     reason      TEXT NOT NULL DEFAULT '',
     result      TEXT NOT NULL DEFAULT '',
     decided_at  TEXT NOT NULL DEFAULT '',
-    run_id      TEXT NOT NULL DEFAULT ''
+    run_id      TEXT NOT NULL DEFAULT '',
+    meta        TEXT NOT NULL DEFAULT '',
+    send_after  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS review_queue_status ON review_queue (status, id);
 CREATE TABLE IF NOT EXISTS records (
@@ -89,6 +91,17 @@ CREATE TABLE IF NOT EXISTS schedules (
     last_note   TEXT NOT NULL DEFAULT '',
     run_id      TEXT NOT NULL DEFAULT '',
     due_since   TEXT NOT NULL DEFAULT ''     -- 到点了但助手在忙：从什么时候开始等
+);
+CREATE TABLE IF NOT EXISTS chat_messages (  -- 消息账：聊天软件里收发的消息（引用回复顺着找源头）
+    bot      TEXT NOT NULL,
+    chat     TEXT NOT NULL,
+    msg_id   TEXT NOT NULL,
+    by       TEXT NOT NULL,             -- user / bot
+    text     TEXT NOT NULL DEFAULT '',
+    reply_to TEXT NOT NULL DEFAULT '',
+    run_id   TEXT NOT NULL DEFAULT '',
+    at       REAL NOT NULL,
+    PRIMARY KEY (bot, chat, msg_id)
 );
 CREATE TABLE IF NOT EXISTS monitor_state (
     key   TEXT PRIMARY KEY,
@@ -127,3 +140,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if col not in cols:  # 定时规则后来加了几种（一周几天、每月几号、只跑一次、时间段里每隔几分钟）
             with conn:
                 conn.execute(f'ALTER TABLE schedules ADD COLUMN "{col}" {ddl}')
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(review_queue)")}
+    for col in ("meta", "send_after"):
+        if col not in cols:  # 代聊加的：判断（阶段、信号、这一步）和最早什么时候发
+            with conn:
+                conn.execute(f"ALTER TABLE review_queue ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")

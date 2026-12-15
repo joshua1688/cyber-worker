@@ -316,8 +316,8 @@ class _Press(_Effect):
         else:
             held = (self.released or now) - self.t0
             _ring(c, self.x - x0, self.y - y0, 16 * s, 2 * s, color, 0.35 * fade)
-            mk = _mask(c)  # 进度弧：每秒转一圈
-            angle = 360 * (held % 1.0) if held < 30 else 360
+            mk = _mask(c)  # 进度弧：一秒转满一圈，满了就停着
+            angle = 360 * min(1.0, held)
             cv2.ellipse(mk, (_fix(self.x - x0), _fix(self.y - y0)), (_fix(16 * s), _fix(16 * s)),
                         -90, 0, max(1.0, angle), 255, max(1, round(4 * s)), cv2.LINE_AA, _SHIFT)
             _paint(c, mk, color, fade)

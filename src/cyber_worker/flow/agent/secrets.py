@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from cyber_worker.engine import planner
 from cyber_worker.flow.agent.base import (
@@ -17,6 +18,9 @@ SECRET_KINDS, SECRET_REF = planner.SECRET_KINDS, planner.SECRET_NAME
 
 
 CODED = ("密码",)  # 只有密码给模型代号；账号、验证码照原文给
+
+
+HOLD_WAIT = 4 * 3600.0  # 「回电脑前再弄」：问题最多再等这么久
 
 
 SHORT_SECRET = 4  # 这么短的真值只按整个词换（「12」不能把「2012」换掉一半）
@@ -108,3 +112,10 @@ class SecretsMixin:
             real = real.replace(f"{{{name}}}", s["value"])
             look = look.replace(f"{{{name}}}", "•" * len(s["value"]))
         return real, look
+
+    def hold_answer(self, worker: str) -> None:
+        """你在聊天软件里说「回电脑前再弄」：正在问的问题多等一阵（HOLD_WAIT），等你回到电脑前在窗口里登录。"""
+        with self._lock:
+            w = self._workers.get(worker or self._focus or "")
+            if w is not None and w.run is not None and w.run.status == "waiting":
+                w.hold_until = time.monotonic() + HOLD_WAIT

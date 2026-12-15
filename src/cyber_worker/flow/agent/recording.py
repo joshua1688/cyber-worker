@@ -78,12 +78,25 @@ class Recording:
         region = pick_stable_region(frames, frames[0].shape[1] / self.geo.width)
         return tuple(region) if region else (0.0, 0.0, self.geo.width, min(28.0, self.geo.height))
 
-    def fixed(self, variables: dict) -> list[Recorded]:
-        """只存固定的路：点到这次内容（比如搜索结果里的「外滩」）就停，后面每次都不一样，回放时交给模型。"""
+    def fixed(self, variables: dict, said: str = "") -> list[Recorded]:
+        """只存固定的路：点到这次内容（比如搜索结果里的「外滩」）、打进这次的内容（用户原话里的字、
+        没写成 {变量} 的）就停，后面每次都不一样，回放时交给模型。"""
         values = [v for v in variables.values() if v]
+        words = _squeeze(said)
         kept = []
         for step in self.steps:
             if step.lookalike or (not step.text and any(v in step.label for v in values)):
                 break
+            typed = _squeeze(step.text or "")
+            if typed and "{" not in typed and (any(_squeeze(v) == typed for v in values)
+                                               or (len(typed) >= CONTENT_CHARS and typed in words)):
+                break
             kept.append(step)
         return kept
+
+
+CONTENT_CHARS = 4  # 打进去的字有这么长、又在用户原话里：是这次的内容（正文、要发的话），不是固定的路
+
+
+def _squeeze(text: str) -> str:
+    return "".join(text.split())

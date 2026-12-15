@@ -20,6 +20,7 @@ from cyber_worker.flow.io.mac.watch import (
 from cyber_worker.flow.live import Rect
 from cyber_worker.flow.vision.change import ChangeFeed, overlaps
 from cyber_worker.flow.vision.change_kind import classify
+from cyber_worker.flow.vision.detect import frame_changed
 
 STOP_LABELS = {"停止", "Stop", "停止载入此页面", "Stop loading this page"}  # 浏览器在加载时刷新按钮变成的样子
 
@@ -113,6 +114,17 @@ class ChangesMixin:
             return None
         return merge_boxes([c.box for c in self._feed.since(self._mark, self._region())
                              if c.source == "pixels" and c.box is not None])
+
+    def looks_changed(self) -> bool | None:
+        """动手前那一帧和现在比，这个窗口的画面变没变。只比最后的样子：中途的回弹、闪一下不算（划到头的回弹效果）。
+        读不到控件的窗口（投屏的手机 / 平板）靠它判断按没按上。没接画面流就 None。"""
+        win = self._region()
+        if win is None or self._pixels is None or self._before is None:
+            return None
+        before, after = self._pixels(*win, self._before), self._pixels(*win, None)
+        if before is None or after is None:
+            return None
+        return frame_changed(before, after)
 
     def _pixel_notes(self, boxes: list[Rect]) -> list[str]:
         win = self._region()

@@ -32,6 +32,7 @@ from cyber_worker.engine.planner.checks import (
     fraction,
     rule,
     squeeze,
+    switch_key,
 )
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import BATCH_TOOLS, STEP_TOOLS
@@ -45,6 +46,10 @@ def _scroll_form(tool: str, args: dict, s: Situation) -> dict:
     return args
 
 
+SWITCH_NOTE = ("不用切换程序的键：你在自己的屏幕上干活，按了没用。要用哪个程序就 open 它；"
+               "用户开着的窗口、用户同意借的，用 open 带 borrow: true 借过来")
+
+
 @form("hold_key")
 def _hold_key_form(tool: str, args: dict, s: Situation) -> dict:
     if blocked_key(str(args.get("key", ""))):
@@ -52,17 +57,17 @@ def _hold_key_form(tool: str, args: dict, s: Situation) -> dict:
     return args
 
 
-@rule("play_game")
+@rule("play_game", "play_cards")
 def _play_game(tool: str, args: dict, s: Situation) -> dict:
     if wanted := next(filter(None, map(rounds_wanted, (*reversed(s.steers), s.task))), None):
         # 用户说了玩几局就玩几局，中途改了以最后说的为准（「改成只玩2局吧」）。
         # 局数只算 play_game 真正玩完的（打开游戏、重开、回放流程都不算）
-        played = sum(int(n) for x in s.done for n in re.findall(r"玩了 (\d+) 局", x))
+        played = sum(int(n) for x in s.done for n in re.findall(r"[玩打]了 (\d+) 局", x))
         args = {**args, "rounds": max(1, wanted - played)}
     return on_screen(tool, args, s)
 
 
-@rule(*(STEP_TOOLS - {"play_game"}))  # play_game 先改局数再走这里
+@rule(*(STEP_TOOLS - {"play_game", "play_cards"}))  # play_game、play_cards 先改局数再走这里
 def on_screen(tool: str, args: dict, s: Situation) -> dict:
     # 还没复用、也没新建流程就动手：不退回，主循环替它开始记（flow/agent/loop.auto_flow）
     if tool == "stroke":
@@ -73,10 +78,14 @@ def on_screen(tool: str, args: dict, s: Situation) -> dict:
     check_which_one(tool, args, s)
     if tool == "press_key" and blocked_key(str(args.get("key", ""))):
         raise Rejected(f"「{args.get('key')}」会退出程序或注销，不能用。做完了用 finish，程序由系统来关")
-    if tool == "open":
+    if tool in ("press_key", "hold_key") and switch_key(str(args.get("key", ""))):
+        raise Rejected(SWITCH_NOTE)
+    if tool == "open" and args.get("again") and args.get("borrow"):
+        raise Rejected("借来的窗口是用户的程序，不能关掉重开：要重开就问用户")
+    if tool == "open" and not args.get("again"):  # 关掉重开是换了做法，不算原样再开
         check_open_failed_before(str(args.get("target", "")), s)
     if tool == "open" and args.get("borrow"):
-        check_borrow_allowed(str(args.get("target", "")), s)
+        check_borrow_allowed(str(args.get("target", "")), s, str(args.get("window") or ""))
     if tool == "open" and not_a_program(str(args.get("target", "")).strip(), s.task):
         raise Rejected("open 只写程序名（比如「计算器」）或网址，不写要做的事。先打开程序，再一步步操作")
     if tool == "find" and not s.screen_note:
@@ -238,7 +247,9 @@ def not_a_program(target: str, task: str) -> bool:
     """open 的 target 写成了要做的事（「计算器算一下2+2等于多少」）：程序名不带算式、问号、整句话。网址不算。"""
     if not target or WEB.match(target):
         return False
-    return len(target) > 30 or bool(DOING.search(target)) or (len(target) >= 8 and target in task)
+    # 照抄了原话里一长段带中文的：多半把要做的事当成了程序名。纯英文名（TextEdit、Visual Studio Code）照抄是对的
+    copied = len(target) >= 8 and target in task and bool(re.search(r"[\u4e00-\u9fff]", target))
+    return len(target) > 30 or bool(DOING.search(target)) or copied
 
 
 def expand_repeat(steps, repeat) -> list:
@@ -299,14 +310,57 @@ def check_open_failed_before(target: str, s: Situation) -> None:
                            "或者用 ask_user 问用户，或者用 fail 说清楚卡在哪")
 
 
-def check_borrow_allowed(target: str, s: Situation) -> None:
-    """借用户开着的窗口动到的是用户自己的东西：用户的话里提到了这个程序，或者这件事里问过用户，才借。"""
+# 同一个程序常见的几种叫法（中文名、英文名、进程名）
+SAME_PROGRAM = (frozenset({"微信", "wechat", "weixin"}), frozenset({"企业微信", "wecom", "wxwork"}),
+                frozenset({"钉钉", "dingtalk"}), frozenset({"飞书", "lark", "feishu"}), frozenset({"小程序", "weapp"}),
+                frozenset({"移动设备", "平板", "手机"}))  # 投屏过来的设备：「平板（vivo Pad3 Pro）」
+SHARED_RUN = 3  # 用户的话和程序名 / 窗口标题连着有这么多个汉字一样，就算说的是它
+_HOSTED = re.compile(r"(.+?)（窗口在(.+?)里）")
+
+
+def program_names(target: str, window: str, s: Situation) -> set[str]:
+    """借窗口时这个程序可能被叫成的名字：程序名和拆开的词、窗口标题、别名，以及挂着它窗口的宿主程序。"""
     name = target.strip().removesuffix(".app").casefold()
-    words = {name, *name.split()} - {""}
+    out = {name, *name.split(), window.strip().casefold(), re.sub(r"（[^（）]*）$", "", name).strip()}
+    for _ in range(2):
+        out |= {n for group in SAME_PROGRAM if out & group for n in group}
+        for line in s.programs:
+            m = _HOSTED.fullmatch(line.strip())
+            if m and m.group(1).casefold() in out:
+                out.add(m.group(2).casefold())
+    return out - {""}
+
+
+def shares_run(name: str, said: str) -> bool:
+    """name 里有连着 SHARED_RUN 个汉字也出现在 said 里（「单机斗地主单机版」和「…单机斗地主…」）。"""
+    return any(all("\u4e00" <= c <= "\u9fff" for c in name[i:i + SHARED_RUN]) and name[i:i + SHARED_RUN] in said
+               for i in range(len(name) - SHARED_RUN + 1))
+
+
+def check_borrow_allowed(target: str, s: Situation, window: str = "") -> None:
+    """借用户开着的窗口动到的是用户自己的东西：用户的话里提到了这个程序，或者这件事里问过用户，才借。"""
     said = " ".join((s.task, *s.steers)).casefold()
-    if any(w in said for w in words) or any(ASKED.match(x) for x in s.done):
+    if any(n in said or shares_run(n, said) for n in program_names(target, window, s)) \
+            or any(ASKED.match(x) for x in s.done):
         return
     raise Rejected("借用户开着的窗口要用户自己说过；没说就 ask_user 问（用他开着的那个，还是不用）")
+
+
+@rule("glance")
+def _glance_rule(tool: str, args: dict, s: Situation) -> dict:
+    """看一眼用户自己的窗口：用户的话里提到了这个程序、这件事里问过用户、或者以前同意过，才看。"""
+    program = str(args.get("program") or "").strip()
+    if not program:
+        raise Rejected("glance 要写 program：照「用户电脑上开着的程序」里的名字写")
+    names = program_names(program, str(args.get("window") or ""), s)
+    if any(n in {x.casefold() for x in s.glance_ok} for n in names):
+        return args
+    try:
+        check_borrow_allowed(program, s, str(args.get("window") or ""))
+    except Rejected:
+        raise Rejected("看用户开着的窗口要用户自己点过这个程序，或者先 ask_user 问看哪个（选项写开着的程序名，"
+                       "最可能的放第一个，加一个「不用了」）") from None
+    return args
 
 
 def check_stroke(args: dict) -> None:
@@ -329,3 +383,18 @@ def check_stroke(args: dict) -> None:
             or not all(isinstance(p, list) and len(p) == 2 for p in points):
         raise Rejected("stroke 要写 points：[[x, y], …] 至少两个点（0–1000）；"
                        "矩形、圆用 shape rect / ellipse 加 box，不用自己报一圈点")
+
+
+@form("to_tablet")
+def _to_tablet_form(tool: str, args: dict, s: Situation) -> dict:
+    if not str(args.get("path") or "").startswith(("/", "~")):
+        raise Rejected("to_tablet 的 path 要写文件的完整路径（从 / 开头），照给你的原样")
+    return args
+
+
+@form("choose_file")
+def _choose_file_form(tool: str, args: dict, s: Situation) -> dict:
+    path = str(args.get("path") or "").strip()
+    if not path.startswith(("/", "~")) and not re.match(r"[A-Za-z]:[\\/]", path):
+        raise Rejected("choose_file 的 path 要写文件的完整路径（从 / 开头），照给你的原样")
+    return {**args, "path": path}

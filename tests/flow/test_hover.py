@@ -1,8 +1,8 @@
 """悬停：主窗口里鼠标停在头像上 → 弹出资料卡（一个新窗口）→ 在资料卡上点「发消息」。"""
 
-import random
 
 from fakes import FakeIO, MemoryAudit
+from helpers import Steady
 
 from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
 from cyber_worker.flow.recorder import RecordingBuilder
@@ -76,7 +76,7 @@ def test_runner_hovers_then_finds_popup_without_activating_it(tmp_path):
     io = FakeIO()
     io.origins["资料卡"] = (430, 300)
     sleeps = []
-    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=random.Random(0),
+    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=Steady(0),
                     sleep=sleeps.append)
     flow = Flow.model_validate({
         "name": "资料卡",
@@ -150,7 +150,7 @@ def test_target_captured_while_hovered_is_found_after_moving_there(tmp_path):
 
     io = FakeIO(screen)
     write_image(tmp_path / "t.png", hovered)
-    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=random.Random(0),
+    runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), MemoryAudit(), rng=Steady(0),
                     sleep=lambda s: None)
     flow = Flow.model_validate({
         "name": "t", "window": {"app": "QQ", "width": 400, "height": 300},

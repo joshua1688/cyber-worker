@@ -12,6 +12,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from cyber_worker.engine.planner import plain_think
+from cyber_worker.engine.shown import for_user
 
 TRACE = ".trace.json"
 PROMPTS = ".prompts.json.gz"
@@ -71,8 +72,8 @@ def build(run, recorded: float | None, status: str, answer: str, prompts: bool =
     for i, a in enumerate(asks):
         did, ok = _did(a, i == len(asks) - 1)
         pre, dec = _speed(a.get("llm") or {})
-        steps.append({"t": _video_time(a.get("at"), run.began, recorded), "think": plain_think(a.get("thought") or ""),
-                      "did": did, "ok": ok, "tool": a.get("tool") or "",
+        steps.append({"t": _video_time(a.get("at"), run.began, recorded), "think": for_user(plain_think(a.get("thought") or "")),
+                      "did": for_user(did), "ok": ok, "tool": a.get("tool") or "",
                       "think_s": a.get("think"), "act_s": a.get("act"), "read_s": a.get("read"),
                       "pre": pre, "dec": dec, "tokens": (a.get("llm") or {}).get("prompt"),
                       **({"args": a["args"]} if a.get("args") else {}),
@@ -102,8 +103,16 @@ def write(video: Path, trace: dict, exchanges: list | None = None) -> None:
 
 
 def load(video: Path) -> dict | None:
+    """读过程记录给页面看：字里的内部参数去掉（以前录的记录里还有编号、占位说明）。"""
     with suppress(OSError, ValueError):
-        return json.loads(video.with_suffix(TRACE).read_text(encoding="utf-8"))
+        got = json.loads(video.with_suffix(TRACE).read_text(encoding="utf-8"))
+        for st in got.get("steps") or []:
+            for k in ("think", "did"):
+                if isinstance(st.get(k), str):
+                    st[k] = for_user(st[k])
+        if isinstance(got.get("answer"), str):
+            got["answer"] = for_user(got["answer"], strict=False)
+        return got
     return None
 
 

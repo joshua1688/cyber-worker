@@ -248,6 +248,8 @@ def test_you_can_talk_while_the_game_plays_and_get_an_answer(tmp_path, monkeypat
     r, _, _, asked = agent_runner([D("create_flow", name="玩", app="贪吃蛇", inputs={}), D("play_game", rounds=2),
                                    D("wait_agent", reply="在玩贪吃蛇，第 1 局"), D("finish", result="玩完了")], driver)
     r._game = lambda: {"CW_GAME_DIR": str(tmp_path)}
+    events = []
+    r.notify = lambda kind, payload: events.append((kind, payload))
     r.start("跟我玩一下贪吃蛇")
     end = time.time() + 3
     while len(asked) < 2 and time.time() < end:   # 开始玩了，程序在等
@@ -261,6 +263,8 @@ def test_you_can_talk_while_the_game_plays_and_get_an_answer(tmp_path, monkeypat
     assert heard["screen"] == ()   # 游戏在跑：画面归它，模型不看画面上的字（窗口里的局数常是旧的）
     assert r.state()["talk"][0]["reply"] == "在玩贪吃蛇，第 1 局"
     assert r.state()["talk"][0]["settled"]   # 想完了才标：页面等这个，不靠「操作中」去猜
+    talk = next(p for k, p in events if k == "talk")   # 聊天软件里插的话：回的这句也推过去
+    assert (talk["you"], talk["text"]) == ("现在玩什么？", "在玩贪吃蛇，第 1 局")
     assert any("每局得分：7、12" in x for a in asked for x in a["notices"])   # 照样玩完
 
 
@@ -338,24 +342,6 @@ def test_small_talk_takes_the_short_road_and_work_does_not():
     assert st["note"] == "开好了" and asked == ["你今天怎么样"] and st["task"]  # 短路拿不准：回到完整规划，算干活
     assert not tasky("打开计算器算一下 1+1") and not tasky("西湖音乐喷泉晚上几点开始")  # 要不要动手由短路按意思判断
     assert tasky("下载 https://example.com/v/1") and tasky("分析一下 a.mp4")  # 链接、视频文件：格式上看得出
-
-
-def test_reach_out_is_remembered_and_never_interrupts_work():
-    """它主动开口：说了记进最近的对话（你接着回它听得懂）；手上有活时不开口。"""
-    heard = []
-    display = FakeDisplay()
-    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None,
-                   agent=lambda: (display, FakeDriver()), plan=lambda *a, **k: D("finish", result="好"),
-                   reach=lambda why, history, persona: heard.append((why, history)) or "早呀，今天忙不忙？",
-                   chat=lambda text, history, persona: heard.append(("chat", history)) or "还行")
-    assert r.reach("morning") == "早呀，今天忙不忙？"
-    r.say("还行吧")
-    wait_end(r)
-    assert heard[-1] == ("chat", (("", "早呀，今天忙不忙？"),))
-    assert [e["kind"] for e in r.transcript()] == ["reach", "run"]  # 聊天窗重画时它主动说的那句也在，按先后
-    r._run.status = "running"
-    assert r.reach("care") is None and len(heard) == 2
-    assert LiveRunner(None).reach("morning") is None  # 没接模型：不说
 
 
 def test_the_virtual_display_and_its_programs_stay_for_the_next_task_when_kept():
@@ -974,3 +960,18 @@ def test_a_game_highlight_flashes_where_it_happened_in_the_game_window():
     run.window = None
     r._moment_mark(run, [0.5, 0.5], "再来")
     assert run.marks == [m]  # 不知道窗口在哪：不标
+
+
+def test_a_replay_as_the_first_step_records_its_operations_on_this_task():
+    lib, driver = FakeLibrary(), FakeDriver()
+    lib.ops, lib.back = ("写点字",), {"写点字": ("x/flows/写点字.yaml", "记事本")}
+    stale: list[str] = []
+    driver.on_op = lambda kind, info: stale.append(kind)  # 留着的屏上的驱动：还接着上一件事
+    driver.press_at = lambda x, y: driver.on_op("click", {"button": "left"})
+    lib.replay = lambda flow_id, variables, io, gate: (io.move_mouse(2030.0, 120.0), io.click("left"), ("ok", ""))[-1]
+    r, _, _display, _asked = agent_runner([D("reuse_flow", flow="写点字", inputs={}), D("finish", result="写好了")],
+                                          driver, lib)
+    r.start("写一句")
+    st = wait_end(r)
+    assert not stale  # 回放的点击记到这件事上（录像按它出声、画波纹），不记到上一件事
+    assert [o["kind"] for o in st["ops"]] == ["click"]

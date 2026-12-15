@@ -358,7 +358,7 @@ class MacScreenIO(PynputInput):
 
         return held_from_flags(Quartz.CGEventSourceFlagsState(Quartz.kCGEventSourceStateHIDSystemState))
 
-    def app_icon(self, app: str) -> bytes | None:
+    def app_icon(self, app: str, title: str | None = None) -> bytes | None:
         import AppKit
 
         ws = AppKit.NSWorkspace.sharedWorkspace()

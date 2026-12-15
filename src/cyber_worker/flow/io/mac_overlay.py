@@ -176,7 +176,7 @@ class _Painter:
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setDisableActions_(True)  # 不要 Core Animation 的隐式渐变：每帧的图就是最终效果
         layer = win.contentView().layer()
-        layer.setContents_(_cgimage(img))
+        layer.setContents_(cgimage(img))
         layer.setContentsScale_(self.scale)
         win.setFrame_display_(NSMakeRect(*cocoa_frame(x, y, w, h, self.scale, self.screen_h)), False)
         Quartz.CATransaction.commit()
@@ -216,7 +216,7 @@ def _window():
     return win
 
 
-def _cgimage(img: np.ndarray):
+def cgimage(img: np.ndarray):
     """预乘 alpha 的 BGRA uint8 → CGImage（内存里 BGRA = 小端的 premultiplied ARGB）。"""
     import Quartz
     from Foundation import NSData

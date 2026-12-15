@@ -8,6 +8,13 @@ metadata:
   - 知乎
   - zhihu
   - zhihu.com
+  read:
+    replies:
+    - 展开其他
+    - 查看子评论
+    more:
+    - 查看全部评论
+    - 点击查看全部评论
 ---
 ## 是什么
 问答社区，在电脑上用浏览器打开 https://www.zhihu.com 。

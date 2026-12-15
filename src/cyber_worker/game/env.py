@@ -13,7 +13,9 @@ import Quartz
 KEYCODE = {"left": 123, "right": 124, "down": 125, "up": 126, "space": 49, "return": 36,
            "a": 0, "s": 1, "d": 2, "w": 13, "r": 15, "p": 35, "z": 6, "x": 7, "j": 38, "k": 40,
            "0": 29, "1": 18, "2": 19, "3": 20}
-from .paths import LLM_KEY
+from cyber_worker.infra.llm.subscription import is_subscription
+
+from .paths import LLM_KEY, LLM_PROVIDER
 from .paths import LLM_MODEL as MODEL
 from .paths import LLM_URL as URL
 
@@ -39,6 +41,7 @@ def opens_web_pages(pid: int) -> bool:
 
 
 CONTENT_AT = 0.6  # 给网页拿焦点时点在窗口多高的地方（从上往下算）
+FOCUS_LEAD = 0.8  # 秒：报了要点哪儿以后等这么久再点，直播窗里的光标差不多游到了
 
 
 class GameWindow:
@@ -159,6 +162,9 @@ class GameWindow:
             return False
         b = info[0]["kCGWindowBounds"]
         x, y = b["X"] + b["Width"] / 2, b["Y"] + b["Height"] * CONTENT_AT  # 偏下：避开顶上的地址栏、工具栏
+        if os.environ.get(KEY_EVENTS):  # 工作室启动的：先说要点哪儿，直播窗里的光标游过去，等它到了再点
+            _event({"focus": [round(x, 1), round(y, 1)]})
+            time.sleep(FOCUS_LEAD)
         g = Gesture(self.pid, int(self.wid), (float(b["X"]), float(b["Y"])))
         g.focus()
         g.prime((x, y))
@@ -197,12 +203,16 @@ def release_all() -> None:
 KEY_EVENTS = "CW_KEY_EVENTS"  # 工作室启动时设上：每按一个键告诉它一声（直播、录像按键出声）
 
 
+def _event(ev: dict) -> None:
+    import sys
+    sys.stdout.write("@cw " + json.dumps(ev) + "\n")
+    sys.stdout.flush()
+
+
 def pressed(name: str) -> None:
     """按了一个键：工作室启动的才报（单独跑实验时不往输出里塞）。和 play.EVENT 同一种行。"""
     if os.environ.get(KEY_EVENTS):
-        import sys
-        sys.stdout.write("@cw " + json.dumps({"key": str(name)}) + "\n")
-        sys.stdout.flush()
+        _event({"key": str(name)})
 
 
 def play_area(rgb):
@@ -287,7 +297,11 @@ scroll_v=竖着滚（竖版飞机射击），iso=斜视角（2.5D），3d=第一
 
 
 def post(url, body, timeout=120):
-    """发给设置 › 模型服务 里配的那个模型（OpenAI 兼容接口）。"""
+    """发给设置 › 模型服务 里配的那个模型。按 OpenAI 的格式写、按它的格式读；选的是订阅就交给统一工厂建的那一个。"""
+    if is_subscription(LLM_PROVIDER):
+        from cyber_worker.infra.llm.build import from_env
+        from cyber_worker.infra.llm.subscription import complete_openai
+        return complete_openai(from_env(), body)
     headers = {"Content-Type": "application/json"}
     if LLM_KEY:
         headers["Authorization"] = f"Bearer {LLM_KEY}"

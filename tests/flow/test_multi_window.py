@@ -1,8 +1,8 @@
 """跨窗口：QQ 主窗口里双击会话 → 弹出的聊天窗口里打字、点发送。"""
 
-import random
 
 from fakes import FakeIO, MemoryAudit
+from helpers import Steady
 
 from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
 from cyber_worker.flow.recorder import RecordingBuilder
@@ -67,7 +67,7 @@ def test_runner_switches_windows_and_waits_for_new_one(tmp_path):
     io = FakeIO()
     io.origins = {"QQ": (100, 50), "My Sky": (300, 100)}
     io.missing = {"My Sky": 2}  # 双击后聊天窗口要过一会儿才出来
-    runner = Runner(io, ScreenshotStorage(tmp_path), MemoryAudit(), rng=random.Random(0), sleep=lambda s: None)
+    runner = Runner(io, ScreenshotStorage(tmp_path), MemoryAudit(), rng=Steady(0), sleep=lambda s: None)
     s = Flow.model_validate({
         "name": "qq", "window": {"app": "QQ", "title": "QQ", "width": 320, "height": 740},
         "windows": {"w2": {"app": "QQ", "title": "My Sky", "width": 998, "height": 613}},
@@ -91,7 +91,7 @@ def test_runner_switches_windows_and_waits_for_new_one(tmp_path):
 def test_runner_gives_up_if_window_never_appears(tmp_path):
     io = FakeIO()
     io.missing = {"My Sky": 999}
-    runner = Runner(io, ScreenshotStorage(tmp_path), MemoryAudit(), rng=random.Random(0), sleep=lambda s: None)
+    runner = Runner(io, ScreenshotStorage(tmp_path), MemoryAudit(), rng=Steady(0), sleep=lambda s: None)
     s = Flow.model_validate({
         "name": "qq", "window": {"app": "QQ", "title": "QQ", "width": 320, "height": 740},
         "windows": {"w2": {"app": "QQ", "title": "My Sky", "width": 998, "height": 613}},
@@ -110,7 +110,7 @@ def test_ime_typing_is_flagged_and_runner_refuses(tmp_path):
     assert step.text == "nihao " and step.typed_with_ime and step.win == "w2"
 
     io = FakeIO()
-    runner = Runner(io, ScreenshotStorage(tmp_path), MemoryAudit(), rng=random.Random(0), sleep=lambda s: None)
+    runner = Runner(io, ScreenshotStorage(tmp_path), MemoryAudit(), rng=Steady(0), sleep=lambda s: None)
     s = b.build("qq", Window(app="QQ", width=320, height=740))
     r = runner.run(s)
     assert r.status is RunStatus.ABORTED and "中文输入法" in r.reason

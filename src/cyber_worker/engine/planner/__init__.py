@@ -180,7 +180,7 @@ def step_name(args: dict) -> str:
     return text[:NAME_MAX]
 
 
-CARD_FIELDS = ("goal", "parts", "part_done", "strategy")  # 每个工具都能带、写到卡片上的字段
+CARD_FIELDS = ("goal", "task_title", "parts", "part_done", "strategy")  # 每个工具都能带、写到卡片上的字段
 DECISION_FIELDS = (*CARD_FIELDS, "deviates")  # 每个工具都能带的顶层字段（原生 tool calling 时混在 args 里）
 
 

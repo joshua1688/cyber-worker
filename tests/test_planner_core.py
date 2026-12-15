@@ -46,9 +46,12 @@ def test_variable_content_must_come_from_the_user():
     s = Situation(task="打开京东搜一下 机械 键盘", operations=(SEARCH,))
     ok = {"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "机械键盘"}}}
     assert check(ok, s).tool == "reuse_flow"  # 空格不算
-    made_up = {"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "鼠标"}}}
-    with pytest.raises(Rejected, match="不是用户说的"):
-        check(made_up, s)
+    # 只搜不发：名字可以填纠正过的（「机戒键盘」打错了也搜「机械键盘」），数字不能编
+    typo = Situation(task="打开京东搜一下机戒键盘", operations=(SEARCH,))
+    assert check(ok, typo).tool == "reuse_flow"
+    invented = {"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "机械键盘 87键"}}}
+    with pytest.raises(Rejected, match="数字不是用户说过的"):
+        check(invented, s)
 
 
 def test_cases_are_split_so_holdout_stays_unseen():
@@ -211,7 +214,7 @@ def test_a_sum_said_in_words_is_what_the_user_said(said, value):
 def test_follow_up_sum_may_use_the_last_answer_but_not_made_up_numbers():
     s = Situation(task="再乘以 2 是多少", operations=(CALC,), history=(("算 123 乘以 456", "等于 56088"),))
     assert check(_sum("56088*2"), s).tool == "reuse_flow"
-    with pytest.raises(Rejected, match="不是用户说的"):
+    with pytest.raises(Rejected, match="数字不是用户说过的"):
         check(_sum("777*2"), s)
 
 

@@ -20,6 +20,7 @@ from cyber_worker.engine.planner.prompt import (
     describe,
     news_lines,
     now_text,
+    program_lines,
     reference_lines,
     screen_block,
     secret_lines,
@@ -31,7 +32,8 @@ from cyber_worker.engine.ports.llm import Message
 
 BUDGET = 60000  # 系统提示以外的消息超过这么多字就从头再来（模型上下文 9.8 万 token，工具和系统提示约占 2.5 万）
 
-DECISION_KEYS = ("think", "note", "reply", "goal", "parts", "part_done", "strategy", "deviates")  # 写回工具参数里的顶层字段
+# 写回工具参数里的顶层字段
+DECISION_KEYS = ("think", "note", "reply", "goal", "task_title", "parts", "part_done", "strategy", "deviates")
 
 
 def static_system(s: Situation) -> str:
@@ -66,6 +68,8 @@ def update(prev: Situation, s: Situation) -> str:
     lines = skills_lines(_added(prev.skills, s.skills), _added(prev.allowed_tools, s.allowed_tools))
     if reference_lines(s) != reference_lines(prev):
         lines += ["（下面这几张清单更新了，以这次的为准）", *reference_lines(s)]
+    if s.programs != prev.programs and s.programs:
+        lines += ["（开着的程序变了，以这次的为准）", *program_lines(s)]
     lines.append(now_text(s))
     lines += card_lines(s)
     if steers := _added(prev.steers, s.steers):

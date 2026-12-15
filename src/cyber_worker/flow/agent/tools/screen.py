@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import random
 import re
 import threading
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
 
@@ -13,6 +15,7 @@ import numpy as np
 from cyber_worker.engine import planner
 from cyber_worker.engine.planner.tools import traits
 from cyber_worker.flow import glide
+from cyber_worker.flow.act import human
 from cyber_worker.flow.agent.background_io import (
     MOVE_TIME,
 )
@@ -38,6 +41,7 @@ from cyber_worker.flow.agent.common import (
     plain_key,
     submits,
 )
+from cyber_worker.flow.agent.guards.consent import consent_held
 from cyber_worker.flow.agent.recording import (
     Recording,
 )
@@ -60,6 +64,7 @@ from cyber_worker.flow.agent.tools.web import (
 )
 from cyber_worker.flow.observation import scroll_words
 
+AIM_SLACK = 6.0  # 点：要去的地方离光标上次去的那块这么近，算已经在那儿了
 GLIDE_KEYS = 40  # 游过去的路线发给页面几个点
 
 
@@ -80,6 +85,9 @@ EDGE_LOADS = 20  # 一下滚到头时，最多等这么多批「加载更多」
 
 
 EDGE_NAMES = {"down": "滚到底", "up": "滚到顶", "left": "滚到最左", "right": "滚到最右"}
+# 手机 / 平板上没有滚轮，是手指在划：步骤名照手指走的方向写（往下看 = 手指往上划）
+SWIPE_NAMES = {"down": "往上划", "up": "往下划", "left": "往右划", "right": "往左划"}
+SWIPE_EDGE_NAMES = {"down": "划到底", "up": "划到顶", "left": "划到最左", "right": "划到最右"}
 
 
 EDGE_AMOUNT = 1000  # 存成流程时「滚到底」记成滚这么多格：回放时一样到底
@@ -178,9 +186,23 @@ def standard_size(driver: Driver, screen: Rect) -> None:
         pass
 
 
+RESIZE_SETTLE = 0.4  # 摆好以后等这么久再量一次：有的窗口改完大小会自己按比例再调（投屏窗口保持平板的宽高比）
+
+
 def place(driver: Driver, screen: Rect) -> Rect:
     """打开的程序摆到虚拟屏正中，整个窗口都在画面里。放得下：一步搬到正中。
-    放不下：先搬上虚拟屏（不在你的屏幕上改大小），缩到放得下，再居中；不让缩就贴着左上角，尽量多露出来。"""
+    放不下：先搬上虚拟屏（不在你的屏幕上改大小），缩到放得下，再居中；不让缩就贴着左上角，尽量多露出来。
+    摆完窗口自己又改了大小（保持宽高比的窗口）：按新大小再居中一次。"""
+    rect = _place(driver, screen)
+    time.sleep(RESIZE_SETTLE)
+    now = driver.frame()
+    if now is not None and (abs(now[2] - rect[2]) > 2 or abs(now[3] - rect[3]) > 2) \
+            and now[2] <= screen[2] - 2 * EDGE and now[3] <= screen[3] - 2 * EDGE:
+        rect = driver.move_to(*centred(screen, now[2], now[3]))
+    return rect
+
+
+def _place(driver: Driver, screen: Rect) -> Rect:
     room_w, room_h = screen[2] - 2 * EDGE, screen[3] - 2 * EDGE
     now = driver.frame()
     if now is not None and now[2] <= room_w and now[3] <= room_h:
@@ -244,6 +266,44 @@ def said_names(target: str, said: list[str]) -> list[str]:
 
 class ScreenTools:
     """LiveRunner 的一部分（mixin）：在画面上动手：点、打字、按键、滚动、拖、悬停、等画面停稳、开程序"""
+    hand_of: Callable[[], human.HandProfile] | None = None  # 这个助手的手感（打字快慢、手稳不稳）：工作室按人格给
+    chatty: Callable[[str], bool] | None = None  # 这个程序是聊天软件（风控严，要像真人打字）：工作室按技能的「对象」给
+    _hand_rng = random.Random()
+
+    @property
+    def hand(self) -> human.HandProfile:
+        try:
+            return self.hand_of() if self.hand_of is not None else human.DEFAULT
+        except Exception:  # noqa: BLE001 - 读不到人格：用中间的手感
+            return human.DEFAULT
+
+    def _human_pace(self, driver) -> bool:
+        """聊天软件照真人的速度打字（风控盯得紧）；别的地方照旧快。"""
+        try:
+            return bool(self.chatty and self.chatty(driver.app_name()))
+        except Exception:  # noqa: BLE001 - 认不出是哪个程序：照旧快
+            return False
+
+    def _type_text(self, step, driver, filled: str, shown: str) -> None:
+        """一段字打进去：聊天软件按人的节奏（键和键之间、词和标点后面、中文两三个字一组上屏），别的地方匀速快打。"""
+        if hasattr(type(driver), "hand"):
+            driver.hand = self.hand
+        if not self._human_pace(driver):
+            gap = min(TYPE_GAP, TYPE_MAX / max(len(filled), 1))
+            for ch, look in zip(filled, shown, strict=True):
+                self._check()
+                driver.type_char(ch)
+                self._typed(step, look)
+                self._sleep(gap)
+            return
+        i = 0
+        for piece, wait in human.typing_plan(filled, self._hand_rng, self.hand):
+            self._check()
+            self._sleep(wait)
+            for ch in piece:
+                driver.type_char(ch)
+                self._typed(step, shown[i])
+                i += 1
 
     def _settled(self, driver: Driver, seen: dict) -> bool:
         """等界面变：等满还没变返回 True。变了就再盯一小会儿（直到连着两次一样，最多 WATCH），
@@ -331,17 +391,25 @@ class ScreenTools:
         self._after, self._flashes = last, flashes
 
     def _open_program(self, run: Run, target: str, think: str, done: list[str], held: dict, stop: threading.Event,
-                      driver, screen, ready, borrow: bool = False, window: str = "") -> tuple:
-        """打开程序或网址，搬到虚拟屏上。borrow：不自己开，借用户开着的那个窗口（window = 标题里的字）。"""
-        verb = (lambda t: f"借用 {t} 的窗口") if borrow else (lambda t: f"打开 {t}")
+                      driver, screen, ready, borrow: bool = False, window: str = "", again: bool = False) -> tuple:
+        """打开程序或网址，搬到虚拟屏上。borrow：不自己开，借用户开着的那个窗口（window = 标题里的字）；
+        again：自己开的程序关掉重新打开（停在结束画面、没有重新开始的按钮时）。"""
+        verb = (lambda t: f"借用 {t} 的窗口") if borrow else (lambda t: f"重新打开 {t}") if again else (lambda t: f"打开 {t}")
         step = self._begin(run, verb(target), think)
 
         def go(name: str) -> None:
+            if again and driver is not None:
+                if not hasattr(driver, "reopen"):
+                    raise LiveError("这个系统上还不能关掉重开程序")
+                driver.reopen(name)
+                return
             if not borrow:
                 driver.open(name)
                 return
             if not hasattr(driver, "borrow"):
                 raise LiveError("这个系统上还不能借用户开着的窗口")
+            if hasattr(driver, "dress_screen"):
+                driver.dress_screen = screen  # 投屏要自己开时：一开就摆在这块屏的最终位置、带着外壳
             driver.borrow(name, window)
 
         try:
@@ -358,15 +426,21 @@ class ScreenTools:
                 target = full[0]
                 go(target)
                 step.name = verb(target)
-            if borrow:
-                standard_size(driver, screen)
-            place(driver, screen)
+            if borrow and getattr(driver, "touch", lambda: False)():
+                if real := getattr(driver, "device_label", lambda: "")():
+                    step.name = verb(real)  # 手机还是平板、叫什么，从设备上真实读出来
+                driver.dress(screen)  # 设备有自己的摆法（菜单栏和输入条之间）和外壳，不再居中
+            else:
+                if borrow:
+                    standard_size(driver, screen)
+                place(driver, screen)
             ready = True
+            self._program_sound()  # 屏幕上程序的声音进录像和推流（已经在收：名单自己跟上）
             with self._lock:
                 self._w.programs.add(target)
             self._touch()
             self._sleep(PRESS_GAP)
-            done.append(verb(target))
+            done.append(step.name)
         except LiveError as e:
             step.failed, step.think = True, str(e)  # 思考链上直接写为什么失败
             self._touch()
@@ -377,6 +451,8 @@ class ScreenTools:
     def _act(self, run: Run, d, driver: Driver, screen: Rect, variables: dict, done: list[str], planned: dict,
              rec: Recording | None) -> None:
         """动手前再看一眼：模型决定时看到的那个控件变了，就不做，让它看新的画面重新决定。"""
+        if hasattr(type(driver), "hand"):
+            driver.hand = self.hand  # 点的落点散多开按这个助手的手感
         if d.tool == "press_key" and self._map is not None:  # 按方向键：程序记下走到了哪
             before = [t for _, t in driver.elements()]
             self._act_now(run, d, driver, screen, variables, done, planned, rec)
@@ -390,6 +466,10 @@ class ScreenTools:
             self._tap(run, d, driver, done, rec)
             return
         now = dict(driver.elements())
+        if held := consent_held(d.tool, d.args, now, done, bool(getattr(driver, "using_borrowed", lambda: False)())):
+            done.append(held)
+            self._touch()
+            return
         args, planned = relocated(d.args, planned, now)
         if args is not d.args:
             d = replace(d, args=args)
@@ -520,8 +600,13 @@ class ScreenTools:
             what = f"按 {a.get('key', '')}"
         elif d.tool == "scroll":
             edge, place = bool(a.get("edge")), planner.fraction(a.get("to")) if a.get("to") is not None else None
-            name = (f"滚到 {round(place * 100)}% 处" if place is not None
-                    else EDGE_NAMES.get(str(a.get("direction", "")), "滚动") if edge else "滚动")
+            way = str(a.get("direction", ""))
+            if getattr(driver, "touch", lambda: False)():
+                name = (f"划到 {round(place * 100)}% 处" if place is not None
+                        else SWIPE_EDGE_NAMES.get(way, "划动") if edge else SWIPE_NAMES.get(way, "划动"))
+            else:
+                name = (f"滚到 {round(place * 100)}% 处" if place is not None
+                        else EDGE_NAMES.get(way, "滚动") if edge else "滚动")
             step = self._begin(run, name, d.think, "scroll")
             what = name if place is not None else f"滚动 {a.get('direction', '')}{'到尽头' if edge else ''}"
         else:  # wait
@@ -536,6 +621,7 @@ class ScreenTools:
         if reveal is not None and d.tool in ("click", "hover", "drag") and ref:
             reveal(ref)  # 动手前先滚进画面：光标、录像和你看到的都在它身上
         shot = rec.before(driver) if rec else None
+        moved: bool | None = None
         try:
             if d.tool == "click":
                 driver_rect = driver.rect(ref)
@@ -569,12 +655,7 @@ class ScreenTools:
             elif d.tool == "type":
                 plain = self._fill(text, variables)
                 filled, shown = self._unseal(plain, driver)  # 保密内容：真值只在这里换进去，显示成圆点
-                gap = min(TYPE_GAP, TYPE_MAX / max(len(filled), 1))
-                for ch, look in zip(filled, shown, strict=True):
-                    self._check()
-                    driver.type_char(ch)
-                    self._typed(step, look)
-                    self._sleep(gap)
+                self._type_text(step, driver, filled, shown)
                 wrong = driver.read_back(filled)
                 if wrong is not None:
                     raise LiveError("框里的字和要输入的对不上" if filled != plain else f"框里现在是「{wrong}」，和要输入的对不上")
@@ -600,8 +681,10 @@ class ScreenTools:
                         ended = to_edge(way, target, None)
                     if ended:
                         what += f"（{END_MARK}）"
+                    moved = getattr(driver, "scroll_moved", None)
                 else:
                     driver.scroll(str(a.get("direction", "down")), int(a.get("amount") or 5), target)
+                    moved = getattr(driver, "scroll_moved", None)
                 step.hit = True
         except LiveError as e:
             step.failed, step.think = True, str(e)
@@ -614,6 +697,12 @@ class ScreenTools:
             done.append(f"{what}：{QUIT_NOTE}")
             return
         same = self._settled(driver, seen)
+        if moved is not None:  # 截图认出来的画面：认出的东西差不多一样也可能滚了，按截图看的为准
+            same = not moved
+        if getattr(driver, "touch", lambda: False)():  # 投屏的手机 / 平板：窗口里没有控件可比，按动手前后的画面比
+            looked = getattr(driver, "looks_changed", lambda: None)()
+            if looked is not None:
+                same = not looked
         if gone():  # 有的程序过一会儿才退出
             done.append(f"{what}：{QUIT_NOTE}")
             return
@@ -691,8 +780,28 @@ class ScreenTools:
             step.box = ((r[0] - sx) / sw, (r[1] - sy) / sh, r[2] / sw, r[3] / sh)
             step.at = (step.box[0] + step.box[2] / 2, step.box[1] + step.box[3] / 2)
             step.glide = keys
+            self._w.aimed = r
             self.version += 1
         return wait
+
+    def _go_to(self, run: Run, r: Rect, glide_there: bool = True) -> None:
+        """驱动要点、滚、拖了（MacApp.before_op）：光标先游到那块、等到位。已经在这块里（模型那一步刚标过）不再游。
+        glide_there False：拖完松手，光标本来就跟着到了这里，只记下位置。"""
+        screen, w = run.screen, self._w
+        if screen is None or not run.steps or r is None:
+            return
+        cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+        a = w.aimed
+        if a is not None and (a[0] - AIM_SLACK <= cx <= a[0] + a[2] + AIM_SLACK
+                              and a[1] - AIM_SLACK <= cy <= a[1] + a[3] + AIM_SLACK):
+            return
+        if not glide_there:
+            w.aimed = r
+            if w.glider is not None:
+                w.glider.jumped((cx - screen[0], cy - screen[1]))
+            return
+        self._sleep(self._mark(run.steps[-1], screen, r))
+        self._check()
 
 
 @tool("steps", window=True)
@@ -715,9 +824,14 @@ def _do_steps(rt, c: Turn) -> None:
             c.rec.unreplayable = True  # 连着做里有当场看画面、描线的：存成流程回放不了
         if sub.tool == "click_look":  # 按看到的点也能连着做（「依次点击：足球、甜甜圈、蝴蝶」）
             done.append(rt._click_look(run, sub, c.driver, c.screen, areas))
+        elif sub.tool == "screenshot":  # 几张图一口气截完（一条条带图的内容）
+            done.append(rt._screenshot(run, sub, c.driver))
         else:
             rt._act(run, sub, c.driver, c.screen, c.variables, done, planned, c.recording)
         if "没找到这样的东西" in done[-1]:
             break
-        if (done[-1].endswith(("（画面没有变化）", f"（{BLIND}）")) and sub.tool == "click") or "失败" in done[-1]:
+        # 点了没反应就停下重新看；点进输入框本来就看不出变化，接着往里打字
+        into_field = "（输入框" in done[-1].split("（画面没有变化）")[0]
+        if (done[-1].endswith(("（画面没有变化）", f"（{BLIND}）")) and sub.tool == "click" and not into_field) \
+                or "失败" in done[-1]:
             break

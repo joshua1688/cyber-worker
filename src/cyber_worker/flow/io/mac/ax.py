@@ -163,7 +163,7 @@ def read_tree(element, budget, out, urgent=False, depth=0, away=None, clip=None)
             if clip is None:
                 return
     urgent = urgent or role in SHEETS or (role == "AXWindow" and attr(element, "AXSubrole") in DIALOGS)
-    if role in ROLES:
+    if role in ROLES or (role == "AXImage" and (inline(element) or content_image(element))):
         out.append((element, role, urgent))
     if role == "AXMenuItem" and not attr(element, "AXSelected"):  # 没展开的子菜单：屏幕上没有
         return
@@ -171,6 +171,36 @@ def read_tree(element, budget, out, urgent=False, depth=0, away=None, clip=None)
         return
     for child in attr(element, "AXChildren") or []:
         read_tree(child, budget, out, urgent, depth + 1, away, clip)
+
+
+NAMED_BY_CHILD = {"AXLink", "AXButton"}  # 名字就是里面那段字的控件
+
+
+def names_parent(element, role: str) -> bool:
+    """这段字（或图）只是在复述它所在链接、按钮的名字：控件已经列了这个名字，再列一遍只占位置。"""
+    if role not in ("AXStaticText", "AXImage"):
+        return False
+    parent = attr(element, "AXParent")
+    if parent is None or attr(parent, "AXRole") not in NAMED_BY_CHILD:
+        return False
+    mine = text_of(element)
+    return bool(mine) and mine == text_of(parent)
+
+
+def inline(element) -> bool:
+    """图片夹在一句话里（同一层旁边就是字，「把 [图] 拖进圈里」）：它是这句话的一部分，要列给模型，不然模型只看到
+    「把 拖进圈里」就去猜。页面上单独的配图、图标不列（太多，挤掉别的）。"""
+    parent = attr(element, "AXParent")
+    return parent is not None and any(attr(c, "AXRole") == "AXStaticText" for c in attr(parent, "AXChildren") or [])
+
+
+CONTENT_SIDE = 48  # 两边都有这么大（点）的图是内容（照片、配图），比这小的多半是图标
+
+
+def content_image(element) -> bool:
+    """单独的配图、照片（不是小图标）：要列给模型，一条条带图的内容（动态、商品）才知道每条有几张图。"""
+    rect = frame_of(element)
+    return rect is not None and rect[2] >= CONTENT_SIDE and rect[3] >= CONTENT_SIDE
 
 
 def rect_within(inner: Rect, outer: Rect) -> bool:

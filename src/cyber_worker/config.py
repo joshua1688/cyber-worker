@@ -34,6 +34,8 @@ class StudioConfig(BaseModel):
     record_chime: bool = True  # 开始 / 停止录制时响一声提示音
     assistant_sounds: bool = True  # 助手放招、飞进聊天窗时的声音
     run_chime: bool = True  # 点空跑 / 执行时响一声提示音
+    update_check: bool = True  # 自动检查更新：有新版本时在设置 › 关于里提醒
+    open_browser: bool = True  # 启动时用浏览器打开工作室（环境变量 CW_NO_BROWSER=1 时不打开，重启脚本用）
     # 调试模式（开发者）：调试用的界面都开，比如玩游戏时的调试窗口（画面 + 控制器认出了什么 + 日志）；平时关着
     debug_mode: bool = False
 
@@ -53,6 +55,23 @@ class StreamConfig(BaseModel):
     platform: str = "bilibili"  # ingest 预设 id（flow/broadcast/stream.PLATFORMS）
     url: str = ""  # ingest 服务器地址，仅自定义平台用；stream key 只存 .env 的 STREAM_KEY
     quality: str = "hd"  # 输出预设 id（stream.QUALITIES）
+
+
+class LoginConfig(BaseModel):
+    """网站要登录时（界面上不显示，在这里改或让助手改）。"""
+    lan_https: bool = False        # 手机上输密码的页面用加密连接（自己生成的证书，手机会先提示一次）
+    secrets_in_chat: bool = False  # 出门时可以在聊天软件里回账号密码（收到马上删掉那条消息）
+
+
+class NetcapConfig(BaseModel):
+    """抓包（docs/network-capture.md）：助手自己的网页窗口经过本机代理，记下所有请求和响应。"""
+    enabled: bool = True
+    keep_days: int = 3          # 抓到的记录留几天，更早的在启动时删掉
+    body_max_mb: int = 8        # 一条响应正文最多存这么大，再大只记大小
+    passthrough: str = ""       # 只放行不解开的网站，逗号隔开（如网银）：照常能用，看不到内容
+    block: bool = True          # 拦广告、统计上报（网页更快、抓包里少噪音）
+    block_allow: str = ""       # 这些网站不拦，逗号隔开（拦了以后网页不正常时加进来）
+    mobile: bool = True         # 助手用着手机 / 平板时，它的网络请求也进抓包（还回去时改回来）
 
 
 class AuditConfig(BaseModel):
@@ -84,6 +103,8 @@ class Config(BaseModel, extra="allow"):
     recording: RecordingConfig = RecordingConfig()
     stream: StreamConfig = StreamConfig()
     assistant: AssistantConfig = AssistantConfig()
+    login: LoginConfig = LoginConfig()
+    netcap: NetcapConfig = NetcapConfig()
     monitor: MonitorSettings = MonitorSettings()
     llm: LLMConfig = LLMConfig()
     paths: PathsConfig = PathsConfig()

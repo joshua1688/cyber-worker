@@ -15,6 +15,7 @@ import ctypes
 import platform
 import time
 from dataclasses import dataclass
+from typing import ClassVar
 
 import objc
 import Quartz
@@ -156,12 +157,14 @@ class Gesture:
     def move(self, point: tuple[float, float]) -> None:
         self.send(Quartz.kCGEventMouseMoved, point, phase=PHASE_MOVE, subtype=SUBTYPE_TOUCH, state=0)
 
-    def wheel(self, point: tuple[float, float], dy: int, dx: int = 0) -> None:
-        """在这一点滚滚轮（按行）：先在那里发一次移动（网页按指针下面是哪一块决定滚谁，网页里的小滚动框也滚得到），
+    def wheel(self, point: tuple[float, float], dy: int, dx: int = 0, pixels: bool = False) -> None:
+        """在这一点滚滚轮（按行；pixels=True 按像素，触控板那样滚得准）。
+        先在那里发一次移动（网页按指针下面是哪一块决定滚谁，网页里的小滚动框也滚得到），
         再发滚轮，和按下、拖动一样写明窗口号、进程号、窗口里的位置。"""
         self.move(point)
         time.sleep(0.015)
-        event = Quartz.CGEventCreateScrollWheelEvent(self.source, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
+        unit = Quartz.kCGScrollEventUnitPixel if pixels else Quartz.kCGScrollEventUnitLine
+        event = Quartz.CGEventCreateScrollWheelEvent(self.source, unit, 2, dy, dx)
         s = sky()
         if s is None:  # 退回公开接口
             Quartz.CGEventSetLocation(event, point)
@@ -173,3 +176,38 @@ class Gesture:
             s.set_field(ptr, field, value)
         s.set_location(ptr, _Point(*stamp_location(point, self.origin, self.local)))
         s.post(self.pid, ptr)
+
+
+class GestureSink:
+    """把 flow/act/actions 的指针动作串发成这个窗口的鼠标事件（W3C 的 PointerSink）。
+    按下前照惯例先垫一下（prime），程序才认成同一个手势；按着移动发拖动，没按着发移动。"""
+
+    BUTTONS: ClassVar[dict] = {0: (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp,
+                   Quartz.kCGEventLeftMouseDragged),
+               1: (Quartz.kCGMouseButtonCenter, Quartz.kCGEventOtherMouseDown, Quartz.kCGEventOtherMouseUp,
+                   Quartz.kCGEventOtherMouseDragged),
+               2: (Quartz.kCGMouseButtonRight, Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp,
+                   Quartz.kCGEventRightMouseDragged)}
+
+    def __init__(self, gesture: Gesture, primer: float = HOLD_PRIMER_GAP) -> None:
+        self.g, self.primer, self.primed, self.button, self.clicks = gesture, primer, False, 0, 0
+
+    def down(self, point: tuple[float, float], button: int) -> None:
+        if not self.primed:
+            self.g.focus()
+            self.g.prime(point, self.primer)
+            self.primed = True
+        self.button, self.clicks = button, self.clicks + 1
+        code, kind, _, _ = self.BUTTONS[button]
+        self.g.send(kind, point, state=self.clicks, button=code)
+
+    def move(self, point: tuple[float, float], pressed: bool) -> None:
+        if pressed:
+            code, _, _, kind = self.BUTTONS[self.button]
+            self.g.send(kind, point, button=code)
+        elif self.primed:
+            self.g.move(point)
+
+    def up(self, point: tuple[float, float], button: int) -> None:
+        code, _, kind, _ = self.BUTTONS[button]
+        self.g.send(kind, point, state=self.clicks, button=code)

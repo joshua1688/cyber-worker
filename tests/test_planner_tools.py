@@ -46,6 +46,12 @@ def test_reading_everything_needs_the_end_and_nothing_folded():
     assert check(fin, replace(s, task="帮我看看第一条评论")).tool == "finish"
     game = replace(s, task="用方向键吃掉所有果子过关")  # 不是读东西：吃完了就能说做完了
     assert check(fin, game).tool == "finish"
+    whole = replace(s, done=("截长图按范围读（「昨天」）：读了 12 条。两头的边界都看到了，读全了：条数和头尾就是这些",))
+    assert check(fin, whole).tool == "finish"  # 截长图把要的那一段读全了：不用再一屏屏滚到头
+    recent = replace(s, task="看最近三天的朋友圈", done=())  # 一段时间里的：只看了露出来的那屏不算，要按时间读
+    with pytest.raises(Rejected, match="since"):
+        check(fin, recent)
+    assert check(fin, replace(recent, done=("截长图按范围读（「比「3天」早的」）：读了 9 条，读全了",))).tool == "finish"
 
 
 def test_the_screen_is_shown_one_entry_per_line_with_new_items_marked():
@@ -115,6 +121,8 @@ def test_open_takes_a_program_name_not_the_whole_task():
         check({"think": "打开", "tool": "open", "args": {"target": "计算器算一下2+2等于多少"}}, s)
     assert check({"think": "打开", "tool": "open", "args": {"target": "计算器"}}, s).tool == "open"
     assert check({"think": "打开", "tool": "open", "args": {"target": "3D Maze"}}, s).tool == "open"
+    named = Situation(task="在直播窗里打开「TextEdit」")  # 程序名正好 8 个字母、又在原话里：是名字，不是要做的事
+    assert check({"think": "打开", "tool": "open", "args": {"target": "TextEdit"}}, named).tool == "open"
     assert check({"think": "打开", "tool": "open", "args": {"target": "https://example.com/s?wd=2+2"}}, s).tool == "open"
 
 
@@ -155,9 +163,12 @@ def test_play_game_rounds_follow_what_the_user_said():
     assert check(raw, s3).args["rounds"] == 2  # 中途改了：以最后说的局数为准
 
 
-def test_a_bare_link_is_the_models_call_ask_or_do():
+def test_a_bare_link_asks_first_unless_remembered():
     s = Situation(task=LINK, allowed_tools=("video_download",))
-    assert check({"tool": "video_download", "args": {"url": LINK}}, s).tool == "video_download"  # 不硬拦：模型定
+    with pytest.raises(Rejected, match="先用 ask_user"):  # 没记下习惯：之前聊过什么都不算，先问
+        check({"tool": "video_download", "args": {"url": LINK}}, s)
+    habit = Situation(task=LINK, allowed_tools=("video_download",), habit="只下载")
+    assert check({"tool": "video_download", "args": {"url": LINK}}, habit).tool == "video_download"  # 记忆里有：照做
     asked = check({"tool": "ask_user", "args": {"question": "是要做视频分析吗？"}}, s)  # 只发来链接时问一句也不算多余
     assert asked.tool == "ask_user"
 
@@ -338,7 +349,7 @@ def test_wait_for_needs_text_unless_waiting_for_the_load():
 def test_tool_names_in_the_shown_thought_are_dropped():
     assert planner.plain_think("883条评论里要挑出认为AI泡沫破裂的，用extract按意思从整页里挑") \
         == "883条评论里要挑出认为AI泡沫破裂的，按意思从整页里挑"
-    assert planner.plain_think("先 read_all 读完") == "先 读完"
+    assert planner.plain_think("先 read_all 读完") == "先读完"
     assert planner.plain_think("这是一个 open source 项目") == "这是一个 open source 项目"  # 普通英文不动
     assert planner.plain_think("用 `find` 找第7集") == "找第7集"
     assert planner.plain_think("872条评论都在这个页面里，让模型一次性挑出认为AI泡沫破裂的评论") \
@@ -357,6 +368,13 @@ def test_click_look_takes_several_things_to_click_in_order():
     assert check({"tool": "click_look", "args": {"look": "樱花图标", "count": "2"}}, s).args["count"] == 2  # 双击
     with pytest.raises(Rejected):
         check({"tool": "click_look", "args": {"look": "樱花图标", "count": 9}}, s)
+    # 选图题拆成几样各自 all：退回，叫它把题目原文抄进 task
+    with pytest.raises(Rejected, match="task"):
+        check({"tool": "click_look", "args": {"looks": ["闹钟", "帆船", "小汽车"], "all": True}}, s)
+    # 按格子号点：写成正整数列表
+    assert check({"tool": "click_look", "args": {"look": "图片格子", "cells": ["6", 7]}}, s).args["cells"] == [6, 7]
+    with pytest.raises(Rejected, match="cells"):
+        check({"tool": "click_look", "args": {"look": "图片格子", "cells": ["狗头"]}}, s)
 
 
 def test_web_list_takes_known_addresses_and_caps_the_pages():
@@ -437,3 +455,29 @@ def test_going_public_needs_the_user_to_say_so_or_be_asked():
     assert check(go, Situation(task="开播吧", actions=acts)).args["action"] == "stream.start"
     asked = Situation(task="帮我弄一下", actions=acts, done=("问了用户「要开播吗？」，用户回答：开",))
     assert check(go, asked).args["action"] == "stream.start"
+
+
+def test_carried_game_skill_does_not_skip_thinking():
+    """玩过贪吃蛇再给一个网址：带过来的游戏技能只给工具，第一步照常想（之前直接开玩贪吃蛇）。"""
+    from cyber_worker.adapters.skill_store import SkillStore
+    from cyber_worker.studio.wiring.planner import pace
+    store = SkillStore()
+    task = "打开 http://127.0.0.1:8765/gauntlet.html?from=1 ，从第 1 关一直过到第 23 关"
+    assert store.layers(task, (), {}, ("snake",)).tolerant  # 带着贪吃蛇算的话会不想
+    assert pace(store, task, (), {}, ()) == (False, False)
+    assert pace(store, "玩三局贪吃蛇", (), {}, ())[0]  # 自己说要玩：照旧快
+
+
+def test_parameter_names_are_dropped_from_thoughts():
+    from cyber_worker.engine.planner.checks import plain_think
+    assert plain_think("先找到那块画布，用它的编号做 target，更准") == "先找到那块画布，用它的编号，更准"
+    assert plain_think("拿 all 参数全选") == "拿全选"
+    assert plain_think("看看 open source 项目") == "看看 open source 项目"
+
+
+def test_drag_look_restore_needs_only_the_puzzle_area():
+    """拼回原样写 restore：不用格子号、不用 to_look；拼图那一块还是要写。"""
+    s = Situation(task="把这一关过了")
+    assert check({"tool": "drag_look", "args": {"look": "拼图", "restore": True}}, s).args == {"look": "拼图", "restore": True}
+    with pytest.raises(Rejected, match="look"):
+        check({"tool": "drag_look", "args": {"restore": True}}, s)

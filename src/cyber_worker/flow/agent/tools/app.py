@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from cyber_worker.engine import planner
 from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import (
@@ -19,7 +21,7 @@ class AppTools:
             return f"{tool} 失败：这里没有接软件操作"
         if tool == "app_query":
             try:
-                return f"查 {a.get('what')}：\n{reg.query(str(a.get('what') or ''))}"
+                return f"查 {a.get('what')}：\n{reg.query(str(a.get('what') or ''), str(a.get('name') or ''))}"
             except (ValueError, KeyError, TypeError) as e:
                 return f"{tool} 失败：{e}"
         told = []
@@ -56,7 +58,14 @@ def _do_app(rt, c: Turn) -> None:
     said = rt._app_tool(c.run, c.d.tool, c.args, said=" ".join([c.run.text, *c.steers]))
     c.done.append(said)
     answer = str(c.args.get("answer") or "").strip() if c.d.tool == "app_do" else ""
-    if not answer or " 失败：" in said or said.startswith("app_do 失败"):
+    failed = " 失败：" in said or said.startswith("app_do 失败")
+    if c.d.tool == "app_do" and c.args.get("action") == "review.send" and not failed:
+        # 确认发送只是排上，真发是另一件事：这里由程序交差，不让模型说成「发好了」（本地模型照样会说）
+        later = re.search(r"，([^，]*再发)", said)
+        answer = f"好，{later.group(1)}，发好了会另外告诉你。" if later else "交给我去发了，发好了会另外告诉你。"
+        c.redo = planner.Decision(c.d.think, "finish", {"result": answer})
+        return
+    if not answer or failed:
         return
     # 改软件、顺手写好了回答：改成了就交差，省一问
     c.redo = planner.Decision(c.d.think, "finish", {"result": answer, "suggest": c.args.get("suggest") or ""})

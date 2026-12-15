@@ -32,6 +32,7 @@ class Skill:
     dimensions: dict = field(default_factory=dict)
     tools: tuple[str, ...] = ()
     lesson_fields: tuple[str, ...] = ()  # 大类：经验要按哪几项记（游戏：操作方式、规则、常犯的错……）
+    read: dict = field(default_factory=dict)  # 读长内容时这个平台的说法（种类 → 词）：replies / more / full_text / end / wall
 
     @property
     def display(self) -> str:  # 旧名字
@@ -57,7 +58,8 @@ def _read(path: Path) -> Skill:
                  keywords=tuple(str(a) for a in meta.get("keywords") or ()),
                  extends=str(meta.get("extends") or GENERAL), description=str(front.get("description") or ""),
                  dimensions=dict(meta.get("dimensions") or {}), tools=tuple(str(front.get("allowed-tools") or "").split()),
-                 lesson_fields=tuple(str(a) for a in meta.get("lesson-fields") or ()))
+                 lesson_fields=tuple(str(a) for a in meta.get("lesson-fields") or ()),
+                 read={str(k): [str(w) for w in v or ()] for k, v in (meta.get("read") or {}).items()})
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,14 @@ class SkillStore:
         while key in self.categories and len(out) < 10:
             out.insert(0, self.categories[key])
             key = self.categories[key].extends
+        return out
+
+    def read_words(self, where: str) -> dict[str, list[str]]:
+        """在这里（程序名、网址）读长内容时的说法：认得出的程序技能里写的加上它所属各层的（大类在前），同一种合在一起。"""
+        out: dict[str, list[str]] = {}
+        for skill in self.layers(where).entries:
+            for kind, words in skill.read.items():
+                out.setdefault(kind, []).extend(w for w in words if w not in out.get(kind, []))
         return out
 
     def title_of(self, key: str) -> str:

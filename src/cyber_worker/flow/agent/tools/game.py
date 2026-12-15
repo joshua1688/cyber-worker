@@ -36,6 +36,9 @@ GAME_ROUNDS, GAME_ROUNDS_MAX = 3, 10  # play_game 默认玩几局、最多几局
 GAME_CMD = ["-m", "cyber_worker.game.play"]  # 游戏智能体的子进程入口（python 后面接的）
 
 
+FOCUS_LEAD = 0.8  # 秒：游戏进程报了要点哪儿以后等这么久才点（game/env.FOCUS_LEAD，两边一样）
+
+
 HIGHLIGHT_MOMENTS = ("best", "big", "streak")  # 录像进度条上标的：破纪录、一次大爆发、连着得分（普通得分、输了都不标）
 
 
@@ -90,6 +93,15 @@ class GameTools:
         return (f"已在后台开始：任务 {job.id}，{job.title}。程序会等它，用户插话、打完都会叫醒你；"
                 "用户要停或要做别的事，先 job_kill")
 
+    def _game_focus(self, run: Run, step, at: list) -> None:
+        """游戏进程在后台点自己的窗口（光标不动）：直播窗里的光标先游过去，到了那一刻记一下点击（出声、波纹）。"""
+        if run.screen is None:
+            return
+        with suppress(TypeError, ValueError):
+            x, y = float(at[0]), float(at[1])
+            took = self._mark(step, run.screen, (x - 4, y - 4, 8, 8))
+            self._op(run, "click", {"button": "left"}, at=time.monotonic() + min(took, FOCUS_LEAD))
+
     def _play_game(self, run: Run, driver: Driver, display, job: Job, env: dict, pid: int, name: str, rounds: int) -> str:
         """后台线程里：开游戏控制器子进程，读它的输出更新那一步（字幕、局数、分数），停下就结束整个进程组。"""
         step = job.step
@@ -137,6 +149,8 @@ class GameTools:
                     break
                 if not tapped and (capture is not None or self.audio.active):  # 有录像或推流在听才抓游戏声音
                     tapped, sound = True, self._game_audio(pid, heard)
+                    if sound is not None:
+                        self._w.own_sound.add(int(pid))   # 游戏自己在收：总的那条不重复收
                 if sharing and time.monotonic() - moved_at > 1:  # 窗口挪了：分出去的那一块跟着挪
                     moved_at = time.monotonic()
                     if (now := driver.frame()) is not None:
@@ -165,6 +179,8 @@ class GameTools:
                         self._moment_mark(run, ev["at"], step.short or step.think)
                     report()
                     self._touch()
+                elif isinstance(ev.get("focus"), list) and len(ev["focus"]) == 2:  # 控制器要点一下网页拿键盘焦点
+                    self._game_focus(run, step, ev["focus"])
                 elif "key" in ev:  # 控制器按了一个键：和助手自己按键一样记一个操作（一下一声）
                     self._op(run, "key", {"label": str(ev["key"])[:20]})
                 elif "doing" in ev:  # 在等模型：页面这一步显示「思考中」，答完换回来
@@ -203,6 +219,7 @@ class GameTools:
                         os.killpg(proc.pid, signal.SIGKILL)
             if sound is not None:
                 sound.stop()
+                self._w.own_sound.discard(int(pid))
             if capture is not None:  # 没打完的这一局也存下来
                 capture.close(reason="停掉了" if job.stop.is_set() else None)
             if sharing:  # 它停了再收回画面

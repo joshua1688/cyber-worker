@@ -1,7 +1,7 @@
 ---
 name: browser
 description: 浏览器，以及在浏览器里打开的各种网页
-allowed-tools: read_all wait_for
+allowed-tools: read_all wait_for net_list net_get net_save net_more click_capture
 metadata:
   title: 浏览器与网页
   extends: general

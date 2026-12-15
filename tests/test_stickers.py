@@ -7,6 +7,7 @@ from PIL import Image
 from cyber_worker.engine.chat import Said, quick_chat
 from cyber_worker.engine.stickers import StickerBook, offer_rate, offered
 from cyber_worker.flow.live import with_sticker
+from cyber_worker.flow.vision import meme_caption
 from cyber_worker.flow.vision.meme_caption import CaptionJobs
 
 WORDS = ["加班", "开心", "无语", "睡觉"]
@@ -138,6 +139,28 @@ def test_caption_job_gives_a_picture(tmp_path):
     assert jobs.wait("nope", 0.1) is None
 
 
+def test_erase_margins_follow_the_text_size_so_scaling_keeps_the_verdict():
+    box = [{"text": "配字", "x": 40.0, "y": 380.0, "w": 400.0, "h": 60.0}]
+    half = [{**b, "x": b["x"] / 2, "y": b["y"] / 2, "w": b["w"] / 2, "h": b["h"] / 2} for b in box]
+    big = meme_caption._region(box, 480, 480)
+    small = meme_caption._region(half, 240, 240)
+    assert all(abs(a / 2 - b) <= 1 for a, b in zip(big, small))
+
+
+def test_text_over_a_picture_is_covered_in_place(tmp_path):
+    src = tmp_path / "s.png"
+    ramp = np.tile(np.linspace(170, 230, 300, dtype=np.uint8), (300, 1))  # 底色不平，但不算人物
+    img = np.dstack([ramp] * 3).copy()
+    img[195:225, 60:240] = 250  # 原配字
+    Image.fromarray(img).save(src)
+    box = [{"text": "原来的配字", "x": 60.0, "y": 195.0, "w": 180.0, "h": 30.0}]
+    out = meme_caption.swap(src, "新字", tmp_path / "o.png", box)
+    got = np.asarray(Image.open(out).convert("RGB"))
+    assert got.shape[:2] == (300, 300)  # 没加边：写在原位置
+    assert np.abs(got[195:225, 60:240].astype(int) - img[195:225, 60:240]).max() > 100
+    assert np.abs(got[:150].astype(int) - img[:150]).max() < 8  # 别处不动
+
+
 def test_no_emoji_next_to_a_sticker():
     llm = FakeLLM({"route": "chat", "answer": "哇塞！500块🚀 快说😜\n\n请我吃饭🫂", "sticker": WANT})
     got = quick_chat(llm, "中奖了", stickers=find())
@@ -212,7 +235,7 @@ def test_what_the_sticker_says_is_not_said_again_in_the_reply():
 
 
 def test_a_sticker_goes_after_the_first_sentence_unless_placed():
-    from cyber_worker.engine.humanize import place_sticker
+    from cyber_worker.engine.voice.humanize import place_sticker
     assert place_sticker("你他妈又发一遍？刚才不是刚说过吗", True) == "你他妈又发一遍？\n\n[表情包]\n\n刚才不是刚说过吗"
     assert place_sticker("好的", True) == "好的"  # 只有一句：放最后（页面接在后面）
     assert place_sticker("[表情包]\n先甩图", True) == "[表情包]\n\n先甩图"  # 模型自己放了：照它的

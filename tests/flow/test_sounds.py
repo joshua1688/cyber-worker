@@ -77,3 +77,11 @@ def test_mouse_clicks_use_the_recorded_press_and_release():
     assert len(click) == int(RATE * CLICK_GAP) + len(release)
     assert np.allclose(click[:100], press[:100])
     assert len(bank()["click_low"][0]) > len(click)  # 变低 = 变长
+
+
+def test_one_double_click_gesture_sounds_twice():
+    """助手的双击是一个手势（count 2）：自己响两下；执行流程时双击的第二下（double 事件）照旧只响一下。"""
+    from cyber_worker.flow.io.sounds import DOUBLE_GAP, cues
+    assert cues("double", {"count": 2}) == [("click", 0.0), ("click", DOUBLE_GAP)]
+    assert cues("double", {}) == [("click", 0.0)]
+    assert cues("click", {}) == [("click", 0.0)]

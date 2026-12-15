@@ -13,7 +13,7 @@ def test_every_tool_declares_traits():
 
 
 def test_derived_lists_follow_the_table():
-    assert planner.STEP_TOOLS | {"click_look"} >= planner.BATCH_TOOLS
+    assert planner.STEP_TOOLS | {"click_look", "screenshot"} >= planner.BATCH_TOOLS  # 看画面当场定的：能连着做、不进流程
     assert traits.having(screen=False) == OFF_SCREEN
     assert {"wait_agent", "job_kill", "ask_user"} == planner.JOB_TOOLS
     assert not traits.of("click_look").replayable and not traits.of("stroke").replayable

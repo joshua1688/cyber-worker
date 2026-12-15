@@ -8,52 +8,12 @@ import pytest
 if sys.platform != "darwin":
     pytest.skip("只有 macOS 有这一层", allow_module_level=True)
 
+from mac_fakes import E, app
+
 from cyber_worker.flow.io import mac_live as m
 from cyber_worker.flow.io.mac import app_input as mac_app_input
 from cyber_worker.flow.io.mac import ax as mac_ax
 from cyber_worker.flow.io.mac import programs as mac_programs
-
-
-class E:
-    def __init__(self, role, title="", value=None, children=(), press=0):
-        self.attrs = {"AXRole": role, "AXTitle": title, "AXValue": value, "AXChildren": list(children), "AXParent": None}
-        self.press = press
-
-
-class Fake:
-    """假的 AX：记下每一个发出去的动作。"""
-
-    def __init__(self, monkeypatch, windows):
-        self.windows, self.sent = windows, []
-        monkeypatch.setattr(mac_ax, "attr", self.attr)
-        monkeypatch.setattr(mac_ax, "frame_of", lambda e: (0.0, 0.0, 10.0, 10.0))
-        monkeypatch.setattr(m.time, "sleep", lambda s: None)
-        monkeypatch.setattr(mac_ax, "AX", SimpleNamespace(
-            AXUIElementSetMessagingTimeout=lambda e, s: 0,
-            AXUIElementCreateApplication=lambda pid: "app",
-            AXUIElementPerformAction=self.perform,
-            AXUIElementSetAttributeValue=lambda e, name, v: e.attrs.__setitem__(name, v) or 0))
-
-    def attr(self, element, name):
-        if element == "app":
-            return self.windows if name == "AXWindows" else None
-        return element.attrs.get(name)
-
-    def perform(self, element, action):
-        self.sent.append(action)
-        return element.press
-
-
-def app(monkeypatch, *controls, ios=False):
-    window = E("AXWindow", children=controls)
-    fake = Fake(monkeypatch, [window])
-    a = m.MacApp(None)
-    a._win, a._pid = window, 1
-    a._now = {"ios": ios}
-    a._keep_on_screen = lambda: None
-    a._click_in_window = lambda *_a, **_k: fake.sent.append("点击") or True
-    a._while_front = lambda act: (fake.sent.append("到前台"), act())
-    return a, fake
 
 
 def test_pressed_but_nothing_visible_is_not_pressed_again(monkeypatch):
@@ -132,40 +92,6 @@ def test_refs_stay_with_their_control_when_the_screen_changes(monkeypatch):
         a.click("e2")  # 不在了就报错，编号也不会给别人
 
 
-def test_too_many_controls_keeps_dialog_and_buttons_and_says_so(monkeypatch):
-    texts = [E("AXStaticText", f"字{i}") for i in range(m.MAX_ELEMENTS + 5)]
-    sheet = E("AXSheet", children=[E("AXButton", "确定")])
-    a, _ = app(monkeypatch, *texts, E("AXButton", "保存"), sheet)
-    shown = [t for _, t in a.elements()]
-    assert "确定" in shown and "保存" in shown
-    assert len(shown) == m.MAX_ELEMENTS
-    assert "7 项" in a.screen_note()
-    assert shown[-2:] == ["保存", "确定"]  # 显示时还是屏幕顺序
-
-
-def test_focused_control_is_always_listed(monkeypatch):
-    field = E("AXTextField", value="草稿")
-    a, fake = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS + 5)], field)
-    plain = fake.attr
-    monkeypatch.setattr(mac_ax, "attr", lambda e, name: field if e == "app" and name == "AXFocusedUIElement" else plain(e, name))
-    assert any("草稿" in t for _, t in a.elements())
-
-
-def test_find_brings_a_hidden_control_into_the_list(monkeypatch):
-    a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS + 5)])
-    assert "按钮84" not in [t for _, t in a.elements()]
-    assert a.find("按钮84") == 1
-    assert "按钮84" in [t for _, t in a.elements()]
-    assert a.find("没有这个") == 0
-
-
-def test_walk_stops_at_its_budget_and_says_so(monkeypatch):
-    monkeypatch.setattr(mac_ax, "WALK_NODES", 3)
-    a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(9)])
-    assert len(a.elements()) == 2
-    assert "没读完" in a.screen_note()
-
-
 def test_read_back_tolerates_formatting_but_not_other_text(monkeypatch):
     field = E("AXTextField", value="138 0013")
     a, _ = app(monkeypatch, field)
@@ -173,14 +99,6 @@ def test_read_back_tolerates_formatting_but_not_other_text(monkeypatch):
     monkeypatch.setattr(mac_app_input, "READ_BACK_WAIT", -1)
     assert a.read_back("1380013") is None
     assert a.read_back("你好") == "138 0013"
-
-
-def test_menu_items_are_listed_first_but_closed_submenus_are_not(monkeypatch):
-    closed = E("AXMenu", children=[E("AXMenuItem", "宋体")])
-    menu = E("AXMenu", children=[E("AXMenuItem", "拷贝"), E("AXMenuItem", "字体", children=[closed])])
-    a, _ = app(monkeypatch, *[E("AXButton", f"按钮{i}") for i in range(m.MAX_ELEMENTS)], menu)
-    shown = [t for _, t in a.elements()]
-    assert "拷贝" in shown and "字体" in shown and "宋体" not in shown
 
 
 def test_confirm_that_does_nothing_lets_a_second_enter_be_a_real_key(monkeypatch):
@@ -282,7 +200,6 @@ def test_scroll_gives_focus_to_the_block_it_should_move(monkeypatch):
     assert pane.attrs.get("AXFocused") is True and fake.sent == ["PageDown"]
 
 
-
 def test_a_table_is_not_listed_twice_by_columns(monkeypatch):
     cell = E("AXStaticText", value="苹果")
     table = E("AXTable", children=(E("AXRow", children=(cell,)), E("AXColumn", children=(E("AXStaticText", value="苹果"),))))
@@ -302,7 +219,6 @@ def test_a_long_block_of_text_is_not_cut_at_the_button_limit(monkeypatch):
     ("cmd+w", 13), ("Up", 126)])
 def test_keys_have_the_real_macos_key_codes(key, code):
     assert m.key_event(key)[0] == code
-
 
 
 def test_items_of_one_entry_are_grouped_by_layout(monkeypatch):
@@ -621,31 +537,6 @@ def test_a_box_from_the_previous_page_is_forgotten(monkeypatch):
     assert new.attrs["AXValue"] == "6"
 
 
-def tab_window(monkeypatch):
-    close = E("AXButton", "关闭标签页")
-    first = E("AXRadioButton", value=False, children=(E("AXStaticText", value="海贼王详情"), close))
-    second = E("AXRadioButton", value=True, children=(E("AXStaticText", value="搜索结果"),))
-    group = E("AXTabGroup", children=(first, second))
-    a, fake = app(monkeypatch, group)
-    return a, fake, first, second
-
-
-def test_tabs_are_listed_by_name_without_the_close_button(monkeypatch):
-    a, _fake, _first, _second = tab_window(monkeypatch)
-    assert a.list_tabs() == [("海贼王详情", False), ("搜索结果", True)]
-
-
-def test_switch_tab_by_name_or_number_and_never_guesses(monkeypatch):
-    a, fake, _first, _second = tab_window(monkeypatch)
-    a.switch_tab("海贼王")
-    a.switch_tab("2")
-    assert fake.sent == ["AXPress", "AXPress"]
-    with pytest.raises(m.LiveError, match="没有叫"):
-        a.switch_tab("天气")
-    with pytest.raises(m.LiveError, match="只有 2 个"):
-        a.switch_tab("5")
-
-
 def test_select_option_picks_by_name_and_lists_choices_when_missing(monkeypatch):
     box = E("AXPopUpButton", "城市")
     a, fake = app(monkeypatch, box)
@@ -672,41 +563,6 @@ def test_hold_key_presses_then_releases_after_the_time(monkeypatch):
     monkeypatch.setattr(m.time, "sleep", slept.append)
     a.hold_key("Right", 2)
     assert [d for _, d in posted] == [True, False] and slept == [2]
-
-
-def test_tab_names_drop_the_merged_close_label_and_the_page_is_not_searched(monkeypatch):
-    """真浏览器把「关闭标签页」并进标签页的名字；网页内容里不去找标签页。"""
-    tab = E("AXRadioButton", "海贼王剧情介绍 关闭标签页", value=True)
-    page = E("AXWebArea", children=(E("AXTabGroup", children=(E("AXRadioButton", "网页里的分页"),)),))
-    page.attrs["AXURL"] = "https://example.com"
-    a, _fake = app(monkeypatch, E("AXTabGroup", children=(tab,)), page)
-    assert a.list_tabs() == [("海贼王剧情介绍", True)]
-
-
-def test_open_tabs_are_named_on_every_screen(monkeypatch):
-    tabs = (E("AXRadioButton", "海贼王 关闭标签页", value=False), E("AXRadioButton", "Example Domain 关闭标签页", value=True))
-    a, _fake = app(monkeypatch, E("AXTabGroup", children=tabs))
-    a._now = {"bundle": m.OWN_BROWSER, "ios": False}
-    a._page = lambda: None
-    assert "标签页：1. 海贼王；2. Example Domain（正在看）" in a.screen_note()
-
-
-def test_exact_tab_name_wins_and_closing_presses_its_own_close_button(monkeypatch):
-    """「Example Domain」也包含在「Example Domains」里：一字不差的优先。关标签页按它旁边的 ×，不发 cmd+w（会关整个窗口）。"""
-    first, second = E("AXRadioButton", "Example Domain", value=False), E("AXRadioButton", "Example Domains", value=True)
-    x1, x2 = E("AXButton", "关闭标签页"), E("AXButton", "关闭标签页")
-    group = E("AXTabGroup", children=(first, x1, second, x2))
-    for c in (first, x1, second, x2):
-        c.attrs["AXParent"] = group
-    a, fake = app(monkeypatch, group)
-    keys = []
-    a._post_key = keys.append
-    a.close_tab("Example Domain")
-    assert fake.sent == ["AXPress"] and keys == []
-    pressed = []
-    monkeypatch.setattr(mac_ax.AX, "AXUIElementPerformAction", lambda e, act: pressed.append(e) or 0)
-    a.close_tab("Example Domain")
-    assert pressed == [x1]
 
 
 def test_find_by_pattern_returns_every_match_once_in_page_order(monkeypatch):
@@ -805,6 +661,65 @@ def test_operations_are_reported_once_and_nested_other_kinds_still_count():
     assert seen == [("click", {}), ("scroll", {"dy": 3}), ("click", {})]  # 拖动途中、松开不算
 
 
+def test_the_cursor_goes_where_each_click_scroll_and_drag_lands_first(monkeypatch):
+    """哪个工具点、滚、拖都先叫 before_op（光标先过去）：点控件对着控件，按坐标对着那一点，滚对着要滚的那块；
+    拖着走的途中不叫，松手只记下位置（不再游）；按键、打字不叫。"""
+    went = []
+    app = object.__new__(m.MacApp)
+    for name in ("_op", "_click_in_window", "_post_key", "_focus_on"):
+        monkeypatch.setattr(m.MacApp, name, lambda self, *a, **k: None, raising=False)
+    gesture = SimpleNamespace(focus=lambda: None, prime=lambda *a: None, send=lambda *a, **k: None,
+                              move=lambda *a: None, wheel=lambda *a: None)
+    monkeypatch.setattr(m.MacApp, "_gesture_at", lambda self, x, y: gesture, raising=False)
+    monkeypatch.setattr(m.MacApp, "rect", lambda self, ref: (100.0, 200.0, 40.0, 20.0))
+    monkeypatch.setattr(m.MacApp, "scroll_point", lambda self, ref=None: (500.0, 400.0))
+    app._held, app._pid = None, 0
+    app.before_op = lambda rect, glide: went.append((rect, glide))
+    m.MacApp.click_at(app, 10, 20)
+    m.MacApp.scroll_at(app, 10, 20, -3)
+    for kind in ("down", "drag", "up"):
+        m.MacApp.mouse_event(app, kind, 30, 40)
+    m.MacApp.hover_at(app, 50, 60)
+    dot = lambda x, y: (x - m.POINT / 2, y - m.POINT / 2, m.POINT, m.POINT)  # noqa: E731
+    assert went == [(dot(10, 20), True), (dot(10, 20), True), (dot(30, 40), True), (dot(30, 40), False),
+                    (dot(50, 60), True)]
+    went.clear()
+    assert m._at_ref(app, ("e3",), {}) == (100.0, 200.0, 40.0, 20.0)
+    assert m._at_scroll(app, ("down", 5), {}) == dot(500.0, 400.0)
+
+
+def test_a_cursor_that_cannot_be_placed_still_acts(monkeypatch):
+    """光标只是给人看的：算不出在哪、接的那头出错，照样点；等光标时叫停了才不点。"""
+    pressed = []
+
+    class Fake:
+        before_op = None
+
+        @m._operation("click", where=lambda app, a, k: 1 / 0)
+        def click(self, ref):
+            pressed.append(ref)
+
+        @m._operation("click", where=m._at_xy)
+        def click_at(self, x, y):
+            pressed.append((x, y))
+
+        def _op(self, kind, info=None):
+            pass
+
+    f = Fake()
+    f.before_op = lambda rect, glide: None
+    f.click("e1")
+    f.before_op = lambda rect, glide: 1 / 0
+    f.click_at(1, 2)
+
+    def stop(rect, glide):
+        raise m.LiveCancelled()
+    f.before_op = stop
+    with pytest.raises(m.LiveCancelled):
+        f.click_at(3, 4)
+    assert pressed == ["e1", (1, 2)]
+
+
 def test_change_note_says_what_popped_up_and_that_the_page_loaded(monkeypatch):
     attrs = {("w", "AXTitle"): "登录", ("f", "AXRole"): "AXTextField", ("f", "AXPlaceholderValue"): "手机号"}
     monkeypatch.setattr(mac_ax, "attr", lambda el, name: attrs.get((el, name)))
@@ -842,6 +757,8 @@ def test_a_window_without_readable_controls_gets_numbered_spots_from_the_detecto
     a._win, a._pid = "win", 3
     det = SimpleNamespace(available=True, detect=lambda img, **kw: [(100, 100, 80, 40, 0.9), (600, 20, 30, 30, 0.8)])
     a.use_detector(det)
+    from helpers import Steady
+    monkeypatch.setattr(mac_app_input, "_RNG", Steady(0))  # 落点不散开
     a._ocr = lambda img: [SimpleNamespace(text="开始游戏", x=110, y=110, w=60, h=20)]
     monkeypatch.setattr(a, "capture", lambda: np.zeros((400, 800, 3), np.uint8))     # 截图 = 2 倍
     monkeypatch.setattr(a, "_bounds", lambda: (1000.0, 0.0, 400.0, 200.0))
@@ -860,6 +777,60 @@ def test_a_window_without_readable_controls_gets_numbered_spots_from_the_detecto
     a.click(ref)
     assert clicked == [(1070.0, 60.0)]
     assert a.elements()[1][0] == ref                       # 同一个位置下次还是同一个编号
+
+
+def test_the_window_close_button_is_never_offered_as_a_spot(monkeypatch):
+    """截图上找到的红绿灯（关闭、最小化、缩放）不给编号：模型点了「左上角第一个图标」，借来的窗口就被关了。"""
+    import numpy as np
+    a = m.MacApp(capture=None)
+    a._win, a._pid = "win", 3
+    a.use_detector(SimpleNamespace(available=True, detect=lambda img, **kw: [(16, 16, 24, 24, 0.9), (200, 100, 80, 40, 0.9)]))
+    a._ocr = None
+    monkeypatch.setattr(a, "capture", lambda: np.zeros((400, 800, 3), np.uint8))
+    monkeypatch.setattr(a, "_bounds", lambda: (1000.0, 0.0, 400.0, 200.0))
+    monkeypatch.setattr(mac_ax, "attr", lambda el, name: "close" if name == "AXCloseButton" else None)
+    monkeypatch.setattr(mac_ax, "frame_of", lambda el: (1007.0, 7.0, 14.0, 14.0) if el == "close" else None)
+    assert [s.rect for s, _t in a._spots()] == [(1100.0, 50.0, 40.0, 20.0)]
+
+
+def test_a_picture_only_window_scrolls_its_widest_pane_not_the_crowded_side_list(monkeypatch):
+    """读不到控件的程序（微信）：朋友圈翻到顶时左边导航、列表里的东西比右边多，中位数落进列表；滚轮要对着最宽的那一栏。"""
+    import numpy as np
+    a = m.MacApp(capture=None)
+    a._win, a._pid = "win", 3
+    shot = np.full((300, 480, 3), 40, np.uint8)
+    shot[:, 30:150] = 60                      # 左边两栏底色不同：分栏线在 30、150（截图 = 0.5 倍）
+    monkeypatch.setattr(a, "capture", lambda: shot)
+    monkeypatch.setattr(a, "_bounds", lambda: (1000.0, 0.0, 960.0, 600.0))
+    monkeypatch.setattr(mac_ax, "frame_of", lambda e: e.rect if isinstance(e, m.Spot) else (1000.0, 0.0, 960.0, 600.0))
+    left = [m.Spot((1000.0 + 20 * (i % 2) + 70 * (i % 3), 50.0 * i, 20.0, 20.0), "x") for i in range(9)]
+    right = [m.Spot((1500.0 + 60 * i, 10.0, 30.0, 30.0), "y") for i in range(4)]   # 右边只认出顶栏的几个按钮
+    a._seen = {f"e{i}": s for i, s in enumerate(left + right)}
+    x, y = a._content_point()
+    assert 1300 < x < 1960 and y == 300.0     # 在右边最宽那一栏的正中，不在顶栏那几个按钮上（顶栏滚不动）
+
+
+def test_list_rows_the_detector_missed_are_offered_and_the_highlighted_one_is_marked(monkeypatch):
+    """微信「发现」页：列表里的字没被检测框住也给编号（不然模型找不到「朋友圈」）；只有一行底色不一样（高亮）的标「（选中）」；
+    图标认错成的「0」「三」当没字的图标。"""
+    import numpy as np
+
+    from cyber_worker.flow.io.mac import app_read
+    a = m.MacApp(capture=None)
+    a._win, a._pid = "win", 3
+    shot = np.full((300, 400, 3), 40, np.uint8)
+    shot[40:80, 60:300] = (80, 180, 40)            # 「朋友圈」那行是绿底：选中的
+    a.use_detector(SimpleNamespace(available=True, detect=lambda img, **kw: [(5, 50, 40, 40, 0.9), (5, 150, 40, 40, 0.9)]))
+    a._ocr = lambda img: [SimpleNamespace(text=t, x=100, y=y, w=60, h=20) for t, y in
+                          (("朋友圈", 50), ("视频号", 100), ("搜一搜", 150), ("小程序", 200))] + [
+                          SimpleNamespace(text="0", x=15, y=160, w=10, h=16)]
+    monkeypatch.setattr(a, "capture", lambda: shot)
+    monkeypatch.setattr(a, "_bounds", lambda: (1000.0, 0.0, 400.0, 300.0))
+    monkeypatch.setattr(mac_ax, "attr", lambda el, name: None)
+    names = [t for _s, t in a._spots()]
+    assert "朋友圈（选中）" in names and "视频号" in names and "小程序" in names
+    assert "0" not in names and sum(n.startswith("图标") for n in names) == 2
+    assert app_read.junk_label("O=") and app_read.junk_label("三") and not app_read.junk_label("游戏")
 
 
 def test_a_page_counts_as_loading_while_the_browser_toolbar_shows_stop(monkeypatch):
@@ -890,7 +861,7 @@ def test_real_mouse_and_wheel_operations_carry_what_the_live_window_draws(monkey
     m.MacApp.click_at(app, 1, 2, "left", 2)
     m.MacApp.hover_at(app, 1, 2)
     m.MacApp.scroll_at(app, 1, 2, -3)
-    assert seen == [("click", {"button": "right"}), ("double", {"button": "left"}), ("hover", {}),
+    assert seen == [("click", {"button": "right"}), ("double", {"button": "left", "count": 2}), ("hover", {}),
                     ("scroll", {"dy": 3, "dx": 0})]  # 滚轮往下是负的：报成往下 3
     assert m._mouse(("down", 1, 2, "right"), {}) == {"kind": "press", "button": "right"}
     assert m._mouse(("up", 1, 2), {}) == {"kind": "release", "button": "left"}
@@ -924,3 +895,72 @@ def test_scroll_position_is_read_from_the_scroll_bar_and_said_plainly(monkeypatc
     attrs[("bar", "AXValue")] = 1.0
     assert m.scroll_place("area") == "：已经到底，下面没有了" and m.area_name("area") == "网页"
     assert scroll_words(0.0) == "在最上面，下面还有"
+
+
+def test_an_image_inside_a_sentence_is_listed_for_the_model(monkeypatch):
+    """「把 [图] 拖进圈里」：夹在字中间的图列出来（没名字写明要放大看），页面上单独的图不列。"""
+    tree = {"p": {"AXRole": "AXGroup", "AXChildren": ["t1", "img", "t2"]},
+            "t1": {"AXRole": "AXStaticText", "AXParent": "p", "AXValue": "把"},
+            "img": {"AXRole": "AXImage", "AXParent": "p"},
+            "t2": {"AXRole": "AXStaticText", "AXParent": "p", "AXValue": "拖进虚线圆圈里"},
+            "q": {"AXRole": "AXGroup", "AXChildren": ["lone"]},
+            "lone": {"AXRole": "AXImage", "AXParent": "q"}}
+    monkeypatch.setattr(mac_ax, "attr", lambda e, name: tree.get(e, {}).get(name))
+    assert mac_ax.inline("img") and not mac_ax.inline("lone")
+
+
+def test_a_kind_that_only_opens_on_a_real_click_is_clicked_directly_next_time(monkeypatch):
+    """「共 4 条回复，点击查看」：系统按钮按了没反应、真点「点击查看」才展开。记住这一类，下一条直接真点。"""
+    from cyber_worker.flow.io.mac import click_ways
+    monkeypatch.setattr(click_ways, "CLICK_WAYS", {})
+    monkeypatch.setattr(click_ways, "part_rect", lambda e, part: (5.0, 0.0, 5.0, 10.0))
+    one, two = E("AXStaticText", value="共4条回复，点击查看"), E("AXStaticText", value="共2条回复，点击查看")
+    a, fake = app(monkeypatch, one, two)
+    a._now["bundle"] = "com.example.browser"
+    landed = []
+
+    def real_click(x, y, *_a, **_k):  # 真点下去那一条就展开了
+        fake.sent.append("点击")
+        landed.append((x, y))
+        for e in (one, two):
+            if "点击查看" in e.attrs["AXValue"] and e.attrs["AXValue"] not in ("已展开1", "已展开2"):
+                e.attrs["AXValue"] = "已展开1" if e is one else "已展开2"
+                break
+        return True
+    a._click_in_window = real_click
+    a.elements()
+    a.click_part("e1", "点击查看")
+    assert fake.sent == ["AXPress", "点击"]
+    a.elements()
+    fake.sent.clear()
+    a.click_part("e2", "点击查看")
+    assert fake.sent == ["点击"]  # 不再先白按一下
+    assert all(5.0 <= x <= 10.0 for x, _ in landed)  # 都落在「点击查看」那几个字上
+
+
+def test_a_page_that_never_replaced_the_old_one_is_not_opened(monkeypatch):
+    from cyber_worker.flow.io.mac import app_windows
+    monkeypatch.setattr(app_windows, "LOAD_WAIT", 0.3)
+    a, _fake, _bar = web_window(monkeypatch, Box("AXGroup", (0.0, 100.0, 1000.0, 800.0)))
+    old = a._page()
+    assert a._to_content(old) is False  # 还是原来那一页：不能说打开了
+    assert a._to_content(None) is True
+
+
+def test_select_all_in_the_clicked_field_then_typing_replaces_it(monkeypatch):
+    """发给后台网页的全选键常常不起作用：点过的框里直接选中全部，接着打字换掉整框（验证码填错再填）。"""
+    a, box = typing_box(monkeypatch, "5189", (4, 0))
+    monkeypatch.setattr(a, "_ios_app", lambda: False)
+    a.press_key("cmd+a")
+    assert box.attrs["AXSelectedTextRange"] == (0, 4)
+    for ch in "2626":
+        a.type_char(ch)
+    assert box.attrs["AXValue"] == "2626"
+
+
+def test_delete_after_select_all_empties_the_field(monkeypatch):
+    a, box = typing_box(monkeypatch, "5189", (4, 0))
+    monkeypatch.setattr(a, "_ios_app", lambda: False)
+    a.tap("cmd+a")
+    a.tap("backspace")
+    assert box.attrs["AXValue"] == ""

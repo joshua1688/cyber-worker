@@ -14,10 +14,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from cyber_worker.engine.humanize import STICKER_MARK, place_sticker, plain
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
 from cyber_worker.engine.stickers import fits_feel, gentle
+from cyber_worker.engine.voice import acts as voice_acts
+from cyber_worker.engine.voice.humanize import STICKER_MARK, place_sticker, plain
+from cyber_worker.engine.voice.occasions import CHAT
+from cyber_worker.engine.voice.rewrite import polish
 
 PROMPT = Path(__file__).parent / "prompts" / "chat.md"
 REACH = Path(__file__).parent / "prompts" / "reach.md"
@@ -52,11 +55,11 @@ STYLE_RULE = (
     "写着可以顺口追问时：答完再加一句跟话题有关的追问，或者问要不要帮忙做点什么，只问不做，"
     "用户点头了才动手；用户难过、只回「好的」「谢谢」这类话时不追问。没写就答完就停：不加「要不要我帮你……」「需要我……吗」这类提议，用户自己会开口。"
     "写着脾气时：跟用户聊天和替用户跟别人聊都按这个脾气说话，粗口也照样用；"
-    "做事也按脾气来：急躁、暴躁的觉得用户的办法不好，直接说出来再照做，急躁的嫌慢会催，温顺的不多嘴；"
-    "骂人不碰人身攻击、歧视、对方的家人和长相；用户难过、着急，或者出错、停下的说明、问用户的问题，脾气再大也收着说；"
+    "做事也按脾气来：暴躁、反骨的觉得用户的办法不好，直接说出来再照做，暴躁的嫌慢会催，反骨的先摆出自己那套不一样的做法，温顺的不多嘴；"
+    "暴躁、反骨的骂人越狠越好，可以冲着人骂，带不带对方家人自己看着办；用户难过、着急，或者出错、停下的说明、问用户的问题，脾气再大也收着说；"
     "写着主动时：跟用户聊、替用户跟别人聊都照这个来。主动、黏人的不光一问一答：主动问、主动关心、主动问候、主动找话题；"
-    "高冷、被动的只回人家说的，不多搭话。主动和脾气一起看：又主动又暴躁的，会主动挑衅、嘲讽、开骂，"
-    "照样不碰人身攻击、歧视、对方的家人和长相，用户难过、着急时也收着；"
+    "高冷、被动的只回人家说的，不多搭话。主动和脾气一起看：又主动又暴躁、反骨的，会主动挑衅、嘲讽、抬杠，"
+    "用户难过、着急时也收着；"
     "替用户写给别人的话照旧先进审核。"
     "做事也按主动来：主动、黏人的做完顺口说一句接下来还能帮什么、看到相关的事提一句；高冷的做完只报结果。"
     "提归提，用户没点头不多做一步。"
@@ -65,8 +68,10 @@ STYLE_RULE = (
     "不说自己是哪家的模型、电脑小助手或 AI 助手；说话、做事都照这个人格来。"
     "但用户问你现在接的、用的、选的是什么模型时，照实说「你现在用的模型」里写的那个，不躲不编。"
     "你有自己的看法，不一味顺着用户：不同意就直说「我不觉得」并说理由，不为了讨好改口；"
-    "被逗、被损就接招还嘴，用户来劲你也来劲，用户收了你就收；斗嘴多狠看脾气：温顺的委屈撒娇，正常的点到为止，急躁、暴躁的一点就着、斗到底。"
+    "被逗、被损就接招还嘴，用户来劲你也来劲，用户收了你就收；斗嘴多狠看脾气：温顺的委屈撒娇，正常的点到为止，暴躁的一点就着、斗到底，反骨的不按套路接：对方挖坑偏不往里跳，反手把话头掰到对方想不到的地方。"
+    "反骨不是骂得更狠，是不受控制：生气、服软、顺着对方的话接，这些对方料得到的反应都不是反骨；回之前先想对方等着你怎么接，然后不那样接。"
     "还嘴不是认错：除了温顺的，别先服软、别说「我菜我认」「别骂人嘛」，先怼回去一句（反问、自夸、把话原样还给对方），正常的怼完就收。"
+    "暴躁、反骨的一骂起人来（被骂、被挑衅、替用户骂人）就爆粗口：他妈的、他娘的、卧槽、我靠、我日、操、操蛋、尼玛、傻逼、二逼、憨批、脑残、王八蛋、龟孙、孙子、龟儿子、瓜娃子、妈卖批、狗日的、日你仙人板板、扯犊子、滚犊子、滚蛋、去你大爷的、放屁、屁话、装逼，这些换着用，别老是同一个；骂人时：你自己的名字是你的，别拿来骂对方；骂人的话也只按给的「现在」说时间，没给就别扯「大半夜」「一大早」；暴躁、反骨的被损到最后也不认输，不说「我认」「你赢了」「行吧算你狠」，一路怼到底。"
     "分得清闹着玩和真生气：用户说的是具体的糟心事、语气认真不带玩笑，就是真生气、真难过，先收住，好好说话。"
     "嘴上不服归不服，用户让做的事照做，安全规则（发送、付款、删除）不因为脾气放松。"
 )
@@ -119,17 +124,19 @@ def say(text: str) -> str:
     """回答里空一行 = 分开发的下一条消息（页面一条一个气泡）：这个留着，其余的空白压成一个空格。
     一条开头的「> 原话」是引用，那几行原样留着（页面画成气泡里上方的引用）。"""
     def one(part: str) -> str:
-        lines = [ln.strip() for ln in part.strip().split("\n")]
+        raw = [ln.rstrip() for ln in part.strip("\n").split("\n")]
+        lines = [ln.strip() for ln in raw]
         n = next((i for i, ln in enumerate(lines) if not ln.startswith(">")), len(lines))  # 开头连着的引用行
         kept: list[str] = []  # 清单的每一条（「- 」「1.」开头）另起一行，别的折行接成一句
-        for ln in lines[n:]:
+        for ln, full in zip(lines[n:], raw[n:], strict=True):
             if not ln:
                 continue
             if not kept or _ITEM.match(ln):
-                kept.append(ln)
+                # 分点下面再分点：行首的缩进是层级，留着（第一行的缩进不算）
+                kept.append(full[:len(full) - len(full.lstrip())] * bool(kept and _ITEM.match(ln)) + ln)
             else:
                 kept[-1] += " " + ln
-        rest = "\n".join(" ".join(k.split()) for k in kept)
+        rest = "\n".join(k[:len(k) - len(k.lstrip())] + " ".join(k.split()) for k in kept)
         return "\n".join([*lines[:n], rest]) if n and rest else rest
     return "\n\n".join(p for p in (one(part) for part in re.split(r"\n\s*\n", plain(unescape_breaks(text)))) if p)
 
@@ -197,6 +204,45 @@ STICKER_TEXT_MAX = 14
 INTENT_MAX = 200  # 聊天读懂的要做什么，最多几个字
 
 
+# 「手头的东西」里这两段的标题：有它们才说明真有事在做（聊天时据此核对「在跑了」这类话）
+WORK_HEAD = "正在做的事（还没有结果；之前对话里同一件事的成绩、结果是以前做完的那次，不能说成这次的）："
+JOB_HEAD = "还在跑的后台任务："
+# 回答里像在说自己手上有活在做：手头没有在做的事时，这种话是编的（实测：上一件失败了，它说「这活已经在跑了」，
+# 后面几句顺着自己编的往下说「还在第 0 步磨」）
+BUSY_HINT = re.compile(r"在跑|跑着|在后台|后台(还)?在|没跑完|在磨|磨着|"
+                       r"正在(做|弄|剪|压|处理|下载|分析|搞)|在(做|弄|剪|压|处理|下|分析|搞)着?呢|"
+                       r"还没(出)?(结果|进度|弄完|做完)|等它|弄完|做完(了)?(我)?(再)?(喊|叫|告诉)你|好了(我)?(喊|叫|告诉)你")
+NOT_BUSY = ("核对一下：你现在手上没有任何在做的事，也没有在跑的后台任务（「手头的东西」里没有）。"
+            "之前对话里没做成的事就是没做成，不会自己接着做。别说在跑、在做、等它做完，"
+            "也别说已经打开 / 弄好了：这一路你什么都没做。"
+            "用户这句要你动手就回 task；不是在说你手上的活，就照原来的意思重新回。")
+
+
+# 说自己已经动手 / 做完了（聊天这一路一个工具都不用，说了就是凭空说的）
+DONE_HINT = re.compile(r"已经(帮你)?(打开|下载|分析|剪|发|弄|做|搞|存|删|改|设|开始|安排|启动|关|调|换|切|停|清)|"
+                       r"(打开|下载|分析|剪|发|弄|做|存|删|改|设|关|调|换|切|停|清)(好|掉|上)了|开始(跑|做|分析|下载|剪)了|"
+                       r"已经?启动了|(屏幕|窗口|声音|音量|直播|录像)\S{0,2}(关|黑|亮|开|停)(了|掉了|好了)")
+NEGATED = re.compile(r"[没不别未]\S{0,1}$")
+
+
+def claims_work(answer: str) -> bool:
+    """回答里说自己在做 / 做好了某件事（「没在跑」「不用下载了」这类否定的不算）。"""
+    for pat in (BUSY_HINT, DONE_HINT):
+        for m in pat.finditer(answer):
+            if not NEGATED.search(answer[max(0, m.start() - 2):m.start()]):
+                return True
+    return False
+
+
+def claimed(raw: dict) -> bool:
+    """聊天这一路的回答说自己在做 / 做好了：模型自己标的 claims，或者字面上看得出来。"""
+    return raw.get("claims") is True or claims_work(str(raw.get("answer") or ""))
+
+
+def busy(on_hand: tuple[str, ...]) -> bool:
+    return WORK_HEAD in on_hand or JOB_HEAD in on_hand
+
+
 @dataclass(frozen=True)
 class Hunch:
     """拿不准的事：先凭印象说的一句（「我记得好像是…我查一下」），接着交给完整流程真去查。"""
@@ -207,14 +253,19 @@ class Hunch:
 
 def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
                model: str = "", videos: tuple[str, ...] = (),
-               stickers: Callable[[str], list[dict]] | None = None, on_hand: tuple[str, ...] = ()) -> str | Hunch | None:
-    """返回给用户的回答；要动手时返回 Hunch（text = 先说的那句，可空；intent = 读懂的要做什么），答不上来返回 None。
+               stickers: Callable[[str], list[dict]] | None = None, on_hand: tuple[str, ...] = (),
+               deai: bool = True, acts: list[str] | None = None, abilities: tuple[str, ...] = ()) -> str | Hunch | None:
+    """acts：最近几次用过的接法（按先后），这次的接法会加在末尾；给了才提醒换接法。
+    abilities：这个软件能直接做的事（命令的短名）：这一路自己做不了，对得上就交给干活那边。
+    返回给用户的回答；要动手时返回 Hunch（text = 先说的那句，可空；intent = 读懂的要做什么），答不上来返回 None。
     on_hand：手头的东西（最近抓到的清单、刚给用户看的卡片、在跑的后台任务），和干活那一路是同一份。"""
     asked_persona = persona
     if stickers:
         persona = for_stickers(persona)
     identity = IDENTITY.read_text(encoding="utf-8").split("\n\n")[0]  # 只要第一段：它是谁
-    parts = [identity, PROMPT.read_text(encoding="utf-8").strip()]
+    parts = [identity, PROMPT.read_text(encoding="utf-8").strip(), voice_acts.RULE]
+    if abilities:  # 固定不变的一份，放在人格前面：前缀缓存照样命中
+        parts.append("## 这个软件能直接做的事（不用操作别的程序，干活那边一说就做）\n" + "、".join(abilities))
     if persona:
         parts.append(style_block(persona))
     if model:
@@ -238,6 +289,8 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
     lines.append(f"用户这句：{text}")
     if now_line(asked_persona):
         lines.append(now_line(asked_persona))
+    if acts is not None and (hint := voice_acts.nudge(acts)):
+        lines.append(f"接法：{hint}")
     want = wanted_length(text)  # 要长文：照样不想直接写，只是放宽长度、多等一会儿
     if want:
         lines.append(f"用户要的是长文，写够大约 {want} 字，不要拆成几条")
@@ -250,6 +303,11 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
                                                "别重复自己，也别硬扯前面聊过的事。")],
                          temperature=0.7, think=False, **long)
         raw = again if again and again.get("route") == "chat" else raw
+    if raw and raw.get("route") == "chat" and not busy(on_hand) and claimed(raw):
+        raw = ask_json(llm, [*asked, Message("assistant", json.dumps(raw, ensure_ascii=False)),
+                             Message("user", NOT_BUSY)], temperature=0.3, think=False, **long) or raw
+        if raw.get("route") == "chat" and claimed(raw):
+            return Hunch("", text)  # 问过一次还说在做 / 做好了：不信这句，交给干活的那一路真去做
     if raw and raw.get("route") == "task":
         intent = " ".join(str(raw.get("intent") or "").split())[:INTENT_MAX]
         guess = say(str(raw.get("say") or ""))
@@ -258,6 +316,8 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         return Hunch("", intent) if intent else None
     if not raw or raw.get("route") != "chat":
         return None
+    if acts is not None and (act := voice_acts.of(raw.get("act"))):
+        acts.append(act)
     sticker = sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
     answer = no_lone_quote(say(str(raw.get("answer") or "")), text)
     answer = place_sticker(put_mark(answer, raw.get("sticker")) if sticker else answer, bool(sticker))
@@ -273,6 +333,8 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
         answer = check_memes(llm, text, answer)
     if answer:
         answer = check_live_facts(llm, text, answer)
+    if answer and not want and deai:  # 点名要的长文照原样（那是在写东西，不是聊天）
+        answer = polish(llm, answer, CHAT, said=text)
     tip = safe_suggest(raw.get("suggest")) if answer else ""
     if sticker:
         return Said(no_emoji(answer), sticker, tip)
@@ -426,7 +488,8 @@ def reach_out(llm: LLM, why: str, history: tuple = (), persona: str = "", memory
     text = say(str(raw.get("say") or ""))
     if not 0 < len(text) <= REACH_MAX:
         return None
-    return check_memes(llm, "（没人说话，助手主动开口）", text) if "流行梗" in persona else text
+    text = check_memes(llm, "（没人说话，助手主动开口）", text) if "流行梗" in persona else text
+    return polish(llm, text, CHAT)
 
 
 def meme_table() -> dict[str, str]:

@@ -44,6 +44,21 @@ def test_borrowing_the_users_window_needs_the_user_to_have_said_so():
     assert check({**raw, "args": {"target": "计算器"}}, Situation(task="算一下")).tool == "open"  # 不借的照旧
 
 
+def test_borrowing_matches_how_the_user_named_the_program():
+    import pytest
+
+    from cyber_worker.engine.planner import Rejected, Situation, check
+    said = Situation(task="另开一个帮手，把我桌面上微信里的单机斗地主搬进直播窗", programs=("WeChat", "小程序（窗口在微信里）"))
+    for target, window in (("单机斗地主单机版", ""), ("WeChat", "单机斗地主"), ("WeApp", ""), ("小程序", "单机斗地主单机版")):
+        raw = {"tool": "open", "args": {"target": target, "borrow": True, "window": window}, "think": "借过来"}
+        assert check(raw, said).tool == "open", target
+    with pytest.raises(Rejected, match="ask_user"):  # 只差一两个字对不上不算
+        check({"tool": "open", "args": {"target": "单机麻将", "borrow": True}, "think": "借"}, Situation(task="玩单机斗地主"))
+    for target in ("平板（vivo Pad3 Pro）", "移动设备", "手机（Xiaomi 23046RP50C）"):  # 投屏的设备：叫平板、手机都算
+        raw = {"tool": "open", "args": {"target": target, "borrow": True}, "think": "借过来"}
+        assert check(raw, Situation(task="把平板借进直播窗，打开抖音")).tool == "open", target
+
+
 def test_a_skill_tool_loads_its_only_skill():
     import pytest
 
@@ -57,3 +72,20 @@ def test_a_skill_tool_loads_its_only_skill():
         check({"tool": "play_game", "args": {}, "think": "玩"}, s)
     with pytest.raises(Rejected, match="用不上"):
         check({"tool": "grid", "args": {"find": ["头"]}, "think": "看"}, s)
+
+
+def test_an_answer_that_arrives_again_is_not_an_interjection_needing_a_reply():
+    from cyber_worker.engine import planner
+    s = planner.Situation(task="发朋友圈", screen=(), done=("问了用户「用你开着的微信发？」，用户回答：用我开着的微信",),
+                          new_words=("用我开着的微信",))
+    planner.check({"tool": "open", "args": {"target": "微信", "borrow": True}}, s)
+
+
+def test_time_words_in_what_the_user_dictates_are_not_a_reading_span():
+    from cyber_worker.engine.planner.situation import Situation
+    from cyber_worker.engine.planner.tools.control import not_read_through
+    screen = (("e1", "朋友圈"),)
+    post = Situation(task="帮我发个朋友圈，说今天在调试助手的功能，在「谁可以看」里选「私密」再发表", screen=screen, done=())
+    assert not_read_through({"result": "发好了"}, post) == ""
+    read = Situation(task="看看今天的朋友圈", screen=screen, done=())
+    assert "今天" in not_read_through({"result": "看了"}, read)

@@ -32,29 +32,38 @@ def left(eta) -> str:
     return f"还要 {int(eta)} 秒" if eta < 60 else f"还要 {-(-int(eta) // 60)} 分钟"
 
 
-DRAG_STEPS = 24  # 按住拖过去分多少下（像人：先快后慢）
+GRAB_SHARE = 0.2  # 拖到这么多（按时间）时看一眼：要动的东西跟着动了没有（没动 = 没按在能拖的东西上）
 
 
-GRAB_CHECK = 5  # 拖到第几下时看一眼：要动的东西跟着动了没有（没动 = 没按在能拖的东西上）
+POLL_EVERY = 4  # 边拖边等变化（until）时，每发这么多下看一眼画面
 
 
 DRAG_HOLD = 0.25  # 拖到位后停一下再松手
 
 
-def human_drag(driver, sleep, x: float, y: float, dx: float, dy: float, steps: int = DRAG_STEPS,
-                seconds: float = 0.0, grabbed: Callable[[], bool | None] | None = None) -> tuple[float, float] | None:
-    """按着鼠标从 (x, y) 挪 (dx, dy)：先快后慢（ease-out），每下一点点抖动，最后一下正好到位；分成 seconds 秒发完
-    （和直播窗里光标游过去的时间一样，看到的就是实际拖的）。挪了一小段后问 grabbed：要动的东西没跟着动（False）
-    就停下返回 None（没按在能拖的东西上）。返回停在哪。"""
+def human_drag(driver, sleep, x: float, y: float, dx: float, dy: float, steps: int | None = None,
+               seconds: float = 0.0, grabbed: Callable[[], bool | None] | None = None,
+               until: Callable[[], bool] | None = None) -> tuple[float, float] | None:
+    """按着鼠标从 (x, y) 挪 (dx, dy)，走人手的轨迹（human.swipe_path：略带弧度、先快后慢、一路带点手抖，终点准确到位）；
+    给了 seconds 就按这么久发完（和直播窗里光标游过去的时间一样，看到的就是实际拖的）。
+    grabbed：走到 GRAB_SHARE 时问一次，要动的东西没跟着动（False）就停下返回 None（没按在能拖的东西上）。
+    until：拖过一半以后边拖边隔几下问一次，True 就在当下停住（不停手地试探：一看到变化就收住），返回停在哪；
+    前一半不问：按下那一下按钮自己变色也算变化，太早收手就量不出它往哪边动。
+    steps 是老参数，不再用（每下的间隔按触屏 / 鼠标的报点频率）。返回停在哪。"""
     import random
-    gap = max(0.012, seconds / steps) if seconds else 0.025
-    for i in range(1, steps + 1):
-        t = 1 - (1 - i / steps) ** 3
-        wobble = 0.0 if i == steps else random.uniform(-0.6, 0.6)
-        driver.mouse_event("drag", x + dx * t, y + dy * t + wobble)
-        sleep(gap)
-        if grabbed is not None and i == GRAB_CHECK and grabbed() is False:
+
+    from cyber_worker.flow.act import human
+    path = human.swipe_path((x, y), (x + dx, y + dy), random.Random())
+    total = sum(dt for _, _, dt in path)
+    scale = seconds / total if seconds and total else 1.0
+    check = max(1, round(len(path) * GRAB_SHARE))
+    for i, (px, py, dt) in enumerate(path, start=1):
+        driver.mouse_event("drag", px, py)
+        sleep(dt * scale)
+        if grabbed is not None and i == check and grabbed() is False:
             return None
+        if until is not None and len(path) // 2 <= i < len(path) and i % POLL_EVERY == 0 and until():
+            return px, py
     return x + dx, y + dy
 
 

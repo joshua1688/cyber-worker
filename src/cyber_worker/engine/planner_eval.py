@@ -48,7 +48,7 @@ def situation(case: dict) -> Situation:
                      screen=tuple(tuple(x) for x in case.get("screen", [])),
                      history=tuple(tuple(x) for x in case.get("history", [])),
                      steers=tuple(case.get("steers", [])), thoughts=tuple(case.get("thoughts", [])),
-                     tolerant=bool(case.get("tolerant", False)))
+                     tolerant=bool(case.get("tolerant", False)), programs=tuple(case.get("programs", [])))
 
 
 def _same(a: object, b: object) -> bool:
@@ -71,6 +71,10 @@ def judge(want: dict, d: Decision | None) -> str:
     for k, v in want.get("inputs", {}).items():
         if not _same((a.get("inputs") or {}).get(k, ""), v):
             return f"变量 {k} 应该是 {v}，实际是 {(a.get('inputs') or {}).get(k)}"
+    for k, v in want.get("inputs_has", {}).items():  # 只要包含这几个字（片名写全写半都对）
+        got = str((a.get("inputs") or {}).get(k, ""))
+        if v.casefold() not in got.replace(" ", "").casefold():
+            return f"变量 {k} 应该包含 {v}，实际是 {got}"
     if "app" in want and want["app"] not in str(a.get("app", "")):
         return f"应用应该是 {want['app']}，实际是 {a.get('app')}"
     if "name_not_has" in want and want["name_not_has"] in str(a.get("name", "")):

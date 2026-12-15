@@ -125,6 +125,14 @@ def test_keys_that_quit_or_log_out_are_refused():
         assert check({"tool": "press_key", "args": {"key": key}}, s).tool == "press_key"
 
 
+def test_app_switcher_keys_are_refused():
+    s = Situation(task="x", building="试试")
+    for key in ("cmd+tab", "Command+Tab", "cmd+shift+tab", "alt+tab"):
+        with pytest.raises(Rejected, match="borrow"):
+            check({"tool": "press_key", "args": {"key": key}}, s)
+    assert check({"tool": "press_key", "args": {"key": "tab"}}, s).tool == "press_key"
+
+
 def test_send_with_no_visible_result_is_not_pressed_again():
     screen = (("e1", "发送"),)
     once = Situation(task="x", building="试试", screen=screen, done=("点击 e1（发送）（画面没有变化）",))

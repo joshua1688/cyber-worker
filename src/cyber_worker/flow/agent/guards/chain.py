@@ -20,6 +20,7 @@ from cyber_worker.flow.agent.guards.progress import (
 from cyber_worker.flow.agent.guards.screen import Reread, Revisits, StaleNotes
 from cyber_worker.flow.cycle_guard import CycleGuard
 
+RETHINK_FROM = 2  # 勤奋给的「连着失败几次才问」至少这么多，卡住时才换个思路问一次（最懒的一档直接问）
 LOOP_NOTE = "提醒：在打转（{}）。别再这样做了，换一个明显不同的办法；画面上已经是要的结果就直接往下走"
 
 
@@ -37,19 +38,23 @@ class Guards:
         self.cycles = CycleGuard()  # 一步步做的动作也看打转：同一个动作做完画面来回变、又回到老样子
         self.last_way = ""  # 上一步在画面上做的动作：配上这一步看到的画面，交给 cycles
         self.zooms = 0  # 上次有进展以来放大看了几次：防的是原地反复放大，长任务一关关做下去不会用完
+        self.rethought = False  # 这件事里换过思路了（只换一次）
 
     def acted_on_screen(self) -> bool:
         """上一步在画面上动了手（点、按、拖、滚……），不是只看。"""
         return self.attempts.acted and self.attempts.tool in SCREEN_ACTS
 
-    def after_look(self, done: list[str], seen: tuple, where, step_name: str) -> None:
-        """看完画面：要提醒的写进 done。where 是迷宫里的位置（同样的走廊到处都是，要按位置分），不在迷宫是 None。"""
+    def after_look(self, done: list[str], seen: tuple, where, step_name: str, look=None) -> None:
+        """看完画面：要提醒的写进 done。where 是迷宫里的位置（同样的走廊到处都是，要按位置分），不在迷宫是 None。
+        look：这时窗口的截图（有就连样子一起比，字一样图换了不算打转）。"""
         texts = [t for _, t in seen]
         if self.attempts.acted and self.attempts.tool in SCREEN_ACTS and not NO_EFFECT.search(self.attempts.result(done)):
             self.zooms = 0  # 刚才动手起了作用：有进展，重新数
-        if done and not done[-1].endswith("（画面没有变化）") and (back := self.revisits.after(texts, where)):
+            self.attempts.progressed()  # 卡片上的「第 N 次尝试」马上回到 1，不等下一下动手
+        if done and not done[-1].endswith("（画面没有变化）") and (back := self.revisits.after(texts, where, look)):
             done.append(back)  # 画面没变是另一回事，_Stuck 管
-        if self.last_way and seen and (loop := self.cycles.note(self.last_way, repr(Revisits.key(texts)), step_name)):
+        where_now = repr(Revisits.key(texts)) + _rough(look)
+        if self.last_way and seen and (loop := self.cycles.note(self.last_way, where_now, step_name)):
             done.append(LOOP_NOTE.format(loop))
         self.last_way = ""
         if self.attempts.acted and self.attempts.tool in SCREEN_ACTS and mismatch(self.attempts.result(done)) \
@@ -79,3 +84,26 @@ class Guards:
         if d.tool in ("wait_agent", "job_kill"):
             return ""
         return self.stuck.after(d.tool, str(d.args), done[-1] if done else "")
+
+
+    def wants_rethink(self, advice: str) -> bool:
+        """这条提醒是不是「卡住了，该去问用户了」：是就先换个思路问一次（一件事一次）。"""
+        if self.rethought or not advice or advice == Stuck.STOP or self.stuck.tries < RETHINK_FROM:
+            return False
+        return advice == Stuck.ASK.format(n=self.stuck.tries) or self.stuck.attempt > self.stuck.tries
+
+    def rethought_once(self) -> None:
+        """换了思路：再给一次机会，下一次失败才提醒去问用户。"""
+        self.rethought = True
+        self.stuck.tries += 1
+
+
+def _rough(look) -> str:
+    """截图的粗样子（8×5 格、8 级灰）：字一样图换了，局面就不一样。没截图、截图不像图是空的。"""
+    if look is None:
+        return ""
+    try:
+        t = Revisits.thumb(look)
+    except (TypeError, ValueError, IndexError, AttributeError):
+        return ""
+    return (t[::4, ::4] // 32).astype("uint8").tobytes().hex()

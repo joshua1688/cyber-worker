@@ -1,12 +1,11 @@
 """按图找点击、等页面出现、「等待页面」步骤，以及录制时挑目标图。"""
 
-import random
 from datetime import datetime
 
 import numpy as np
 import pytest
 from fakes import FakeIO, MemoryAudit
-from helpers import make_book, pattern, screen_with
+from helpers import Steady, make_book, pattern, screen_with
 
 from cyber_worker.flow.audit.logger import StepStatus
 from cyber_worker.flow.io.base import WindowGeometry
@@ -48,7 +47,7 @@ def env(tmp_path):
         io = FakeIO(screen)
         audit = MemoryAudit()
         clock = Clock()
-        runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=random.Random(0), sleep=clock,
+        runner = Runner(io, ScreenshotStorage(tmp_path / "shots"), audit, rng=Steady(0), sleep=clock,
                         now=lambda: datetime(2026, 10, 23, 9, 0))
         return io, audit, runner, clock
     return make

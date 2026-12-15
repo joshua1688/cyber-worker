@@ -11,6 +11,7 @@ from typing import Any
 from cyber_worker.engine import cite, planner
 from cyber_worker.engine.links import find_links
 from cyber_worker.engine.planner.compact import ResultStore
+from cyber_worker.engine.shown import for_user
 from cyber_worker.flow.agent.base import (
     Rect,
 )
@@ -37,6 +38,9 @@ class Step:
     facts: dict = field(default_factory=dict)  # 拆开的事实（what / verb / d / score / n）：页面换着句式说
     doing: str = ""  # 这一步正在做、但眼下主要在等模型：「思考中」（游戏控制器在等模型，游戏可能还在跑）；空 = 操作中
     progress: dict | None = None  # 后台任务（下载、分析视频）做到哪：{pct, text}，页面画成圆环 + 一行小字
+    verb: str = ""     # 后台任务在做什么（聊天软件状态消息的第一行：⬇️ 正在下载 / 🎬 正在剪辑）
+    subject: str = ""  # 对哪个视频（状态消息第二行）
+    count: tuple[int, int] | None = None  # 几个一起做时：第几个、一共几个（状态消息第一行的 2/4）
     record: dict = field(default_factory=dict)  # 只进过程记录（trace.json），不发给页面：事后排查用的细节（描线的路标点等）
 
 
@@ -116,6 +120,7 @@ class Run:
     note: str = ""  # 做完告诉你的话
     options: list[dict] = field(default_factory=list)  # 正在问你的问题的选项（{title, detail}，最可能的在前）
     questions: list[dict] = field(default_factory=list)  # 一次问几道题时的那几道（choice.clean_questions），页面画成表单
+    qr: dict | None = None  # 正在等你扫的登录二维码（{pic, state show / scanned, n}，换了新码 n 加一），页面画在问题下面
     taken: bool = False  # 你接管了（take over）：窗口在你的屏幕上，你在操作；助手停着、不看画面，交还后接着做
     choices: list[dict] = field(default_factory=list)  # 问过的选择题：{question, options, picked（第几项，None = 没对上）}
     picks: list[tuple[str, str, str]] = field(default_factory=list)  # 选好的（情况, 选的那项, 原话）：这件事做完再学偏好
@@ -123,8 +128,10 @@ class Run:
     sources: cite.Sources = field(default_factory=cite.Sources)  # 这件事上网查到的来源（编号给模型标出处）
     cites: list[dict] = field(default_factory=list)  # 回答用到的出处（页面「N 个来源」）：{n, title, url, site, claims, quotes}
     intent: str = ""  # 聊天时读懂的要做什么（切过来干活时带着），当线索用
+    source: str = ""  # 你这句从哪个聊天软件发来的（Telegram、飞书……），在这里打的是空
     hunch: str = ""  # 拿不准的事先凭印象回的那句（「好像是…我查一下」），接着真去查；页面放在你那句和卡片之间
     suggest: str = ""  # 做完以后建议你接着说的一句（输入框里灰色显示，Tab 填进去），没有就空
+    xp: dict | None = None  # 做成这件事给的修为 {points, first, …}：页面在做完那一行写「+N 修为」
     born: float = field(default_factory=time.time)  # 开始的时刻（墙上时间：和浏览器下载记录里的时间比）
     quiet: bool = False  # 不用人看着的事（下载、解析、抓数据，模型 open 时说的）：直播窗不自动弹出，想看自己点开
     files: dict | None = None  # 「下载的文件」卡片（也在 cards 里）：这件事里下的文件和视频，一行一个，进度跟着走
@@ -135,9 +142,11 @@ class Run:
     cards: list[dict] = field(default_factory=list)  # 回答后面跟着的结果卡片（视频分析：分镜、说的话、总结），聊天记录里也留着
     candidates: tuple[str, list[str]] = ("", [])  # 这件事里按用户的叫法对上的几个视频（叫法, 视频名）：挑了其中一个时说还有哪些
     final: str = ""  # 后台任务已经把用户问的答出来了（视频里找到、看画面答了）：不再问模型，直接用它交差
+    pushed: set[int] = field(default_factory=set)  # 干到一半已经推到聊天软件的卡片（id(卡片)）：结束时不再发一遍
     auto_show: dict | None = None  # 找到很多处、模型还没用 show 给用户看：做完时程序自动放这张（按出场分段的拼图）
     flow_id: str = ""  # 用到的流程，页面上能点开
     flow: str = ""  # 点名要跑的流程（起始窗口的例子）：不经过模型，直接在虚拟屏里回放
+    one_off: bool = False  # 发帖、评论、朋友圈：内容、配图、可见范围每次都不同，不存流程也不复用流程
     kept: bool = False  # 做完以后虚拟显示器留着（设置里「任务结束后保留虚拟显示器」）：直播窗也留着
     clipboard: str | None = None  # 这件事往剪贴板里放过字：用户原来剪贴板里的，做完放回去
     found: list[str] = field(default_factory=list)  # 最近一次 find 找到的每一段原文：finish 带 attach 时原样附在回答后面
@@ -162,11 +171,15 @@ class Run:
     asks: list[dict] = field(default_factory=list)  # 每问一次模型记一条：读画面、想、动手各用了几秒，好查慢在哪
     # 任务卡片（objective tracker：录像、直播左上角）
     objective: str = ""  # 模型把你的话缩成的一句目标；空 = 还没给，卡片上先写你的原话
+    task_title: str = ""  # 模型给的短标题（任务名）：聊天软件里「规划中：」后面只放它；空 = 还没给
     objective_n: int = 0  # 第几次定目标：变大了（不是第一次）页面就播「目标更新」
     progress: dict | None = None  # 工具报的进度行（card_progress）；没有就看正在跑的后台任务那一步
     model: dict = field(default_factory=dict)  # 用的哪个模型 {name, icon}（卡片最底下一行）
     speed: dict = field(default_factory=dict)  # 模型速度 {state: read / out / idle, pre: 读提示, tps: 出字}（每秒词元数）
     attempt: int = 1  # 同一个地方第几次尝试（_Attempts）：卡片上「第 N 次尝试」
+    page: Any = None  # 页面模型（flow/pagemodel：画面的结构 + 抓包的数据），show 的 page 积木用
+    login_noted: float = 0.0  # 读的时候提醒过要登录的时刻（之后的拒绝才算登录后还被挡）
+    feed: list[dict] = field(default_factory=list)  # 最近一次截长图读到的一条条（who / text / time / pics），show 的 read 积木用
     results: ResultStore = field(default_factory=ResultStore)  # 太长存起来的结果（模型只看开头结尾，read_result 翻）
     strategies: list = field(default_factory=list)  # 用过的策略，按先后 [{name, why}]：最后一个是现在用的，why = 为什么换掉
     parts: list[dict] = field(default_factory=list)  # 你一句话里的几件事：{text, done}
@@ -193,27 +206,40 @@ class Run:
     def snapshot(self) -> dict:
         end = self.ended if self.ended is not None else time.monotonic()
         return {
-            "id": self.id, "text": self.text, "status": self.status, "live": self.live, "phase": self.phase, "task": self.task,
-            "told": self.told, "heard": self.heard, "talk": [dict(t) for t in self.talk],
+            "id": self.id, "text": self.text, "source": self.source,
+            "status": self.status, "live": self.live, "phase": self.phase, "task": self.task,
+            "told": self.told, "heard": self.heard,
+            "talk": [{**t, **({"reply": for_user(t["reply"], strict=False)} if t.get("reply") else {})} for t in self.talk],
             "chats": [dict(c) for c in self.chats],
-            "sec": round(end - self.began), "result": self.result, "note": self.note, "flow_id": self.flow_id,
-            "kept": self.kept, "quiet": self.quiet, "error": self.error, "hint": self.hint,
+            "sec": round(end - self.began), "result": for_user(self.result, strict=False),
+            "note": for_user(self.note, strict=False), "flow_id": self.flow_id,
+            "kept": self.kept, "quiet": self.quiet, "error": for_user(self.error, strict=False), "hint": for_user(self.hint),
             "cards": [dict(c) for c in self.cards],
-            "suggest": self.suggest, "cites": self.cites, "hunch": self.hunch, "sticker": self.sticker, "taken": self.taken,
+            "suggest": self.suggest, "xp": self.xp, "cites": self.cites, "hunch": self.hunch, "sticker": self.sticker,
+            "taken": self.taken, "qr": dict(self.qr) if self.qr else None,
             "options": [dict(o) for o in self.options], "questions": [dict(q) for q in self.questions],
             "choices": [dict(c) for c in self.choices],
-            "objective": self.objective or (fallback_objective(self.text) if self.task else ""),
+            "objective": for_user(self.objective) or (fallback_objective(self.text) if self.task else ""),
             "objective_n": self.objective_n, "progress": self.card_progress(),
-            "strategy": ({"n": self.attempt, "name": self.strategies[-1]["name"] if self.strategies else ""}
+            "strategy": ({"n": self.attempt, "name": for_user(self.strategies[-1]["name"]) if self.strategies else ""}
                          if self.attempt > 1 else {}),
             "model": dict(self.model), "speed": dict(self.speed),
-            "parts": [dict(x) for x in self.parts], "marks": [dict(m) for m in self.marks], "window": self.window,
-            "ops": [{k: v for k, v in o.items() if k != "t"} for o in self.ops[-OPS_SHOWN:]],
-            "steps": [{"name": s.name, "think": s.think, "action": s.action, "hit": s.hit, "failed": s.failed, "typed": s.typed,
-                       "keys": list(s.keys),
-                       "at": s.at, "glide": s.glide, "box": s.box, "drag": s.drag, "sec": s.sec, "doing": s.doing,
-                       "moment": s.moment, "short": s.short, "facts": s.facts, "progress": s.progress} for s in self.steps],
+            "parts": [{**x, "text": for_user(x.get("text", ""))} for x in self.parts],
+            "marks": [dict(m) for m in self.marks], "window": self.window,
+            "ops": [{**{k: v for k, v in o.items() if k != "t"}, "age": round(time.monotonic() - o["t"], 2)}
+                    for o in self.ops[-OPS_SHOWN:]],  # age：几秒前做的（页面刚接上时只补放刚做的）
+            "steps": [_step_view(s) for s in self.steps],
         }
+
+
+def _step_view(s: Step) -> dict:
+    """一步给页面的样子：字里的内部参数去掉（engine.shown）。"""
+    progress = dict(s.progress) if s.progress else s.progress
+    if progress and progress.get("text"):
+        progress["text"] = for_user(progress["text"])
+    return {"name": for_user(s.name), "think": for_user(s.think), "action": s.action, "hit": s.hit, "failed": s.failed,
+            "typed": s.typed, "keys": list(s.keys), "at": s.at, "glide": s.glide, "box": s.box, "drag": s.drag, "sec": s.sec,
+            "doing": s.doing, "moment": s.moment, "short": for_user(s.short), "facts": s.facts, "progress": progress}
 
 
 def retro(run: Run) -> list[str]:
@@ -221,11 +247,18 @@ def retro(run: Run) -> list[str]:
     return [*run.retro, *run.trace[run.retro_at:]] if run.retro else list(run.trace)
 
 
+SAME_DAY_WORDS = {  # 写「昨天」当边界：朋友圈这类不写「昨天」写「1天前」「3天前」，也算过了今天
+    "昨天": r"昨天|[1-9]\d*\s*天前",
+}
+
+
 def marker(spec: str) -> re.Pattern | None:
-    """范围的边界标记：写的是正则就按正则，不是就按原字找。"""
+    """范围的边界标记：写的是正则就按正则，不是就按原字找。「昨天」这类也认各家别的写法。"""
     spec = (spec or "").strip()
     if not spec:
         return None
+    if spec in SAME_DAY_WORDS:
+        return re.compile(SAME_DAY_WORDS[spec])
     try:
         return re.compile(spec)
     except re.error:

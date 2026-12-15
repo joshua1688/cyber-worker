@@ -99,7 +99,7 @@ def test_chat_apps_get_numbered_text_and_a_number_reply_picks_it():
     assert choice.pick("2", OPTIONS) == 1  # 在聊天软件里回「2」：对上第二项
     sent = []
     n = Notifier(say=lambda t: ("", False))
-    n.publish = lambda notice, skip="": sent.append(notice)
+    n.publish = lambda notice, skip="", run_id="": sent.append(notice)
     n.event("ask", {"run_id": "r1", "title": LINK, "text": "这个链接要做什么？", "options": OPTIONS})
     assert "1. 视频分析（推荐）：分镜 + 每个分镜里说的话\n2. 打开网页看看" in sent[0].text
 

@@ -116,25 +116,45 @@ class StaleNotes:
 
 class Revisits:
     """局面绕回来了：同一个画面（步数、计时这类计数不算）这件事里第三次出现，多半是把上一步又撤了回去。
-    不分游戏、不分程序：解谜来回推、迷宫在同一格同一朝向转圈、页面来回切都算。"""
+    不分游戏、不分程序：解谜来回推、迷宫在同一格同一朝向转圈、页面来回切都算。
+    给了截图时字一样还要样子也一样才算（字不变、图换了新的：点过的格子换图、换了一道题，不是回到老样子）。"""
 
     AGAIN = 2  # 之前已经见过几次才提醒
+    THUMB = (32, 20)  # 比样子时缩到这么大（灰度）
+    LOOK_SAME = 6.0  # 缩小后平均差不到这么多（0–255）算样子一样
     NOTE = ("提醒：现在的局面之前已经出现过 {n} 次了，你可能在来回打转（刚才那步很可能把前面的一步撤了回去）。"
             "先把从这里到目标的整条路线想清楚、记下来，再一步步照着做；不要做和上一步正好相反的动作。"
             "这只说明画面和以前一样，不代表做完了：做没做完照题目本身看（比如点过的图换成了新图，新图里可能还有要点的）")
 
     def __init__(self) -> None:
         self.count: dict[tuple, int] = {}
+        self.looks: dict[tuple, list] = {}  # 同样的字时见过的样子（缩略图）
 
     @staticmethod
     def key(texts, where=None) -> tuple:
         return (tuple(re.sub(r"\d+", "#", t) if _COUNTER.search(t) else t for t in texts), where)
 
-    def after(self, texts, where=None) -> str:
-        """这一步看到的画面；该提醒就返回提醒的话。画面空着（还没打开程序）不算。"""
+    @classmethod
+    def thumb(cls, img):
+        import cv2
+        import numpy as np
+        gray = cv2.cvtColor(np.ascontiguousarray(img[..., :3]), cv2.COLOR_BGR2GRAY)
+        return cv2.resize(gray, cls.THUMB, interpolation=cv2.INTER_AREA).astype("int16")
+
+    def after(self, texts, where=None, look=None) -> str:
+        """这一步看到的画面；该提醒就返回提醒的话。画面空着（还没打开程序）不算。look：这时的截图（没有就只比字）。"""
         if not texts:
             return ""
         k = self.key(texts, where)
+        try:
+            t = None if look is None else self.thumb(look)
+        except (TypeError, ValueError, IndexError, AttributeError):
+            t = None  # 截图不像一张图（假的驱动）：只比字
+        if t is not None:
+            seen = self.looks.setdefault(k, [])
+            n = sum(1 for o in seen if o.shape == t.shape and float(abs(o - t).mean()) < self.LOOK_SAME)
+            seen.append(t)
+            return self.NOTE.format(n=n) if n >= self.AGAIN else ""
         self.count[k] = self.count.get(k, 0) + 1
         n = self.count[k] - 1
         return self.NOTE.format(n=n) if n >= self.AGAIN else ""

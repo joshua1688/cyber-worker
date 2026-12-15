@@ -25,6 +25,7 @@ KEY_VARIANTS = 6  # 打字录音读不到时，合成几种音调的青轴声顶
 ASSETS = Path(__file__).with_name("sound_assets")  # 录音：key-blue-N.wav（打字）、mouse-press / mouse-release.wav
 VOLUME = 0.55  # 总音量：执行时人可能就坐在旁边，不要太响
 MAX_SCROLL_TICKS = 6  # 一下滚很多格时最多响几声
+DOUBLE_GAP = 0.11  # 一个双击手势里两下点击声隔多久（双击两下之间常见 80–150 毫秒）
 CLICK_GAP = 0.07  # 单击：按下后多久响松开（执行时是瞬间按下松开的，声音上留点间隔才像真的鼠标）
 
 
@@ -211,8 +212,10 @@ def bank() -> dict[str, tuple[np.ndarray, ...]]:
 def cues(kind: str, kw: dict) -> list[tuple[str, float]]:
     """这个操作放哪些声音：[(音效名, 晚几秒)]。"""
     button = kw.get("button", "left")
-    if kind in ("click", "double"):  # 双击的第一下是普通单击事件，第二下是 double：合起来两次点击声
-        return [("click" if button == "left" else "click_low", 0.0)]
+    if kind in ("click", "double"):
+        name = "click" if button == "left" else "click_low"
+        # 执行流程时双击是两个事件（第一下 click、第二下 double），各响一下；助手的双击是一个手势（count 2），自己响两下
+        return [(name, i * DOUBLE_GAP) for i in range(2 if int(kw.get("count") or 1) >= 2 else 1)]
     if kind == "press":
         return [("press", 0.0)]
     if kind == "release":

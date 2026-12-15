@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import random
 import re
 import threading
 import time
@@ -17,6 +18,7 @@ from ctypes import wintypes
 
 import numpy as np
 
+from cyber_worker.flow.act import human
 from cyber_worker.flow.io.base import (
     CalibrationError,
     WindowGeometry,
@@ -25,6 +27,8 @@ from cyber_worker.flow.io.base import (
 )
 from cyber_worker.flow.io.pynput_input import PynputInput
 from cyber_worker.flow.schema import Window
+
+_RNG = random.Random()  # 按键按住多久（像人）
 
 
 def _enable_dpi_awareness() -> None:
@@ -437,8 +441,10 @@ class WinScreenIO(PynputInput):
     def held_modifiers(self) -> set[str]:
         return held_modifiers()
 
-    def app_icon(self, app: str) -> bytes | None:
-        return None  # 还没做：Windows 上先用内置图标表和文字头像
+    def app_icon(self, app: str, title: str | None = None) -> bytes | None:
+        from cyber_worker.flow.io import win_icons
+
+        return win_icons.app_icon(app, title)
 
     def chime(self, kind: str) -> None:
         chime(kind)
@@ -520,9 +526,11 @@ class WinScreenIO(PynputInput):
             down = _INPUT(type=_INPUT_KEYBOARD, ki=_KEYBDINPUT(wScan=unit, dwFlags=_KEYEVENTF_UNICODE))
             up = _INPUT(type=_INPUT_KEYBOARD,
                         ki=_KEYBDINPUT(wScan=unit, dwFlags=_KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP))
-            arr = (_INPUT * 2)(down, up)
-            if user32.SendInput(2, arr, ctypes.sizeof(_INPUT)) != 2:
-                raise OSError(ctypes.get_last_error(), "SendInput 失败")
+            for one in (down, up):  # 按住一小会儿再松，像人按键
+                if user32.SendInput(1, (_INPUT * 1)(one), ctypes.sizeof(_INPUT)) != 1:
+                    raise OSError(ctypes.get_last_error(), "SendInput 失败")
+                if one is down:
+                    time.sleep(human.key_dwell(_RNG))
 
 
 # ---------------- 全局快捷键：系统注册（RegisterHotKey） ----------------

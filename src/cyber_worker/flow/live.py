@@ -24,6 +24,10 @@ import numpy as np
 from cyber_worker.engine import choice, planner
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import Hunch, echoes
+from cyber_worker.engine.ports.mcp import ToolServers
+from cyber_worker.engine.shown import for_user
+from cyber_worker.flow.agent import recall as run_recall
+from cyber_worker.flow.agent.aside import AsideQuestions
 from cyber_worker.flow.agent.background_io import BackgroundIO  # noqa: F401
 
 # 旧的导入路径（from cyber_worker.flow.live import …）照用：这些名字已经搬进 flow/agent/
@@ -35,6 +39,7 @@ from cyber_worker.flow.agent.base import (  # noqa: F401
     LiveBusy,
     LiveCancelled,
     LiveError,
+    LiveModelDown,
     Recorded,
     Rect,
     Target,
@@ -83,6 +88,9 @@ from cyber_worker.flow.agent.state import (  # noqa: F401
 from cyber_worker.flow.agent.tools.app import (
     AppTools,
 )
+from cyber_worker.flow.agent.tools.cards import CardTools
+from cyber_worker.flow.agent.tools.click_look import ClickLookTools, chars_by_ocr  # noqa: F401
+from cyber_worker.flow.agent.tools.files import FileTools
 from cyber_worker.flow.agent.tools.flows import (  # noqa: F401
     FLOW_NAME,
     FlowTools,
@@ -92,15 +100,18 @@ from cyber_worker.flow.agent.tools.flows import (  # noqa: F401
 from cyber_worker.flow.agent.tools.game import (
     GameTools,
 )
+from cyber_worker.flow.agent.tools.glance import GlanceTools
+from cyber_worker.flow.agent.tools.listen import ListenTools
+from cyber_worker.flow.agent.tools.local_files import LocalFileTools
 from cyber_worker.flow.agent.tools.look import (  # noqa: F401
     PROBE,
     LookTools,
-    chars_by_ocr,
     label_of,
     sure_text,
     with_verb,
 )
 from cyber_worker.flow.agent.tools.look_image import SIDES, behind, blocked_side, bounced, crop_box, fit_into, own_box  # noqa: F401
+from cyber_worker.flow.agent.tools.mcp_call import McpTools
 from cyber_worker.flow.agent.tools.media import (  # noqa: F401
     HUMAN_CHECK,
     MediaTools,
@@ -113,6 +124,8 @@ from cyber_worker.flow.agent.tools.media import (  # noqa: F401
     video_card,
     video_row,
 )
+from cyber_worker.flow.agent.tools.network import NetworkTools
+from cyber_worker.flow.agent.tools.places import PlaceTools
 from cyber_worker.flow.agent.tools.read import (  # noqa: F401
     BLIND_CHARS,
     ReadTools,
@@ -127,6 +140,7 @@ from cyber_worker.flow.agent.tools.read import (  # noqa: F401
     read_progress,
     time_order,
 )
+from cyber_worker.flow.agent.tools.read_scroll import ScrollReadTools
 from cyber_worker.flow.agent.tools.screen import (  # noqa: F401
     EDGE,
     NOT_FOUND,
@@ -138,6 +152,8 @@ from cyber_worker.flow.agent.tools.screen import (  # noqa: F401
     said_names,
     target_moved,
 )
+from cyber_worker.flow.agent.tools.screenshot import ScreenshotTools
+from cyber_worker.flow.agent.tools.see_image import SeeImageTools
 from cyber_worker.flow.agent.tools.show import (  # noqa: F401
     MARK_MAX,
     MARK_MIN,
@@ -145,13 +161,16 @@ from cyber_worker.flow.agent.tools.show import (  # noqa: F401
     ShowTools,
     reading_time,
 )
+from cyber_worker.flow.agent.tools.subtitle import SubtitleTools
 from cyber_worker.flow.agent.tools.sweep import SweepTools
+from cyber_worker.flow.agent.tools.tablet import TabletTools
 from cyber_worker.flow.agent.tools.web import (  # noqa: F401
     WebTools,
     card_line,
     file_row,
     kind_word,
 )
+from cyber_worker.flow.agent.tools.whole import WholeTools
 from cyber_worker.flow.agent.updates import (
     RunUpdates,
 )
@@ -160,6 +179,8 @@ from cyber_worker.flow.workers import SHORT_MAX, Worker, short_of
 
 TRANSCRIPT = 200  # 聊天窗里的记录最多留多少条（只在内存里：程序重启就清空）
 MISSES_OFF = 2  # 回放连着失败几次就不再用
+SOURCES_KEPT = 50  # 记着最近多少句聊天软件发来的话从哪来
+REACH_QUIET = 20 * 60  # 你这么久没说话（哪里说的都算）它才主动开口：同页面的 REACH_QUIET_MS
 
 
 Tools = tuple[Display, Target]
@@ -184,9 +205,12 @@ def _same_program(target: str, programs: set[str]) -> bool:
     return any(t == p.casefold().removesuffix(".app") for p in programs)
 
 
-class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameTools,
-                 AppTools, ShowTools, JobControl, CaptureMixin, SecretsMixin,
-                 ScreenTools, FlowTools, RunUpdates, AgentLoop):
+class LiveRunner(LookTools, ClickLookTools, SweepTools, ScrollReadTools, ReadTools, PlaceTools, WebTools, MediaTools,
+                 GameTools, CardTools,
+                 AppTools, ShowTools, ScreenshotTools, ListenTools, SeeImageTools, GlanceTools, FileTools, SubtitleTools,
+                 TabletTools, LocalFileTools,
+                 WholeTools, McpTools, NetworkTools,
+                 JobControl, CaptureMixin, SecretsMixin, ScreenTools, FlowTools, RunUpdates, AsideQuestions, AgentLoop):
     """助手（总管）和它的帮手：一件事一个帮手，可以同时有几个在干（各用各的虚拟屏）。
     页面轮询 state() 和 frame()（都是正看着的那个帮手的），version 变了才取。"""
 
@@ -203,9 +227,11 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
                  record: Callable[[dict], None] | None = None,
                  motion: Callable[[], bool] = lambda: False, game: Callable[[], dict | None] | None = None,
                  route: Callable[[str, list[dict], tuple], object] | None = None,
-                 icons: dict[str, str] | None = None) -> None:
+                 icons: dict[str, str] | None = None, kind_titles: dict[str, str] | None = None) -> None:
         self._route = route  # 总管：几个帮手在干活时，新说的一句交给谁、停哪个、还是另派一个（engine/coordinator）
         self._icons = icons or {}  # 帮手种类 → 帮手栏上的图标
+        self._kind_titles = kind_titles or {}  # 帮手种类 → 中文名（电脑帮手）：起好简称前先显示它
+        self.namer: Callable[[str, str], str] | None = None  # 任务名、目标 → ≤4 字简称（engine/short_name）
         self._game = game  # 实时游戏交给游戏智能体（cyber_worker.game，子进程）：给它的环境变量；None = 这里交不了
         self._motion = motion  # 「显示操作效果」开着：光标按规划的路线游过去，到了才按
         self._record = record  # 一件事做完，把每一步用了多久交出去存起来
@@ -213,13 +239,19 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         self._chat = chat  # 闲聊走短路：只带很短的说明问一次，是闲聊就直接回；要动手、拿不准返回 None，走完整流程
         self._quiet = quiet  # 后台整理（记忆、经验）等你这么久不说话再做，不挡你的下一句
         self._said_at = 0.0
+        self._from_chat = False  # 你最近一句是在聊天软件里说的：它主动说的、顺口问的、记忆更新也发到那里
+        self._reach_waiting = False  # 它主动说了一句、你还没回：不再说
+        self._reaching = False  # 正在想要不要主动说：几个标签页同时来问只有一个算数
         self._read_text = read_text  # 认字：控件读不到的程序（比如微信）靠它看画面
+        self.read_placed = None  # 认字带位置（字, y, 高，像素）：截长图读时记下每一条在哪（工作室给）
+        self._places: dict = {}  # 程序 → 最近一次滚着读的内容各在哪（scroll_to_item 用）
         self._make = make
         self._agent_tools, self._plan = agent, plan  # 模型操作用的程序和规划（engine/planner），由外面传进来
         self._judge, self._learn = judge, learn  # 办没办成（只从办成的里学）、从用户的话里记东西
         self._tidy = tidy  # 录下的步骤哪些值得存：走错的、下次不对的不进流程
         self._lessons = lessons  # 走过弯路的：整理成这个程序的经验，下次少犯错
         self._review = review  # 模型自己写的内容放进待审队列，用户点了才发
+        self.compose = None  # (Brief, 图片字节) -> Composed | None：评论、发帖、朋友圈的成稿（工作室给，engine/voice/compose）
         # 帮手：每件事一个，状态各管各的。干活的线程只认自己那个（_local），页面接口落在 _focus 那个上
         self._workers: dict[str, Worker] = {}
         self._focus: str | None = None
@@ -238,22 +270,37 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         self.speech_models: Path | None = None  # 语音识别模型放哪（工作室给 user_data/models/speech）
         self.llm_env: Callable[[], dict | None] | None = None  # 设置里的模型交给子进程用的环境变量（自动剪辑问说错重来）
         self.model_of: Callable[[], dict] | None = None  # 现在用的模型 {name, icon}：工作室按设置 › 模型服务给
+        self.growth: Callable[[Any, str], dict | None] | None = None  # 做成一件事：按难度记修为（engine.growth），返回给了多少
         self.on_edit: Callable[[], None] | None = None  # 自动剪辑剪好了一个：告诉视频页刷新「剪好的视频」
         self.sound_on: Callable[[], bool] = lambda: True  # 「操作音效」开着：录像里有点击、打字声（工作室按设置给）
+        self.audio_tap_app: Path | None = None  # 按进程抓声音的辅助应用（macOS，工作室给 user_data/bin 里那个）
         self.video_dir: Path | None = None  # 视频帮手下载、分析的视频放哪（工作室给 user_data/videos）
+        self.capture_dir: Path | None = None  # 图片库：截下来的图、show 用到的本机图片（工作室给 user_data/captures）
+        self.card_snap = None  # 卡片 → 截图路径（工作室给；推送机器人用，没连机器人回 None）
         self.parse_file: Path | None = None  # 设置 › 解析服务 的地址列表（user_data/parse_services.json）
         self.inbox = None  # 助手浏览器的下载（browser_downloads.Inbox）：网页发起的下载、download_file 下的
         self.downloads = None  # 视频页的下载队列（DownloadQueue 或返回它的函数）：助手下的视频也排在那里，两边进度一致
         # 视频分析做完写总结：(视频名, 分镜) → {overall, parts} 或 None（工作室接上 engine/video_summary）
         self.summarize: Callable[[str, list[dict], float], dict | None] | None = None
+        self.netcap = None  # 抓包服务（flow/netcap.service.CaptureService）：net_* 工具、读评论时补全
+        self.mcp: ToolServers | None = None  # 接上的 MCP 服务器（设置 › MCP）：mcp_call 调它们的工具
+        self.rethink: Callable[[str, list[str], str], Any] | None = None  # 卡住时换个思路（engine/second_opinion）
         self.fix_speakers: Callable[[list[dict]], dict[int, int]] | None = None  # 按台词核对说话人（工作室接模型）
         self.name_speakers: Callable | None = None  # 定每个声音的叫法（看画面、补「男」「女」、重名补画面特征；工作室接模型）
         self.locate_many: Callable[[bytes, list], list] | None = None  # 一次框出几样东西（按看到的拖）
         self.locate_all: Callable[[bytes, str], list] | None = None  # 按看到的点：放大的那块图 + 要点什么 → 所有符合的框
         self._verifier: Verifier | None = None  # 统一核对（flow/verify.py）：第一次用时造
+        self.qr_judge: Callable | None = None  # 扫码拿不准时问模型：标好号的截图 + 几个码 → 哪个是登录码、状态、该点哪儿
         self.same_cell: Callable | None = None  # 程序拿不准时问模型：点前点后两张小图 → 还是那张（True）/ 换了（False）
+        self.rank_marks: Callable | None = None  # 标好号的候选让看图模型打把握：(png, 是什么, 要哪个, 几个) → {号: 把握}
+        self.pick_main: Callable | None = None  # 按一样东西挑格子：回（它是主角的格子, 只在背景里有的格子）
+        self.segmenter = None  # 认整体（engine/ports/segment.Segmenter）：模型在不在本机由 tools/whole.ready 问、缺了问你下
         self.pick_cells: Callable | None = None  # 格子题：标了编号的图 + 题目 + 几格 → 含有它（哪怕一部分）的格子编号
         self.ocr: Callable | None = None  # 认字的小模型（图 → 一行一个框，带把握）：放大看字时先用它
+        self.ocr_engine = None  # 同一个认字模型本身（read / read_line）：打牌时截图认牌
+        self._sources: dict[str, str] = {}  # 聊天软件发来的话 → 来自哪里（came_from）
+        self.rule_book = None  # engine/rulebook.RuleBook：游戏的规则本（你改的照着玩，游戏拒过的记下来）
+        self.thing_book = None  # engine/things.ThingBook：画面上的东西（牌的花色样子也存这里）
         self.pick_frame: Callable[..., int | None] | None = None  # 按看到的滑：几张拼成一张 → 最对的那张
         # 给要说的一句话配表情包：(这句, 用户说的, 说话方式) → (这句（放了 [表情包]）, {src, alt} 或 None)
         self.react: Callable[[str, str, str], tuple[str, dict | None]] | None = None
@@ -268,6 +315,7 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         self.web = None  # 上网查（engine/ports/web.WebLookup）：后台搜、后台读网页，不碰用户的浏览器；没接上就说用不了
         self.clipboard: tuple[Callable[[], str], Callable[[str], None]] | None = None  # 剪贴板（读, 写）：各平台自己接
         self.extract: Callable[[str, str], tuple[str, bool]] | None = None  # 抽取内容（页面文字, 要什么）→（挑到的, 看完了没有）
+        self.read_words: Callable[[str], dict] | None = None  # 读长内容：这个平台（程序名、网址）把「展开」「更多回复」叫什么
         self.see = None  # 本机图片向量模型（infra/vision/dino.Dino）：点过的那一块是整块换了新内容还是只打了勾；没有就比像素
         self.make_see = None  # 造它的办法（模型下好了才造：设置 › 功能组件里刚下好的，不用重启就用上）
         self.embed = None  # 本机图文向量模型（infra/vision/clip.Clip）：按画面找人找物先用它挑候选；没有就一张张看网格图
@@ -292,6 +340,7 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         self.actions = None  # 软件操作清单（studio/actions.Registry）：工作室给，助手的 app_query / app_do 用
         self._transcript: list[dict] = []  # 聊天窗里的每件事（做完的任务、它主动说的话），换页、刷新时页面照着重画
         self.chat_log: ChatLog | None = None  # 聊天记录落盘：重启后接着用（工作室给）
+        self._cleared: tuple | None = None  # 刚清空的聊天记录（撤销用，只留最近一次）
         self._queued: list[tuple[str, str]] = []  # 它在想怎么回你时你又说的话：回完一句接着回下一句
         self._video_queue: list[tuple[str, str]] = []  # 视频帮手忙时又来的视频活（文字, 说话方式）：先来先做
         self.queued_as, self.queued_place = "", 0  # 排队那句轮到时用的文字；排在第几个（视频的队，正在做的算第 1 个）
@@ -300,6 +349,7 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         self.spoken_suggest = ""  # 那句后面猜你接下来会说的
         self.spoken = ""  # 总管自己回你的那句（say 返回 "answered" / "asked" 时）
         self.spoken_options: list[dict] = []  # 那句里让你挑的几种做法
+        self._aside_init()
         self._asked: tuple[str, list[dict]] = ("", [])  # 总管反问时你原来那句话和让你挑的做法：你挑了就连同原话一起处理
         self._library = library
         self._sleep = sleep
@@ -475,6 +525,18 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
                     return {k: r.get(k) for k in ("status", "result", "note", "error")}
         return None
 
+    def recall(self, run_id: str) -> str:
+        """某件事的一句说明（目标、做成没有、为什么、最后几步）：聊天软件里引用到它时给助手看。"""
+        with self._lock:
+            for w in self._workers.values():
+                if w.run is not None and w.run.id == run_id:
+                    return run_recall.describe(w.run.snapshot())
+            for e in reversed(self._transcript):
+                r = e.get("run")
+                if r and r.get("id") == run_id:
+                    return run_recall.describe(r)
+        return ""
+
     @property
     def persona(self) -> str:
         """最近一次页面带来的说话方式（定时任务替你开口时照用）。"""
@@ -524,23 +586,60 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
             self.version += 1
         self._persist()  # 打断的那件已经说过了：不再每次启动都说
 
-    def reach(self, why: str, persona: str = "") -> str | None:
-        """它主动开口（页面定的时机：在线时间、你有一阵没说话）。手上有活、有话排着队就不说；
-        说了就记进最近的对话（用户那一句是空的），你接着回它也听得懂。"""
-        if self._reach is None:
-            return None
+    def clear_chat(self) -> bool:
+        """清空聊天记录：窗口里的、硬盘上的、模型记得的最近几轮一起清（两边一致）。手上有活时不清，返回 False。
+        清掉的留一份，clear_undo 能原样放回（只留最近一次）。记忆、经验不在这里，不受影响。"""
         with self._lock:
             if self._busy() or self._queued or self._video_queue:
+                return False
+            self._cleared = (self._transcript, self._history, self._last_was_task, self._prev)
+            self._transcript, self._history, self._last_was_task, self._prev = [], [], False, None
+            self.version += 1
+        self._persist()
+        return True
+
+    def clear_undo(self) -> bool:
+        """撤销刚才的清空：放回清掉的，清空以后新说的接在后面。没有可撤销的返回 False。"""
+        with self._lock:
+            kept = self._cleared
+            if kept is None:
+                return False
+            self._cleared = None
+            transcript, history, last_task, prev = kept
+            self._transcript = sorted([*transcript, *self._transcript], key=lambda e: e["at"])[-TRANSCRIPT:]
+            self._history = [*history, *self._history][-HISTORY:]
+            if not self._history[len(history):]:  # 清空以后还没说过话：接着说的话照原来那样接上
+                self._last_was_task, self._prev = last_task, prev
+            self.version += 1
+        self._persist()
+        return True
+
+    def reach(self, why: str, persona: str = "", away: bool = False) -> str | None:
+        """它主动开口（页面定的时机：在线时间、你有一阵没说话）。手上有活、有话排着队就不说；上次说的你还没回不说；
+        你刚说过话（哪里说的都算）不说。away：页面没在看（你不在电脑前），只在你最近是在聊天软件里说话时才说（发到那里）。
+        说了就记进最近的对话（用户那一句是空的），你接着回它也听得懂。"""
+        if self._reach is None or self._reach_waiting or (away and not self._from_chat):
+            return None
+        if self._said_at and time.monotonic() - self._said_at < REACH_QUIET:
+            return None
+        with self._lock:
+            if self._busy() or self._queued or self._video_queue or self._reaching:
                 return None
+            self._reaching = True
             history = tuple(self._history)
-        text = self._reach(why, history, persona)
+        try:
+            text = self._reach(why, history, persona)
+        finally:
+            self._reaching = False
         if not text:
             return None
         with self._lock:
             if self._busy() or self._queued or self._video_queue:
                 return None  # 它想的时候你发话了：不插嘴
             self._history = [*self._history, ("", text)][-HISTORY:]
+            self._reach_waiting = True
         self._keep({"kind": "reach", "text": text})
+        self._emit("reach", text=str(text), sticker=getattr(text, "sticker", None), to_chat=self._from_chat)
         return text
 
     def frame(self) -> bytes | None:
@@ -574,6 +673,13 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
             fn(*args)
         threading.Thread(target=go, daemon=True, name=name).start()
 
+    def came_from(self, text: str, source: str) -> None:
+        """聊天软件发来的这句马上要 say：记下来自哪里，开的任务、直接回的闲聊都标上（页面写「来自 Telegram」）。"""
+        with self._lock:
+            self._sources[text] = source
+            while len(self._sources) > SOURCES_KEPT:
+                self._sources.pop(next(iter(self._sources)))
+
     def say(self, text: str, persona: str = "", flow: str = "") -> tuple[str, bool | str]:
         """用户说了一句话。没有帮手在干活：开始新任务。有帮手在问你问题：回的是选项就是回答，否则总管看是回答还是
         另一件事（拿不准、总管没接都当回答）。它还在想怎么回你上一句：排队。
@@ -582,7 +688,10 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         返回（任务 id, True 交给了进行中的 / "queued" 排队 / "dispatched" 另派了帮手 / "stopped" 停了一个 /
         "answered" 总管直接回了 / "asked" 总管问你 / False 新开的）；回的、问的那句在 self.spoken。"""
         self._said_at = time.monotonic()
+        self._from_chat, self._reach_waiting = text in self._sources, False
         self._persona = persona or self._persona
+        if not flow and self._answer_aside(text):  # 回的是它顺口问的那道（要不要留一条经验）：照办
+            return "", "answered"
         text = self._with_asked(text)
         self.queued_as, self.queued_place = text, 0
         with self._lock:
@@ -685,7 +794,8 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
             history_text = answer if not options else shown + "\n" + "\n".join(
                 f"{i}. {o['title']}" for i, o in enumerate(options, 1))
             self._history = [*self._history, (text, with_sticker(history_text, self.spoken_sticker))][-HISTORY:]
-        said = {"you": text, "text": shown, **({"options": options} if options else {}),
+        said = {"you": text, "text": for_user(shown, strict=False), **({"options": options} if options else {}),
+                **({"source": self._sources[text]} if text in self._sources else {}),
                 **({"sticker": self.spoken_sticker} if self.spoken_sticker else {})}
         with self._lock:  # 帮手们正在干：这一来一回也记在它们这件事上，看着哪个帮手，哪个的录像里就有
             for w in self._busy():  # 过程记录：录像里你说这句的那一刻（不是回话想好的时候）
@@ -701,7 +811,7 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
             with self._lock:
                 roster = [{"id": w.id, "title": w.title or w.run.text, "progress": self._card(w)["progress"],
                            **({"asking": w.run.note} if w.run.status == "waiting" else {}),
-                           **({"unnamed": True} if w.auto_short else {})} for w in busy]
+                           **({"unnamed": True} if w.auto_short and not w.named else {})} for w in busy]
                 history = tuple(self._history)
             try:
                 got = self._route(text, roster, history)
@@ -737,24 +847,25 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
             self._spawn(text, persona)  # 别的帮手还在干也不等：另开一个
         self._next_video()
 
-    def start(self, text: str, persona: str = "", flow: str = "") -> str:
+    def start(self, text: str, persona: str = "", flow: str = "", *, one_off: bool = False) -> str:
         with self._lock:
             if self._busy():
                 raise LiveBusy
-        return self._spawn(text, persona, flow)
+        return self._spawn(text, persona, flow, one_off=one_off)
 
     def _spawn(self, text: str, persona: str = "", flow: str = "", *, kind: str = "", short: str = "",
-               title: str = "", hunch: str = "", intent: str = "") -> str:
+               title: str = "", hunch: str = "", intent: str = "", one_off: bool = False) -> str:
         """新的一件事：派一个新帮手（不管别的帮手在不在干）。"""
         if self._make is None or self._library is None:
             raise LiveError("这台电脑上助手还不能动手", "现在只支持 Mac，Windows 版之后会加上。")
         kind = kind if kind in self._icons else "desktop"
         with self._lock:
             self._persona = persona or self._persona  # 没带（定时任务、聊天软件、接口）：沿用上次的，最初是存着的人格
-            run = Run(uuid.uuid4().hex, text, flow=flow, hunch=hunch, intent=intent,
-                      model=self.model_of() if callable(self.model_of) else {})
+            run = Run(uuid.uuid4().hex, text, flow=flow, hunch=hunch, intent=intent, one_off=one_off,
+                      model=self.model_of() if callable(self.model_of) else {}, source=self._sources.get(text, ""))
             self._worker_seq += 1
-            worker = Worker(f"w{self._worker_seq}", kind=kind, short=(short or short_of(text))[:SHORT_MAX], title=title or text,
+            first = short or self._kind_titles.get(kind) or short_of(text)  # 起好简称前先显示种类名，不截原话
+            worker = Worker(f"w{self._worker_seq}", kind=kind, short=first[:SHORT_MAX], title=title or text,
                             icon=self._icons.get(kind, ""), run=run, auto_short=not short)  # 光标重新游进来
             self._prune()
             if not self._busy():  # 别的帮手正在干：画面不换过来，帮手栏里多一格，用户点了才换
@@ -806,5 +917,6 @@ class LiveRunner(LookTools, SweepTools, ReadTools, WebTools, MediaTools, GameToo
         self._keep({"kind": "memo", "changes": lines})
         if self.on_memo is not None:
             self.on_memo(lines)
+        self._emit("memo", changes=lines, to_chat=self._from_chat)
 
 

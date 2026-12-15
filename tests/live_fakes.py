@@ -154,6 +154,9 @@ class FakeDriver:
         if target == "坏的":
             raise LiveError("打不开")
 
+    def reopen(self, target):
+        self.calls.append(("reopen", target))
+
     def borrow(self, target, window=""):
         self.calls.append(("borrow", target, window))
         if not window:
@@ -234,7 +237,7 @@ class FakeDriver:
     def close(self):
         self.closed = True
 
-    def drop_strays(self):
+    def drop_strays(self, keep_borrowed=False):
         self.strays_dropped = getattr(self, "strays_dropped", 0) + 1
 
 
@@ -255,7 +258,10 @@ def agent_runner(answers, driver=None, library=None):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
                       "steers": steers, "persona": persona, "note": note, "thoughts": thoughts, "new_words": new_words,
                       "jobs": jobs, "notices": notices, "tried": tried, "zooms": zooms})
-        return queue.pop(0) if queue else D("finish", result="完")
+        item = queue.pop(0) if queue else D("finish", result="完")
+        if isinstance(item, BaseException):  # 这一问模型出了状况（连不上、正忙）
+            raise item
+        return item
 
     r = LiveRunner(lambda: (display, FakeTarget()), library or FakeLibrary(), sleep=lambda s: None,
                    agent=lambda: (display, driver), plan=plan)
@@ -365,7 +371,7 @@ class _Settings:
             raise ValueError("没有这一项")
         return {"say": "操作音效 开 → 关", "card": {"kind": "settings", "id": "c1", "rows": [], "undo": True}}
 
-    def query(self, what):
+    def query(self, what, name=""):
         return ""
 
 
@@ -451,9 +457,10 @@ def _chat_lines():
 class _Canvas(FakeDriver):
     """按住拖就在画布上留下笔迹（ink=False：按住拖什么都不出）。"""
 
-    def __init__(self, ink=True):
+    def __init__(self, ink=True, clears=False):
         super().__init__()
         self.ink, self.img, self.events, self.pen = ink, np.full((100, 100, 3), 255, np.uint8), [], None
+        self.clears = clears  # 一松手就判、清掉笔迹（答题页判错后换新题）
 
     def frame(self):
         return (2000.0, 100.0, 100.0, 100.0)
@@ -465,6 +472,8 @@ class _Canvas(FakeDriver):
         if kind == "drag" and self.pen and self.ink:
             cv2.line(self.img, self.pen, p, (0, 0, 0), 2)
         self.pen = None if kind == "up" else p
+        if kind == "up" and self.clears:
+            self.img[:] = 255
 
     def capture(self):
         return self.img.copy()

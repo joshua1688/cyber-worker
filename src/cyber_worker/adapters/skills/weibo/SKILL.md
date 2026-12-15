@@ -8,6 +8,12 @@ metadata:
   - 微博
   - weibo
   - weibo.com
+  read:
+    replies:
+    - 全部回复
+    - 查看全部回复
+    more:
+    - 点击加载更多
 ---
 ## 是什么
 社交平台，在电脑上用浏览器打开 https://weibo.com 。

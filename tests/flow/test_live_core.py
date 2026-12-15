@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -136,6 +137,19 @@ def test_failed_step_stays_visible_and_the_model_tries_another_way():
     assert any("失败：按不下去" in x for x in asked[2]["done"])
 
 
+@pytest.mark.parametrize("looked, no_change", [(True, False), (False, True)])
+def test_a_phone_screen_is_judged_by_its_picture(looked, no_change):
+    """投屏的手机：窗口里没有控件可比，按回桌面后画面换了就算按上了（不说「画面没有变化」）；画面一样才说没变。"""
+    driver = FakeDriver()
+    driver.press_key = lambda key: None
+    driver.touch = lambda: True
+    driver.looks_changed = lambda: looked
+    r, _, _, asked = agent_runner([D("open", target="计算器"), D("press_key", key="home")], driver)
+    r.start("做点事")
+    wait_end(r)
+    assert asked[2]["done"][-1].endswith("（画面没有变化）") is no_change
+
+
 def test_no_change_on_screen_is_reported_to_the_model():
     driver = FakeDriver()
     driver.click = lambda ref: None
@@ -183,6 +197,24 @@ def test_borrowing_the_users_window_goes_to_the_driver_and_a_retry_with_a_title_
     assert [c for c in driver.calls if c[0] in ("open", "borrow")] == [("borrow", "Chrome", ""), ("borrow", "Chrome", "恐龙")]
     assert asked[1]["done"][-1].startswith("借用 Chrome 的窗口 失败：") and "小恐龙" in asked[1]["done"][-1]
     assert asked[2]["done"][-1] == "借用 Chrome 的窗口"
+
+
+def test_open_again_closes_its_own_program_and_reopens_it():
+    """程序停在结束画面、没有重开的按钮：open 加 again 关掉重开，刚打开过同一个也不算「原样再开」。"""
+    r, driver, _, asked = agent_runner([D("open", target="斗地主"), D("open", target="斗地主", again=True),
+                                        D("finish", result="开了新一局")])
+    r.start("打开斗地主再打一局")
+    st = wait_end(r)
+    assert st["status"] == "done"
+    assert [c for c in driver.calls if c[0] in ("open", "reopen")] == [("open", "斗地主"), ("reopen", "斗地主")]
+    assert asked[2]["done"][-1] == "重新打开 斗地主"
+
+
+def test_a_borrowed_window_is_never_closed_and_reopened():
+    from cyber_worker.engine.planner import Rejected, Situation
+    from cyber_worker.engine.planner.tools.screen import on_screen
+    with pytest.raises(Rejected, match="不能关掉重开"):
+        on_screen("open", {"target": "Chrome", "borrow": True, "again": True}, Situation(task="x"))
 
 
 def test_memory_only_learns_from_what_the_user_said():
@@ -470,7 +502,7 @@ def test_app_do_changes_the_app_and_leaves_a_card_that_can_be_undone():
         def __init__(self):
             self.value = {"temper": 9, "talk": 5}
 
-        def query(self, what):
+        def query(self, what, name=""):
             return f"脾气 {self.value['temper']}"
 
         def run(self, name, args, said=""):
@@ -687,3 +719,133 @@ def test_a_borrowed_window_gets_the_standard_size_on_the_virtual_display():
     r.start("把 Chrome 里恐龙那个窗口搬过去")
     assert wait_end(r)["status"] == "done"
     assert driver.size == STANDARD
+
+
+def test_a_borrowed_phone_is_dressed_instead_of_centred():
+    """投屏的手机 / 平板不按标准大小、也不居中：交给设备自己的摆法（菜单栏和输入条之间，套外壳）；步骤名是借来的那台。"""
+    r, driver, _, _ = agent_runner([D("open", target="手机", borrow=True, window="手机"), D("finish", result="好了")])
+    driver.touch = lambda: True
+    driver.device_label = lambda: "手机（测试机）"
+    dressed: list = []
+    driver.dress = dressed.append
+    r.start("把手机借进直播窗")
+    end = wait_end(r)
+    assert end["status"] == "done" and any("手机（测试机）" in s["name"] for s in end["steps"]), end["steps"]
+    assert len(dressed) == 1
+
+
+def test_a_scroll_on_a_phone_is_named_after_the_finger():
+    """手机 / 平板上没有滚轮：步骤名照手指走的方向写（往下看 = 手指往上划）。"""
+    r, driver, _, _ = agent_runner([D("open", target="手机", borrow=True, window="手机"), D("scroll", direction="down"),
+                                    D("scroll", direction="up", edge=True), D("finish", result="好了")])
+    driver.touch = lambda: True
+    driver.dress = lambda _screen: None
+    r.start("把手机借进直播窗，往下刷一下再回到顶上")
+    assert [s["name"] for s in wait_end(r)["steps"]][1:3] == ["往上划", "划到顶"]
+
+
+class SoundTap:
+    """假的按程序收声：记下名单的每次变化。"""
+
+    made: ClassVar[list] = []
+
+    def __init__(self, pids, on_audio):
+        self.names, self.on_audio, self.stopped = [set(pids)], on_audio, False
+        SoundTap.made.append(self)
+
+    def follow(self, pids):
+        if set(pids) != self.names[-1]:
+            self.names.append(set(pids))
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_a_borrowed_phones_sound_goes_into_the_recording(monkeypatch):
+    """借进来的手机在放声音：按投屏程序收下来，送进这件事的录像和推流；这件事结束就不再收。"""
+    SoundTap.made = []
+    r, driver, _, _ = agent_runner([D("open", target="手机", borrow=True, window="手机"), D("finish", result="好了")])
+    monkeypatch.setattr(r, "_process_sound", SoundTap)
+    driver.touch = lambda: True
+    driver.dress = lambda _screen: None
+    driver.shown_pids = lambda: {321}
+    heard: list = []
+    r.audio.subscribe(lambda at, pcm: heard.append(at))  # 在推流：有人听
+    r.start("把手机借进直播窗")
+    assert wait_end(r)["status"] == "done"
+    assert [t.names[0] for t in SoundTap.made] == [{321}] and SoundTap.made[0].stopped
+    SoundTap.made[0].on_audio(1.0, np.zeros((4, 2), "int16"))
+    assert heard == [1.0]
+
+
+def test_any_program_on_the_screen_is_heard_and_the_list_follows_it(monkeypatch):
+    """不只是手机：屏幕上的任何程序（浏览器放网页视频）都收；换了程序名单跟着换，游戏自己在收的不重复收。"""
+    from cyber_worker.flow.agent import capture
+
+    monkeypatch.setattr(capture, "SOUND_TICK", 0.01)
+    SoundTap.made = []
+    r, driver, _, _ = agent_runner([D("open", target="浏览器"), D("finish", result="好了")])
+    monkeypatch.setattr(r, "_process_sound", SoundTap)
+    shown = {100}
+    driver.shown_pids = lambda: set(shown)
+    r.audio.subscribe(lambda at, pcm: None)
+    real = r._program_sound
+
+    def started():
+        real()
+        shown.add(200)
+        r._w.own_sound.add(200)   # 游戏那条路在收 200
+        shown.add(300)
+        time.sleep(0.1)
+
+    monkeypatch.setattr(r, "_program_sound", started)
+    r.start("打开浏览器放个视频")
+    assert wait_end(r)["status"] == "done"
+    tap = SoundTap.made[0]
+    assert tap.names[0] == {100} and tap.names[-1] == {100, 300} and tap.stopped
+
+
+def test_words_from_a_chat_app_carry_where_they_came_from():
+    """聊天软件发来的话：开的任务带上来自哪里，页面写「来自 Telegram」；这里打的不带。"""
+    r, _driver, _display, _asked = agent_runner([])
+    text = "看看这张图（附图：截图编号 chat/2026-12-11/ab.jpg）"
+    r.came_from(text, "Telegram")
+    r.say(text)
+    wait_end(r)
+    assert r.state()["source"] == "Telegram"
+    r.say("再看一下")
+    wait_end(r)
+    assert r.state()["source"] == ""
+
+
+def test_a_window_that_resizes_itself_after_placing_is_centred_again(monkeypatch):
+    """投屏窗口改完大小会自己按宽高比再调：按调完的大小再居中。"""
+    from cyber_worker.flow.agent.tools import screen as screen_tools
+    from cyber_worker.flow.live import place
+    monkeypatch.setattr(screen_tools, "RESIZE_SETTLE", 0)
+    screen = (2000.0, 0.0, 1600.0, 1000.0)
+
+    class Keeps(FakeDriver):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def frame(self):
+            self.calls += 1
+            return (10.0, 10.0, 800.0, 600.0) if self.calls == 1 else (2400.0, 200.0, 500.0, 600.0)
+
+    w = Keeps()
+    assert place(w, screen)[:2] == (2550.0, 200.0)
+
+
+def test_clicking_into_a_field_that_shows_no_change_keeps_the_batch_going():
+    # 已经选中的输入框再点一下，画面不变：接着往里打字，不该整串停下
+    driver, typed = FakeDriver(page=(("e1", "输入框（已选中）：5189"), ("e2", "提交验证"))), []
+    driver.type_char = lambda ch: (typed.append(ch), driver.page.append((f"t{len(typed)}", ch)))
+    driver.click = lambda ref: driver.calls.append(("click", ref))  # 点了画面不变
+    batch = D("steps", list=[{"tool": "click", "args": {"target": "e1"}}, {"tool": "type", "args": {"text": "26"}}])
+    r, _, _, _ = agent_runner([D("create_flow", name="x", app="浏览器", inputs={}), batch, D("finish", result="好")],
+                              driver)
+    r.start("验证码填 26")
+    wait_end(r)
+    assert typed == ["2", "6"]

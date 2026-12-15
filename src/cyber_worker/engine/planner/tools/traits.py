@@ -42,15 +42,25 @@ TRAITS: dict[str, Traits] = {
     "read": _STEP, "find": _STEP, "read_all": _STEP, "extract": _STEP, "wait_for": _STEP,
     "list_tabs": _STEP, "close_tab": _STEP, "get_dropdown_options": _STEP,
     "grid": _STEP, "route": _STEP, "walk": _STEP, "play_game": _STEP, "open": _STEP,
+    "play_cards": Traits(step=True, replayable=False),
     # 屏幕上的其他事
-    "zoom": Traits(), "download_file": Traits(),
+    "zoom": Traits(), "screenshot": Traits(batch=True, replayable=False), "download_file": Traits(),
+    "count_look": Traits(replayable=False),
+    "listen": Traits(acts=True, rereads=True, replayable=False),
+    "choose_file": Traits(acts=True, replayable=False),  # 选哪个文件是这次的内容，下次不一样
+    "scroll_to_item": Traits(acts=True, replayable=False),  # 位置是这次读出来的，下次内容不一样
     "reuse_flow": Traits(), "create_flow": Traits(), "save_flow": Traits(), "use_skill": Traits(),
     # 不用屏幕的
     "finish": _OFF, "fail": _OFF, "to_review": _OFF, "show": _OFF,
-    "app_query": _OFF, "app_do": _OFF, "calc": _OFF,
+    "app_query": _OFF, "app_do": _OFF, "mcp_call": _OFF, "calc": _OFF,
+    "net_list": _OFF, "net_get": _OFF, "net_save": _OFF,
+    "net_more": _OFF, "click_capture": Traits(acts=True, rereads=True, replayable=False),
     "read_clipboard": _OFF, "write_clipboard": _OFF,
-    "web_search": _OFF, "read_result": _OFF, "web_fetch": _OFF, "web_list": _OFF,
+    "see_image": _OFF, "glance": _OFF, "web_search": _OFF, "read_result": _OFF, "web_fetch": _OFF, "web_list": _OFF,
     "video_download": _OFF, "video_brief": _OFF, "video_edit": _OFF, "video_find": _OFF,
+    "subtitle_stack": _OFF,
+    "list_files": _OFF, "read_file": _OFF,
+    "to_tablet": Traits(screen=False, replayable=False),  # 放哪个文件是这次的内容
     "ask_user": _JOB, "wait_agent": _JOB, "job_kill": _JOB,
 }
 

@@ -1,7 +1,7 @@
 ---
 name: board-card
 description: 棋牌桌游：象棋、五子棋、围棋、斗地主、麻将这类和对手轮流来的
-allowed-tools: grid
+allowed-tools: grid play_cards
 metadata:
   title: 棋牌桌游
   extends: games
@@ -25,3 +25,5 @@ metadata:
 - 对方快要赢了先挡住，再想自己怎么赢。
 - 棋盘是格子的用 grid 看位置。
 - 赌钱、扣分的对局先问用户。
+- 比大小、出完牌赢的牌（斗地主、跑得快）：打开牌桌后用 `play_cards` 让程序在后台自己打，每手问你来不及出牌倒计时。
+  用户说打几局就写 `rounds`。它只玩游戏币，充值、购买的框只关不点。

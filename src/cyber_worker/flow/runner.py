@@ -509,7 +509,7 @@ class Runner:
                  where: Located | None = None) -> None:
         if isinstance(step, Click):
             x, y = (where.x, where.y) if where else (step.x, step.y)
-            mouse.click(self.io, geo.to_screen(x, y), step.button, self.rng, self.sleep,
+            mouse.click(self.io, geo.to_screen(x, y), step.button, self.rng, self.sleep, size=_size_of(step),
                         check=gate.check, count=step.count, hold=step.hold, modifiers=step.modifiers)
         elif isinstance(step, Hover):
             x, y = (where.x, where.y) if where else (step.x, step.y)
@@ -590,3 +590,12 @@ def _found_text(where: Located) -> str:
     if not where.dx and not where.dy:
         return f"按图找到目标，位置没变（得分 {where.score:.2f}）"
     return f"按图找到目标，位置偏了 {where.dx:+g}, {where.dy:+g}（得分 {where.score:.2f}）"
+
+
+def _size_of(step) -> tuple[float, float] | None:
+    """要点的那个东西多大（点）：图像目标、文字目标录下的框；固定坐标的不知道。落点在里面按人的分布散开。"""
+    for t in (getattr(step, "target", None), getattr(step, "text_target", None)):
+        w, h = getattr(t, "w", None), getattr(t, "h", None)
+        if w and h:
+            return float(w), float(h)
+    return None

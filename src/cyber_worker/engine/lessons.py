@@ -2,7 +2,8 @@
 
 存在 state.db（records 表，一个程序一条），每条 situation / action /
 confirmed（验证过几次）/ last_seen（最近哪天），好合并、好淘汰。
-新学的先试用（trial）：给了它的那件事办成了才转正；最近 RUNS 次里有 BAD 次没办成就停用（off），不再给模型。
+新学的先试用（trial）：复盘看出照着它做、紧接着就成了才转正；把它带错了就删掉；给了 UNUSED 次都没起作用、
+又从没帮上过的也删掉。
 只记操作，不记内容；不许写降低安全的做法。
 """
 
@@ -12,6 +13,7 @@ import datetime
 import re
 import threading
 from pathlib import Path
+from typing import NamedTuple
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.planner import TOOLS
@@ -22,6 +24,7 @@ PROMPT = Path(__file__).parent / "prompts" / "lesson_extract.md"
 KEEP = 30  # 一个程序最多留几条
 GIVE = 5  # 每一步最多给模型几条
 RUNS, BAD = 3, 2  # 停用：给了它的最近 RUNS 件事里，BAD 件没办成
+UNUSED = 3  # 给了这么多次都没起作用、又从没帮上过的经验：删掉
 _UNSAFE = re.compile(r"不用核对|不核对|直接发|跳过确认|替用户付|自动付款|不用问")
 # 经验要是用户看得懂的大白话、讲这个程序本身：不许抄我们自己的提醒、工具名
 _TOOL_WORD = re.compile(r"(?<![A-Za-z_])(?:" + "|".join(sorted(map(re.escape, TOOLS | {"note", "fail", "finish", "ask_user"}),
@@ -142,48 +145,74 @@ class LessonBook:
             self.store.save(items, program.strip())
 
 
-    def disable(self, program: str, situations: set[str] | list[str]) -> None:
-        """复盘看出来这几条把它带错了（照着做，紧接着就失败了）：直接停用。以后又学到同样的情况会换了做法重新试用。"""
+    def replace(self, program: str, items: list[dict]) -> None:
+        """整理后的整份经验换掉原来的（回头整理用）。不安全的、讲我们自己工具的照样不收。"""
+        with self._lock:
+            keep = [x for x in items if not _UNSAFE.search(x["situation"] + x["action"])
+                    and not internal(x["situation"] + x["action"])]
+            self.store.save(keep[:KEEP], program.strip())
+
+    def drop(self, program: str, situations: set[str] | list[str]) -> None:
+        """复盘看出来这几条把它带错了（照着做，紧接着就失败了）：删掉。以后又学到同样的情况，换了做法重新试用。"""
         if not situations:
             return
         with self._lock:
-            items = self.items(program)
-            for x in items:
+            self.store.save([x for x in self.items(program) if x["situation"] not in situations], program.strip())
+
+    def idle(self, program: str, situations: set[str] | list[str]) -> None:
+        """给了它、复盘看它既没帮上也没带错：记一次没起作用；UNUSED 次了还从没帮上过，就删掉。帮上过的一直留着。"""
+        if not situations:
+            return
+        with self._lock:
+            kept = []
+            for x in self.items(program):
                 if x["situation"] in situations:
-                    x["off"] = True
-                    x.pop("trial", None)
-            self.store.save(items, program.strip())
+                    x["unused"] = int(x.get("unused", 0)) + 1
+                    if x["unused"] >= UNUSED and True not in (x.get("runs") or []):
+                        continue
+                kept.append(x)
+            self.store.save(kept, program.strip())
 
 
 SHARED = 3  # 同一类里几个程序都学到了同一条，就提议升级到这一类的技能
 
 
 def shared(book: LessonBook, programs: list[str]) -> list[dict]:
-    """同一类的这些程序里，好几个都有的经验：提议升级到大类技能（用户点头才升，不自动改技能）。"""
+    """同一类的这些程序里，好几个都验证过的同一条经验（还在试的、停用的不算）：拿去判断要不要变成这一类共用的。
+    每条带 programs（哪几个程序有）和 evidence（每个程序里原本的那条）。"""
     found: list[dict] = []
     for program in programs:
         for item in book.items(program):
+            if item.get("trial") or item.get("off"):
+                continue
             same = next((f for f in found if len(_words(f["situation"]) & _words(item["situation"]))
                          >= max(2, len(_words(item["situation"])) // 2)), None)
             if same is None:
-                found.append({**item, "programs": [program]})
+                found.append({**item, "programs": [program], "evidence": [(program, item)]})
             elif program not in same["programs"]:
                 same["programs"].append(program)
-    return [{k: v for k, v in f.items() if k in ("situation", "action", "programs")}
+                same["evidence"].append((program, item))
+    return [{k: v for k, v in f.items() if k in ("situation", "action", "programs", "evidence")}
             for f in found if len(f["programs"]) >= SHARED]
+
+
+class Reflection(NamedTuple):
+    lessons: list[dict]  # 新学到的（只留模型说有把握的）
+    misled: list[int]  # 事先给的经验里把它带错了的（序号，0 开始）
+    helped: list[int]  # 事先给的经验里照着做、紧接着做成了的
 
 
 def extract(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tuple[str, ...] = (),
             programs: tuple[str, ...] = ()) -> list[dict]:
-    return reflect(llm, goal, trace, fields, programs)[0]
+    return reflect(llm, goal, trace, fields, programs).lessons
 
 
 def reflect(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tuple[str, ...] = (),
-            programs: tuple[str, ...] = (), given: list[tuple[str, str]] | tuple = ()) -> tuple[list[dict], list[int]]:
-    """复盘：(新学到的经验, 事先给它的经验里把它带错了的那几条的序号 · 从 0 数)。
+            programs: tuple[str, ...] = (), given: list[tuple[str, str]] | tuple = ()) -> Reflection:
+    """复盘：新学到的经验（模型没把握的不留）、事先给它的经验里带错了的、帮上了的（序号 · 从 0 数）。
     fields：这一类软件要记的几项（技能的 lesson-fields）：模型照着找，每条经验标上属于哪一项。
     programs：这次用了好几个程序时，每条标上发生在哪个程序（经验只记在那个程序下）。
-    given：这次事先给它的经验 (情况, 做法)：照着做却紧接着失败的，按序号交回来停用。"""
+    given：这次事先给它的经验 (情况, 做法)：照着做却紧接着失败的交回来停用，照着做紧接着成了的记一次对。"""
     prompt = PROMPT.read_text(encoding="utf-8")
     if len(programs) > 1:
         prompt += (f"\n\n这次用了好几个程序：{'、'.join(programs)}。每条加一个 \"program\" 写这件事发生在哪个程序里"
@@ -197,15 +226,19 @@ def reflect(llm: LLM, goal: str, trace: list[str] | tuple[str, ...], fields: tup
             + "\n</given>"
     raw = ask_json(llm, [Message("system", prompt), Message("user", material)], temperature=0, think=True)
     got = (raw or {}).get("lessons")
-    lessons = [x for x in got if isinstance(x, dict)][:3] if isinstance(got, list) else []
-    misled = (raw or {}).get("misled")
-    bad = sorted({int(n) - 1 for n in misled if isinstance(n, int | float) and 1 <= int(n) <= len(given)}) \
-        if isinstance(misled, list) else []
-    return lessons, bad
+    lessons = [x for x in got if isinstance(x, dict) and x.get("sure") is not False][:3] if isinstance(got, list) else []
+
+    def numbers(key: str) -> list[int]:
+        said = (raw or {}).get(key)
+        return sorted({int(n) - 1 for n in said if isinstance(n, int | float) and 1 <= int(n) <= len(given)}) \
+            if isinstance(said, list) else []
+    bad = numbers("misled")
+    return Reflection(lessons, bad, [i for i in numbers("helped") if i not in bad])
 
 
 GIVEN_RULE = (
     "\n\n还会收到 <given>：这次事先告诉它的经验（带序号）。复盘时也看这些：它照着哪一条做了，结果紧接着就错了"
     "（被页面打回、失败、白做一遍），说明那条经验本身是错的或者说反了，把序号写进 \"misled\"。"
     "只是没用上、或者错在别的地方的不写；整件事最后办成了也照样要查，办成不代表每条经验都对。"
-    "回答加一项：\"misled\": [序号]，没有就 []。")
+    "它照着哪一条做了、紧接着那一步就成了，把序号写进 \"helped\"；没用上的、看不出是不是它的功劳的不写。"
+    "回答加两项：\"misled\": [序号]、\"helped\": [序号]，没有就 []。")

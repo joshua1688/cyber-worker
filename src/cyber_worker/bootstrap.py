@@ -18,6 +18,7 @@ from cyber_worker.config import Config
 from cyber_worker.engine.monitor import MonitorLoop
 from cyber_worker.engine.ports.llm import LLM
 from cyber_worker.engine.ports.memory import RecordStore
+from cyber_worker.engine.ports.notify import MessageLog
 from cyber_worker.engine.ports.review import ReviewQueue
 from cyber_worker.engine.ports.schedule import ScheduleStore
 from cyber_worker.flow.executor import Executor
@@ -25,6 +26,10 @@ from cyber_worker.flow.io.base import ActivityMonitor, ScreenIO
 from cyber_worker.flow.io.effects import EffectsIO, NullOverlay, Overlay
 from cyber_worker.flow.io.hotkeys import HotkeyManager, NullBackend
 from cyber_worker.flow.io.sounds import NullSound, Sound
+from cyber_worker.flow.media import headless
+from cyber_worker.flow.netcap import page_more
+from cyber_worker.flow.netcap.block import BlockInterceptor
+from cyber_worker.flow.netcap.service import CaptureService
 from cyber_worker.flow.recorder import RecordingBuilder
 from cyber_worker.flow.runner import Cancelled, Runner, RunResult, RunStatus
 from cyber_worker.flow.schema import Flow
@@ -32,11 +37,14 @@ from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.flow.vision.fingerprint import PageBook
 from cyber_worker.flow.vision.ocr import Ocr
 from cyber_worker.flow.vision.window_watch import PolledFrames, WindowWatch
-from cyber_worker.infra.llm.client import from_config as llm_from_config
+from cyber_worker.infra.llm.build import from_config as llm_from_config
+from cyber_worker.infra.mcp.hub import McpHub
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
+from cyber_worker.infra.sqlite.chat_log import SqliteChatLog
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.memory_store import SqliteRecordStore
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
+from cyber_worker.infra.sqlite.netcap_store import SqliteExchangeStore
 from cyber_worker.infra.sqlite.review_queue import SqliteReviewQueue
 from cyber_worker.infra.sqlite.schedule_store import SqliteScheduleStore
 
@@ -74,12 +82,18 @@ class App:
     # 待审队列、记忆、经验（state.db）。None = 测试里没给，用的地方自己退回内存或文件
     review: ReviewQueue | None = None
     schedule: ScheduleStore | None = None  # 定时任务（engine/schedule.Scheduler 在 studio 里跑）
+    chat_log: MessageLog | None = None  # 消息账：聊天软件里收发的消息（引用回复顺着找源头）
     persona_store: RecordStore | None = None  # 人格（一条 JSON：个性、名字、兴趣、雷区……；人格页和助手都改它）
+    growth_store: RecordStore | None = None  # 做成一件事记修为的账本（当天给了多少、做了几次）和等页面领的几笔
     memory_store: RecordStore | None = None
     lesson_store: RecordStore | None = None
     class_store: RecordStore | None = None  # 没见过的程序问模型属于哪一类，存下来
     proposal_store: RecordStore | None = None  # 好几个同类程序都学到的经验：提议升级到大类，等用户点头
     thing_store: RecordStore | None = None  # 打游戏时认出来的「画面上的东西」（engine/things.py）
+    rule_store: RecordStore | None = None  # 每个游戏的规则本（engine/rulebook.py）
+    wingman_store: RecordStore | None = None  # 代聊的人（engine/wingman.WingmanBook）
+    netcap: CaptureService | None = None  # 抓包（flow/netcap）；工作室启动时起代理
+    mcp: McpHub | None = None  # 接上的 MCP 服务器（infra/mcp/hub.McpHub）；工作室启动时去连
     choice_store: RecordStore | None = None  # 选择题每种情况最近选了什么（engine/choice.Habits）：连着几次一样就记成偏好
 
     @property
@@ -292,13 +306,29 @@ def build(config_path: str | Path = "config.toml") -> App:
     app.monitor = MonitorLoop(watch, SqliteMonitorStore(conn))
     app.review = SqliteReviewQueue(conn)
     app.schedule = SqliteScheduleStore(conn)
+    app.chat_log = SqliteChatLog(conn)
     app.memory_store = SqliteRecordStore(conn, "memory")
     app.persona_store = SqliteRecordStore(conn, "persona")
+    app.growth_store = SqliteRecordStore(conn, "growth")
     app.lesson_store = SqliteRecordStore(conn, "lesson")
     app.class_store = SqliteRecordStore(conn, "app_class")
     app.proposal_store = SqliteRecordStore(conn, "lesson_proposal")
     app.thing_store = SqliteRecordStore(conn, "thing")
+    app.rule_store = SqliteRecordStore(conn, "rules")
     app.choice_store = SqliteRecordStore(conn, "choice")
+    app.wingman_store = SqliteRecordStore(conn, "wingman")
+    from cyber_worker.engine import mcp_labels
+    app.mcp = McpHub(data / "mcp.json", data / "mcp" / "logs",  # 工具的中文名字用当时设置里的模型写
+                     labeler=lambda server, tools: mcp_labels.label(app.llm, server, tools) if app.llm else {},
+                     node_root=data / "node")
+    if config.netcap.enabled:
+        nc = config.netcap
+        app.netcap = CaptureService(data / "netcap", SqliteExchangeStore(data / "netcap"), keep_days=nc.keep_days,
+                                    body_max=nc.body_max_mb * 1024 * 1024,
+                                    passthrough={h.strip() for h in nc.passthrough.split(",") if h.strip()},
+                                    interceptors=[BlockInterceptor(set(nc.block_allow.split(",")))] if nc.block else [])
+        app.netcap.page_scroller = lambda url, pages, enough, stop: page_more.scroll_page(  # 外壳在 studio 启动时才编好
+            url, pages, enough, stop, path=str(headless.helper(data)))
     _move_old_memory(data / "memory.json", app.memory_store)
     app.monitor.paused = config.monitor.paused
     return app

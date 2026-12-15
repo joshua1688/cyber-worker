@@ -49,14 +49,17 @@ def test_extract_reads_the_models_answer():
     assert got == [{"situation": "a", "action": "b"}] * 3
 
 
-def test_a_lesson_several_programs_share_is_proposed_for_the_category():
+def test_a_lesson_several_programs_verified_is_a_candidate_for_the_category():
     from cyber_worker.engine.lessons import shared
     book = LessonBook(InMemoryStore())
     for p in ("QQ", "微信", "飞书"):
         book.add(p, [{"situation": "发送成功后没有任何提示", "action": "按一次就照实说已发送"}])
     book.add("Telegram", [{"situation": "群名会被截成省略号", "action": "打开后看标题"}])
+    assert shared(book, ["QQ", "微信", "飞书", "Telegram"]) == []  # 还在试的不算
+    for p in ("QQ", "微信", "飞书"):
+        book.outcome(p, {"发送成功后没有任何提示"}, True)
     got = shared(book, ["QQ", "微信", "飞书", "Telegram"])
-    assert len(got) == 1 and got[0]["programs"] == ["QQ", "微信", "飞书"]
+    assert len(got) == 1 and got[0]["programs"] == ["QQ", "微信", "飞书"] and len(got[0]["evidence"]) == 3
 
 
 
@@ -123,13 +126,29 @@ def test_a_lesson_that_led_straight_into_a_failure_is_turned_off_even_when_the_r
     book.add("127.0.0.1:8765", [{"situation": "点过的图换成新图后画面回到以前的布局", "action": "说明都点完了，直接提交"},
                                 {"situation": "依次点击时一次点完画面没反应", "action": "一个一个点"}])
     given = [(x["situation"], x["action"]) for x in book.items("127.0.0.1:8765")]
-    llm = Script({"lessons": [], "misled": [1, 9, "x"]})
-    got, misled = reflect(llm, "闯关", ["想：画面重复了，按经验都点完了", "点击 验证（新出现：没过，还剩 1 张）"], given=given)
-    assert got == [] and misled == [0]
+    llm = Script({"lessons": [], "misled": [1, 9, "x"], "helped": [1, 2]})
+    got, misled, helped = reflect(llm, "闯关", ["想：画面重复了，按经验都点完了", "点击 验证（新出现：没过，还剩 1 张）"],
+                                  given=given)
+    assert got == [] and misled == [0] and helped == [1]  # 带错的不会同时算帮上
     assert "<given>" in llm.asked[0][1].content and "misled" in llm.asked[0][0].content
     book.outcome("127.0.0.1:8765", {x for x, _ in given}, True)  # 整件事办成了
-    book.disable("127.0.0.1:8765", [given[0][0]])
-    off = {x["situation"]: bool(x.get("off")) for x in book.items("127.0.0.1:8765")}
-    assert off == {given[0][0]: True, given[1][0]: False}
-    assert len(book.pick("127.0.0.1:8765", "依次点击")) == 1
+    book.drop("127.0.0.1:8765", [given[0][0]])
+    assert [x["situation"] for x in book.items("127.0.0.1:8765")] == [given[1][0]]
     assert reflect(Script({"lessons": []}), "x", ["y"])[1] == []  # 没给经验：不问
+
+
+def test_reflection_keeps_only_the_lessons_the_model_is_sure_of():
+    from cyber_worker.engine.lessons import reflect
+    got = reflect(Script({"lessons": [{"situation": "a", "action": "b", "sure": True},
+                                      {"situation": "c", "action": "d", "sure": False}]}), "x", ["失败"]).lessons
+    assert [x["situation"] for x in got] == ["a"]
+
+
+def test_a_lesson_that_never_helped_goes_after_a_few_tries_one_that_helped_stays():
+    from cyber_worker.engine.lessons import UNUSED
+    book = LessonBook(InMemoryStore())
+    book.add("QQ", [{"situation": "群名截断", "action": "看标题"}, {"situation": "发送没提示", "action": "照实说"}])
+    book.outcome("QQ", {"发送没提示"}, True)
+    for _ in range(UNUSED):
+        book.idle("QQ", ["群名截断", "发送没提示"])
+    assert [x["situation"] for x in book.items("QQ")] == ["发送没提示"]
