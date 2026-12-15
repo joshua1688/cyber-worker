@@ -66,11 +66,16 @@ def add(ctx, a: dict) -> Done:
                 lambda: sched.delete(job.id) if sched.store.get(job.id) else None)
 
 
+WHOLE = {"type": "boolean", "description": "给的是整条时间规则：没写的时间项都清掉（页面表单用）"}
+
+
 @command("schedule.change", "改定时任务：写要改的那几项（时间的写法同 schedule.add）",
-         params={"properties": {"id": ID, "name": NAME, "say": SAY, **RULE}, "required": ["id"]})
+         params={"properties": {"id": ID, "name": NAME, "say": SAY, **RULE, "whole": WHOLE}, "required": ["id"]})
 def change(ctx, a: dict) -> Done:
     sched, job_id, old = _job(ctx, a)
     rule = _rule(a)
+    if a.get("whole") and rule:
+        rule = {"every": 0, "at": "", "weekday": 0, "days": "", "monthday": 0, "once": "", "between": "", **rule}
     extra = {k: a[k] for k in ("name", "say") if str(a.get(k) or "").strip()}
     if not rule and not extra:
         raise ValueError("写要改成什么：every_minutes / at / weekday / name / say")

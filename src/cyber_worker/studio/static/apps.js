@@ -123,12 +123,15 @@ function refreshIcons() {
   for (const img of document.querySelectorAll(".app-icon")) img.src = `${img.src.split("?")[0]}?v=${Date.now()}`;
 }
 
+// 项目自带的应用固定排最前（pinned 1、2…），你自己的应用在后面再按选的方式排
+const pinOrder = (a) => a.pinned || Infinity;
+
 function overviewHtml() {
   const q = P.appQ.trim().toLowerCase();
   const apps = P.apps
     .filter((a) => !q || a.title.toLowerCase().includes(q) || a.flows.some((m) => m.name.toLowerCase().includes(q)))
-    .sort(P.sort === "name" ? (x, y) => x.title.localeCompare(y.title, "zh")
-      : (x, y) => (y.last_at || "").localeCompare(x.last_at || "") || x.title.localeCompare(y.title, "zh"));
+    .sort((x, y) => pinOrder(x) - pinOrder(y) || (P.sort === "name" ? x.title.localeCompare(y.title, "zh")
+      : (y.last_at || "").localeCompare(x.last_at || "") || x.title.localeCompare(y.title, "zh")));
   const total = P.apps.reduce((n, a) => n + a.flows.length, 0);
   const cards = apps.map((a) => {
     const t = a.today;
@@ -216,7 +219,7 @@ function appHtml(a) {
           ${a.icon_custom ? `<button type="button" class="ctx-item" data-command="app.reset_icon" data-args="${escapeHtml(JSON.stringify({ app: a.platform }))}" role="menuitem">${icon("image")}<span>恢复默认图标</span></button>
           <div class="menu-sep"></div>` : ""}
           <button type="button" class="ctx-item danger" data-command="app.delete" data-args="${escapeHtml(JSON.stringify({ app: a.platform }))}"
-            data-confirm="${escapeHtml(`确认删除 ${a.title} 和它的 ${a.flows.length} 个流程`)}" role="menuitem">${icon("trash")}<span>删除这个应用</span></button>
+            role="menuitem">${icon("trash")}<span>删除这个应用</span></button>
         </span>
       </span>
     </div>

@@ -1,0 +1,235 @@
+/* 视频卡片和查看器：分镜和文字稿、挑视频、找到的片段、整理给你看的、剪辑核对 */
+
+.assist-result.va { align-self: stretch; max-width: none; display: block; white-space: normal; padding: 10px 10px 8px; }  /* 视频分析的结果卡片 */
+.va-h { font-weight: 600; font-size: 13px; }
+.va-h small { display: flex; gap: 4px; min-width: 0; margin-top: 2px; font-weight: 400; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.va-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }  /* 视频名太长就省略：分镜数和时长总是完整显示 */
+.va-num { flex: none; }
+.va-grid { display: block; width: 100%; margin-top: 8px; padding: 0; border: 0; border-radius: 7px; overflow: hidden; background: #000; cursor: zoom-in; }
+.va-grid img { display: block; width: 100%; }
+.va-note { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+.va-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.va-list li { display: grid; grid-template-columns: calc(var(--nd, 2) * .62em + 10px) 1fr; gap: 6px; font-size: 12.5px; line-height: 1.5; }  /* 序号这一列按最大序号的位数加宽：三位数不折行 */
+.va-list li > b { display: inline-grid; place-items: center; height: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; margin-top: 1px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 10.5px; font-weight: 600; }
+.va-list li.re > b { border-style: dashed; color: var(--text-3); font-size: 12px; }  /* 切回之前镜头的段落：不占序号 */
+.va-list li.re em { font-style: normal; color: var(--text-3); }
+.va-list small { margin-right: 6px; color: var(--text-3); font-family: ui-monospace, Menlo, Consolas, monospace; }
+.va-none { color: var(--text-3); }
+/* 网页里找到好几个视频时的勾选列表（下载弹窗、助手聊天里一样） */
+.pk-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 4px 8px 6px; font-size: 12.5px; color: var(--text-2); }
+.pk-h small { flex: none; font-size: 12px; color: var(--text-3); }
+.pk-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pk-row:hover:not(:disabled) { background: var(--hover); }
+.pk-row:disabled { cursor: default; }
+.pk-box { flex: none; display: grid; place-items: center; width: 18px; height: 18px; box-sizing: border-box; border-radius: 5px; border: 1.5px solid var(--border-strong); color: var(--accent-fg); }
+.pk-row.on .pk-box { border-color: var(--accent); background: var(--accent); }
+.pk-box .icon { width: 13px; height: 13px; stroke-width: 3; }
+.pk-thumb { position: relative; flex: none; width: 72px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #000; }
+.pk-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pk-thumb em { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, .72); color: #fff; font-style: normal; font-size: 10.5px; line-height: 15px; font-variant-numeric: tabular-nums; }
+.pk-n { min-width: 0; display: flex; flex-direction: column; }
+.pk-n b { font-size: 13px; font-weight: 600; }
+.pk-n small { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pk-foot { display: flex; align-items: center; gap: 10px; margin-top: 4px; padding: 10px 8px 4px; border-top: 1px solid var(--border); }
+.pk-all { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }  /* 全选：复选框 + 字，点哪个都行 */
+.pk-all.on .pk-box { border-color: var(--accent); background: var(--accent); }
+.pk-all.some .pk-box::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--accent); }  /* 只勾了一部分：一道横线 */
+.assist-result.pk-card { align-self: stretch; max-width: none; display: block; white-space: normal; padding: 8px 6px 6px; }
+.dl-pick { border-top: 1px solid var(--border); padding-top: 6px; }
+/* 模型挑的展示方式（show）：拼图按出场分段 / 列表 / 表格 / 大图 */
+.sh-seg { margin-top: 10px; }
+.sh-seg-h { display: flex; gap: 6px; align-items: baseline; font-size: 12px; margin-bottom: 4px; }
+.sh-seg-h b { font-variant-numeric: tabular-nums; flex: none; }
+.sh-seg-h small { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.sh-strip .va-pic, .sh-list .va-pic, .sh-big .va-pic { aspect-ratio: 16 / 9; border-radius: 5px; }
+.sh-list span.va-pic, .sh-cards span.va-pic { cursor: default; }
+.assist-result.sh { container-type: inline-size; }
+.sh-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 8px; }  /* 大图卡片：不定死几列，窗口多宽放得下几张就几张，每张至少 170 宽才看得清 */
+@container (max-width: 359px) {  /* 一行只放得下一张：改成横着的一行一条（左小图右字） */
+  .sh-cards { grid-template-columns: 1fr; gap: 0; }
+  .sh-cards > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 7px 0; border-top: 1px solid var(--border); }
+  .sh-cards > div:first-child { border-top: 0; padding-top: 0; }
+  .sh-cards > div > .va-pic { grid-row: span 3; }
+  .sh-cards > div > :not(.va-pic) { grid-column: 2; }
+  .sh-cards p { margin-top: 0; }
+}
+.sh-cards .va-pic { width: 100%; aspect-ratio: 16 / 9; }
+.sh-cards .va-no { display: none; }
+.sh-cards b { display: block; margin-top: 5px; font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.sh-cards p { margin: 5px 0 0; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.sh-cards b + p { margin-top: 1px; }
+.sh-table td.pic { width: 72px; padding-right: 10px; }  /* 表格排法的第一列小图 */
+.sh-table td.pic .va-pic { width: 72px; aspect-ratio: 16 / 9; border-radius: 4px; }
+.sh-table td.pic .va-no, .sh-table td.pic .va-tm { display: none; }
+.sh-len { margin-left: 4px; font-weight: 400; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }  /* 没封面时跟在名字后的时长 */
+.sh-table td.n { color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-cards .va-pic .va-tm, .sh-list .va-pic .va-tm { right: 4px; bottom: 4px; }
+.sh-cards small { display: block; color: var(--text-3); font-size: 12px; line-height: 1.4; }  /* 视频封面：只是看，点了没反应 */
+.sh-strip .va-no, .sh-list .va-no { display: none; }
+.sh-strip .va-tm { right: 3px; bottom: 3px; font-size: 9px; line-height: 13px; padding: 0 3px; }
+.sh-list { margin-top: 8px; }
+.sh-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); }
+.sh-row:first-child { border-top: 0; padding-top: 0; }
+.sh-list.plain .sh-row { grid-template-columns: minmax(0, 1fr); }
+.sh-row b { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--accent); }
+.sh-row b.sh-tt, .sh-cards b.sh-tt { display: block; font-size: 13.5px; color: var(--text); }
+.sh-row p { margin: 2px 0 0; line-height: 1.45; }
+.sh-url { display: block; margin-top: 1px; font-size: 11.5px; color: var(--text-3); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-url:hover { color: var(--accent); text-decoration: underline; }  /* 网址：这一行唯一能点的 */
+.sh-table td .sh-url { max-width: 220px; }
+.sh-row small { display: block; margin-top: 2px; color: var(--text-3); line-height: 1.45; }
+.sh-row .va-tm { right: 3px; bottom: 3px; font-size: 9px; line-height: 13px; padding: 0 3px; }
+.sh-tw { margin-top: 8px; overflow-x: auto; }
+.sh-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sh-table th { text-align: left; white-space: nowrap; font-weight: 600; color: var(--text-2); padding: 0 8px 6px 0; border-bottom: 1px solid var(--border-strong); }
+.sh-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.45; }
+.sh-table td.first { color: var(--accent); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-big { margin-top: 8px; }
+.sh-big.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sh-big figure { margin: 0; }
+.sh-big .va-pic { width: 100%; border-radius: 8px; }
+.sh-big.two .va-pic { border-radius: 6px; }
+.sh-big.two .va-no { display: none; }
+.sh-big figcaption { margin-top: 6px; font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.va-hits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }  /* 找到的多：拼图 */
+.va-hits .va-pic { aspect-ratio: 16 / 9; border-radius: 5px; }
+.va-hits .va-no { left: 3px; top: 3px; min-width: 16px; height: 16px; border-radius: 8px; font-size: 10px; line-height: 16px; }
+.va-hits .va-tm { right: 3px; bottom: 3px; font-size: 9px; line-height: 13px; padding: 0 3px; }
+.va-hit { margin-top: 10px; }  /* 找到的片段：图在上，时间段和一句话在下 */
+.va-hit .va-pic { width: 100%; aspect-ratio: 16 / 9; }
+.va-hit-t { margin-top: 6px; font-size: 13px; line-height: 1.5; }
+.va-hit-t b { font-variant-numeric: tabular-nums; }
+.va-hit-said { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--text-2);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }  /* 只露三行：全文点图在查看器里看 */
+.assist-result.va-sum { display: block; white-space: normal; }  /* 视频总结：卡片后面单独一个气泡 */
+.va-sum h4 { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; }
+.va-sum p { margin: 0; font-size: 12.5px; line-height: 1.6; }
+.va-seg { display: grid; grid-template-columns: 76px 1fr; gap: 6px; margin-top: 6px; font-size: 12.5px; line-height: 1.55; }
+.va-seg b { padding-top: 2px; color: var(--text-2); font: 600 11px ui-monospace, Menlo, Consolas, monospace; }
+/* 点开的大图：铺满页面、盖在助手窗和直播窗上面；画面本身不跟主题变（看图要暗底） */
+/* 自动剪辑的结果卡片（聊天里）：剪前 → 剪后、省多少；时间条上每一道是剪过的地方；各类几处；看剪后的 / 核对剪了哪里 */
+.assist-result.ae { align-self: stretch; max-width: none; display: block; white-space: normal; padding: 10px; }
+.ae-h { font-weight: 600; font-size: 13px; }
+.ae-h small { display: block; margin-top: 2px; font-weight: 400; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ae-big { display: flex; align-items: baseline; gap: 8px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.ae-big b { font-size: 20px; font-weight: 700; }
+.ae-big i { font-style: normal; color: var(--text-3); font-size: 14px; }
+.ae-big em { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-style: normal; font-size: 12px; font-weight: 600; }
+.ae-bar { position: relative; height: 10px; margin-top: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.ae-bar span { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; }
+.ae-chips { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 9px; font-size: 12px; color: var(--text-2); }
+.ae-chips span { display: inline-flex; align-items: center; gap: 5px; }
+.ae-chips i { width: 7px; height: 7px; border-radius: 2px; }
+.ae-chips b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+.ae-none { margin: 9px 0 0; font-size: 12px; color: var(--text-3); }
+.ae-btns { display: flex; gap: 8px; margin-top: 11px; }
+.ae-btns button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ae-btns button:hover { background: var(--hover); }
+.ae-btns button.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.ae-btns button.pri:hover { background: var(--accent-hover); }
+.ae-btns .icon { width: 14px; height: 14px; }
+/* 自动剪辑的核对视图：和分镜查看器同一个深色底；左边一个大画面 + 剪后 / 原片切换 + 时间条，右边剪辑点列表 */
+.er-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 0 20px 18px; }
+.er-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.er-seg { align-self: center; }
+.er-seg button:disabled { opacity: .4; cursor: default; }
+.er-stage video { flex: 1; min-height: 0; width: 100%; border-radius: 10px; background: #000; object-fit: contain; }
+.er-tl { position: relative; flex: none; height: 26px; border-radius: 6px; background: rgba(255, 255, 255, .08); cursor: pointer; overflow: hidden; }
+.er-tl span { position: absolute; top: 5px; bottom: 5px; width: 2px; margin-left: -1px; border-radius: 1px; }
+.er-done { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(76, 195, 138, .16); }
+.er-ph { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: #fff; }
+.er-tlx { display: flex; justify-content: space-between; font-size: 11.5px; color: #9aa4ad; font-variant-numeric: tabular-nums; }
+.er-hint { margin: 0; text-align: center; font-size: 12px; color: #9aa4ad; }
+.er-side { min-height: 0; display: flex; flex-direction: column; border-radius: 10px; background: rgba(255, 255, 255, .05); overflow: hidden; }
+.er-filters { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.er-filters button { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .06); color: #b8c0c7; font: inherit; font-size: 12px; cursor: pointer; }
+.er-filters button.on { background: rgba(255, 255, 255, .18); color: #fff; }
+.er-filters i { width: 7px; height: 7px; border-radius: 2px; }
+.er-filters b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.er-rows { flex: 1; min-height: 0; overflow: auto; }
+.er-row { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 4px 10px; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid rgba(255, 255, 255, .06); background: none; color: #e9edf1; font: inherit; text-align: left; cursor: pointer; }
+.er-row:hover { background: rgba(255, 255, 255, .05); }
+.er-row.on { background: rgba(255, 255, 255, .11); }
+.er-row .t { color: #9aa4ad; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.er-row .w { display: flex; gap: 8px; align-items: center; }
+.er-row em { padding: 1px 7px; border-radius: 5px; color: #fff; font-style: normal; font-size: 11.5px; font-weight: 600; }
+.er-row .l { color: #9aa4ad; font-size: 12px; font-variant-numeric: tabular-nums; }
+.er-row .x { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c9d0d6; font-size: 12.5px; }
+.er-row s { color: #ff7a7a; text-decoration-thickness: 1.5px; }
+@media (max-width: 900px) { .er-main { grid-template-columns: 1fr; } .er-side { max-height: 40vh; } }
+.va-lb { position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-direction: column; background: rgba(6, 8, 10, .97); color: #e9edf1; }
+.va-lb-top { height: 56px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 20px; font-size: 14px; }
+.va-lb-top b { font-weight: 600; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.va-lb-top small { color: #9aa4ad; }
+.va-lb-seg { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: rgba(255, 255, 255, .08); }
+.va-lb-seg button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: #b8c0c7; font: inherit; font-size: 13px; cursor: pointer; }
+.va-lb-seg button.on { background: rgba(255, 255, 255, .16); color: #fff; }
+.va-lb-x { margin-left: auto; width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .08); color: #e9edf1; cursor: pointer; }
+.va-lb-x .icon { width: 18px; height: 18px; }
+/* 图片查看器右上角 ⋯：和 ✕ 一样的圆按钮，点开是更多操作（查看器总是深色底，菜单也是深色） */
+.va-lb-more-wrap { position: relative; margin-left: auto; display: flex; }
+.va-lb-more-wrap + .va-lb-x { margin-left: 0; }
+.va-lb-more { width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .08); color: #e9edf1; cursor: pointer; }
+.va-lb-more:hover, .va-lb-more.on { background: rgba(255, 255, 255, .18); }
+.va-lb-more .icon { width: 18px; height: 18px; }
+.va-lb-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 200px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  border-radius: 12px; background: #1c2126; border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.va-lb-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none;
+  color: #e9edf1; font: inherit; font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
+.va-lb-menu button:hover, .va-lb-menu button:focus-visible { background: rgba(255, 255, 255, .08); outline: none; }
+.va-lb-menu .icon { flex: none; width: 16px; height: 16px; color: #9aa4ad; }
+.va-lb-menu kbd { margin-left: auto; padding-left: 16px; border: 0; background: none; color: #8a949c; font: 12px -apple-system, "Segoe UI", sans-serif; }
+.va-lb-menu hr { height: 1px; margin: 4px 6px; border: 0; background: rgba(255, 255, 255, .1); }
+.va-lb-main { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 76px; overflow: auto; }
+.va-lb-shot { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 100%; }
+.va-pic { position: relative; display: block; padding: 0; border: 0; border-radius: 7px; overflow: hidden; background: #000; cursor: pointer; }
+.va-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.va-pic.big { flex: none; cursor: default; border-radius: 10px; }
+.va-pic.big img { width: auto; height: auto; max-width: min(1100px, calc(100vw - 152px)); max-height: calc(100vh - 290px); object-fit: contain; }
+/* 能缩放、拖动的大图（pan-zoom.js）：框贴着画出来的图，放不下就停在可用区域；图按原始像素摆在里面，用 transform 缩放和移动 */
+.va-pic.big:has(.va-zin) { overflow: hidden; touch-action: none; user-select: none; }
+.va-pic.big.wait { visibility: hidden; }
+.va-pic.big.pan { cursor: grab; }
+.va-pic.big.drag { cursor: grabbing; }
+.va-pic.big .va-zin { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.va-pic.big .va-zin img { max-width: none; max-height: none; object-fit: fill; }
+.va-zpct { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 0 10px; border-radius: 11px; background: rgba(0, 0, 0, .62); color: #fff; font: 600 12px/22px -apple-system, "Segoe UI", sans-serif; opacity: 0; transition: opacity .25s; pointer-events: none; }
+.va-zpct.on { opacity: 1; }
+/* 角标和网格图里的一样（grid_image._labels）：序号是白色胶囊 + 柔和阴影 + 深色粗体字，一位数是正圆；时间是深色小圆角矩形 + 白色粗体字 */
+.va-no { position: absolute; left: 6px; top: 6px; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: rgba(255, 255, 255, .7); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); color: rgba(20, 20, 22, .85); font: 700 11.5px/20px Arial, Helvetica, sans-serif; text-align: center; }
+.va-tm { position: absolute; right: 6px; bottom: 6px; padding: 0 5px; border-radius: 4px; background: rgba(0, 0, 0, .78); color: #fff; font: 700 11px/17px Arial, Helvetica, sans-serif; }
+.va-pic.big .va-no { left: 10px; top: 10px; min-width: 26px; height: 26px; border-radius: 13px; font-size: 14px; line-height: 26px; }
+.va-pic.big .va-tm { right: 10px; bottom: 10px; font-size: 13px; line-height: 21px; padding: 0 7px; }
+/* 这段说的话：固定三行高，多的在里面滚动，底部淡出提示还有；图片每个分镜都一样大，翻页不跳 */
+.va-lb-say { flex: none; width: min(820px, 100%); height: 4.8em; overflow-y: auto; font-size: 17px; line-height: 1.6; text-align: center; overscroll-behavior: contain; }
+.va-lb-say.more { -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent); mask-image: linear-gradient(180deg, #000 70%, transparent); }
+.va-lb-say .va-none { color: #8a949c; }
+.va-lb-arrow { position: absolute; top: 50%; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .1); color: #e9edf1; cursor: pointer; transform: translateY(-50%); }
+.va-lb-arrow.l { left: 16px; } .va-lb-arrow.r { right: 16px; }
+.va-lb-arrow .icon { width: 22px; height: 22px; transform: rotate(90deg); }
+.va-lb-arrow.r .icon { transform: rotate(-90deg); }
+.va-lb-arrow:disabled { opacity: .25; cursor: default; }
+.va-lb-strip { flex: none; display: flex; gap: 8px; padding: 14px 20px 18px; overflow-x: auto; justify-content: safe center; }
+.va-lb-strip .va-pic { flex: none; width: 120px; height: 68px; border-radius: 6px; opacity: .55; outline: 2px solid transparent; outline-offset: -2px; }
+.va-lb-strip .va-pic:hover { opacity: .85; }
+.va-lb-strip .va-pic.on { opacity: 1; outline-color: var(--accent); }
+.va-lb-grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; width: min(1180px, 100%); margin: auto 0; }
+.va-lb-grid .va-pic { aspect-ratio: 16 / 9; }
+.va-lb-grid .va-pic:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
+.va-pic.no-pic { background: none; cursor: default; }
+/* 视频分析：一个镜头里几个人说的话，换人另起一行 */
+.va-turn { display: block; }
+.va-who { font-weight: 600; margin-right: 6px; color: var(--text-2); font-size: .92em; }
+.va-mood { font-style: normal; font-size: .85em; color: var(--text-3); margin-right: 6px; }
+/* 聊天卡片里下载的视频：整行能点，悬停整行变浅、封面上出播放键，点了在视频页放 */
+.sh-hit { position: relative; isolation: isolate; cursor: pointer; outline: none; }
+.sh-hit::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 8px; background: var(--hover); opacity: 0; transition: opacity .15s; pointer-events: none; }  /* 底色单独一层带圆角：行之间的分隔线保持直的 */
+.sh-hit:hover::before, .sh-hit:focus-visible::before { opacity: 1; }
+.sh-hit:focus-visible::before { box-shadow: inset 0 0 0 2px var(--accent); }
+.sh-list .sh-hit, .sh-cards > .sh-hit { margin: 0 -6px; padding-left: 6px; padding-right: 6px; }
+.sh-list .sh-hit:first-child { padding-top: 7px; }
+.sh-hit span.va-pic { cursor: pointer; }
+.sh-play .sh-play-ic { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.sh-play .sh-play-ic svg { width: 13px; height: 13px; fill: currentColor; stroke: none; }  /* 图标本身已往右偏一点（三角形看着才正），不再另加边距 */
+.sh-hit:hover .sh-play-ic, .sh-hit:focus-visible .sh-play-ic { opacity: 1; }

@@ -1,0 +1,27 @@
+/* 助手窗：思考链（一步步做了什么、进度饼） */
+
+.assist-steps { margin-top: 8px; display: grid; }
+/* 规划链：一条连续的细灰线穿过各步，状态图标压在线上；颜色只留给状态 */
+.assist-node { position: relative; padding: 0 0 15px 24px; color: var(--text-2); }
+.assist-node:last-child { padding-bottom: 0; }
+.assist-node::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; width: 1.5px; background: var(--border-strong); }
+.assist-node:first-child::before { top: 9px; }
+.assist-node:last-child::before { bottom: auto; height: 9px; }
+.assist-node:only-child::before { display: none; }
+.assist-step { display: flex; align-items: center; gap: 8px; line-height: 18px; }
+.assist-step .mark { position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; display: grid; place-items: center; background: var(--surface); color: var(--accent); font-size: 11px; line-height: 1; }
+.assist-step .mark .assist-spin { width: 12px; height: 12px; }
+.assist-node.now { color: var(--text); }
+.assist-node.bad { color: var(--danger); }
+.assist-node.bad .mark { color: var(--danger); font-weight: 700; }
+.assist-node.stopped .mark { color: var(--text-3); font-size: 8px; }
+.assist-step small { margin-left: auto; flex: none; align-self: flex-start; white-space: nowrap; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }  /* 秒数不折行：步骤名长时自己折，秒数贴在第一行右边 */
+.assist-think { margin: 2px 0 0; color: var(--text-3); font-size: 12px; line-height: 17px; }
+.assist-result { flex: none; align-self: flex-start; max-width: 86%; box-sizing: border-box; display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 10px 12px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--border); overflow-wrap: anywhere; white-space: pre-wrap; }
+.assist-result.bub { display: block; max-width: 80%; padding: 8px 13px; line-height: 1.55; border: 0; border-radius: 18px; background: color-mix(in srgb, var(--surface-2) 70%, var(--text) 9%); color: var(--text); }  /* 它说的：灰色、靠左、左下角收尖；你说的是绿色、靠右 */
+.assist-result.stopped { align-self: stretch; max-width: none; border-radius: 10px; background: none; border: 1px dashed var(--border-strong); color: var(--text-2); }  /* 出错、停下的说明：整行提示，不像一句聊天 */
+.assist-step .mark:has(.assist-pie) { width: 16px; height: 16px; left: 1px; top: 1px; }  /* 后台任务的进度饼图 */
+.assist-pie { display: block; width: 16px; height: 16px; transform: rotate(-90deg); }
+.assist-pie .tr { fill: color-mix(in srgb, var(--text) 10%, transparent); stroke: color-mix(in srgb, var(--text) 30%, transparent); stroke-width: 1; }
+.assist-pie .ar { fill: none; stroke: var(--accent); stroke-width: 7; }
+.assist-pct { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }

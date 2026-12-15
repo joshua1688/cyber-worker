@@ -23,6 +23,8 @@ FIELDS = {
     "record_chime": ("studio", "record_chime"),
     "assistant_sounds": ("studio", "assistant_sounds"),
     "run_chime": ("studio", "run_chime"),
+    "open_browser": ("studio", "open_browser"),
+    "update_check": ("studio", "update_check"),
     "pause_on_user_input": ("executor", "pause_on_user_input"),
     "resume_after_idle_sec": ("executor", "resume_after_idle_sec"),
     "audit_keep_days": ("audit", "keep_days"),
@@ -32,6 +34,8 @@ FIELDS = {
     "debug_mode": ("studio", "debug_mode"),
     "recording_enabled": ("recording", "enabled"),
     "recording_max_gb": ("recording", "max_gb"),
+    "login_lan_https": ("login", "lan_https"),
+    "login_secrets_in_chat": ("login", "secrets_in_chat"),
 }
 
 
@@ -44,6 +48,8 @@ class SettingsPatch(BaseModel):
     record_chime: bool | None = None
     assistant_sounds: bool | None = None
     run_chime: bool | None = None
+    open_browser: bool | None = None
+    update_check: bool | None = None
     pause_on_user_input: bool | None = None
     resume_after_idle_sec: float | None = Field(None, ge=0, le=3600)
     audit_keep_days: int | None = Field(None, ge=1, le=3650)
@@ -53,9 +59,11 @@ class SettingsPatch(BaseModel):
     debug_mode: bool | None = None
     recording_enabled: bool | None = None
     recording_max_gb: float | None = Field(None, ge=1, le=2000)
+    login_lan_https: bool | None = None
+    login_secrets_in_chat: bool | None = None
 
 
-def _version() -> str:
+def version_now() -> str:
     try:
         return version("cyber-worker")
     except PackageNotFoundError:
@@ -71,7 +79,8 @@ def payload(st) -> dict:
     path = st.app.config_path
     data["config_path"] = str(path.resolve()) if path else None
     data["user_data"] = str(st.user_data)
-    data["version"] = _version()
+    data["version"] = version_now()
+    data["update"] = getattr(st, "update", None)  # 查到的新版本（updates.Release），没有 None
     return data
 
 
@@ -109,6 +118,10 @@ def apply(st, values: dict) -> dict:
         live.recording = recording_of(st.app)
         if not live.keep_display:
             live.release()  # 关掉保留：留着的虚拟显示器现在就关
+    return publish(st)
+
+
+def publish(st) -> dict:
     data = payload(st)
     st.hub.publish({"type": "settings", **data})  # 另一个标签页也跟着换
     return data

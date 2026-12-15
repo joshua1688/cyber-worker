@@ -1,0 +1,31 @@
+/* 月历（审计页选日期、定时任务选哪天共用，calendar.js 出的 HTML）：弹出层 .day-cal，翻月箭头 .day-arrow */
+.day-arrow {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px;
+  background: none; color: var(--text-2); cursor: pointer;
+}
+.day-step .day-arrow { width: 26px; height: 100%; }
+.day-arrow .icon { width: 14px; height: 14px; transform: rotate(90deg); }
+.day-arrow.next .icon { transform: rotate(-90deg); }
+.day-arrow:hover:not(:disabled) { color: var(--text); }
+.day-arrow:disabled { color: var(--text-3); opacity: .4; cursor: default; }
+.day-cal { left: 0; width: 292px; max-height: none; padding: 12px; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 10px; font-size: 13px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.cal-week { padding-bottom: 4px; font-size: 11px; color: var(--text-3); text-align: center; }
+.cal-day {
+  position: relative; display: flex; align-items: center; justify-content: center; height: 36px; padding: 0;
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text-3); font: inherit; font-size: 12px;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.cal-day i { position: absolute; left: 50%; bottom: 4px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; }  /* 贴底单放：数字始终在格子正中 */
+.cal-day.has { color: var(--text); }
+.cal-day.has i { background: var(--accent); }
+.cal-day.bad i { background: var(--danger); }
+.cal-day:hover:not(:disabled) { background: var(--hover); }
+.cal-day:disabled { opacity: .45; cursor: default; }
+.cal-day.today { border-color: var(--border-strong); }
+.cal-day.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.cal-legend { display: flex; gap: 12px; padding: 10px 2px 0; font-size: 11px; color: var(--text-3); }
+.cal-legend i { display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; vertical-align: 1px; }
+.cal-legend i.has { background: var(--accent); }
+.cal-legend i.bad { background: var(--danger); }

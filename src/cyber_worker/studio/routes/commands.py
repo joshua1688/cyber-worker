@@ -34,7 +34,9 @@ def run(body: RunBody, request: Request):
         got = reg.run(body.id, body.args, clicked=True)
     except ValueError as e:
         raise HTTPException(409, str(e)) from e
-    return {"say": got["say"], **({"data": got["data"]} if got.get("data") else {})}
+    card = got.get("card") or {}
+    return {"say": got["say"], **({"data": got["data"]} if got.get("data") else {}),
+            **({"undo": card["id"]} if card.get("undo") else {})}
 
 
 @router.get("")

@@ -1,11 +1,12 @@
 // 电脑磁盘快没了：头像冒个气泡，点气泡去视频页挑几个删。一次快满只说一次（磁盘不紧张了再重新算）；
 // 视频页自己顶上有提示，那里不冒；窗口开着、正在干活时等下一次再看。
-import { S, SCENE, active, fab } from "./shell.js";
+import { active, face, S, SCENE } from "./core.js";
+import { fab } from "./dom.js";
 
 const SAID = "cw.diskSaid";
 const CHECK_MS = 10 * 60 * 1000;
 const FIRST_MS = 4000;  // 进页面先让打招呼说完
-const gb = (b) => `${(b / (1 << 30)).toFixed(b < 1 << 30 ? 1 : 0)}\u00a0GB`;  // 气泡一个字一个字排，普通空格会塌掉
+const gb = (b) => fileSize(b).replace(" ", "\u00a0");  // 气泡一个字一个字排，普通空格会塌掉
 
 async function check() {
   if (document.hidden) return;

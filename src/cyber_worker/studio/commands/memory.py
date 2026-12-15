@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime
 
-from cyber_worker.studio.commands import Done, command, state
+from cyber_worker.studio.commands import Done, command, route, state
 
 
 def store_of(ctx):
@@ -54,6 +54,26 @@ def _memory_call(fn, *args) -> Done:
     return Done([], "改好了", data=route(fn, *args) or {})
 
 
+def _kept(ctx, *pairs) -> list:
+    """删之前把这几份记录（store, key）原样存一份。"""
+    return [(store, key, store.load(key)) for store, key in pairs if store is not None]
+
+
+def _put_back(ctx, kept: list) -> None:
+    for store, key, items in kept:
+        if items:
+            store.save(items, key)
+        else:
+            store.delete(key)
+    ctx.st.hub.publish({"type": "memory"})  # 记忆窗跟着重画
+
+
+def _deleted(ctx, fn, args: tuple, kept: list, say: str) -> Done:
+    """删一处记忆，提示里能撤销。"""
+    got = _memory_call(fn, *args)
+    return Done([{"label": say, "before": "", "after": ""}], say, lambda: _put_back(ctx, kept), data=got.data)
+
+
 INDEX = {"type": "integer", "description": "第几条（页面上用的）"}
 PROGRAM = {"type": "string", "description": "哪个应用（程序名）"}
 THING = {"type": "string", "description": "画面上那样东西的编号"}
@@ -63,35 +83,24 @@ THING = {"type": "string", "description": "画面上那样东西的编号"}
          params={"properties": {"i": INDEX}, "required": ["i"]})
 def delete_fact(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
-    return _memory_call(memory.forget, a["i"], ctx.request)
+    store = ctx.st.app.memory_store
+    return _deleted(ctx, memory.forget, (a["i"], ctx.request), _kept(ctx, (store, "")), "删掉了这一条")
 
 
 @command("lesson.delete", "删掉学会的一条本事（按位置，页面上用）", risk="delete", agent=False,
          params={"properties": {"program": PROGRAM, "i": INDEX}, "required": ["program", "i"]})
 def delete_lesson(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
-    return _memory_call(memory.unlearn, a["program"], a["i"], ctx.request)
-
-
-@command("lesson.keep", "新学到、等你定的一条本事：留下（写进这一类软件的经验）", agent=False, params={
-    "properties": {"category": {"type": "string", "description": "哪一类软件"}, "i": INDEX}, "required": ["category", "i"]})
-def keep_lesson(ctx, a: dict) -> Done:
-    from cyber_worker.studio.routes import memory
-    return _memory_call(memory.keep, a["category"], a["i"], ctx.request)
-
-
-@command("lesson.reject", "新学到、等你定的一条本事：不要", agent=False, params={
-    "properties": {"category": {"type": "string", "description": "哪一类软件"}, "i": INDEX}, "required": ["category", "i"]})
-def reject_lesson(ctx, a: dict) -> Done:
-    from cyber_worker.studio.routes import memory
-    return _memory_call(memory.reject, a["category"], a["i"], ctx.request)
+    kept = _kept(ctx, (ctx.st.app.lesson_store, a["program"]))
+    return _deleted(ctx, memory.unlearn, (a["program"], a["i"], ctx.request), kept, "删掉了这一条")
 
 
 @command("thing.delete", "删掉记着的画面上的一样东西", risk="delete", agent=False,
          params={"properties": {"program": PROGRAM, "id": THING}, "required": ["program", "id"]})
 def delete_thing(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
-    return _memory_call(memory.drop_thing, a["program"], a["id"], ctx.request)
+    kept = _kept(ctx, (ctx.st.app.thing_store, a["program"]))
+    return _deleted(ctx, memory.drop_thing, (a["program"], a["id"], ctx.request), kept, "删掉了这一样")
 
 
 @command("thing.kind", "改画面上一样东西的类别（奖励 / 障碍 / 危险 / 敌人 / 没用的）；你改的说了算", agent=False, params={
@@ -115,4 +124,67 @@ def split_thing(ctx, a: dict) -> Done:
                  "required": ["program"]})
 def forget_app(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
-    return _memory_call(memory.forget_app, a["program"], ctx.request)
+    app, program = ctx.st.app, a["program"]
+    kept = _kept(ctx, (app.lesson_store, program), (app.thing_store, program), (app.rule_store, program),
+                 (app.class_store, program))
+    moved = memory.drop_app(program, ctx.request)
+
+    def undo() -> None:
+        if moved is not None:  # 游戏攒下的经历文件从回收站挪回来
+            trash, know = moved
+            know.mkdir(parents=True, exist_ok=True)
+            for f in trash.iterdir():
+                f.rename(know / f.name)
+            trash.rmdir()
+        _put_back(ctx, kept)
+    return Done([{"label": "删掉应用的记忆", "before": program, "after": ""}], f"删掉了「{program}」的记忆", undo,
+                data=memory.everything(ctx.request))
+
+
+RULE = {"type": "string", "description": "哪一条规则的 key（goal、kinds、move_keys…，app_query rules 里有）"}
+
+
+@state("rules", "每个游戏的规则")
+def show_rules(ctx) -> str:
+    from cyber_worker.engine.rulebook import RuleBook
+    store = ctx.st.app.rule_store
+    if store is None:
+        return "还没有游戏规则"
+    book, lines = RuleBook(store), []
+    for p in book.programs():
+        lines.append(f"{p}：")
+        for e in book.entries(p):
+            v = e["value"]
+            if e["type"] == "choices":
+                v = "开着 " + "、".join(o["name"] for o in v if o.get("on")) + "；关着 " + \
+                    ("、".join(o["name"] for o in v if not o.get("on")) or "没有")
+            lines.append(f"- {e['key']}（{e['label']}）：{v}")
+    return "\n".join(lines) or "还没有游戏规则"
+
+
+def _rules_change(ctx, program: str, key: str, edit) -> Done:
+    from cyber_worker.studio.routes import game_rules, memory
+    before = route(game_rules.change, ctx.request, program, key, edit)
+    after: dict = next((e for e in (memory.everything(ctx.request).get("rules") or {}).get(program, []) if e["key"] == key), {})
+    show = lambda e: e.get("value") if e.get("type") != "choices" else "、".join(o["name"] for o in e["value"] if o.get("on"))  # noqa: E731
+    return Done([{"label": f"{program} · {before.get('label', key)}", "before": str(show(before)), "after": str(show(after))}],
+                "规则改好了，以后照这个玩", lambda: game_rules.restore(ctx.request, program, before),
+                data=memory.everything(ctx.request))
+
+
+@command("rule.set", "改一个游戏的一条规则（一句话、一个数、开关、按键）；你改的说了算，程序不会改回去", params={
+    "properties": {"program": PROGRAM, "key": RULE,
+                   "value": {"description": "新的值：一句话 / 数 / true、false / 按键（空格隔开，如「↑ ↓ ← →」）"}},
+    "required": ["program", "key", "value"]})
+def rule_set(ctx, a: dict) -> Done:
+    from cyber_worker.studio.routes.game_rules import RuleEdit
+    return _rules_change(ctx, a["program"], a["key"], RuleEdit(value=a["value"]))
+
+
+@command("rule.option", "打开或关掉一个游戏规则里的一个选项（比如斗地主能不能出「三带二」）", params={
+    "properties": {"program": PROGRAM, "key": RULE, "option": {"type": "string", "description": "选项的名字"},
+                   "on": {"type": "boolean", "description": "true 打开，false 关掉"}},
+    "required": ["program", "key", "option", "on"]})
+def rule_option(ctx, a: dict) -> Done:
+    from cyber_worker.studio.routes.game_rules import RuleEdit
+    return _rules_change(ctx, a["program"], a["key"], RuleEdit(option=a["option"], on=bool(a["on"])))

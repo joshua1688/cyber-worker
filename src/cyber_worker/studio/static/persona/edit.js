@@ -1,18 +1,20 @@
-// 人格页：就地改字、换形象、上传、拖动作息时间条
+// 人格页：就地改字、换形象、上传形象、拖动作息时间条，设定窗里的改动
 "use strict";
 
-// 输入时不能重画输入框，否则拼音会被打断、打不了中文。只更新下面的结果
-function refreshPaste() {
-  const a = analyze(S.wiz.paste);
-  document.querySelector(".pn-found").innerHTML = `<span>看出来了</span>${a.found.map((t) => `<b>${esc(t)}</b>`).join("") || "<em>贴几句就有</em>"}`;
-  document.querySelector("[data-wiz-done]").disabled = !a.lines;
-}
-MAIN.addEventListener("compositionend", (e) => {
-  if (e.target.id !== "wiz-paste") return;
-  S.wiz.paste = e.target.value;
-  saveDraft();
-  refreshPaste();
+// 设定窗里点的（个性格子、加减列表、性别年龄）：页面上就地改、马上存（和以前一样，不走后台写修炼记录）
+Commands.on("persona.stat", ({ field, value, delta }) => {
+  update((p) => { p[field] = Math.max(1, Math.min(10, value ?? (p[field] ?? 5) + (delta || 0))); });
+  return "";
 });
+Commands.on("persona.add", ({ field, value }) => {
+  update((p) => { const l = p[field] || (p[field] = []); if (!l.includes(value)) l.push(value); });
+  return "";
+});
+Commands.on("persona.remove", ({ field, value }) => {
+  update((p) => { p[field] = (p[field] || []).filter((x) => x !== value); });
+  return "";
+});
+Commands.on("persona.who", ({ field, value }) => { update((p) => { p[field] = value; }); return ""; });
 MAIN.addEventListener("input", (e) => {
   const t = e.target;
   if (S.wiz) queueMicrotask(saveDraft);
@@ -21,22 +23,6 @@ MAIN.addEventListener("input", (e) => {
   else if (t.id === "wiz-people") S.wiz.people = t.value;
   else if (t.id === "wiz-paste") { S.wiz.paste = t.value; if (!e.isComposing) refreshPaste(); }
 });
-function commitWizAdd(input) {
-  const w = S.wiz, key = input.dataset.key, v = input.value.trim();
-  w.adding = null;
-  if (v && !w[key].includes(v)) {
-    w[key] = [...w[key], v];
-    w.quip = react(w, key === "likes" ? QUIPS.customLike : QUIPS.customLimit, v);
-  }
-  renderWizard();
-}
-// 新手测试这一步没有「取消」：传过图就多一个「取消上传」，回到传图之前选的形象
-function undoUpload() {
-  S.wiz.portrait = S.wiz.portraitBefore || null;
-  S.wiz.portraitBefore = null;
-  S.wiz.quip = "";
-  renderWizard();
-}
 // 换形象的框：选了马上看到效果，点「取消」、按 Esc 或点框外面，回到打开时的形象
 function dropPortraitChange() {
   if (S.dialog === "portrait" && S.portraitOpen) {
@@ -118,28 +104,6 @@ MAIN.addEventListener("focusout", (e) => {
     else { S.memEdit = null; render(); }
   }
 });
-function thingStep(d) {  // 大图里左右翻，到头了从另一头接上
-  const x = (S.mem?.things || []).find((t) => t.program === S.thingView.program && t.id === S.thingView.id);
-  const n = x?.looks?.length || 1;
-  S.thingView.i = (S.thingView.i + d + n) % n; render();
-}
-document.addEventListener("keydown", (e) => {
-  if (S.thingView && S.dialog === "memory") {  // 看大图时：Esc 先关大图，← → 翻
-    if (e.key === "Escape") { S.thingView = null; render(); return; }
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); thingStep(e.key === "ArrowLeft" ? -1 : 1); return; }
-  }
-  if (e.key === "Escape" && S.dialog === "memory" && S.memMenu) { S.memMenu = null; render(); return; }  // 先收起「⋯」菜单
-  if (e.key === "Escape" && S.dialog === "memory" && (S.memEdit || e.target.id === "mem-input")) {  // 先收起菜单 / 取消新增、改字，再按一次才关窗
-    S.memEdit = null; S.memAdding = false; render(); return;
-  }
-  if (e.key === "Escape" && S.dialog) { dropPortraitChange(); S.dialog = null; S.movePick = null; render(); }
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".pn-move[role=button], .pn-ladder")) { e.preventDefault(); e.target.click(); }
-  else if (e.key === "Escape" && S.logOpen) { S.logOpen = false; render(); }
-});
-// 点别处收起最近修炼
-document.addEventListener("click", (e) => {
-  if (S.logOpen && !S.dialog && clickedOutside(e, ".pn-side, [data-log]")) { S.logOpen = false; render(); }
-});
 // 拖动时间条选时段
 let drag = null;
 MAIN.addEventListener("pointerdown", (e) => {
@@ -184,13 +148,3 @@ MAIN.addEventListener("change", (e) => {
   img.onerror = () => toast("这个文件打不开：换一张 PNG 或 JPG 图片", true);
   img.src = URL.createObjectURL(e.target.files[0]);
 });
-
-function startTour() {
-  Tour.start([
-    { el: ".pn-stage", title: "这是你的角色", body: "点形象可以换图，点名字可以改名字。进度条走满就能突破到下一个境界。" },
-    { el: ".pn-ladder", title: "境界", body: "修为涨够就突破，每个境界解锁一招，点这里看。招式只是样子不同，能做的事不变。" },
-    { el: ".pn-badge", title: "最近修炼", body: "点开看它最近学到了什么。你审核得越多，它学得越多。" },
-    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。「记忆」里是它记得的你和它学会的本事，解锁的招式也在这里换。" },
-  ], "cw.tour.persona", () => render());
-}
-

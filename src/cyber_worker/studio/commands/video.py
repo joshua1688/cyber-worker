@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from cyber_worker.engine import fuzzy
+from cyber_worker.engine.units import file_size
 from cyber_worker.flow.media import library
 from cyber_worker.studio.commands import Done, command, page_command, route, state
 
@@ -22,7 +24,8 @@ def named(ctx, name: str | None, vid: str = ""):
     found = videos(ctx)
     hits = [v for v in found if v.stem == name] or [v for v in found if name and name in v.stem]
     if not hits:
-        raise ValueError(f"没有叫「{name}」的视频（先查 videos）")
+        near = fuzzy.hint(name, fuzzy.rank(name, [v.stem for v in found], limit=3))
+        raise ValueError(f"没有叫「{name}」的视频" + (f"。{near}" if near else "（先查 videos）"))
     if len(hits) > 1:
         raise ValueError("有好几个对得上：" + "、".join(f"「{v.stem}」" for v in hits[:5]) + "，先 ask_user 问是哪一个")
     return hits[0]
@@ -60,7 +63,7 @@ def summary_of(folder) -> str:
 
 @state("videos", "下载的视频")
 def show(ctx) -> str:
-    lines = [f"- {v.stem}（{round(v.stat().st_size / 1048576)} MB" + length_of(v.parent)
+    lines = [f"- {v.stem}（{file_size(v.stat().st_size)}" + length_of(v.parent)
              + (f"，做过视频分析（{shots_of(v.parent)} 个分镜）：video_find 的 video 写这个名字就行"
                 if (v.parent / "brief.json").exists() else "")
              + ("，还没有总结：问讲了什么就用 video_brief，它只补写总结（十几秒），不重新分析"
@@ -156,8 +159,7 @@ def series(ctx, a: dict) -> Done:
 def delete(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes.videos import remove_video
     video = named(ctx, a.get("name"), a.get("id", ""))
-    folder = video.parent
-    binned = remove_video(video)
+    binned, folder = remove_video(video)
     changed(ctx)
 
     def undo() -> None:  # 从废纸篓挪回视频库

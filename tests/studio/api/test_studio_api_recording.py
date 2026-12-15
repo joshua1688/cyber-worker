@@ -870,11 +870,18 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
     video.with_suffix(".json").write_text(_json.dumps({"game": "贪吃蛇", "round": 2, "score": 45, "seconds": 2.0,
                                                        "started": "2026-11-15T14:18:05", "marks": [{"t": 1.0, "kind": "got"}]}))
     cv2.imwrite(str(video.with_suffix(".jpg")), np.zeros((30, 48, 3), np.uint8))
+    task = root / "打开微信-101500.mp4"  # 任务录像：game 是截短的任务名，不出筛选标签
+    task.write_bytes(video.read_bytes())
+    task.with_suffix(".json").write_text(_json.dumps({"game": "打开微信", "round": None, "title": "打开微信看看",
+                                                      "started": "2026-11-15T10:15:00"}))
 
     r = client.get("/api/recordings").json()
     it = r["items"][0]
     assert r["max_bytes"] == int(client.app.state.studio.app.config.recording.max_gb * (1 << 30))  # 录像那栏的条
-    assert r["games"] == ["贪吃蛇"] and it["round"] == 2 and it["score"] == 45 and it["thumb"] and it["marks"][0]["kind"] == "got"
+    assert len(r["items"]) == 2 and r["games"] == ["贪吃蛇"] and r["tags"] == [{"name": "贪吃蛇", "n": 1}]  # 任务录像没归类不出
+    task.unlink()
+    task.with_suffix(".json").unlink()
+    assert it["round"] == 2 and it["score"] == 45 and it["thumb"] and it["marks"][0]["kind"] == "got"
     assert client.get(f"/api/recordings/video/{it['id']}").headers["content-type"] == "video/mp4"
     assert client.get(f"/api/recordings/thumb/{it['id']}").status_code == 200
     assert client.get("/api/recordings/video/../../config.toml").status_code == 404
@@ -895,6 +902,11 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
     assert client.post("/api/recordings/reveal-file", json={"path": out["path"]}).status_code == 200 and shown
     assert client.post("/api/recordings/reveal-file", json={"path": str(video)}).status_code == 404
 
+    r = client.post("/api/commands/run", json={"id": "recording.delete", "args": {"id": it["id"]}}).json()
+    assert client.get("/api/recordings").json()["items"] == [] and not video.exists()
+    client.post("/api/commands/run", json={"id": "action.undo", "args": {"id": r["undo"]}})  # 删错了：撤销
+    assert video.exists() and video.with_suffix(".trace.json").exists()
+    assert [x["id"] for x in client.get("/api/recordings").json()["items"]] == [it["id"]]
     assert client.delete(f"/api/recordings/{it['id']}").json()["ok"]
     assert client.get("/api/recordings").json()["items"] == [] and not video.with_suffix(".jpg").exists()
     assert not video.with_suffix(".trace.json").exists() and not video.with_suffix(".prompts.json.gz").exists()

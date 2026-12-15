@@ -178,3 +178,15 @@ tr:has(.armed) .when, .pn-ab-r:has(.armed) .when { display: none; }
 .pn-ab-empty p { margin: 0 0 6px; font-size: 13px; line-height: 1.8; }
 @media (max-width: 1220px) { .pn-mem-wrap { grid-template-columns: 170px minmax(0, 1fr); } .pn-mt .c-d { width: 104px; } }
 @media (max-width: 760px) { .pn-mem-wrap { grid-template-columns: minmax(0, 1fr); } .pn-ms { max-height: 160px; border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; } }
+/* 游戏的「规则」一组：一排能开关的选项、按键、开关、加减框 */
+.pn-mt td.pn-rule-v { white-space: normal; overflow: visible; cursor: default; }
+.pn-mt td.pn-rule-v[data-mem-cell] { cursor: pointer; }
+.pn-rule-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pn-rule-chip { display: inline-flex; align-items: center; justify-content: center; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid transparent;
+  background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 500; }
+button.pn-rule-chip { cursor: pointer; }
+.pn-rule-chip.off { background: none; color: var(--text-3); border: 1px dashed var(--border-strong); text-decoration: line-through; }
+button.pn-rule-chip:hover { border-color: var(--accent); }
+.pn-rule-chip.key { min-width: 26px; padding: 0 8px; font-weight: 600; }
+.pn-rule-sw, .pn-rule-num { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.pn-rule-num input { width: 44px; }

@@ -37,7 +37,7 @@
   function wrap(input) {
     if (input.parentElement?.classList.contains("stepper")) return;
     const box = document.createElement("span");
-    box.className = "stepper" + (input.classList.contains("ctl-input") ? " in-text" : "");
+    box.className = "stepper";
     input.before(box);
     box.append(button(-1), input, button(1));
     input.classList.add("stepper-in");

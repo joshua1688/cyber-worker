@@ -75,7 +75,12 @@ def _item(video: Path) -> dict:
 def list_videos(request: Request):
     root = root_of(request)
     # 只列下完、检查过的（有 info.json）：正在下的还在下载队列里
-    items = [_item(v) for v in library.videos(root)]
+    items = []
+    for v in library.videos(root):
+        try:
+            items.append(_item(v))
+        except FileNotFoundError:  # 列的同时正被删掉 / 挪走（删除、改名、撤销）：这一条跳过
+            continue
     items.sort(key=lambda x: x["at"], reverse=True)
     return {"items": items, "queue": queue_of(request).snapshot()}
 
@@ -222,10 +227,12 @@ def delete(request: Request, name: str):
     return {"ok": True}
 
 
-def remove_video(video: Path) -> Path | None:
-    """删一个下载的视频和它的一切（页面的删除、助手的 video.delete 都走这里）：整个文件夹挪进废纸篓。
-    返回它在废纸篓里的位置（撤销用；没有废纸篓、直接删了 = None）。"""
-    return library.trash(video.parent)
+def remove_video(video: Path) -> tuple[Path | None, Path]:
+    """删一个下载的视频和它的一切（页面的删除、助手的 video.delete 都走这里）：整个文件夹挪进废纸篓；
+    剧集里的最后一集连空了的剧集文件夹一起。返回（它在废纸篓里的位置，原来的位置），撤销用；
+    没有废纸篓、直接删了 = (None, 原来的位置)。"""
+    folder = library.holder_of(video)
+    return library.trash(folder), folder
 
 
 class RevealBody(BaseModel):

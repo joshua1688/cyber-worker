@@ -78,7 +78,7 @@ def test_assistant_changes_persona_and_undo_puts_back_only_that(client):
     client.put("/api/persona", json={"persona": PERSONA})
     reg = client.app.state.studio.actions
     got = reg.run("persona.stat", {"field": "temper", "delta": -6})
-    assert got["card"]["rows"] == [{"label": "脾气", "before": "暴躁", "after": "温和"}]
+    assert got["card"]["rows"] == [{"label": "脾气", "before": "反骨", "after": "温和"}]
     assert got["card"]["title"] == "人格改了" and got["card"]["icon"] == "mask"   # 标题、图标说的是改了什么
     reg.run("persona.add", {"field": "noPeople", "value": "张三"})
     p = client.get("/api/persona").json()["persona"]
@@ -89,7 +89,7 @@ def test_assistant_changes_persona_and_undo_puts_back_only_that(client):
     p = client.get("/api/persona").json()["persona"]
     assert p["temper"] == 9 and p["noPeople"] == ["张三"]           # 只撤了脾气那一下
     assert client.post(f"/api/actions/undo/{got['card']['id']}").status_code == 404
-    assert "脾气 暴躁（9/10）" in reg.query("persona")
+    assert "脾气 反骨（9/10）" in reg.query("persona")
     with pytest.raises(ValueError, match="field 只能是"):
         reg.run("persona.stat", {"field": "mood", "delta": 1})
 
@@ -242,6 +242,8 @@ def test_assistant_renames_describes_and_deletes_flows_with_undo(client):
     reg.undo(gone["card"]["id"])                                     # 撤销：从回收站原样搬回来
     assert "「看家庭群」（flow=family）1 步" in reg.query("apps")
     assert (client.data / "platforms" / "qq" / "flows" / "family.yaml").exists()
+    gone = reg.run("flow.delete", {"id": "qq/flows/family.yaml"})     # 编辑器里点删除：按编号找
+    assert "看家庭群" not in reg.query("apps")
 
 
 def test_assistant_deletes_an_app_and_clears_a_day_of_runs(client):
@@ -282,3 +284,85 @@ def test_buttons_run_server_commands_and_the_catalog_lists_them(client):
     assert client.post("/api/commands/run", json={"id": "live.view", "args": {"size": "full"}}).status_code == 400
     assert client.post("/api/commands/run", json={"id": "nope"}).status_code == 404
     assert client.post("/api/commands/ack", json={"key": "x"}).json() == {"ok": False}
+
+
+def test_form_preview_create_change_whole_rule_and_undo_delete(client):
+    bad = client.post("/api/schedule/preview", json={"every_minutes": 2})
+    assert bad.status_code == 400 and "5 分钟" in bad.json()["detail"]
+    ok = client.post("/api/schedule/preview", json={"at": "09:30", "days": [1, 3, 5]}).json()
+    assert ok["rule"] and ok["next_at"][11:16] == "09:30"
+    run = lambda i, **a: client.post("/api/commands/run", json={"id": i, "args": a})  # noqa: E731
+    assert run("schedule.add", say="看一下家庭群", at="09:30", days=[1, 3, 5]).status_code == 200
+    job = client.get("/api/schedule").json()["jobs"][0]
+    assert job["days"] == "1,3,5"
+    run("schedule.change", id=job["id"], say="看一下家庭群", at="08:00", whole=True)  # 每周 → 每天：周几清掉
+    job = client.get("/api/schedule").json()["jobs"][0]
+    assert (job["at"], job["days"]) == ("08:00", "")
+    got = run("schedule.delete", id=job["id"]).json()
+    assert got["undo"] and client.get("/api/schedule").json()["jobs"] == []
+    run("action.undo", id=got["undo"])
+    assert client.get("/api/schedule").json()["jobs"][0]["say"] == "看一下家庭群"
+
+
+def test_a_post_preview_can_be_edited_given_pictures_and_only_its_own_files_are_served(client, tmp_path):
+    pic = tmp_path / "sea.jpg"
+    pic.write_bytes(b"\xff\xd8 not really a jpeg")
+    review = client.app.state.studio.review
+    i = review.add(app="微信", to="我", draft="海风吹了一下午",
+                   meta={"occasion": "moments", "media": [{"kind": "image", "path": str(pic)}]})
+    assert client.get(f"/api/review/{i}/file?of=media&n=0").content == pic.read_bytes()
+    assert client.get(f"/api/review/{i}/file?of=media&n=1").status_code == 404
+    assert client.get(f"/api/review/{i}/file?of=post&n=0").status_code == 404
+    got = client.post(f"/api/review/{i}/media", content=b"video-bytes",
+                      headers={"X-Name": "clip.mp4", "Content-Type": "application/octet-stream"}).json()
+    assert [m["kind"] for m in got["meta"]["media"]] == ["image", "video"]
+    assert client.post(f"/api/review/{i}/media", content=b"x", headers={"X-Name": "a.exe"}).status_code == 400
+    client.post(f"/api/review/{i}/edit", json={"text": "就是想吹风"})
+    reg = client.app.state.studio.actions
+    reg.run("review.edit", {"id": i, "drop": 0}, clicked=True)
+    item = review.queue.get(i)
+    assert item.final == "就是想吹风" and json.loads(item.meta)["media"][0]["kind"] == "video"
+
+
+def test_saying_send_right_after_the_preview_sends_the_post_just_written(client):
+    review = client.app.state.studio.review
+    old = review.add(app="QQ", to="张三", draft="好")
+    i = review.add(app="微信", to="我", draft="周末快乐", meta={"occasion": "moments"})
+    reg = client.app.state.studio.actions
+    with pytest.raises(ValueError):
+        reg.run("review.send", {"id": old}, said="帮我发个朋友圈；现在发")  # 不是刚写的那条：要点名
+    reg.run("review.send", {"id": i, "at": "23:59"}, said="帮我发个朋友圈；晚上 23:59 发")
+    assert review.queue.get(i).send_after.endswith("23:59:00")
+
+
+def test_the_pictures_of_a_post_can_be_put_in_another_order_and_back(client):
+    review = client.app.state.studio.review
+    media = [{"kind": "image", "path": f"/p/{n}.jpg"} for n in "abc"]
+    i = review.add(app="微信", to="我", draft="海边", meta={"occasion": "moments", "media": media})
+    reg = client.app.state.studio.actions
+    reg.run("review.edit", {"id": i, "move": {"from": 2, "to": 0}}, clicked=True)
+    assert [m["path"] for m in json.loads(review.queue.get(i).meta)["media"]] == ["/p/c.jpg", "/p/a.jpg", "/p/b.jpg"]
+    assert "/p/c.jpg、/p/a.jpg、/p/b.jpg" in instruction_of(review, i)
+    with pytest.raises(ValueError):
+        reg.run("review.edit", {"id": i, "move": {"from": 5, "to": 0}}, clicked=True)
+
+
+def instruction_of(review, i):
+    from cyber_worker.engine.review import instruction
+    return instruction(review.queue.get(i))
+
+
+def test_a_media_click_knows_which_column_of_the_video_page_the_file_is_in(client):
+    studio = client.app.state.studio
+    folder = studio.user_data / "edits" / "海边一日"
+    folder.mkdir(parents=True)
+    (folder / "海边一日.mp4").write_bytes(b"x")
+    own = studio.user_data / "review_media" / "abc.mp4"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"x")
+    i = studio.review.add(app="微信", to="我", draft="海边", meta={"occasion": "moments", "media": [
+        {"kind": "video", "path": str(folder / "海边一日.mp4")}, {"kind": "video", "path": str(own)}]})
+    where = client.post("/api/commands/run", json={"id": "review.media_where", "args": {"id": i, "n": 0}}).json()["data"]
+    assert (where["kind"], where["tab"], where["id"]) == ("video", "cut", "海边一日")
+    where = client.post("/api/commands/run", json={"id": "review.media_where", "args": {"id": i, "n": 1}}).json()["data"]
+    assert where["tab"] == ""

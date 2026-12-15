@@ -1,0 +1,16 @@
+/* 做成一件事给的修为：做完那一行的「+N 修为」，经验珠、头像外圈的进度环、头上飘的字（assistant/xp.js） */
+.xp-chip { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; background: var(--gold-soft); color: var(--gold); font-size: 11.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.xp-chip em { font-style: normal; font-weight: 600; opacity: .8; }
+.xp-orb { position: fixed; left: 0; top: 0; z-index: 2000; width: 22px; height: 22px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 35% 35%, #fff6cf, var(--gold) 55%, color-mix(in srgb, var(--gold) 60%, #7a4b00));
+  box-shadow: 0 0 16px 5px color-mix(in srgb, var(--gold) 55%, transparent); }
+.xp-ring { position: fixed; z-index: 1999; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(var(--gold) 0 var(--p), #fff3c4 var(--p) var(--q), color-mix(in srgb, var(--gold) 18%, transparent) var(--q) 100%);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  box-shadow: 0 0 20px color-mix(in srgb, var(--gold) 50%, transparent); }
+.xp-plus, .xp-up { position: fixed; z-index: 2001; pointer-events: none; white-space: nowrap; font-weight: 800; }
+.xp-plus { color: var(--gold); font-size: 15px; text-shadow: 0 2px 8px rgba(0, 0, 0, .5); }
+.xp-up { color: #fff3c4; font-size: 26px; font-weight: 900; letter-spacing: 1px; line-height: 1.05; text-align: center;
+  text-shadow: 0 0 14px var(--gold), 0 0 30px var(--gold), 0 3px 0 #7a4b00; }
+.xp-up small { display: block; font-size: 13px; letter-spacing: 3px; color: var(--gold); text-shadow: 0 2px 6px rgba(0, 0, 0, .6); }

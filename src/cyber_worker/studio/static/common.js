@@ -34,6 +34,7 @@ const ICON_PATHS = {
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  broom: '<path d="M14.5 3.5l-4 7"/><path d="M6.5 11.5h8l1.5 2.5-1 6.5H6l-1-6.5z"/><path d="M9 15v5M12.5 15v5"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
   minus: '<path d="M5 12h14"/>',
   maximize: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
@@ -80,6 +81,7 @@ const ICON_PATHS = {
   audit: '<path d="M3 6l2 2 3-3M3 13l2 2 3-3M11 7h10M11 14h10M11 20h10"/>',
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/>',
   folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h9A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  puzzle: '<path d="M15.4 4.4a1 1 0 0 0 1.7-.5 2.5 2.5 0 1 1 3 3 1 1 0 0 0-.5 1.7l1.7 1.7a2.4 2.4 0 0 1 0 3.4l-1.7 1.7a1 1 0 0 1-1.7-.5 2.5 2.5 0 1 0-3 3 1 1 0 0 1 .5 1.7l-1.7 1.7a2.4 2.4 0 0 1-3.4 0l-1.7-1.7a1 1 0 0 0-1.7.5 2.5 2.5 0 1 1-3-3 1 1 0 0 0 .5-1.7l-1.7-1.7a2.4 2.4 0 0 1 0-3.4l1.7-1.7a1 1 0 0 1 1.7.5 2.5 2.5 0 1 0 3-3 1 1 0 0 1-.5-1.7l1.7-1.7a2.4 2.4 0 0 1 3.4 0z"/>',
   plug: '<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
@@ -93,6 +95,7 @@ const ICON_PATHS = {
   braces: '<path d="M8 4c-2 0-3 1-3 3v2c0 1-1 3-2 3 1 0 2 2 2 3v2c0 2 1 3 3 3M16 4c2 0 3 1 3 3v2c0 1 1 3 2 3-1 0-2 2-2 3v2c0 2-1 3-3 3"/>',
   loop: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
   window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
+  screen: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/><path d="M10 7.5l4.5 2.5-4.5 2.5z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
   edit: '<path d="M4 6h11M4 12h7M4 18h4"/><path d="M19.4 10.6a1.9 1.9 0 0 1 2.7 2.7L15 20.4l-3.4.9.9-3.4z"/>',
@@ -193,18 +196,26 @@ function toastBox() {
 
 // kind：true / "error" = 出错了（红色 ⚠）；"info" = 告诉你接下来怎么做（ⓘ）；其他 = 做完了（✓）。
 // 停留时间按字数算，长的也读得完（中文大约每秒 6 个字）；鼠标放上去不消失
-function toast(msg, kind = false) {
+// action：{label, command, args}，提示后面带一个按钮（比如「撤销」），点了跑那条命令、提示收起
+function toast(msg, kind = false, action = null) {
   const error = kind === true || kind === "error";
   const box = toastBox();
   const el = document.createElement("div");
   el.className = "toast" + (error ? " error" : kind === "info" ? " info" : "");
-  el.innerHTML = icon(error ? "alert" : kind === "info" ? "info" : "check") + `<span>${escapeHtml(msg)}</span>`;
+  el.innerHTML = icon(error ? "alert" : kind === "info" ? "info" : "check") + `<span>${escapeHtml(msg)}</span>`
+    + (action ? `<button class="toast-act" type="button" data-command="${escapeHtml(action.command)}" data-args="${escapeHtml(JSON.stringify(action.args || {}))}">${escapeHtml(action.label)}</button>` : "");
+  el.querySelector(".toast-act")?.addEventListener("click", () => setTimeout(() => el.remove(), 0));
   box.append(el);
   while (box.children.length > 4) box.firstChild.remove();
   const ms = Math.min(15000, Math.max(error ? 6000 : 2600, String(msg).length * 170));
   let timer = setTimeout(() => el.remove(), ms);
   el.addEventListener("mouseenter", () => clearTimeout(timer));
   el.addEventListener("mouseleave", () => { timer = setTimeout(() => el.remove(), 2000); });
+}
+
+// 删了能撤销的：点一下就做，提示里带「撤销」（got = 后台命令回的 {say, undo}；没有 undo 就只弹提示）
+function undoToast(got, msg) {
+  toast(msg || got?.say || "删掉了", false, got?.undo ? { command: "action.undo", args: { id: got.undo }, label: "撤销" } : null);
 }
 
 // 出错统一弹提示，返回 undefined
@@ -281,7 +292,8 @@ const Tip = {
     this.at = target;
     const tip = this.box();
     tip.textContent = text;
-    if (!tip.isConnected) document.body.append(tip);
+    const host = target.closest("dialog[open]") || document.body;  // 模态弹窗在顶层，挂在 body 上会被它盖住
+    if (tip.parentNode !== host) host.append(tip);
     const t = target.getBoundingClientRect(), r = tip.getBoundingClientRect();
     const x = Math.min(Math.max(this.EDGE, t.left + t.width / 2 - r.width / 2), innerWidth - r.width - this.EDGE);
     const up = t.bottom + this.GAP + r.height > innerHeight - this.EDGE && t.top - this.GAP - r.height > this.EDGE;
@@ -399,7 +411,7 @@ function runFrom(el) {
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-command]");
-  if (!b || b.disabled || b.matches("input, select, textarea")) return;
+  if (!b || b.disabled || b.getAttribute("aria-disabled") === "true" || b.matches("input, select, textarea")) return;  // 灰着的（留着悬停提示）不做
   runFrom(b);
 });
 document.addEventListener("change", (e) => {
@@ -432,6 +444,18 @@ function replyHtml(text, stk, cls) {
   const parts = String(text || "").split(STICKER_SLOT).map((x) => escapeHtml(x.replace(/\s+/g, " ").trim()));
   return parts.reduce((html, x, i) => html + (i ? img : "") + x, "") + (img && !String(text || "").includes(STICKER_SLOT) ? img : "");
 }
+// 给人看的文件大小，全站一个写法（Python 那边是 engine/units.file_size，规则一样）：
+// 单位跟着大小走，满 1 GB 写 GB、满 1 MB 写 MB……；不到 10 留一位小数（3.2 GB），10 以上取整（386 MB）
+function fileSize(n) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = Math.max(0, Number(n) || 0), u = 0;
+  while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+  if (!u) return `${Math.round(v)} B`;
+  let text = v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v));
+  if (text === "1024" && u < units.length - 1) { text = "1"; u++; }  // 1023.6 MB 四舍五入成 1024：进一位
+  return `${text} ${units[u]}`;
+}
+
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
@@ -713,8 +737,7 @@ function resLabel(w = 0, h = 0) {
 
 const PickList = {
   label(c) {
-    const b = c.bytes || 0;  // 满 1 GB 按 GB（同视频页）
-    const size = b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : b ? `${Math.max(1, Math.round(b / 1048576))} MB` : "";
+    const size = c.bytes ? fileSize(c.bytes) : "";
     return [resLabel(c.width, c.height), clockText(c.seconds || 0), size].filter(Boolean).join(" · ");
   },
   html(c, sel, done = false) {

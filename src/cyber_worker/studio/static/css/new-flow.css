@@ -1,0 +1,96 @@
+/* 新建流程：点一下目标窗口、窗口列表、自定义 */
+
+.pick-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s;
+}
+.pick-card:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.pick-card b { display: block; font-size: 15px; }
+.pick-card small { display: block; color: var(--text-2); font-size: 12.5px; margin-top: 2px; }
+.pick-card .pick-ico {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.pick-card.waiting { border-style: solid; }
+.pick-card.waiting .pick-ico { animation: pulse 1s infinite; }
+.pick-banner {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 250;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 500;
+  box-shadow: var(--shadow);
+}
+.pick-banner .icon { animation: pulse 1s infinite; }
+.win-item .tag { font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+.win-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; }
+.win-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.win-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.win-item:hover { background: var(--hover); }
+.win-item.on { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.win-item .avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+.win-item .t { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-item .s { display: block; font-size: 12px; color: var(--text-3); }
+.win-item > span:nth-child(2) { flex: 1; min-width: 0; }
+.win-empty { padding: 20px; text-align: center; color: var(--text-3); font-size: 13px; }
+.field-label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--text-2); }
+.advanced { margin-top: 14px; font-size: 13px; }
+.advanced summary { cursor: pointer; color: var(--text-2); margin-bottom: 10px; }
+.advanced summary:hover { color: var(--text); }

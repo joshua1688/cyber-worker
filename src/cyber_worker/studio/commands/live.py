@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from cyber_worker.flow.agent.base import LiveError
+from cyber_worker.flow.io.android import mirror
 from cyber_worker.studio.commands import Done, command
 from cyber_worker.studio.routes import stream
 
@@ -35,6 +36,23 @@ def give_back(ctx, a: dict) -> Done:
     if not ctx.st.live.hand_back(a.get("worker", "")):
         raise ValueError("现在没有交给你操作的窗口")
     return Done([], "好，我接着来")
+
+
+def _borrowing(ctx) -> str | None:
+    return None if ctx.st.live.has_borrowed() else "直播窗里没有借你的窗口"
+
+
+@command("live.return_borrowed", "把借用户的窗口还回去：从直播窗放回用户的屏幕，程序不关。用户说「还给我」「放回来」"
+         "「窗口还我」时用", when=_borrowing, instant=True)
+def return_borrowed(ctx, a: dict) -> Done:
+    names = ctx.st.live.return_borrowed()
+    if not names:
+        raise ValueError("直播窗里没有借你的窗口")
+    closed = [n.removesuffix(mirror.CLOSED) for n in dict.fromkeys(names) if n.endswith(mirror.CLOSED)]
+    back = [n for n in dict.fromkeys(names) if not n.endswith(mirror.CLOSED)]
+    said = [f"「{'、'.join(back)}」放回你的屏幕了"] if back else []
+    said += [f"「{'、'.join(closed)}」的投屏关了，设备屏幕亮回来了"] if closed else []
+    return Done([], "；".join(said))
 
 
 @command("live.view", "直播窗怎么摆", scope="page", instant=True, params={

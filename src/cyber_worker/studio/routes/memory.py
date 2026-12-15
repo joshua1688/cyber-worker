@@ -1,4 +1,4 @@
-"""人格页 › 记忆：它记得的关于你的事、它用软件学会的，能看、能删；新学到的你点「留下」才用。"""
+"""人格页 › 记忆：它记得的关于你的事、它用软件学会的，能看、能删。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pydantic import BaseModel
 
 from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.config import save_value
-from cyber_worker.engine.lessons import LessonBook, known
 from cyber_worker.engine.things import KINDS, ThingBook, how
+from cyber_worker.studio.routes import game_rules
 
 router = APIRouter(prefix="/api/memory")
 CATEGORY = "@"  # 经验存储里，大类的经验用「@大类名」做键，和具体程序分开
@@ -74,27 +74,28 @@ def _app(request: Request):
 
 def _stores(request: Request):
     app = _app(request)
-    if app.memory_store is None or app.lesson_store is None or app.proposal_store is None:
+    if app.memory_store is None or app.lesson_store is None:
         raise HTTPException(503, "这里没有接记忆")
-    return app.memory_store, app.lesson_store, app.proposal_store
+    return app.memory_store, app.lesson_store
 
 
 @router.get("")
 def everything(request: Request):
-    memory, lessons, proposals = _stores(request)
+    memory, lessons = _stores(request)
     cfg = _app(request).config.assistant
     learned = [{"program": p, "i": i, **x} for p in lessons.names() if not p.startswith(CATEGORY)
                for i, x in enumerate(lessons.load(p))]
     kept = [{"category": p[1:], "i": i, **x} for p in lessons.names() if p.startswith(CATEGORY)
             for i, x in enumerate(lessons.load(p))]
-    pending = [{"category": c, "i": i, **x} for c in proposals.names() for i, x in enumerate(proposals.load(c))]
     things = _things(request)
+    rules = game_rules.everything(request)
     return {"remember": cfg.remember, "learn": cfg.learn,
             "about": [{"i": i, "kind": x.get("kind", "fact"), "content": x.get("content", ""), "quote": x.get("quote", ""),
                        "at": x.get("at", "")} for i, x in enumerate(memory.load())],
-            "lessons": learned, "kept": kept, "pending": pending,
+            "lessons": learned, "kept": kept,
             "things": things, "thing_kinds": [{"kind": k, "how": v} for k, v in KINDS.items()],
-            "apps": _kinds(_app(request), [x["program"] for x in learned] + [t["program"] for t in things]),
+            "apps": _kinds(_app(request), [x["program"] for x in learned] + [t["program"] for t in things] + list(rules)),
+            "rules": rules,
             "records": _records(request),
             "categories": [_category(k) for k in _skills().categories]}
 
@@ -206,7 +207,7 @@ def _drop(store, key: str, i: int) -> None:
 @router.post("/about")
 def tell(body: Fact, request: Request):
     """人格页里直接告诉它一件事（「＋ 告诉它一件事」）：和你在助手里说的一样记下。"""
-    memory, _, _ = _stores(request)
+    memory, _ = _stores(request)
     text = body.content.strip()[:200]
     if not text:
         raise HTTPException(400, "写点什么再记")
@@ -218,7 +219,7 @@ def tell(body: Fact, request: Request):
 
 @router.delete("/about")
 def forget_all(request: Request):
-    memory, _, _ = _stores(request)
+    memory, _ = _stores(request)
     memory.save([])
     return everything(request)
 
@@ -226,7 +227,7 @@ def forget_all(request: Request):
 @router.put("/about/{i}")
 def reword_fact(i: int, body: Fact, request: Request):
     """改一件它记得的事的字。"""
-    memory, _, _ = _stores(request)
+    memory, _ = _stores(request)
     items = memory.load()
     if not 0 <= i < len(items):
         raise HTTPException(404, "没有这一条，可能已经删了")
@@ -240,14 +241,14 @@ def reword_fact(i: int, body: Fact, request: Request):
 
 @router.delete("/about/{i}")
 def forget(i: int, request: Request):
-    memory, _, _ = _stores(request)
+    memory, _ = _stores(request)
     _drop(memory, "", i)
     return everything(request)
 
 
 @router.delete("/lessons/{program:path}/{i}")
 def unlearn(program: str, i: int, request: Request):
-    _, lessons, _ = _stores(request)
+    _, lessons = _stores(request)
     _drop(lessons, program, i)
     return everything(request)
 
@@ -255,7 +256,7 @@ def unlearn(program: str, i: int, request: Request):
 @router.put("/lessons/{program:path}/{i}")
 def reword(program: str, i: int, body: Lesson, request: Request):
     """改一条经验的字：只改「遇到什么」「怎么做」，验证次数这些留着。"""
-    _, lessons, _ = _stores(request)
+    _, lessons = _stores(request)
     items = lessons.load(program)
     if not 0 <= i < len(items):
         raise HTTPException(404, "没有这一条，可能已经删了")
@@ -283,14 +284,20 @@ def reclassify(program: str, body: Kind, request: Request):
 
 @router.delete("/apps/{program:path}")
 def forget_app(program: str, request: Request):
+    drop_app(program, request)
+    return everything(request)
+
+
+def drop_app(program: str, request: Request):
     """删掉一个应用的全部记忆：学会的经验、画面上的东西、游戏控制器存下的经历（每一步的记录、世界模型），
     连同它的归类，于是它从记忆列表里消失；以后再用到它会重新归类。
     经验和东西的旧内容留在修改历史里；经历文件挪进回收站。"""
-    _, lessons, _ = _stores(request)
+    _, lessons = _stores(request)
     lessons.delete(program)
     book = _book(request)
     if book is not None:
         book.forget_all(program)
+    game_rules.forget(request, program)
     if _app(request).class_store is not None:
         _app(request).class_store.delete(program)
     know = _app(request).config.paths.user_data / "game" / "knowledge"
@@ -301,29 +308,5 @@ def forget_app(program: str, request: Request):
         trash.mkdir(parents=True, exist_ok=True)
         for f in files:
             f.rename(trash / f.name)
-    return everything(request)
-
-
-@router.post("/pending/{category}/{i}/keep")
-def keep(category: str, i: int, request: Request):
-    """留下：写进这一类的经验，以后这一类的软件都会照着做。"""
-    _, lessons, proposals = _stores(request)
-    items = proposals.load(category)
-    if not 0 <= i < len(items):
-        raise HTTPException(404, "没有这一条，可能已经处理过了")
-    item = items[i]
-    key, book = CATEGORY + category, LessonBook(lessons)
-    entry = {k: item[k] for k in ("situation", "action") if k in item} | {"confirmed": len(item.get("programs", [])) or 1}
-    if known(entry, book.items(key)):  # 大类里已经有情况相近的一条：合并（加一次验证），不重复记
-        book.add(key, [entry])
-    else:
-        lessons.save([*lessons.load(key), entry], key)
-    proposals.save([x for n, x in enumerate(items) if n != i], category)
-    return everything(request)
-
-
-@router.delete("/pending/{category}/{i}")
-def reject(category: str, i: int, request: Request):
-    _, _, proposals = _stores(request)
-    _drop(proposals, category, i)
-    return everything(request)
+        return trash, know
+    return None

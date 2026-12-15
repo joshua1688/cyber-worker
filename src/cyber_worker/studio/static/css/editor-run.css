@@ -1,0 +1,57 @@
+/* 流程编辑页：「运行」里的倒计时和运行日志 */
+
+.run-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 6px; }
+.run-busy {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--text);
+  overflow: hidden;
+}
+.run-busy b { font-variant-numeric: tabular-nums; }
+/* 倒计时进度：满了就开始；你一动就退回去 */
+.run-busy-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--border); }
+.run-busy-bar i { display: block; height: 100%; width: 0; background: var(--warn); transition: width .1s linear; }
+.run-busy.reset small { color: var(--warn); }
+.run-busy b { display: block; font-size: 13.5px; }
+.run-busy small { display: block; font-size: 12px; color: var(--text-2); }
+.run-busy-ico { color: var(--warn); display: grid; place-items: center; }
+.run-busy.running { background: var(--accent-soft); }
+.run-busy.running .run-busy-ico { color: var(--accent); animation: pulse 1s infinite; }
+.run-busy:not(.running) .run-busy-ico { animation: pulse 1.4s infinite; }
+.log { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
+.log li {
+  display: grid;
+  grid-template-columns: 22px 64px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.log li[data-url] { cursor: pointer; }
+.log li[data-url]:hover { background: var(--hover); }
+.log li.summary-row { display: block; font-weight: 600; padding-top: 10px; }
+.log li.summary-row .link { margin-left: 8px; font-weight: 400; color: var(--accent); text-decoration: none; }
+.log li.summary-row .link:hover { text-decoration: underline; }
+.log .detail { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st { font-weight: 500; }
+.st.ok { color: var(--accent); }
+.st.aborted, .st.failed { color: var(--danger); }
+.st.skipped { color: var(--warn); }
+/* 急停、你动了鼠标或键盘被打断：人为停下，流程没毛病，灰色（和审计页一样） */
+.st.cancelled, .st.stop { color: var(--text-3); }
+.callout {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.callout .icon { margin-top: 2px; color: var(--info); }

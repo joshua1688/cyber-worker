@@ -25,6 +25,7 @@ class SoundEvent(BaseModel):
     button: Literal["left", "right", "middle"] = "left"
     label: str = ""
     text: str = ""
+    count: int = 1  # 一个手势里点了几下（助手的双击是一个手势，响两下）
     run: str = ""  # 哪件事的第几下操作：同一下只放一次（全屏窗口和原页面、开着几个页面都在发）
     n: int = 0
 
@@ -60,12 +61,13 @@ class CoverRequest(BaseModel):
 class ReachRequest(BaseModel):
     why: Literal["morning", "night", "care"]
     persona: str = ""
+    away: bool = False  # 页面没在看：只在你最近是在聊天软件里说话时才说（发到那里）
 
 
 @router.post("/reach")
 def reach(body: ReachRequest, request: Request):
     """它主动找你说一句：时机页面看（在线时间、你一阵没说话、个性的主动），这里只问模型说什么。不说就是 null。"""
-    return {"text": studio(request).live.reach(body.why, body.persona)}
+    return {"text": studio(request).live.reach(body.why, body.persona, body.away)}
 
 
 @router.post("/sound")
@@ -74,7 +76,8 @@ def sound(ev: SoundEvent, request: Request):
     effects = studio(request).app.effects
     if effects is None or not effects.sound_enabled or not first_time(ev.run, ev.n):
         return {"played": False}
-    effects.sound.play(ev.kind, label=ev.label, text=ev.text, button=ev.button, dy=ev.dy, dx=ev.dx)
+    effects.sound.play(ev.kind, label=ev.label, text=ev.text, button=ev.button, dy=ev.dy, dx=ev.dx,
+                       count=ev.count)
     return {"played": True}
 
 

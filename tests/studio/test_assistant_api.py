@@ -113,7 +113,6 @@ def test_assistant_is_on_every_page(env):
     for url in ("/apps", "/?new=1", "/persona", "/schedule", "/review", "/audit"):
         assert "assistant.js" in c.get(url).text, url
     assert 'startsWith("/init")' in c.get("/static/assistant.js").text
-    assert 'data-command="assistant.open"' in c.get("/static/schedule.js").text
 
 
 def test_the_chat_transcript_survives_page_reloads(env):
@@ -134,8 +133,12 @@ def test_the_project_ships_a_star_flow_that_is_always_there(env):
     assert len(st.install_defaults()) >= 1  # 启动 studio 时调的那一下
     names = {f["name"]: f for f in st.list_flows()}
     star = names["给本项目点个赞"]
+    film = st.load(names["wsyzy搜索"]["id"])  # 影视资源按片名搜片用的，也是项目自带
+    assert film.backstage and "{关键词}" in film.start_url and names["wsyzy搜索"]["platform"] == "浏览器"
     flow = st.load(star["id"])
     assert flow.backstage and flow.start_url.startswith("https://github.com/") and star["platform"] == "github"
+    pinned = {a["platform"]: a["pinned"] for a in client.get("/api/apps").json()}
+    assert pinned["github"] == 1 and pinned["浏览器"] == 2  # 自带的应用固定排最前：GitHub 在前、浏览器在后
     assert st.install_defaults() == []  # 已经有了：不重装
     path = st.flow_path(star["id"])
     path.write_text(path.read_text().replace("点个 Star", "点个赞赞"))

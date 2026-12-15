@@ -59,7 +59,7 @@ function ctrlProblems(s, steps, i) {
   return out;
 }
 
-const CTL = { open: null, edit: null, pick: null, count: null };
+const CTL = { edit: null, pick: null, count: null };
 const getPath = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
 function setPath(o, path, v) {
   const keys = path.split(".");
@@ -67,27 +67,8 @@ function setPath(o, path, v) {
   for (const k of keys.slice(0, -1)) x = x[k] ||= {};
   x[keys[keys.length - 1]] = v;
 }
-const ctlClose = () => { CTL.open = null; CTL.edit = null; };
+const ctlClose = () => { CTL.edit = null; };
 
-// 带虚线的词：选项
-function ctlChoice(name, label, options, key = false) {
-  const open = CTL.open === name;
-  return `<span class="ctl-dd"><button type="button" class="ctl-tok ${key ? "key" : ""}" data-ui="input" data-tok="${name}">${escapeHtml(label)}</button>${open
-    ? `<div class="menu dd-pop" role="listbox">${options.map(([v, t, on]) => `<button type="button" class="ctx-item dd-item ${on ? "on" : ""}" data-ui="input" data-tok-set="${v}"><span>${escapeHtml(t)}</span></button>`).join("")}</div>` : ""}</span>`;
-}
-// 带虚线的词：直接改的字
-function ctlText(s, path, hint, key = true, type = "text") {
-  const v = getPath(s, path);
-  if (CTL.edit === path) {
-    return `<input class="ctl-input ${type === "number" ? "num" : ""}" type="${type}" min="1" data-tok-text="${path}" value="${escapeHtml(String(v ?? ""))}" placeholder="${escapeHtml(hint)}">`;
-  }
-  return `<button type="button" class="ctl-tok ${key ? "key" : ""} ${v === "" || v == null ? "empty" : ""}" data-ui="input" data-tok-edit="${path}">${escapeHtml(String(v === "" || v == null ? hint : v))}</button>`;
-}
-function condSay(s) {
-  const c = s.cond || {};
-  return ctlChoice("where", c.region ? "框的这块" : "这一屏",
-    [["where:screen", "这一屏", !c.region], ["where:region", "框一块区域", !!c.region]]);
-}
 function ctlNow(s) {
   const c = s.cond;
   if (!c?.text || CTL.count == null) return "";
@@ -96,41 +77,46 @@ function ctlNow(s) {
   const then = s.action === "repeat" ? (met ? "现在就会停" : "会接着重复") : (met ? "会往下做" : "会跳过");
   return `<div class="ctl-now ${met ? "" : "no"}"><i></i><span>现在${found ? `有 <b>${CTL.count} 处</b>` : "没有"}，${then}</span></div>`;
 }
-const ctlPick = (path) => (CTL.pick === path
-  ? `<div class="ctl-pick"><span class="loc-status info">在左边画面上点一段字</span></div>`
-  : `<div class="ctl-pick"><button type="button" class="btn sm" data-ui="input" data-tok-pick="${path}">${icon("pointer")}在画面上选</button></div>`);
 
+// 控制步骤的面板：和别的步骤一样是一行一项的表单（标签在上，下面按钮 / 输入框），不把输入框塞进句子里
+const ctlSeg = (opts, tone = "") => `<div class="seg ctl-seg ${tone}">${opts.map(([v, t, on]) => `<button type="button" class="${on ? "on" : ""}" data-ui="input" data-tok-set="${v}">${escapeHtml(t)}</button>`).join("")}</div>`;
+const ctlBox = (s, path, hint, rows = 1) => (rows > 1
+  ? `<textarea class="input ctl-area" rows="${rows}" data-tok-text="${path}" placeholder="${escapeHtml(hint)}">${escapeHtml(getPath(s, path) || "")}</textarea>`
+  : `<input type="text" class="input ctl-area" data-tok-text="${path}" value="${escapeHtml(getPath(s, path) || "")}" placeholder="${escapeHtml(hint)}">`);
+const ctlPickBtn = (path) => (CTL.pick === path
+  ? `<span class="loc-status info">在左边画面上点一段字</span>`
+  : `<button type="button" class="btn sm" data-ui="input" data-tok-pick="${path}">${icon("pointer")}在画面上选</button>`);
+// 在哪看 + 有没有 + 要找的字：判断和「重复直到看到某段字」共用
+function condFields(s, has, hasNot, hint) {
+  const c = s.cond || {};
+  return field("在哪看", ctlSeg([["where:screen", "这一屏", !c.region], ["where:region", c.region ? "框的这块" : "框一块区域", !!c.region]]))
+    + field("条件", ctlSeg([["has:1", has, c.has !== false], ["has:0", hasNot, c.has === false]]))
+    + `<label>要找的字</label><div class="row ctl-find">${ctlBox(s, "cond.text", hint)}${ctlPickBtn("cond.text")}</div>${ctlNow(s)}`;
+}
 function ctrlFields(s) {
   const more = [];
   const note = ["备注", `<input type="text" class="input" data-f="note" value="${escapeHtml(s.note || "")}" placeholder="可选" style="flex:1">`];
-  let say = "";
-  let below = "";
+  let html = "";
   if (s.action === "if") {
-    say = `如果${condSay(s)}${ctlChoice("has", s.cond?.has === false ? "没有" : "有", [["has:1", "有", s.cond?.has !== false], ["has:0", "没有", s.cond?.has === false]])}${ctlText(s, "cond.text", "点这里写要找的字")}`;
-    if (CTL.edit === "cond.text" || CTL.pick === "cond.text") below += ctlPick("cond.text");
-    below += ctlNow(s);
+    html = condFields(s, "有", "没有", "比如 Sign in");
     more.push(["否则", `<button type="button" class="btn sm" data-ui="input" data-ctl-else>${icon("plus")}加「否则」要做的步骤</button>`, "不满足条件时要做的事；不加就什么都不做，接着往下"], note);
   } else if (s.action === "repeat") {
-    const pick = ctlChoice("until", { end: "滚不动了", time: "满多久", count: "做够多少次", see: "看到某段字" }[s.until] || "滚不动了",
-      [["until:end", "滚不动了", s.until === "end"], ["until:time", "满多久", s.until === "time"], ["until:count", "做够多少次", s.until === "count"], ["until:see", "看到某段字", s.until === "see"]], s.until === "end");
-    say = `一直重复，直到${pick}`;
-    if (s.until === "time") say = `一直重复，直到${pick}${ctlText(s, "minutes", "15", true, "number")}分钟`;
-    if (s.until === "count") say = `一直重复，直到${pick}${ctlText(s, "times", "20", true, "number")}次`;
-    if (s.until === "see") {
-      say = `一直重复，直到${pick}<br>${condSay(s)}${ctlChoice("has", s.cond?.has === false ? "没有了" : "出现", [["has:1", "出现", s.cond?.has !== false], ["has:0", "没有了", s.cond?.has === false]])}${ctlText(s, "cond.text", "点这里写那段字")}`;
-      if (CTL.edit === "cond.text" || CTL.pick === "cond.text") below += ctlPick("cond.text");
-      below += ctlNow(s);
-    }
+    const until = s.until || "end";
+    html = field("一直重复，直到", ctlSeg([["until:end", "滚不动了", until === "end"], ["until:time", "满多久", until === "time"], ["until:count", "做够多少次", until === "count"], ["until:see", "看到某段字", until === "see"]]));
+    if (until === "time") html += field("多久", `${num("minutes", s.minutes ?? 15, 1)}<span class="muted">分钟</span>`);
+    if (until === "count") html += field("多少次", `${num("times", s.times ?? 20, 1)}<span class="muted">次</span>`);
+    if (until === "see") html += condFields(s, "出现", "没有了", "看到这段字就停");
     more.push(["最多", `<input type="number" class="input num" data-f="max_times" data-t="num" min="1" value="${s.max_times ?? 200}"><span class="muted">次，防止一直停不下来</span>`], note);
   } else if (s.action === "end") {
-    say = `到这里结束，因为${ctlText(s, "reason", "点这里写原因")}，算${ctlChoice("bad", s.bad === false ? "正常结束" : "出问题", [["bad:1", "出问题", s.bad !== false], ["bad:0", "正常结束", s.bad === false]])}`;
+    html = `<label>结束的原因</label>${ctlBox(s, "reason", "写一句为什么到这里就结束，运行记录里会显示", 3)}`
+      + field("这样结束算", ctlSeg([["bad:0", "正常结束", s.bad === false], ["bad:1", "出问题", s.bad !== false]], s.bad === false ? "ok" : "bad"));
     more.push(note);
   } else {
-    say = `让 AI${ctlText(s, "goal", "点这里写要做什么")}<br>看到${ctlText(s, "done_text", "点这里写", false)}就接着往下`;
-    if (CTL.edit === "done_text" || CTL.pick === "done_text") below += ctlPick("done_text");
+    html = `<label>让 AI 做什么</label>${ctlBox(s, "goal", "比如 把弹出的广告关掉", 3)}`
+      + `<label>看到什么就接着往下</label><div class="row ctl-find">${ctlBox(s, "done_text", "可以不填")}${ctlPickBtn("done_text")}</div>`;
     more.push(["最多", `<input type="number" class="input num" data-f="max_steps" data-t="num" min="1" value="${s.max_steps ?? 8}"><span class="muted">步，做不到就停下告诉你</span>`], note);
   }
-  return { html: `<div class="ctl-say">${say}</div>${below}`, more };
+  return { html: `<div class="fields ctl-form">${html}</div>`, more };
 }
 
 // 判断、重复的条件：现在的画面上有几处。「展开 N 条回复」的 N 代表任意数字
@@ -173,12 +159,12 @@ function ctlCommit(el) {
   const path = el.dataset.tokText;
   const v = el.type === "number" ? Math.max(1, +el.value || 1) : el.value.trim();
   CTL.edit = null;
-  if (v === "") return renderStepPane();  // 空着 = 不改
+  if (v === "" && path !== "done_text") return renderStepPane();  // 空着 = 不改（「看到什么就接着往下」可以不填）
   if (getPath(S.flow.steps[S.selected], path) === v) return renderStepPane();
   mutate((sc) => setPath(sc.steps[S.selected], path, v));
 }
 function ctlFocus() {
-  const el = $("#pane-step [data-tok-text]");
+  const el = (CTL.edit && $(`#pane-step [data-tok-text="${CTL.edit}"]`)) || $("#pane-step [data-tok-text]");
   if (el) { el.focus(); el.select(); }
 }
 function setCondRegion(r) {
@@ -201,12 +187,10 @@ document.addEventListener("DOMContentLoaded", () => {
       renderStepPane();
       return ctlFocus();
     }
-    const t = e.target.closest("[data-tok],[data-tok-set],[data-tok-edit],[data-tok-pick],[data-ctl-else]");
+    const t = e.target.closest("[data-tok-set],[data-tok-pick],[data-ctl-else]");
     if (!t) return;
     e.stopPropagation();
-    if (t.dataset.tok) { CTL.open = CTL.open === t.dataset.tok ? null : t.dataset.tok; CTL.edit = null; renderStepPane(); }
-    else if (t.dataset.tokSet) ctlSet(t.dataset.tokSet);
-    else if (t.dataset.tokEdit) { CTL.open = null; CTL.edit = t.dataset.tokEdit; renderStepPane(); ctlFocus(); }
+    if (t.dataset.tokSet) ctlSet(t.dataset.tokSet);
     else if (t.dataset.tokPick) { CTL.pick = t.dataset.tokPick; S.pickText = S.selected; CTL.edit = null; render(); }
     else addElse();
   }, true);
@@ -224,16 +208,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.target.closest("[data-tok-pick]")) e.preventDefault();
   });
   pane.addEventListener("focusout", (e) => {  // 回车、点别处都保存，Esc 才是不改
-    if (!e.target.dataset.tokText) return;
-    if (CTL.edit != null || e.target.dataset.ok) ctlCommit(e.target);
+    if (!e.target.dataset.tokText || e.target.dataset.cancel) return;
+    ctlCommit(e.target);
   });
   pane.addEventListener("keydown", (e) => {
     if (!e.target.dataset?.tokText) return;
     e.stopPropagation();
     if (e.key === "Enter") { e.target.dataset.ok = "1"; e.target.blur(); }
-    if (e.key === "Escape") { CTL.edit = null; renderStepPane(); }
-  });
-  document.addEventListener("mousedown", (e) => {
-    if (CTL.open && !e.target.closest(".ctl-dd")) { CTL.open = null; renderStepPane(); }
+    if (e.key === "Escape") { e.target.dataset.cancel = "1"; CTL.edit = null; renderStepPane(); }
   });
 });

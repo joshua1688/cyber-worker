@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from cyber_worker.engine import fuzzy
 from cyber_worker.studio import commands
 from cyber_worker.studio.commands import Action
 from cyber_worker.studio.commands.bridge import NoPage, PageBridge
@@ -100,12 +101,13 @@ class Registry:
         risk = {"change": "", "delete": "（删除：先问用户）", "send": "（往外发）", "public": "（公开出去：用户明说才做）"}
         return "\n".join(f"- {a.name}：{a.title}{risk[a.risk]}" for a in self.actions.values() if a.agent)
 
-    def query(self, what: str) -> str:
-        """现在是什么样：各领域用 @state 登记的。"""
+    def query(self, what: str, name: str = "") -> str:
+        """现在是什么样：各领域用 @state 登记的。name：只留下带这些字的条目（视频库上百个时不用整份翻）。"""
         got = commands.STATES.get(what)
         if got is None:
             raise ValueError("能查的是 " + "、".join(f"{k}（{t}）" for k, (t, _) in commands.STATES.items()))
-        return got[1](self)
+        text = got[1](self)
+        return only_named(text, name) if name.strip() else text
 
     def run(self, name: str, args: dict, said: str = "", clicked: bool = False) -> dict:
         """做一件：返回 {"say": 给模型的一句, "card": 卡片（rows + id）或 None}。出错抛 ValueError（说人话）。
@@ -141,3 +143,33 @@ class Registry:
             return False
         fn()
         return True
+
+
+def only_named(text: str, name: str) -> str:
+    """清单里只留下带 name 的条目：一条从「- 」开头，到下一个「- 」之前（接着的缩进行算它的）；不分大小写。"""
+    head: list[str] = []
+    items: list[list[str]] = []
+    for line in text.splitlines():
+        if line.startswith("- "):
+            items.append([line])
+        elif items:
+            items[-1].append(line)
+        else:
+            head.append(line)
+    if not items:
+        return text
+    want = name.strip().casefold()
+    kept = ["\n".join(it) for it in items if want in "\n".join(it).casefold()]
+    if not kept:  # 一个字都没对上：按读音、字形、首字母找接近的条目
+        heads = {_head(it[0]): it for it in items}
+        near = fuzzy.rank(name.strip(), heads, limit=5)
+        if not near:
+            return f"没有带「{name.strip()}」的（一共 {len(items)} 条；换个说法或不写 name 看全部）"
+        return "\n".join([f"没有带「{name.strip()}」的；{fuzzy.hint(name.strip(), near)}：",
+                          *("\n".join(heads[m.name]) for m in near)])
+    return "\n".join([*head, f"带「{name.strip()}」的 {len(kept)} 条（一共 {len(items)} 条）：", *kept])
+
+
+def _head(line: str) -> str:
+    """清单一条的名字：「- 」后面到第一个「（」之前。"""
+    return line.removeprefix("- ").split("（", 1)[0].strip()

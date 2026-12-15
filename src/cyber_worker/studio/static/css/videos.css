@@ -75,15 +75,19 @@
 @keyframes dl-fall { 0% { transform: translateY(-11px); opacity: 0; } 25% { opacity: 1; } 70% { transform: translateY(2px); opacity: 1; } 100% { transform: translateY(6px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .dl-open.going .dl-arrow { animation-duration: 2.4s; } }
 /* 设置 › 功能组件：一行一个功能，右边固定三列（大小 · 状态 · 删除 / 停下），上下对齐 */
-.ml-row { display: flex; align-items: center; gap: 14px; padding: 14px 4px; border-bottom: 1px solid var(--border); }
-.ml-row:hover { background: var(--hover); }
+.ml-row { display: flex; align-items: center; gap: 14px; padding: 14px 12px; border-bottom: 1px solid var(--border); }
+.ml-row:hover { background: var(--hover); border-radius: var(--radius-lg); }
 .ml-ic { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); font-size: 18px; }
 .ml-main { flex: 1; min-width: 0; }
 .ml-main b { font-size: 13.5px; font-weight: 600; }
 .ml-main small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-3); }
+.ml-main .bot-st { display: flex; margin-top: 3px; font-size: 12px; }  /* 移动设备接着时：绿点 + 设备名换在说明那一行，几台就几行 */
+.ml-main .bot-st + .bot-st { margin-top: 2px; }
+.ml-q { display: inline-flex; vertical-align: -2px; margin-left: 3px; cursor: help; }  /* 移动设备没接：悬停看怎么连 */
+.ml-q .icon { width: 13px; height: 13px; }
 .ml-eta { display: block; margin-top: 6px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .ml-eta.bad { color: var(--danger); }
-.ml-cols { flex: none; display: grid; grid-template-columns: 64px 104px 30px; align-items: center; column-gap: 12px; }
+.ml-cols { flex: none; display: grid; grid-template-columns: 64px 104px 28px; align-items: center; column-gap: 12px; }
 .ml-size { text-align: right; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .ml-st { height: 30px; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 12.5px;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
@@ -93,8 +97,7 @@
 .ml-dl.dl-open.going:disabled { opacity: 1; cursor: default; }
 .ml-x { justify-self: center; width: 28px; height: 28px; }
 .ml-x .icon { width: 15px; height: 15px; }
-.ml-del, .ml-del:hover:not(:disabled) { color: var(--danger); }  /* 和站里别的删除一样：红色垃圾桶，一直显示，移上去浅红底 */
-.ml-del:hover:not(:disabled) { background: var(--danger-soft); }
+
 .ml-sum { margin-top: 12px; font-size: 12.5px; color: var(--text-3); }
 .ml-sum b { color: var(--text); font-weight: 600; }
 .dl-pop { position: absolute; right: 0; top: calc(100% + 10px); width: 460px; z-index: 30; border: 1px solid var(--border-strong);
@@ -153,8 +156,18 @@
 /* 播放窗口按视频比例（--ar）：先按 68vh 高定宽，太窄时至少 300，太宽时最多 1120；画面区高度跟着宽度走 */
 .vid-dialog.play { --ar: 1.7778; --dw: max(min(1120px, calc(100vw - 48px), calc(68vh * var(--ar))), min(300px, calc(100vw - 48px))); width: var(--dw); }
 .vid-dialog.play .vid-stage { aspect-ratio: auto; max-height: none; height: min(68vh, calc((var(--dw) - 2px) / var(--ar)));  /* 减去左右边框 */ }
-.vid-body:fullscreen { display: flex; flex-direction: column; width: 100vw; height: 100vh; background: var(--surface); }
-.vid-body:fullscreen .vid-stage { flex: 1; height: auto; }
+/* 全屏：画面铺满，控制条盖在底部（下方渐暗垫底、白字）；播放中鼠标不动就和鼠标一起淡出（.idle） */
+.vid-body:fullscreen { position: relative; width: 100vw; height: 100vh; background: #000; }
+.vid-body:fullscreen .vid-stage { position: absolute; inset: 0; height: auto; }
+.vid-body:fullscreen .vid-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 40px 24px 18px;
+  background: linear-gradient(to top, rgba(0, 0, 0, .72), rgba(0, 0, 0, 0)); color: #fff; transition: opacity .3s; }
+.vid-body:fullscreen .vid-bar :is(.icon-btn, .vid-rate, .vid-time) { color: #fff; }
+.vid-body:fullscreen .vid-bar :is(.icon-btn, .vid-rate):hover { background: rgba(255, 255, 255, .16); }
+.vid-body:fullscreen .vid-track { background: rgba(255, 255, 255, .28); }
+.vid-body:fullscreen .vid-resume { bottom: 84px; transition: bottom .3s; }
+.vid-body:fullscreen.idle { cursor: none; }
+.vid-body:fullscreen.idle .vid-bar { opacity: 0; pointer-events: none; }
+.vid-body:fullscreen.idle .vid-resume { bottom: 24px; }
 .vid-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px 12px; }
 /* 播放、下一集、音量是实心图标，大一号；播放和下一集挨在一起成一组 */
 .vid-bar :is([data-act=play], [data-act=next], [data-act=mute]) .icon { width: 20px; height: 20px; }
@@ -258,3 +271,8 @@
 .vc-foot { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); }
 .vid-dialog.vid-nospace { width: min(440px, calc(100vw - 48px)); padding: 22px 22px 0; }
 .vid-nospace .vc-foot { border: 0; padding: 18px 0; }
+
+.vid-dialog.play:focus, .vid-dialog.play .vid-body:focus { outline: none; }  /* 播放器：焦点在画面上，不画框 */
+
+/* 助手录像右边一栏「过程」：你的原话、每一步怎么想的、做了什么、用了几秒；播到哪亮到哪，点一步跳过去 */
+.vid-dialog.play.traced { --dw: max(min(1120px, calc(100vw - 48px - 343px), calc(68vh * var(--ar))), min(300px, calc(100vw - 48px - 343px))); width: calc(var(--dw) + 343px); }

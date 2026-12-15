@@ -1,0 +1,175 @@
+/* 流程编辑页：中间的画面、右边的参数面板、问题提示、步骤右键菜单、变量和按键框 */
+
+.stage-card .card-head > .seg { flex: none; }
+.stage-card .canvas-wrap { flex: 1; min-height: 0; align-items: center; padding: 16px; background: var(--canvas-bg); border-bottom: none; }
+.stage-card #canvas { max-height: 100%; }
+.stage-card .canvas-empty { margin: auto; }
+.canvas-wrap {
+  flex: none;
+  padding: 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+}
+#canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 40vh;
+  object-fit: contain;
+  background: var(--canvas-bg);
+  border-radius: 6px;
+  box-shadow: var(--shadow-sm);
+  cursor: crosshair;
+}
+.canvas-empty { padding: 36px 16px; color: var(--text-3); text-align: center; font-size: 13px; }
+.coord { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-3); white-space: nowrap; }
+.frame-note { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* 截图旁的 ▾ */
+.cap-menu { width: 240px; animation: menu-in .12s ease-out; }
+.cap-menu .menu-text small { white-space: nowrap; }
+.cap-menu .menu-row { width: 100%; border: none; background: none; color: inherit; font: inherit; text-align: left; }
+.cap-menu .menu-row:disabled { opacity: .5; cursor: default; background: none; }
+#btn-anchor-mode.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.anchor-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.tabs {
+  /* 和左边两栏的标题栏（.card-head：32px 按钮 + 上下 10px + 1px 底线）一样高：三条底线连成一线，文字中线也对齐 */
+  display: flex; align-items: stretch; gap: 2px; min-height: 53px; padding: 0 12px; border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  position: relative;
+  padding: 0 12px;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--text); }
+.tabs button.on::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.tabs .dot-live { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: pulse 1s infinite; }
+.tab-body { padding: 14px 16px 18px; flex: 1; }
+
+.fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 14px; align-items: center; }
+.fields > label { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.fields .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.help { grid-column: 2; margin-top: -6px; font-size: 12px; color: var(--text-3); }
+/* 参数说明收进 ⓘ：鼠标停上去看 */
+.fields > label .hint { display: inline-flex; vertical-align: -2px; margin-left: 2px; color: var(--text-3); cursor: help; }
+.fields > label .hint .icon { width: 13px; height: 13px; }
+/* 不常用的参数折叠在「更多」里 */
+details.more { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--border); }
+details.more > summary {
+  display: flex; align-items: center; gap: 6px; padding: 4px 0; list-style: none;
+  font-size: 13px; color: var(--text-2); cursor: pointer;
+}
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary .icon { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform .12s; }
+details.more[open] > summary .icon { transform: none; }
+details.more > summary:hover { color: var(--text); }
+details.more > .fields { margin-top: 10px; }
+/* 流程设置最下面：删除这个流程 */
+.danger-zone {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 24px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius);
+}
+.danger-zone b { display: block; font-size: 13px; }
+.danger-zone small { display: block; font-size: 12px; color: var(--text-3); }
+.section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+.section-title + .section-title { margin-top: 20px; }
+/* 步骤的右键菜单：跟着鼠标出现（fixed），「添加」「换成」往右弹出类型列表 */
+.ctx-menu { position: fixed; top: 0; left: 0; right: auto; min-width: 200px; z-index: 60; animation: menu-in .1s ease-out; }
+#step-submenu { width: 300px; }
+.ctx-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: none; border-radius: 8px;
+  background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.ctx-item:hover, .ctx-item.on, .ctx-item:focus-visible { background: var(--hover); outline: none; }
+.ctx-item .icon { width: 16px; height: 16px; color: var(--text-2); flex: none; }
+.ctx-item span { flex: 1; }
+.ctx-item i { font-style: normal; color: var(--text-3); }
+.ctx-item kbd { font-size: 11px; }
+.ctx-item.danger, .ctx-item.danger .icon { color: var(--danger); }
+.step .step-more {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border: none; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; opacity: 0;
+}
+.step:hover .step-more, .step.selected .step-more, .step .step-more:focus-visible { opacity: 1; }
+.step .step-more:hover { background: var(--hover); color: var(--text); }
+.step .step-more .icon { width: 16px; height: 16px; }
+.problem {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+}
+.problem > .icon, .problem > svg { flex: none; margin-top: 2px; }
+.problem b { display: block; font-weight: 600; }
+.problem p { margin: 4px 0 0; color: var(--text-2); line-height: 1.5; }
+.problem .fixes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.toggle-row { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+
+.anchors { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.anchor-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface-2);
+}
+.anchor-card .thumb { height: 52px; display: grid; place-items: center; background: var(--canvas-bg); border-radius: 4px; overflow: hidden; }
+.anchor-card img { max-width: 100%; max-height: 52px; }
+.anchor-card .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.var-chips { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; margin-top: -4px; }
+.var-chips button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--info);
+  font-size: 12px;
+  cursor: pointer;
+}
+.var-chips button:hover { border-style: solid; border-color: var(--info); background: var(--info-soft); }
+/* 按键步骤：点一下框再按键；下面一排常用键 */
+.key-cap { flex: 1; min-width: 0; text-align: left; cursor: pointer; font-weight: 600; letter-spacing: .02em; }
+.key-cap.capturing { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); color: var(--text-2); font-weight: 400; }
+.key-chips { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; margin-top: -4px; }
+.key-chips button {
+  height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-2); font-size: 12px; cursor: pointer;
+}
+.key-chips button:hover { color: var(--text); border-color: var(--border-strong); }
+.key-chips button.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }

@@ -1,5 +1,26 @@
-// 人格页：晒图（1080×1440）
+// 人格页：晒图（1080×1440）：按境界画舞台，存下来或复制
 "use strict";
+
+function shareData() {
+  if (S.wiz) {
+    const c = characterOf(S.wiz), rep = S.wiz.report;
+    return { name: c.name, portrait: c.portrait, type: rep.type, summary: rep.summary, verdict: rep.verdict, marks: rep.marks };
+  }
+  const p = Growth.load();
+  const type = p.typeName || titleOf(p).split(" · ")[0];
+  const summary = p.summary || (p.type && QUIPS.types[p.type]?.[1]) || "";
+  const level = Growth.realm(p.xp).i;
+  return { name: p.name, portrait: p.portrait, type, summary, verdict: QUIPS.shareCard.verdicts[level], marks: p.reportMarks || [], level };
+}
+function wrapText(ctx, text, width) {
+  const lines = [];
+  let line = "";
+  for (const ch of text) {
+    if (ctx.measureText(line + ch).width > width) { lines.push(line); line = ch; } else line += ch;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
 // 二维码占位：样子像，但扫不出东西。有了公开页面再换成真的
 function drawFakeQr(g, x, y, size) {
@@ -229,170 +250,8 @@ async function copyShare() {
     toast("这个浏览器不让复制图片：点「保存图片」吧", true);
   }
 }
-
-/* ---------- 操作 ---------- */
-function wizClick(t) {
-  const w = S.wiz, d = t.dataset;
-  const step = STEPS[w.step];
-  if (d.wizGender) { w.gender = d.wizGender; followProfile(w); w.quip = react(w, QUIPS.gender[d.wizGender], d.wizGender); }
-  else if (d.wizAge) { w.age = d.wizAge; followProfile(w); w.quip = react(w, QUIPS.age[d.wizAge], d.wizAge); }
-  else if (d.wizAnswer) {
-    w.answers = { ...w.answers, [step.id]: +d.wizAnswer };
-    w.quip = react(w, questionOf(w, step.id).options[+d.wizAnswer].quip, step.id);
-  } else if (d.wizLike) {
-    const on = !w.likes.includes(d.wizLike);
-    w.likes = on ? [...w.likes, d.wizLike] : w.likes.filter((x) => x !== d.wizLike);
-    w.quip = !on ? "" : react(w, w.likes.length > 5 ? QUIPS.likeTooMany : (w.age === "18 岁以下" && QUIPS.likeMinor[d.wizLike]) || QUIPS.like[d.wizLike] || QUIPS.customLike, d.wizLike);
-  } else if (d.wizNo) {
-    const on = !w.noTopics.includes(d.wizNo);
-    w.noTopics = on ? [...w.noTopics, d.wizNo] : w.noTopics.filter((x) => x !== d.wizNo);
-    w.quip = on ? react(w, QUIPS.limit[d.wizNo] || QUIPS.customLimit, d.wizNo) : "";
-  } else if (d.wizAdd) { w.adding = d.wizAdd; }
-  else if ("wizBack" in d) { w.step = stepFrom(w, -1); w.quip = ""; }
-  else if ("wizPaste" in d) { w.paste = ""; w.quip = ""; }
-  else if ("wizSteps" in d) { w.paste = null; w.pasted = false; }
-  else if ("wizDone" in d) { w.pasted = true; w.step = STEPS.findIndex((st) => st.group === "怎么做事"); w.quip = ""; }  // 贴的话看得出怎么说话，怎么做事还得答
-  else if ("wizNext" in d) { if (w.step === STEPS.length - 1) w.view = "profile"; else w.step = stepFrom(w, 1); w.quip = ""; S.portraitTab = "推荐给你"; }
-  else if ("wizEdit" in d) { w.view = null; w.step = 0; w.quip = ""; w.report = null; }
-  else if ("wizYes" in d) {
-    if (!(w.retest ? finishRetest(w) : Growth.save(characterOf(w)))) return;
-    w.view = "card"; clearDraft(); Growth.sound("born");
-  }
-  else if ("wizCancel" in d) { clearDraft(); location.href = "/persona"; return; }
-  else if ("wizStart" in d) {
-    location.replace("/persona");
-    return;
-  } else return;
-  renderWizard();
-}
-MAIN.addEventListener("click", (e) => {
-  if (e.target.closest("[data-wiz-skip]")) localStorage.setItem("cw.persona.skip", "1");
-  const cell = e.target.closest("[data-mem-cell]");
-  if (cell && !cell.querySelector(".pn-mt-ed")) {  // 点那段字 = 就地改这一格
-    const row = cell.closest("[data-mem-row]");
-    if (row) { S.memEdit = `${row.dataset.memRow}#${cell.dataset.memCell}`; render(); memFocusEdit(); return; }
-  }
-  const t = e.target.closest("button, [data-slot-edit], [data-close], [data-play], [data-pick-move], .pn-ladder");
-  if (S.thingPick && clickedOutside(e, ".pn-th-k")) { S.thingPick = null; memRefreshRows(); }  // 点别处：收起类别菜单
-  if (S.thingView && e.target.classList?.contains("pn-lb") && backdropClick(e, e.target)) { S.thingView = null; render(); return; }  // 点大图外面的暗处：关掉
-  if (S.memMenu && clickedOutside(e, ".pn-mem-more")) {  // 点别处：收起「⋯」菜单；点的是按钮就接着做那个按钮的事
-    S.memMenu = null;
-    render();
-    if (!t?.matches("button")) return;
-  }
-  if (!t || e.target.closest("[data-command]")) return;  // 走命令的按钮由 Commands 接（见文件末尾）
-  const d = t.dataset;
-  if (d.thingKind !== undefined) { S.thingPick = S.thingPick === d.thingKind ? null : d.thingKind; memRefreshRows(); return; }
-  if (d.thingView !== undefined) {
-    const [program, id, i] = d.thingView.split("|");
-    S.thingView = { program, id, i: Number(i) || 0 }; render(); return;
-  }
-  if (S.thingView && d.thingStep !== undefined) { thingStep(Number(d.thingStep)); return; }
-  if (S.thingView && d.thingGo !== undefined) { S.thingView.i = Number(d.thingGo); render(); return; }
-  if ("thingClose" in d) { S.thingView = null; render(); return; }
-  if (d.thingOpen !== undefined) { S.thingOpen.has(d.thingOpen) ? S.thingOpen.delete(d.thingOpen) : S.thingOpen.add(d.thingOpen); memRefreshRows(); return; }
-  if ("close" in d) {
-    if (t.classList.contains("pn-dialog") && !backdropClick(e, t)) return;  // 遮罩：按下和松开都在暗处才关
-    dropPortraitChange();
-    S.dialog = null; S.movePick = null; render();
-    return;
-  }
-  if (d.memTab !== undefined) { S.memTab = d.memTab; S.memQ = ""; S.memEdit = null; S.memAdding = false; render(); return; }
-  if (d.memSel !== undefined) { S.memSel = d.memSel; S.memQ = ""; S.memEdit = null; S.memMenu = null; render(); document.querySelector(".pn-mt-b")?.scrollTo(0, 0); return; }
-  if (d.memTree !== undefined) { S.memTreeFold.has(d.memTree) ? S.memTreeFold.delete(d.memTree) : S.memTreeFold.add(d.memTree); memRefreshTree(); return; }
-  if (d.memSort !== undefined) {
-    S.memSort = S.memSort.by === d.memSort ? { by: d.memSort, dir: -S.memSort.dir } : { by: d.memSort, dir: -1 };
-    render(); return;
-  }
-  if (d.memFold !== undefined) { S.memFold.has(d.memFold) ? S.memFold.delete(d.memFold) : S.memFold.add(d.memFold); memRefreshRows(); return; }
-  if ("memClear" in d) { S.memQ = ""; const q = document.getElementById("mem-q"); if (q) { q.value = ""; q.focus(); } memRefreshRows(); return; }
-  if (d.memMore !== undefined) { S.memMenu = S.memMenu === d.memMore ? null : d.memMore; render(); return; }
-  if ("memAdding" in d) { S.memAdding = true; render(); document.getElementById("mem-input")?.focus(); return; }
-  if (d.test) { testLevel(d.test === "up" ? 1 : d.test === "down" ? -1 : "reset"); return; }
-  if ("log" in d) { S.logOpen = !S.logOpen; render(); return; }
-  if (d.ptab) { S.portraitTab = d.ptab; render(); return; }
-  if ("portraitUndo" in d) { undoUpload(); return; }
-  if ("portraitOk" in d) { S.portraitOpen = null; S.dialog = null; render(); return; }
-  if (d.portrait) { setPortrait(d.portrait); return; }
-  if (d.play !== undefined) {
-    const p = Growth.load();
-    Greet.demo(Number(d.play), p.portrait?.startsWith("data:") ? `<img src="${p.portrait}" alt="">` : esc(p.portrait || "🤖"));
-    return;
-  }
-  if (d.pickMove !== undefined) {  // 只是试：点「好了」才换上，所以直接改样子，不存
-    S.movePick = Number(d.pickMove);
-    const p = Growth.load(), using = Growth.moveOf(p);
-    document.querySelectorAll("[data-pick-move]").forEach((n) => {
-      const i = Number(n.dataset.pickMove);
-      n.classList.toggle("now", i === S.movePick);
-      n.querySelector("em").textContent = moveTag(i, using, S.movePick);
-    });
-    Greet.demo(S.movePick, p.portrait?.startsWith("data:") ? `<img src="${p.portrait}" alt="">` : esc(p.portrait || "🤖"));
-    return;
-  }
-  if (S.wiz) return wizClick(t);
-  if (d.slotEdit) { S.slotEdit = d.slotEdit; S.adding = null; render(); const box = document.getElementById("slot-edit"); fitInput(box); box?.focus(); box?.select(); return; }
-  if (d.adding) { S.adding = d.adding; S.slotEdit = null; render(); }
-});
-
-// ---------- 命令：按钮和助手说的走同一条（docs/commands.md） ----------
-Commands.on("persona.dialog", ({ dialog, edit }) => {
-  if (S.wiz) throw new Error("先做完人格测试");
-  S.movePick = null;
-  if (dialog === "edit") {
-    S.dialog = "edit"; S.edit = edit || "who"; S.adding = null; S.slotEdit = null; render();
-    document.getElementById("edit-name")?.focus();
-    return "";
-  }
-  if (dialog === "memory") { S.memEdit = null; S.memAdding = false; S.memQ = ""; S.memAppQ = ""; }
-  S.dialog = dialog;
-  S.portraitOpen = dialog === "portrait" ? Growth.load().portrait : null;
-  S.portraitTab = "推荐给你";
-  render();
-  return "";
-});
 Commands.on("persona.share", () => { openShare(); return ""; });
-Commands.on("persona.retest", (args, el) => {
-  clearDraft();
-  const go = () => { location.href = "/init?reset=1"; };
-  if (el) go(); else Commands.after = go;  // 助手叫的：先回执再跳
-  return "去重新测了";
-});
-// 换招式：按钮上是招式窗里选中的那一招；助手说的写 move
-Commands.on("persona.move", ({ move } = {}) => {
-  const i = move ?? S.movePick;
-  if (move != null && !(move >= 0 && move <= Growth.realm(Growth.load().xp).i)) throw new Error("那一招还没解锁");
-  S.dialog = null;
-  S.movePick = null;
-  if (i === null || i === undefined) render();
-  else update((p) => { p.move = i; });
-  return "";
-});
-// 记忆窗里的改动：后台做完回整份记忆，照着重画
-["memory.delete", "lesson.delete", "lesson.keep", "lesson.reject", "thing.delete", "thing.kind", "thing.split", "memory.forget_app"]
-  .forEach((id) => Commands.on(id, async (args) => {
-    const got = await Commands.call(id, args);
-    if (got.data && got.data.lessons) S.mem = got.data;
-    S.memMenu = null; S.thingPick = null;
-    if (id === "thing.split") S.thingView = null;
-    render();
-    return "";
-  }));
 // 分享图：没打开就先生成再存 / 复制（助手说「把角色卡存下来」）
 const withShare = (fn) => async () => { if (!S.shareCanvas || S.dialog !== "share") await openShare(); await fn(); return ""; };
 Commands.on("persona.share_save", withShare(saveShare));
 Commands.on("persona.share_copy", withShare(copyShare));
-// 设定窗里点的（个性格子、加减列表、性别年龄）：页面上就地改、马上存（和以前一样，不走后台写修炼记录）
-Commands.on("persona.stat", ({ field, value, delta }) => {
-  update((p) => { p[field] = Math.max(1, Math.min(10, value ?? (p[field] ?? 5) + (delta || 0))); });
-  return "";
-});
-Commands.on("persona.add", ({ field, value }) => {
-  update((p) => { const l = p[field] || (p[field] = []); if (!l.includes(value)) l.push(value); });
-  return "";
-});
-Commands.on("persona.remove", ({ field, value }) => {
-  update((p) => { p[field] = (p[field] || []).filter((x) => x !== value); });
-  return "";
-});
-Commands.on("persona.who", ({ field, value }) => { update((p) => { p[field] = value; }); return ""; });

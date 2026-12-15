@@ -131,6 +131,7 @@ class Recording:
 
 CUSTOM_ICON = "icon.png"  # 你自己换的
 PROGRAM_ICON = "icon-program.png"  # 从程序里读出来的
+SHIPPED_ORDER = ("github", "浏览器")  # 项目自带的应用（adapters/<应用>/flows）在应用页上固定排最前，按这个顺序
 
 @dataclass
 class Studio:
@@ -290,6 +291,7 @@ class Studio:
             out.append({"platform": platform, "title": title,
                         "icon_custom": (self.root / platform / CUSTOM_ICON).is_file(),
                         "flows": flows, "last_at": max(runs_at, default=None),  # 「最近用过」排序用
+                        "pinned": SHIPPED_ORDER.index(platform) + 1 if platform in SHIPPED_ORDER else 0,
                         "today": {"runs": len(mine), "bad": sum(r["bad"] for r in mine),
                                   "done": sum(not (r["bad"] or r["dry_run"] or r["stopped"]) for r in mine)}})
         return out
@@ -340,6 +342,7 @@ class Studio:
             if (d / name).is_file():
                 return (d / name).read_bytes()
         apps, titles = Counter(), Counter()
+        titles_of: dict[str, Counter] = {}
         for p in sorted(d.glob("flows/*.yaml")):
             if p.name.endswith(".pages.yaml"):
                 continue
@@ -350,12 +353,14 @@ class Studio:
             apps[s.window.app] += 1
             if s.window.title:
                 titles[s.window.title] += 1
+                titles_of.setdefault(s.window.app, Counter())[s.window.title] += 1
         programs = [a for a, _ in apps.most_common()]
         reader = getattr(self.app.io, "app_icon", None)
         for app in programs:
             if reader and not app_icons.is_browser(app):
                 try:
-                    data = reader(app)
+                    seen = titles_of.get(app)
+                    data = reader(app, seen.most_common(1)[0][0] if seen else None)
                     if data:
                         icon = app_icons.tidy(data)
                         (d / PROGRAM_ICON).write_bytes(icon)

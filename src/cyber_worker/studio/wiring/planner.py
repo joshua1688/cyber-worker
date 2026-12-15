@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import sys
 import threading
+import time
 from contextlib import nullcontext, suppress
 from datetime import datetime
 from pathlib import Path
@@ -15,11 +18,7 @@ from cyber_worker.engine import choice
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import Hunch, Said, quick_chat, reach_out, wanted_length
 from cyber_worker.engine.coordinator import route
-from cyber_worker.engine.humanize import Voice, humanize
-from cyber_worker.engine.lessons import LessonBook, shared
-from cyber_worker.engine.lessons import known as lesson_known
-from cyber_worker.engine.lessons import owner as lesson_owner
-from cyber_worker.engine.lessons import reflect as reflect_lessons
+from cyber_worker.engine.lessons import LessonBook
 from cyber_worker.engine.links import complete_links, site_of
 from cyber_worker.engine.memory import InMemoryStore as MemoryStoreInMemory
 from cyber_worker.engine.memory import MemoryBook, extract
@@ -36,12 +35,15 @@ from cyber_worker.engine.planner import (
 )
 from cyber_worker.engine.planner.compact import summarize
 from cyber_worker.engine.planner_eval import record_miss
-from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, record_on
+from cyber_worker.engine.ports.llm import LLMBusy, LLMError, LLMTooLong, LLMUnavailable, record_on
 from cyber_worker.engine.schedule import describe as describe_rule
 from cyber_worker.engine.sites import merge_by_site
-from cyber_worker.flow.live import LiveError
+from cyber_worker.engine.voice.humanize import Voice, humanize
+from cyber_worker.engine.voice.rewrite import polish_answer
+from cyber_worker.flow.live import LiveError, LiveModelDown
 from cyber_worker.flow.media import library
 from cyber_worker.infra.llm import providers
+from cyber_worker.studio.wiring.lessons import lesson_hooks
 from cyber_worker.studio.wiring.stickers import (
     StickerKit,
 )
@@ -75,10 +77,46 @@ def _run_log(app):
     return write
 
 
+PROGRAMS_FOR = 5.0  # 开着的程序每一步都要：几秒内问过就用上次的
+_programs: dict = {"at": -PROGRAMS_FOR, "names": ()}
+
+
+def open_programs() -> tuple[str, ...]:
+    """用户电脑上开着的程序（只有 macOS 拿得到；终端、访达这些不能碰的不列）。"""
+    if sys.platform != "darwin":
+        return ()
+    if time.monotonic() - _programs["at"] < PROGRAMS_FOR:
+        return _programs["names"]
+    names: tuple[str, ...] = ()
+    with suppress(Exception):  # 拿不到就不给，不影响这一步
+        from cyber_worker.flow.io.mac import programs
+        from cyber_worker.flow.io.mac.app_windows import NEVER_OPEN
+        names = tuple(programs.open_programs(frozenset(NEVER_OPEN)))
+    _programs.update(at=time.monotonic(), names=names)
+    return names
+
+
 VIDEO_LINES = 120  # 认得的视频：分析过的都给（只给 20 个时，排在后面的被当成「没有这个视频」）
 
 
 _COMMON = {"那个", "这个", "一个", "什么", "多少", "怎么", "为什么", "一共", "视频", "里面", "的是", "是什", "么时", "时候"}
+
+
+def pace(skills: SkillStore, text: str, programs: tuple[str, ...], classes: dict[str, str],
+         own: tuple[str, ...]) -> tuple[bool, bool]:
+    """（错了能重来、回合制）：只看这件事自己认出来、用过的技能。前面几件事带过来的只给工具，
+    不决定想不想：玩过贪吃蛇再给一个网址，第一步照常想，不会凭带过来的游戏技能直接开玩。"""
+    mine = skills.layers(text, programs, classes, own)
+    return mine.tolerant, mine.turn_based
+
+
+ACTS_KEPT = 6  # 记最近几次的接法
+CHAT = "social-chat"  # 社交通讯这一类（微信、QQ、飞书、Telegram……）：风控严，照真人的速度打字
+
+
+def chatty(skills: SkillStore, program: str) -> bool:
+    """这个程序属于社交通讯这一类吗（它自己的技能往上数，或者按名字认出的大类）。认不出是哪类：不是。"""
+    return any(e.key == CHAT for e in skills.layers("", (program,)).entries)
 
 
 def about_videos(app, task: str) -> bool:
@@ -155,6 +193,7 @@ def learn_choices(app, st, planner_state: dict) -> None:
     live.overruled = overruled
     book.on_change = live.remembered
     live.on_memo = lambda changes: st.hub.publish({"type": "memo", "changes": changes})
+    live.on_aside = lambda shown: st.hub.publish({"type": "aside", **shown})
 
 
 def planner(app, api_state: dict | None = None):
@@ -205,10 +244,11 @@ def planner(app, api_state: dict | None = None):
         return f"{providers.get(conf.provider).name} 的 {llm.model}" if conf else llm.model
 
     slow: dict[str, int] = {}  # 这件事里想超时了几次（只记当前这件事）
+    reached: dict[str, bool] = {}  # 这件事里模型答过：之后再连不上多半是服务在重启，等它恢复
 
     def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
              groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), secrets=(), goal="", parts=(),
-             tried=(), zooms=None):
+             tried=(), zooms=None, source=""):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         task, steers = complete_links(task), tuple(complete_links(s) for s in steers)  # 丢了 https:// 的链接补上再给模型
         if llm is None or not llm.model:
@@ -246,6 +286,7 @@ def planner(app, api_state: dict | None = None):
         def build():
             """这一步的技能和要给模型看的全部；模型 use_skill 加载了新的，再搭一遍。"""
             layers = skills.layers(text, programs, classes, (*also, *carried, *recent.get(task, ())))
+            tolerant, turn_based = pace(skills, text, programs, classes, (*also, *recent.get(task, ())))
             kinds = [e for e in layers.entries if e.group]
             # 大类的经验在前（你在人格页点过「留下」的），再是具体程序的
             sources = [(f"@{c.key}", f"{c.name}类软件") for c in kinds] + [(p, p) for p in programs]
@@ -255,13 +296,13 @@ def planner(app, api_state: dict | None = None):
             return layers, Situation(
                 task=task, operations=operations, building=building, variables=variables,
                 done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
-                persona=persona, model=model_name(llm),
+                persona=persona, model=model_name(llm), source=source,
                 grit=getattr(api_state.get("live"), "grit", None) or effort.DEFAULT,
                 memory=book.lines() if app.config.assistant.remember else (),
                 habit=habits.held_all(choice.situation_of(task), (i["content"] for i in book.items()))
                 if app.config.assistant.remember else "",
                 skills=(*layers.texts(), *learned, *taught_block),
-                allowed_tools=layers.tools, tolerant=layers.tolerant, turn_based=layers.turn_based,
+                allowed_tools=layers.tools, tolerant=tolerant, turn_based=turn_based,
                 catalog=catalog, loaded=tuple(e.key for e in layers.entries),
                 groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
                 jobs=tuple(jobs), notices=tuple(notices), secrets=tuple(secrets), goal=goal, parts=tuple(parts),
@@ -269,6 +310,9 @@ def planner(app, api_state: dict | None = None):
                 schedules=_schedule_lines(api_state),
                 actions=_action_list(api_state),
                 videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)),
+                programs=open_programs(),
+                glance_ok=live.glance_ok() if (live := (api_state or {}).get("live")) is not None else (),
+                mcp=tuple(hub.tools()) if (hub := getattr(app, "mcp", None)) is not None else (),
                 lists=_list_lines(api_state), shown=_shown_lines(api_state))
 
         layers, situation = build()
@@ -316,20 +360,30 @@ def planner(app, api_state: dict | None = None):
             if decided is None:
                 # 拦下的原因是写给模型看的规矩，不给用户看：照实记进日志（也存进了 auto_cases），对用户说人话
                 log.warning("planner gave up on %r: %s", task, " | ".join(why) if why else "unreadable answer")
-                blocked = next((x for x in reversed(situation.done) if " 失败：" in x), "")
+                latest = situation.done[-1] if situation.done else ""
+                blocked = latest if " 失败：" in latest else ""  # 早先失败过、后来绕过去了的不算原因
                 if blocked:  # 卡在一个做不成的地方、模型又只会原样再试：把真正的原因告诉用户，不说「没想出来」
                     raise LiveError(f"做不下去了：{blocked.split(' 失败：', 1)[1]}", "换个办法跟我说，或者等它能用了再叫我。")
                 raise LiveError("下一步该怎么做没想出来", "换个说法再试一次。")
             step.stats = dict(getattr(llm, "stats", None) or {})  # 这一问的用时（读提示多久、缓存命中多少），进运行记录
+            # 干活路上交差的回答也去 AI 味（只在查出毛病时多问一次；有排版的排版不动）
+            key = {"finish": "result", "show": "answer"}.get(decided.tool)
+            if key and isinstance(ans := decided.args.get(key), str) and ans.strip():
+                decided.args[key] = polish_answer(app.llm, ans, said=task)
             for e in layers.entries:  # 带上的技能真用上了：这件也算用过它，再接着问还带着
                 if e.key in carried and decided.tool in e.tools and e.key not in recent.get(task, ()):
                     recent[task] = (*recent.get(task, ()), e.key)
+            if task not in reached:
+                reached.clear()
+                reached[task] = True
             return decided
         except LLMTooLong as e:
             raise LiveError("这一步太难了，模型想了很久也没想出下一步", "把这件事拆小一点，或者换个说法再试。") from e
         except LLMUnavailable as e:
             log.warning("model unreachable: %s", e)  # 地址、错误码只进日志，聊天框里说人话
-            raise LiveError(*_unreachable(app)) from e
+            if isinstance(e, LLMBusy) or reached.get(task):  # 正忙、在重启，或刚才还好好的：等它恢复再接着做
+                raise LiveModelDown(*_unreachable(app, e)) from e
+            raise LiveError(*_unreachable(app, e)) from e
         except LLMError as e:
             log.warning("model error: %s", e)
             raise LiveError("模型出了点问题，没给回答", "过一会儿再试；一直这样的话，到 ⚙ 设置 › 模型服务 看看。") from e
@@ -344,6 +398,8 @@ def planner(app, api_state: dict | None = None):
     if api_state is not None:
         api_state["stickers"] = stickers
 
+    acts: list[str] = []  # 最近几次聊天用的接法：同一种连着用、老是一问一答，就提醒它换
+
     def chat(text, history, persona):
         """闲聊的短路：连不上、读不懂都回到完整的规划，不当成没回答。"""
         if app.llm is None or not app.llm.model:
@@ -353,7 +409,9 @@ def planner(app, api_state: dict | None = None):
             answer = quick_chat(app.llm, text, history, persona, book.lines() if app.config.assistant.remember else (),
                                 model=model_name(app.llm),
                                 videos=_video_lines(app, getattr((api_state or {}).get("live"), "_last_brief", None)),
-                                stickers=find, on_hand=_on_hand(api_state))
+                                stickers=find, on_hand=_on_hand(api_state), acts=acts,
+                                abilities=_abilities(api_state or {}))
+            del acts[:-ACTS_KEPT]
             if isinstance(answer, Hunch):
                 return Hunch(humanize(answer.text, _voice(app)) if answer.text else "", answer.intent)
             sticker = stickers.send(answer.sticker) if isinstance(answer, Said) and answer.sticker else None
@@ -389,49 +447,7 @@ def planner(app, api_state: dict | None = None):
     lesson_book = LessonBook(app.lesson_store or MemoryStoreInMemory())
     class_store = app.class_store or MemoryStoreInMemory()  # 程序 → 大类（问过模型的），用户以后可以改
     merge_by_site(class_store, app.lesson_store or MemoryStoreInMemory())  # 以前按整串网址记的：合并成按网站记
-    proposal_store = app.proposal_store or MemoryStoreInMemory()  # 提议升级到大类技能的经验，等用户点头
-
-    def lessons(goal, trace):
-        reviewing = api_state.setdefault("reviewing", {})
-        key = next((k for k in reversed(reviewing) if k == goal or k in goal), None)
-        handed = reviewing.pop(key, {}) if key is not None else {}  # 这件事事先给过它的经验：复盘时一起查
-        programs = {site_of(x[3:]) for x in trace if x.startswith("打开 ") and "失败" not in x}
-        if not programs or not app.config.assistant.learn:
-            return
-        layers = skills.layers(goal, tuple(programs))
-        fields = next((e.lesson_fields for e in layers.entries if e.lesson_fields), ())
-        names = tuple(sorted(programs))
-        given = [(program, x["situation"], x["action"]) for program, cases in handed.items()
-                 for x in lesson_book.items(program) if x["situation"] in cases]
-        try:
-            got, misled = reflect_lessons(app.llm, goal, trace, fields, names, [(c, a) for _, c, a in given])
-        except (LLMUnavailable, LLMError, LLMTooLong):
-            return  # 这次没整理上，不影响什么
-        for i in misled:  # 照着做、紧接着就失败的经验：停用（办成了也不算它的功劳）
-            lesson_book.disable(given[i][0], [given[i][1]])
-        for program in names:  # 一条经验只记在发生它的那个程序下
-            mine = [x for x in got if lesson_owner(x, names) == program]
-            if mine:
-                lesson_book.add(program, mine)
-        for cat in {e.key for e in layers.entries if e.group}:  # 好几个同类程序都学到的：提议升级到大类
-            same_kind = [p for p in lesson_book.store.names()
-                         if cat in {e.key for e in skills.layers(p, (p,), {}).entries if e.group}]
-            had = lesson_book.items(f"@{cat}")  # 已经留在大类里的，不再提议一遍
-            proposals = [x for x in shared(lesson_book, same_kind) if not lesson_known(x, had)]
-            if proposals:
-                proposal_store.save(proposals, cat)
-
-    def used(run: dict) -> None:
-        """一件事做完：给过的经验按办没办成记一笔。停下的不算。"""
-        given = api_state.get("given", {}).pop(run.get("text"), {})
-        reviewing = api_state.setdefault("reviewing", {})  # 留给事后复盘：照着哪条做错了
-        reviewing[run.get("text") or ""] = given
-        while len(reviewing) > REVIEW_KEEP:
-            reviewing.pop(next(iter(reviewing)))
-        if run.get("status") in ("done", "failed"):
-            for key, situations in given.items():
-                lesson_book.outcome(key, situations, run["status"] == "done")
-
+    lessons, used = lesson_hooks(app, skills, api_state)
     api_state["used"] = used
 
     def tidy(goal, labels, log):
@@ -441,9 +457,6 @@ def planner(app, api_state: dict | None = None):
             return None  # 整理不了就不存，下次再学
 
     return step, judge, learn, tidy, lessons, chat, reach
-
-
-REVIEW_KEEP = 8  # 等着复盘的事最多留几件（复盘在后台、空闲时才做）
 
 
 def coordinator(app, workers, commands=lambda: ()):
@@ -478,8 +491,10 @@ def after_run(app, planner_state):
     return write
 
 
-def _unreachable(app) -> tuple[str, str]:
-    """连不上模型时的提示：本地服务说那台电脑，云端服务说网络。"""
+def _unreachable(app, error: Exception | None = None) -> tuple[str, str]:
+    """连不上模型时的提示：服务正忙（在加载、卡住）说等一会儿；本地服务说那台电脑，云端服务说网络。"""
+    if isinstance(error, LLMBusy):
+        return ("模型服务正忙或者在重启，这一步没等到回答", "等一两分钟再试一次。")
     conf = getattr(app.config, "llm", None)
     if conf is not None and providers.get(conf.provider).kind == "cloud":
         return ("连不上模型", "看看网络通不通，再试一次。")
@@ -522,6 +537,15 @@ def _action_list(api_state: dict) -> tuple[tuple[str, str, str], ...]:
     """软件操作清单给模型看：（名字, 说明, 风险档）。"""
     reg = api_state.get("actions")
     return tuple((a.name, a.title, a.risk) for a in reg.actions.values() if a.agent) if reg is not None else ()
+
+
+ABILITY_MAX = 24  # 一条能做的事的短名最多几个字
+
+
+def _abilities(api_state: dict) -> tuple[str, ...]:
+    """聊天那一路用的：助手能直接做的事，只要短名（说明里冒号、句号、括号前面那段）。"""
+    names = (re.split(r"[：；。（(]", title, maxsplit=1)[0].strip()[:ABILITY_MAX] for _, title, _ in _action_list(api_state))
+    return tuple(dict.fromkeys(n for n in names if n))
 
 
 def _schedule_lines(api_state: dict) -> tuple[tuple[int, str], ...]:

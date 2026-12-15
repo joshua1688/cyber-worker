@@ -12,8 +12,8 @@ STATIC = Path(__file__).resolve().parents[2] / "src" / "cyber_worker" / "studio"
 CONTROL = re.compile(r"<(button|select)\b|<input\b[^>]*type=\"?(checkbox|radio)|role=\"button\""
                      r"|createElement\(\"(button|select)\"\)")
 # 纯界面（data-ui 的值）：关掉 / 取消、展开收起、翻页切换、在表单里先选着（还没保存）、帮着输入（数字加减、录按键）、
-# 只是看（放大看图、播放器控制）、引导（新手引导的下一步）
-UI_REASONS = {"close", "toggle", "nav", "pick", "input", "view", "tour"}
+# 只是看（放大看图、播放器控制）、引导（新手引导的下一步）、复制到剪贴板、打开表单（填完点保存才算数）
+UI_REASONS = {"close", "toggle", "nav", "pick", "input", "view", "tour", "copy", "open"}
 # 还没接命令也没写 data-ui 的控件：文件 → 个数，只减不增（做完是空的）
 LEGACY: dict[str, int] = {}
 

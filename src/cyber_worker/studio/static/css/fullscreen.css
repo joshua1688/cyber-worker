@@ -1,0 +1,40 @@
+/* 全屏看直播：底栏、字幕、推出聊天窗 */
+
+.live-full .greet-bubble.assist-mine, .live-full .greet-bubble.greet-tease { z-index: 403; }  /* 你插的话、它回的那句：冒在底栏上 */
+.fs-bar { position: fixed; z-index: 402; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(600px, calc(100vw - 48px)); height: 52px; box-sizing: border-box; margin: 0;
+  display: flex; align-items: center; gap: 10px; padding: 0 8px 0 7px; border-radius: 26px; border: 1px solid rgba(255, 255, 255, .1);
+  background: color-mix(in srgb, var(--surface) 52%, transparent); backdrop-filter: blur(20px) saturate(1.2); -webkit-backdrop-filter: blur(20px) saturate(1.2); box-shadow: 0 14px 40px rgba(0, 0, 0, .4); }
+.fs-bar[hidden], .fs-cap[hidden] { display: none; }
+.fs-cap.talk .fs-now { display: none; }  /* 回你一句话：只留字幕，不显示「做完了」 */
+.fs-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.fs-ava { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); font-size: 26px; line-height: 1; overflow: hidden; }
+.fs-ava img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+.fs-bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 14px; }
+.fs-bar .assist-send { width: 32px; height: 32px; }
+.fs-sep { width: 1px; height: 22px; background: var(--border-strong); }
+.fs-chat { width: 34px; height: 34px; color: var(--text-2); }
+.fs-cap { position: fixed; z-index: 402; left: 50%; bottom: 96px; transform: translateX(-50%); width: min(640px, calc(100vw - 48px)); display: flex; flex-direction: column; align-items: center; gap: 6px;
+  color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .9), 0 0 12px rgba(0, 0, 0, .6); pointer-events: none; }
+.fs-done { font-size: 12px; opacity: .5; }
+.fs-done.d2 { opacity: .3; }
+.fs-done:empty { display: none; }
+.fs-now { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; padding: 5px 14px 5px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(22, 23, 28, .52); backdrop-filter: blur(20px) saturate(1.2); -webkit-backdrop-filter: blur(20px) saturate(1.2); }
+.fs-spin { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); animation: fs-pulse 1.2s ease-in-out infinite; }
+.fs-cap.ended .fs-spin, .fs-end { display: none; }
+.fs-cap.ended .fs-end { display: inline-flex; color: var(--accent); }
+.fs-end .icon { width: 15px; height: 15px; stroke-width: 3; }
+.fs-cap.ended .fs-end[data-st="failed"] { color: var(--danger); }  /* 要比上面那条「做完了」的绿色更具体，不然没做成也是绿的 */
+.fs-cap.ended .fs-end[data-st="stopped"] { color: var(--text-3); }
+.fs-end[data-st="stopped"] .icon { width: 12px; height: 12px; fill: currentColor; }
+@keyframes fs-pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 10%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .fs-spin { animation: none; } .fs-txt { transition: none; } }
+.fs-win { width: 100%; height: calc(14.5px * 1.7 * 2); overflow: hidden; }
+.fs-txt { font-size: 14.5px; line-height: 1.7; transition: transform .35s ease; overflow-wrap: anywhere; }
+.fs-caret { display: inline-block; width: 2px; height: 15px; margin-left: 2px; vertical-align: -2px; background: var(--accent); }
+.fs-txt.one { text-align: center; }  /* 一行放得下才居中；要换行、往上滚的靠左 */
+.fs-txt.one .fs-caret { margin-right: -4px; }  /* 光标不占宽度：居中的那行不因为它挪 */
+.fs-rest { color: transparent; text-shadow: none; }
+/* 全屏时有帮手在等你回答：聊天按钮右上角一个小橙点 */
+.fs-chat { position: relative; }
+.fs-chat.ask::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--surface); }

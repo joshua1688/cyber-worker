@@ -8,11 +8,13 @@ SETTINGS = {
     "theme": ("主题", {"dark": "深色", "light": "浅色", "system": "跟随系统"}),
     "play_sounds": ("操作音效", None), "assistant_sounds": ("助手音效", None), "show_effects": ("显示操作效果", None),
     "record_chime": ("录制提示音", None), "run_chime": ("执行提示音", None),
+    "open_browser": ("启动时打开浏览器", None), "update_check": ("自动检查更新", None),
     "keep_virtual_display": ("任务结束后保留虚拟显示器", None), "debug_mode": ("调试模式", None),
     "recording_enabled": ("自动录像", None),
     "recording_max_gb": ("录像最多占用（GB）", None), "audit_keep_days": ("审计记录保留天数", None),
     "pause_on_user_input": ("你动鼠标键盘时暂停", None), "record_append": ("重新录制时接在后面", None),
     "record_delays": ("录制延迟", None),
+    "login_lan_https": ("手机上输密码用加密连接", None), "login_secrets_in_chat": ("出门时可以在聊天里回密码", None),
 }
 
 

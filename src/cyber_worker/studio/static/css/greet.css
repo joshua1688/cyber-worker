@@ -152,6 +152,10 @@
 @keyframes greet-pulse { 50% { transform: scale(1.1); opacity: .55; } }
 .assist-fab.greet-try { cursor: pointer; user-select: none; }
 /* 突破：解锁新招式 */
+/* 突破画面里新招式那块：试完新招式才弹出来（先占着位置，画面不跳） */
+.pn-later { display: flex; flex-direction: column; align-items: center; visibility: hidden; opacity: 0; transform: translateY(10px) scale(.96); }
+.pn-later.on { visibility: visible; opacity: 1; transform: none; transition: opacity .35s ease, transform .45s cubic-bezier(.2, 1.4, .4, 1); }
+@media (prefers-reduced-motion: reduce) { .pn-later.on { transition: opacity .2s; } }
 .pn-up-move { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; margin: 2px 0 14px; border-radius: 12px; border: 1px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); text-align: left; }
 .pn-up-move i { font-style: normal; font-size: 18px; color: var(--gold); }
 .pn-up-move b { font-size: 15px; font-weight: 600; color: var(--gold); }
@@ -181,3 +185,10 @@
 .pn-move:focus-visible { outline: 2px solid var(--accent); }
 .pn-move.lock b, .pn-move.lock small, .pn-move.lock .pic { color: var(--text-3); }
 @media (max-width: 700px) { .pn-moves { grid-template-columns: repeat(2, 1fr); } }
+
+/* 招式放出来时在最顶层：演示的头像和特效盖过助手小窗、弹窗、全屏直播（前后次序和上面一样，整体抬高） */
+.assist-fab.greet-hop, .assist-fab.greet-demo, .greet-feather { z-index: 1150; }
+.greet-line, .greet-streak { z-index: 1148; }
+.greet-dust, .greet-ripple, .greet-halo, .greet-flash, .greet-glint { z-index: 1149; }
+.greet-spark { z-index: 1152; }
+.greet-dodge { z-index: 1171; }

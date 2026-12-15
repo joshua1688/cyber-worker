@@ -11,8 +11,6 @@ def stores(c):
     app.memory_store.save([{"kind": "fact", "content": "用户住北京", "quote": "住北京"},
                            {"kind": "preference", "content": "外卖不要香菜", "quote": "不要香菜"}])
     app.lesson_store.save([{"situation": "群名会被截断", "action": "看标题", "confirmed": 3}], "QQ")
-    app.proposal_store.save([{"situation": "发送成功没提示", "action": "按一次就说已发送", "programs": ["QQ", "微信", "飞书"]}],
-                            "social-chat")
     return app
 
 
@@ -20,7 +18,7 @@ def test_everything_is_listed_and_can_be_forgotten(client):  # noqa: F811
     stores(client)
     got = client.get("/api/memory").json()
     assert [a["content"] for a in got["about"]] == ["用户住北京", "外卖不要香菜"] and got["remember"] is True
-    assert got["lessons"][0]["program"] == "QQ" and got["pending"][0]["category"] == "social-chat"
+    assert got["lessons"][0]["program"] == "QQ" and "pending" not in got
     assert [a["kind"] for a in got["about"]] == ["fact", "preference"]  # 「关于你」按类型分组
     cats = {c["key"]: c for c in got["categories"]}  # 侧栏的分类树和表格的分组
     assert cats["puzzle"]["parent"] == "games" and cats["games"]["parent"] == "" and "规则" in cats["games"]["fields"]
@@ -28,13 +26,6 @@ def test_everything_is_listed_and_can_be_forgotten(client):  # noqa: F811
     assert [a["content"] for a in got["about"]] == ["外卖不要香菜"]
     assert client.delete("/api/memory/lessons/QQ/0").json()["lessons"] == []
     assert client.delete("/api/memory/about/5").status_code == 404
-
-
-def test_keeping_a_proposal_moves_it_into_the_category(client):  # noqa: F811
-    app = stores(client)
-    got = client.post("/api/memory/pending/social-chat/0/keep").json()
-    assert got["pending"] == [] and got["kept"][0]["category"] == "social-chat"
-    assert app.lesson_store.load("@social-chat")[0]["confirmed"] == 3
 
 
 def test_switches_are_saved(client):  # noqa: F811
@@ -88,16 +79,6 @@ def test_reword_fact(client):  # noqa: F811
     assert got["about"][0]["content"] == "住在上海" and got["about"][0]["quote"] == "住北京"
     assert client.put("/api/memory/about/0", json={"content": " "}).status_code == 400
     assert client.put("/api/memory/about/9", json={"content": "x"}).status_code == 404
-
-
-def test_keeping_the_same_lesson_twice_does_not_repeat_it(client):  # noqa: F811
-    app = stores(client)
-    item = app.lesson_store.load("@social-chat") or []
-    client.post("/api/memory/pending/social-chat/0/keep")
-    first = app.lesson_store.load("@social-chat")
-    app.proposal_store.save([{**first[-1], "programs": ["QQ", "微信"]}], "social-chat")  # 又提议了同一条
-    client.post("/api/memory/pending/social-chat/0/keep")
-    assert len(app.lesson_store.load("@social-chat")) == len(item) + 1  # 还是一条，只是多验证了一次
 
 
 def test_things_are_listed_and_your_choice_wins(client):  # noqa: F811
@@ -163,3 +144,72 @@ def test_game_records_show_as_rows_and_go_with_the_app(client):  # noqa: F811
     assert [(r["label"], r["value"]) for r in got] == [("最高纪录", "109 分"), ("一局最久", "3 分 20 秒"), ("玩过", "27 局")]
     client.delete("/api/memory/apps/贪吃蛇")
     assert "贪吃蛇" not in client.get("/api/memory").json()["records"]   # 删除这个游戏：纪录一起清掉
+
+
+def test_game_rules_show_and_your_edit_wins(client):  # noqa: F811
+    import json
+
+    from cyber_worker.engine.cards.rules import BUILT_IN
+    from cyber_worker.engine.cards.rules.book import apply, entries_of
+    from cyber_worker.engine.rulebook import RuleBook
+    app = stores(client)
+    app.rule_store = InMemoryStore()
+    book = RuleBook(app.rule_store)
+    rules = BUILT_IN["斗地主"]
+    book.offer("练习斗地主甲", entries_of(rules))
+    book.set_option("练习斗地主甲", "kinds", "三带二", False, by="seen")  # 游戏拒过
+    # 实时游戏开局看懂的玩法也是规则：目标、移动键
+    know = app.config.paths.user_data / "game" / "knowledge"
+    know.mkdir(parents=True, exist_ok=True)
+    f = know / "贪吃蛇.observe.json"
+    arrows = {d: d for d in ("up", "down", "left", "right")}
+    info = {"goal": "吃果子", "move_keys": arrows, "other_keys": {"重来": "r", "跳": None}}
+    f.write_text(json.dumps({"info": info}, ensure_ascii=False))
+    got = client.get("/api/memory").json()
+    snake = {r["key"]: r for r in got["rules"]["贪吃蛇"]}
+    assert snake["move_keys"]["value"] == ["↑", "↓", "←", "→"] and snake["key:重来"]["value"] == ["R"]
+    assert "练习斗地主甲" in {a["program"] for a in got["apps"]}
+
+    # 你开回三带二、改顺子张数：以后照这个打，游戏再拒也改不回去
+    run = lambda cmd, **a: client.post("/api/commands/run", json={"id": cmd, "args": a})  # noqa: E731
+    assert run("rule.option", program="练习斗地主甲", key="kinds", option="三带二", on=True).status_code == 200
+    assert run("rule.set", program="练习斗地主甲", key="straight_min", value=6).status_code == 200
+    assert run("rule.option", program="练习斗地主甲", key="kinds", option="单张", on=False).status_code == 409  # 关不掉
+    book.set_option("练习斗地主甲", "kinds", "三带二", False, by="seen")
+    now = apply(rules, book.entries("练习斗地主甲"))
+    assert "triple_pair" in now.kinds and now.straight_min == 6
+    assert run("rule.set", program="练习斗地主甲", key="straight_min", value=0).status_code == 409
+
+    # 改贪吃蛇的移动键：写回游戏控制器读的文件
+    assert run("rule.set", program="贪吃蛇", key="move_keys", value="W S A D").status_code == 200
+    assert json.loads(f.read_text())["info"]["move_keys"] == {"up": "w", "down": "s", "left": "a", "right": "d"}
+    client.get("/api/memory")  # 控制器那边没变时，再读也不会被模型的旧说法盖回去
+    assert json.loads(f.read_text())["info"]["move_keys"]["up"] == "w"
+
+    client.delete("/api/memory/apps/练习斗地主甲")
+    assert "练习斗地主甲" not in client.get("/api/memory").json()["rules"]
+
+
+def _undo(client, got):  # noqa: F811
+    assert got.status_code == 200 and got.json().get("undo"), got.text
+    return client.post("/api/commands/run", json={"id": "action.undo", "args": {"id": got.json()["undo"]}})
+
+
+def test_deleting_memory_is_one_click_and_can_be_undone(client):  # noqa: F811
+    """记忆窗里删一条、删整个应用：点一下就删，提示里的「撤销」原样放回来（游戏经历文件也挪回来）。"""
+    from cyber_worker.engine.things import ThingBook
+    app = stores(client)
+    run = lambda cmd, **a: client.post("/api/commands/run", json={"id": cmd, "args": a})  # noqa: E731
+    _undo(client, run("memory.delete", i=0))
+    assert [a["content"] for a in client.get("/api/memory").json()["about"]] == ["用户住北京", "外卖不要香菜"]
+    _undo(client, run("lesson.delete", program="QQ", i=0))
+    assert client.get("/api/memory").json()["lessons"][0]["situation"] == "群名会被截断"
+    app.thing_store = InMemoryStore()
+    ThingBook(app.thing_store).learn("贪吃蛇", "(1,2,3)", by="seen", kind="奖励", name="苹果")
+    know = app.config.paths.user_data / "game" / "knowledge"
+    know.mkdir(parents=True, exist_ok=True)
+    (know / "贪吃蛇.grid_move.transitions.jsonl").write_text("{}")
+    _undo(client, run("memory.forget_app", program="贪吃蛇"))
+    got = client.get("/api/memory").json()
+    assert [t["name"] for t in got["things"] if t["program"] == "贪吃蛇"] == ["苹果"]
+    assert (know / "贪吃蛇.grid_move.transitions.jsonl").exists()

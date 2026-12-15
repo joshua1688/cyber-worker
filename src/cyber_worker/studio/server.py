@@ -15,17 +15,26 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from cyber_worker.adapters.skill_store import SkillStore
 from cyber_worker.adapters.worker_store import WorkerStore
 from cyber_worker.bootstrap import App
-from cyber_worker.engine import choice, speaker_fix, video_find, video_summary, zoom
 from cyber_worker.engine import extract as page_extract
-from cyber_worker.engine.humanize import without_mark
+from cyber_worker.engine import qr_judge, recording_topic, second_opinion, speaker_fix, video_find, video_summary, zoom
 from cyber_worker.engine.review import Review
+from cyber_worker.engine.rulebook import RuleBook
 from cyber_worker.engine.schedule import Scheduler
+from cyber_worker.engine.short_name import short_name
+from cyber_worker.engine.things import ThingBook
 from cyber_worker.engine.tone.generator import Edit as ReplyEdit
 from cyber_worker.engine.tone.generator import Persona as ReplyPersona
+from cyber_worker.engine.wingman import WingmanBook
 from cyber_worker.engine.workflow.reply import ReplyDrafter
+from cyber_worker.flow.act.human import HandProfile
 from cyber_worker.flow.agent.chat_log import ChatLog
+from cyber_worker.flow.io.android import netproxy
+from cyber_worker.flow.io.android import touch as device_touch
+from cyber_worker.flow.io.android.adb import DeviceMedia
+from cyber_worker.flow.io.android.watch import DeviceWatch
 from cyber_worker.flow.live import LiveRunner
 from cyber_worker.flow.media import browser_downloads, headless, library, page_list, page_read, parse_service
 from cyber_worker.flow.runner import Cancelled
@@ -33,9 +42,17 @@ from cyber_worker.flow.schema import Flow
 from cyber_worker.flow.vision import grid_image
 from cyber_worker.infra import models
 from cyber_worker.infra.llm import providers
+from cyber_worker.infra.llm.build import env_of
+from cyber_worker.infra.mobile import MobileKit
+from cyber_worker.infra.resources import Packs
+from cyber_worker.infra.speech.service import SpeechService
 from cyber_worker.infra.vision import clip, dino
+from cyber_worker.infra.vision.sam import SamSegmenter
 from cyber_worker.infra.web import HttpWebLookup
+from cyber_worker.studio import recording_topics
 from cyber_worker.studio.actions import PersonaBook, Registry
+from cyber_worker.studio.card_snap import CardSnap
+from cyber_worker.studio.growth import TaskXp
 from cyber_worker.studio.guard import LocalOnly
 from cyber_worker.studio.library import StudioLibrary
 from cyber_worker.studio.routes import (
@@ -46,7 +63,9 @@ from cyber_worker.studio.routes import (
     edit,
     edited_videos,
     files,
+    game_rules,
     hotkeys,
+    images,
     llm,
     memory,
     monitors,
@@ -65,7 +84,13 @@ from cyber_worker.studio.routes import (
     videos,
 )
 from cyber_worker.studio.routes import (
+    mcp as mcp_routes,
+)
+from cyber_worker.studio.routes import (
     models as model_routes,
+)
+from cyber_worker.studio.routes import (
+    network as network_routes,
 )
 from cyber_worker.studio.routes import (
     persona as persona_routes,
@@ -73,13 +98,17 @@ from cyber_worker.studio.routes import (
 from cyber_worker.studio.state import Studio
 
 # 旧的导入路径照用：这些名字已经搬走
+from cyber_worker.studio.wiring import devices
+from cyber_worker.studio.wiring.compose import composer
 from cyber_worker.studio.wiring.planner import (
     about_videos,  # noqa: F401  旧的导入路径
     after_run,
+    chatty,
     coordinator,
     learn_choices,
     planner,
 )
+from cyber_worker.studio.wiring.wingman import coach, on_sent, still
 
 STATIC = Path(__file__).parent / "static"
 FAVICON_SVG = (
@@ -125,12 +154,11 @@ def _warm_ocr(app: App) -> None:
 def _game_env(app):
     """交给游戏智能体（子进程）时它要的东西：学到的放哪、「画面上的东西」表、现在设置里的模型。没配模型就不交。"""
     def make() -> dict | None:
-        llm = app.llm
-        if llm is None or not llm.model:
+        model = env_of(app.llm, app.config.llm.provider)
+        if model is None:
             return None
         data = app.config.paths.user_data
-        env = {"CW_GAME_DIR": str((data / "game").resolve()), "CW_STATE_DB": str((data / "state.db").resolve()),
-               "CW_LLM_URL": llm.base_url, "CW_LLM_MODEL": llm.model, "CW_LLM_KEY": llm.api_key or ""}
+        env = {"CW_GAME_DIR": str((data / "game").resolve()), "CW_STATE_DB": str((data / "state.db").resolve()), **model}
         if app.config.studio.debug_mode:  # 设置 › 通用 › 开发者 › 调试模式：游戏控制器开调试窗口（每次开局按当时的设置）
             env["RP_SHOW"] = "1"
         return env
@@ -140,10 +168,7 @@ def _game_env(app):
 def _llm_env(app):
     """交给子进程用的模型（设置 › 模型服务 里配的那一个）；没配就不交。"""
     def make() -> dict | None:
-        llm = app.llm
-        if llm is None or not llm.model:
-            return None
-        return {"CW_LLM_URL": llm.base_url, "CW_LLM_MODEL": llm.model, "CW_LLM_KEY": llm.api_key or ""}
+        return env_of(app.llm, app.config.llm.provider)
     return make
 
 
@@ -169,24 +194,37 @@ def _bounded(name: str, step) -> None:
         log.warning("退出时收尾「%s」出错：%s", name, box["error"])
 
 
+def _blocks(app, image) -> list[tuple]:
+    """认画面上的字，一条一条：（字, y, 高，像素[, 这一条里的图]）。聊天、评论这类按头像整理成「谁：说了什么」，
+    模型不用自己猜哪句是谁说的；整理不了就退回一行行的字。"""
+    ocr = app.runner.ocr
+    if not ocr:
+        return []
+    try:
+        from cyber_worker.flow.vision.read import read_region
+        h, w = image.shape[:2]
+        blocks = read_region(image, 1.0, (0, 0, w, h), ocr.read, read_line=ocr.read_line)
+    except Exception:  # noqa: BLE001 —— 整理不了就退回一行行的字，不能因此读不到
+        blocks = []
+    if blocks:
+        return [((f"{b.who}：{b.text}" if b.who else b.text) + (f"（{b.when}）" if b.when else ""), b.y, b.h, b.pics,
+                 {"who": b.who or "", "text": b.text, "time": b.when})
+                for b in blocks]  # 时间写在这一条后面：读到哪停（since）、什么时候发的都靠它
+    return [(b.text, b.y, b.h) for b in ocr.read(image)]
+
+
 def _reader(app):
     """认画面上的字：控件读不到的程序（比如微信）靠它。"""
 
     def read(image):
-        ocr = app.runner.ocr
-        if not ocr:
-            return ""
-        try:  # 聊天、评论这类按头像整理成「谁：说了什么」，模型不用自己猜哪句是谁说的
-            from cyber_worker.flow.vision.read import read_region
-            h, w = image.shape[:2]
-            blocks = read_region(image, 1.0, (0, 0, w, h), ocr.read, read_line=ocr.read_line)
-        except Exception:  # noqa: BLE001 —— 整理不了就退回一行行的字，不能因此读不到
-            blocks = []
-        if blocks:
-            return "\n".join(f"{b.who}：{b.text}" if b.who else b.text for b in blocks)
-        return "\n".join(b.text for b in ocr.read(image))
+        return "\n".join(b[0] for b in _blocks(app, image))
 
     return read
+
+
+def _placed_reader(app):
+    """认字带位置：截长图读时记下每一条在哪，之后能一下滚回那一条。"""
+    return lambda image: _blocks(app, image)
 
 
 def recording_of(app) -> dict:
@@ -244,6 +282,27 @@ def _scene_for(st):
     return make
 
 
+def _undo_from_chat(st, change_id: str) -> str:
+    """聊天软件里点了「设置改了」下面的「撤销」：和页面上点撤销一样（routes/persona.undo）。"""
+    try:
+        undone = st.actions.undo(change_id)
+    except (OSError, ValueError) as e:
+        return f"撤销不了：{e}"
+    if not undone:
+        return "这一次已经撤销过了，或者工作室重启过、撤销不了了"
+    st.live.mark_card(change_id, undone=True)
+    return "撤销了，改回去了"
+
+
+def _sticker_file(st, src: str) -> str | None:
+    """页面取表情包的地址 → 本地图片（等后台换好字，和页面一样最多等 MADE_WAIT）。"""
+    from cyber_worker.studio.routes.stickers import MADE_WAIT
+    key = src.rsplit("/", 1)[-1] if src.startswith("/api/stickers/made/") else ""
+    jobs = getattr(st, "sticker_jobs", None)
+    path = jobs.wait(key, MADE_WAIT) if key and jobs is not None else None
+    return str(path) if path is not None and path.is_file() else None
+
+
 def _notifier(st, service):
     """推送分发器：助手、审核的事件推给各渠道；双向渠道收到的话交给助手 / 审核。"""
     from cyber_worker.engine.notify import Notifier
@@ -254,12 +313,23 @@ def _notifier(st, service):
             raise KeyError(item_id)
         return service.approve(item_id, item.draft)
 
+    from cyber_worker.studio.lan_login import LanLogin
+
     st.notify_errors = {}
+    login = st.app.config.login
+    # 手机上输账号密码：只为要登录的那一下开的局域网小网页（和工作室分开，工作室照旧只认本机）
+    st.lan_login = LanLogin(give=lambda worker, values: st.live.give_secrets(worker, values),
+                            https=lambda: login.lan_https, cert_dir=st.app.config.paths.user_data / "lan")
     st.notifier = Notifier(say=lambda text: st.live.say(text),
-                           spoken=lambda: choice.as_text(without_mark(st.live.spoken), st.live.spoken_options),
+                           login_link=st.lan_login.link, give_secrets=st.live.give_secrets,
+                           hold=st.live.hold_answer, secrets_in_chat=lambda: login.secrets_in_chat,
+                           spoken=lambda: (st.live.spoken, list(st.live.spoken_options), st.live.spoken_sticker),
+                           undo=lambda change_id: _undo_from_chat(st, change_id),
+                           sticker_file=lambda src: _sticker_file(st, src),
                            approve=approve if service else None,
                            reject=(lambda item_id: service.reject(item_id, "跳过")) if service else None,
-                           on_error=lambda bot_id, msg: st.notify_errors.__setitem__(bot_id, msg))
+                           on_error=lambda bot_id, msg: notify.failed(st, bot_id, msg),
+                           came_from=st.live.came_from, log=st.app.chat_log, recall=st.live.recall)
     st.live.notify = st.notifier.event
     notify.load_all(st)
     return st.notifier
@@ -272,6 +342,12 @@ def _stored_persona_line(app: App) -> str:
         return ""
     return f"你叫「{p['name']}」" + (f"，人格是「{p['typeName']}」" if p.get("typeName") else "") \
         + (f"，{p['gender']}生" if p.get("gender") else "")
+
+
+def _hand(app: App) -> HandProfile:
+    """按存着的人格定手感：名字定基础（一直不变），话量、活泼调快慢。"""
+    p = (app.persona_store.load() or [{}])[0] if app.persona_store is not None else {}
+    return HandProfile.of(str(p.get("name") or ""), int(p.get("talk") or 5), int(p.get("lively") or 5))
 
 
 def _reply_persona(app: App, live) -> ReplyPersona:
@@ -331,7 +407,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         yield
         st = api.state.studio
         # 收尾每一步限时：哪一步卡住（等模型回话、等子进程）就跳过，不让它拖住整个退出
-        steps = [("推送", st.notifier.close)]
+        steps = [("推送", st.notifier.close), ("局域网登录页", st.lan_login.stop)]
         if getattr(st, "downloads", None) is not None:
             steps.append(("下载", st.downloads.close))  # 没下完的视频：子进程一起结束
         if getattr(st, "stream", None) is not None:
@@ -341,6 +417,15 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
             steps.append(("监控", app.monitor.stop))
         if st.scheduler is not None:
             steps.append(("定时", st.scheduler.stop))
+        if app.mcp is not None:
+            steps.append(("MCP", app.mcp.close))  # 本机命令起的服务器子进程一起关掉
+        if netproxy.current is not None:
+            steps.append(("设备网络", netproxy.current.all_off))  # 设备上的代理改回来：抓包关了它就上不了网
+        if app.netcap is not None:
+            steps.append(("抓包", app.netcap.close))
+        if getattr(st, "device_watch", None) is not None:
+            steps.append(("移动设备", st.device_watch.close))
+        steps.append(("设备控制", device_touch.close_shared))  # 设备上的控制服务和端口转发
         steps.append(("快捷键", app.hotkeys.stop))
         for name, step in steps:
             _bounded(name, step)
@@ -356,7 +441,9 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     holder: dict = {}  # 待审队列要先建好才能交给助手，助手又要它去发：先占个位
     service = None
     if app.review is not None:
-        service = Review(app.review, lambda text: holder["live"].start(text), lambda: holder["live"].state())
+        service = Review(app.review, lambda text, **kw: holder["live"].start(text, **kw), lambda: holder["live"].state(),
+                         on_sent=lambda item: holder.get("sent", lambda _: None)(item),
+                         still=lambda item: holder.get("still", lambda _: True)(item))
         queue_add = service.add
 
         def review_add(**kw) -> int:  # 进审核队列后通知推送渠道、刷新页面
@@ -375,10 +462,16 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
                                        motion=lambda: bool(app.effects and app.effects.enabled),
                                        game=_game_env(app) if sys.platform == "darwin" else None,
                                        route=coordinator(app, workers, lambda: _instant(api.state.studio)),
-                                       icons={k: w.icon for k, w in workers.kinds.items()})
+                                       icons={k: w.icon for k, w in workers.kinds.items()},
+                                       kind_titles={k: w.title for k, w in workers.kinds.items()})
+    api.state.studio.live.namer = (lambda title, goal: short_name(app.llm, title, goal) if app.llm is not None else "")
     api.state.studio.live.keep_display = app.config.assistant.keep_virtual_display
+    if service is not None:
+        api.state.studio.live.compose = composer(lambda: app.llm, lambda: _reply_persona(app, api.state.studio.live),
+                                                 lambda: _recent_edits(service))
     # 聊天记录存在硬盘上：重启后助手窗照样能看到，模型也记得最近几轮
     api.state.studio.live.chat_log = ChatLog(app.config.paths.user_data / "assistant" / "chat.json")
+    api.state.studio.live.glance_file = app.config.paths.user_data / "assistant" / "glance_ok.json"
     api.state.studio.live.restore_chat()
     if sys.platform == "darwin":  # 剪贴板：读用户复制的字、放长文字进去粘贴
         from cyber_worker.flow.io import mac_live
@@ -388,17 +481,38 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     # 页面开着直播窗时再送一份会响两遍
     api.state.studio.live.recording = recording_of(app)
     api.state.studio.live.speech_models = app.config.paths.user_data / "models" / "speech"  # 视频帮手分析视频时的语音识别模型
+    skills_for_pace = SkillStore()
+    api.state.studio.live.chatty = lambda program: chatty(skills_for_pace, program)  # 聊天软件照真人的速度打字
+    api.state.studio.live.read_words = skills_for_pace.read_words  # 读长内容：这个平台把「展开」「更多回复」叫什么
+    api.state.studio.live.hand_of = lambda: _hand(app)  # 这个助手的手感（打字快慢、手稳不稳）
+    api.state.studio.live.speech = SpeechService(app.config.paths.user_data / "models")  # 全程序共用的语音识别（助手听语音消息）
     api.state.studio.live.llm_env = _llm_env(app)  # 自动剪辑的子进程问说错重来用
     api.state.studio.live.model_of = lambda: _model_of(app)  # 卡片最底下一行：用的哪个模型
     api.state.studio.live.on_edit = lambda: api.state.studio.hub.publish({"type": "edits"})  # 视频页「剪好的视频」刷新
     api.state.studio.live.sound_on = lambda: bool(getattr(app.effects, "sound_enabled", False))  # 录像里的操作音效跟着开关
+    from cyber_worker.studio import cover
+    api.state.studio.live.audio_tap_app = cover.app_path(app.config.paths.user_data, cover.AUDIO_TAP)  # 投屏的声音进录像
     api.state.studio.live.video_dir = app.config.paths.user_data / "videos"  # 视频帮手下载、分析的视频放这里（和视频页同一处）
+    api.state.studio.live.capture_dir = app.config.paths.user_data / "captures"  # 图片库（show 卡片里截的图、本机图片）
+    st0 = api.state.studio
+    st0.card_snap = CardSnap(getattr(st0, "base_url", "http://127.0.0.1:9999"), app.config.paths.user_data / "notify" / "cards",
+                             helper=lambda: str(headless.helper(app.config.paths.user_data)),
+                             theme=lambda: "light" if app.config.studio.theme == "light" else "dark")
+    # 有图形积木的卡片截成图发给推送机器人（和助手窗口一模一样）；没连机器人就不截
+    st0.live.card_snap = lambda card: st0.card_snap(card) if getattr(st0, "notifier", None) and st0.notifier.bots else None
     api.state.studio.live.parse_file = app.config.paths.user_data / parse_service.FILE  # 下载找不到视频时用的解析地址
     api.state.studio.live.downloads = lambda: videos.queue_for(api.state.studio)  # 助手下的视频排进视频页的下载队列
     api.state.studio.live.inbox = browser_downloads.Inbox(app.config.paths.user_data)  # 助手的浏览器下载下来的文件
+    if app.mcp is not None:  # 设置 › MCP 的状态变了（连上、断了、写好中文名字）：设置页刷新
+        app.mcp.on_change = lambda: api.state.studio.hub.publish({"type": "mcp"})
+    api.state.studio.live.mcp = app.mcp
+    api.state.studio.live.netcap = app.netcap
+    api.state.studio.live.rethink = (  # 卡住时开个新对话换个思路
+        lambda goal, tried, screen: second_opinion.rethink(app.llm, goal, tried, screen))
     api.state.studio.live.summarize = (  # 视频分析的总结
         lambda title, shots, seconds=0: video_summary.summarize(app.llm, title, shots, seconds))
     api.state.studio.live.look = lambda png, ask: zoom.look(app.llm, png, ask) if app.llm is not None else ""
+    api.state.studio.live.see = lambda data, ask: zoom.see(app.llm, data, ask) if app.llm is not None else ""
     api.state.studio.live.react = planner_state["stickers"].react  # 回插话时也按「表情」那一档配表情包
     api.state.studio.live.look_whole = (
         lambda png, ask: zoom.look_whole(app.llm, png, ask) if app.llm is not None else ("", None))
@@ -407,6 +521,12 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio.live.check_frame = (  # 按看到的滑：松手前再看一眼调好的这一张对不对
         lambda png, want: zoom.check_frame(app.llm, png, want) if app.llm is not None else None)
     api.state.studio.live.ocr = app.runner.ocr.read if app.runner.ocr else None  # 放大后认字：先用认字的小模型
+    api.state.studio.live.read_placed = _placed_reader(app)
+    api.state.studio.live.ocr_engine = app.runner.ocr  # 打牌：截图认牌
+    if app.rule_store is not None:
+        api.state.studio.live.rule_book = RuleBook(app.rule_store)  # 游戏的规则本：记忆里能看能改
+    if app.thing_store is not None:
+        api.state.studio.live.thing_book = ThingBook(app.thing_store)  # 画面上的东西：牌的花色样子
     api.state.studio.live.extract = (  # 抽取内容：整页文字交给模型按一句要求挑
         lambda text, query, **kw: page_extract.extract(app.llm, text, query, **kw) if app.llm is not None else ("", True))
     api.state.studio.live.locate = lambda png, ask: zoom.locate(app.llm, png, ask) if app.llm is not None else None
@@ -414,11 +534,17 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
         lambda png, names: zoom.locate_many(app.llm, png, list(names)) if app.llm is not None else [None] * len(names))
     api.state.studio.live.solve = (  # 看图做题：题目原文和图一起给模型，按点的先后给出每一处
         lambda png, task, skip=(): zoom.solve(app.llm, png, task, list(skip)) if app.llm is not None else [])
+    api.state.studio.live.qr_judge = (  # 扫码登录拿不准（码读不出、字看不懂、好几个码）时问模型
+        lambda png, n: qr_judge.judge(app.llm, png, n) if app.llm is not None else None)
     api.state.studio.live.same_cell = (  # 点过的格子是选上了还是换了新图：程序拿不准时问模型
         lambda before, after: zoom.same_cell(app.llm, before, after) if app.llm is not None else None)
+    api.state.studio.live.pick_main = (  # 按一样东西挑格子：只挑它是主角的，只在背景里露一点的另列
+        lambda png, what, n, skip=(): zoom.pick_main(app.llm, png, what, n, list(skip)))
     api.state.studio.live.pick_cells = (  # 格子题按格子判断：回含有题目要的东西（哪怕一部分）的格子编号
         lambda png, what, n, only=(), skip=(): zoom.pick_cells(app.llm, png, what, n, list(only), list(skip))
         if app.llm is not None else None)
+    api.state.studio.live.rank_marks = (  # 同样的东西有好几个：标号让看图模型打把握，挑最可能的
+        lambda png, what, want, n: zoom.rank_marked(app.llm, png, what, want, n) if app.llm is not None else {})
     api.state.studio.live.locate_all = (
         lambda png, what, skip=(): zoom.locate_all(app.llm, png, what, list(skip)) if app.llm is not None else [])
     api.state.studio.live.fix_speakers = lambda said: speaker_fix.fix(app.llm, said) if app.llm is not None else ({}, {}, set())
@@ -430,16 +556,34 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
             grid_image.compose))
     shelf = models.Shelf(app.config.paths.user_data / "models")  # 本机小模型：用到时先问用户，再下
     api.state.studio.live.models = api.state.studio.models = shelf  # 设置 › 功能组件也看这一个
+    api.state.studio.packs = Packs(app.config.paths.user_data)  # 资源包（表情包图片）
+    api.state.studio.live.tablet = DeviceMedia()  # to_tablet：把视频放进 USB 接着的手机 / 平板相册
+    api.state.studio.mobile = MobileKit(app.config.paths.user_data / "mobile")  # 移动设备组件：投屏工具 + adb
+    api.state.studio.mobile.activate()
+    api.state.studio.device_watch = DeviceWatch(  # 手机 / 平板插上、拔掉：设置页那一行马上跟着变；多接一台时问用哪台
+        lambda label: api.state.studio.hub.publish({"type": "mobile", "device": label}),
+        on_added=lambda added: devices.ask_which(api.state.studio.live, added),
+        on_plugged=devices.plugged).start()
+    if app.netcap is not None and app.config.netcap.mobile:  # 用着手机 / 平板时它的网络请求也进抓包
+        netproxy.current = devices.device_net(app.netcap, api.state.studio.live)
     api.state.studio.live.make_embed = lambda: clip.Clip(models.folder(shelf.root, "clip"))
     if models.ready(shelf.root, "clip"):  # 画面搜索模型已经在本机：按画面找人找物先用它挑候选
         api.state.studio.live.embed = api.state.studio.live.make_embed()
     api.state.studio.live.make_see = lambda: dino.Dino(models.folder(shelf.root, "dino"))  # 下好了才用（_seer）
+    # 认整体：一直接上；模型没下时第一次用到先问你下不下（tools/whole.ready），后台进程用到才起
+    api.state.studio.live.segmenter = SamSegmenter(models.folder(shelf.root, "sam3"))
     shell = str(headless.helper(app.config.paths.user_data))  # 后台网页窗口：直接读不到的网页用它再读（只读）
     api.state.studio.live.web = HttpWebLookup(render=lambda url: page_read.read(url, path=shell),
                                                lister=lambda url: page_list.read(url, path=shell))
     if app.llm is not None:  # 以前分析的视频补写总结：没事干时在后台一个个补（按内容找视频靠它）
         threading.Thread(target=api.state.studio.live.backfill_summaries, args=(threading.Event(),), daemon=True,
                          name="backfill-summaries").start()
+    if app.llm is not None:  # 助手录像按「做的哪类事」归类：没事干时在后台归，视频页按类别筛
+        live = api.state.studio.live
+        threading.Thread(target=recording_topics.run, daemon=True, name="recording-topics", args=(
+            recording_of(app)["root"], lambda titles, known: recording_topic.categorize(app.llm, titles, known),
+            lambda: not live.busy(), threading.Event()),
+            kwargs={"on_done": lambda: api.state.studio.hub.publish({"type": "recording_saved"})}).start()
     learn_choices(app, api.state.studio, planner_state)
     api.state.studio.scene = api.state.studio.live.scene = _scene(api.state.studio)
     api.state.studio.live.scene_for = _scene_for(api.state.studio)
@@ -450,12 +594,19 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     if service is not None and app.live is not None:  # 用户点了「确认发送」的，后台排着交给助手去发
         threading.Thread(target=service.run_forever, daemon=True, name="review-send").start()
     # 监控读到新消息 → 模型拟回复 → 进审核（只拟不发）
+    book = api.state.studio.wingman = WingmanBook(app.wingman_store) if app.wingman_store is not None else None
+    if book is not None:
+        holder["sent"], holder["still"] = on_sent(book), still(book)
     api.state.studio.drafter = ReplyDrafter(
         lambda: app.llm, lambda: _reply_persona(app, api.state.studio.live), service.add,
-        edits=lambda: _recent_edits(service), program=lambda spec: _monitor_program(app, spec)) if service else None
+        edits=lambda: _recent_edits(service), program=lambda spec: _monitor_program(app, spec),
+        coach=coach(book, api.state.studio.hub.publish, service.drop_held) if book and service else None) if service else None
     api.state.studio.scheduler = None
     # 人格存在 state.db：人格页和助手都改它（助手改了推 persona 事件，页面重新拉）
     api.state.studio.persona = PersonaBook(app.persona_store, api.state.studio.hub.publish)
+    # 做成一件事按难度记修为：先排着，页面领走时加进人格、放吃经验的动画
+    api.state.studio.growth = TaskXp(app.growth_store, api.state.studio.hub.publish)
+    api.state.studio.live.growth = api.state.studio.growth.earn
     if app.schedule is not None:  # 定时任务：到点把那句话交给助手，和你自己说一句一样
         live = api.state.studio.live
         api.state.studio.scheduler = Scheduler(
@@ -479,10 +630,11 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
 
     for r in (apps.router, edit.router, record.router, run.router, preview.router, audit.router, hotkeys.router, review.router,
               schedule.router, persona_routes.router,
-              memory.router, parse.router,
+              game_rules.router, memory.router, parse.router,
               settings.router, packs.router, monitors.router, llm.router, assistant.router, recordings.router, stream.router,
-              notify.router, commands.router,
-              videos.router, edited_videos.router, stickers.router, model_routes.router, files.router):
+              notify.router, mcp_routes.router, network_routes.router, commands.router,
+              videos.router, edited_videos.router, stickers.router, model_routes.router, files.router,
+              images.router):
         api.include_router(r)
 
     @api.websocket("/ws")
@@ -525,6 +677,15 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     @api.get("/scene")
     def scene_page():
         return FileResponse(STATIC / "scene.html")
+
+    @api.get("/snap")
+    def snap_page():  # 推送机器人的卡片截图（studio/card_snap.py）
+        return FileResponse(STATIC / "snap.html")
+
+    @api.get("/api/snap/{key}")
+    def snap_card(key: str):
+        card = api.state.studio.card_snap.card(key)
+        return card if card is not None else Response(status_code=404)
 
     @api.get("/review")
     def review_page():

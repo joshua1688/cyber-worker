@@ -5,6 +5,7 @@ import datetime
 import shutil
 from datetime import date, timedelta
 
+from cyber_worker.engine import fuzzy
 from cyber_worker.studio.commands import Done, command, page_command, state
 
 
@@ -50,14 +51,16 @@ def show_audit(ctx, days: int = 3, most: int = 30) -> str:
 def flow_named(ctx, a: dict) -> tuple[str, dict, dict]:
     """按名字找流程（可加应用名）：(流程 id, 流程, 所在应用)。对不上或有好几个就说清楚。"""
     name, app = str(a.get("name") or "").strip(), str(a.get("app") or "").strip()
-    stem = str(a.get("flow") or "").strip()
+    stem, fid = str(a.get("flow") or "").strip(), str(a.get("id") or "").strip()
     apps = [x for x in ctx.st.apps(date.today()) if not app or app in (x["title"], x["platform"])]
-    found = [(f["id"], f, x) for x in apps for f in x["flows"] if stem and f["stem"] == stem] \
+    found = [(f["id"], f, x) for x in apps for f in x["flows"] if fid and f["id"] == fid] \
+        or [(f["id"], f, x) for x in apps for f in x["flows"] if stem and f["stem"] == stem] \
         or [(f["id"], f, x) for x in apps for f in x["flows"] if f["name"] == name] \
         or [(f["id"], f, x) for x in apps for f in x["flows"] if name and name in f["name"]]
     if len(found) != 1:
         if not found:
-            raise ValueError(f"没找到叫「{name}」的流程（先查 apps）")
+            near = fuzzy.hint(name, fuzzy.rank(name, [f["name"] for x in apps for f in x["flows"]], limit=3))
+            raise ValueError(f"没找到叫「{name}」的流程" + (f"。{near}" if near else "（先查 apps）"))
         # 名字一样分不出来：列出各自的区别，用户的话能分就带上 flow，分不了就拿这些区别做选项问用户
         raise ValueError("有好几个对得上：" + "；".join(
             f"flow={f['stem']}：{x['title']} 的「{f['name']}」，{f['steps']} 步"
@@ -71,6 +74,7 @@ WHICH = {
     "name": {"type": "string", "description": "流程名（先查 apps）"},
     "app": {"type": "string", "description": "几个应用里都有同名的写应用名"},
     "flow": {"type": "string", "description": "同一个应用里也同名时写 flow="},
+    "id": {"type": "string", "description": "流程编号（编辑器里用的，助手不用写）"},
 }
 
 

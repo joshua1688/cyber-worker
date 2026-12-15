@@ -11,8 +11,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import sys
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -27,11 +30,23 @@ def _region(s: str) -> tuple[float, float, float, float]:
     return x, y, w, h
 
 
-def _install_games() -> None:
-    from cyber_worker.adapters.games import install
+FILTERS_CHECK = 6 * 3600  # 秒：多久看一次拦广告的规则过没过期
 
-    for name in install():
-        print(f"装好了小游戏「{name}」（在「应用程序」里）")
+
+def _keep_filters(netcap) -> None:
+    """拦广告的过滤规则：已有的马上用上，缺的、过期的下好再换上；工作室开着就隔一阵看一次。"""
+    from cyber_worker.flow.netcap.block import BlockInterceptor
+    from cyber_worker.infra import filter_lists
+    blocker = next((i for i in netcap.interceptors if isinstance(i, BlockInterceptor)), None)
+    if blocker is None:
+        return
+    folder = netcap.folder / "filters"
+    blocker.use(filter_lists.load(folder))
+    while True:
+        with contextlib.suppress(Exception):  # 下不到就接着用旧的 / 自带清单
+            if filter_lists.refresh(folder):
+                blocker.use(filter_lists.load(folder))
+        time.sleep(FILTERS_CHECK)
 
 
 def _install_cover(user_data: Path) -> None:
@@ -53,21 +68,54 @@ def cmd_studio(args) -> int:
     api = create_app(app)  # 里面注册全局快捷键（录制开关、急停），被占用时自动换备选
     api.state.studio.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景窗口打开 /scene 用
     api.state.studio.install_defaults()  # 项目自带的流程（给本项目点个赞）：没有就装上，删了补回来
-    threading.Thread(target=_install_games, daemon=True).start()  # 自带的小游戏（贪吃蛇）：第一次要编译几十秒，不挡启动
+    if app.netcap is not None:
+        app.netcap.start()  # 抓包代理先起来（写好 proxy.json），网页窗口打开时才接得上
+        threading.Thread(target=_keep_filters, args=(app.netcap,), daemon=True).start()  # 拦广告的规则：先用旧的，过期再下
     threading.Thread(target=_install_cover, args=(app.user_data.resolve(),), daemon=True).start()  # macOS 的全屏窗口
+    if app.mcp is not None:
+        app.mcp.start()  # 设置 › MCP 里开着的服务器：各自在后台连，不挡启动
     st = api.state.studio
     st.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景页、助手浏览器的「交还给助手」都按它访问工作室
     st.live.handback_url = f"{st.base_url}/api/assistant/handback"
+    if app.config.studio.update_check:  # 后台看一眼 GitHub 上有没有新版本，有就在设置 › 关于里提醒
+        from cyber_worker.studio import updates
+        from cyber_worker.studio.routes import settings as settings_route
+        updates.check_later(st, settings_route.version_now(), settings_route.publish)
     hk = app.hotkeys
-    print(f"studio：http://127.0.0.1:{args.port}    录制开关：{hk.effective('record')}    "
-          f"急停：{hk.effective('panic')}")
+    print(banner(f"http://localhost:{args.port}", sys.stdout.isatty()))  # 显示给人看的地址；程序内部仍用 base_url
     for note in hk.notes.values():
         print(f"注意：{note}")
+    if app.config.studio.open_browser and not os.environ.get("CW_NO_BROWSER"):
+        threading.Thread(target=_open_when_up, args=(f"http://localhost:{args.port}", args.port), daemon=True).start()
     _dump_on_signal()
     # 优雅关闭最多等 GRACEFUL 秒：页面上的长连接（WebSocket、直播画面）不会自己断，不设时限就一直等着，端口关了进程却不退
     uvicorn.run(api, host="127.0.0.1", port=args.port, log_level="warning", timeout_graceful_shutdown=GRACEFUL)
     _exit_watchdog(app.user_data)
     return 0
+
+
+def _open_when_up(url: str, port: int, wait: float = 20.0) -> None:
+    """服务真的能连上了再打开浏览器（太早打开会看到「无法连接」）；等不到就不打开。"""
+    import socket
+    import webbrowser
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        with socket.socket() as s:
+            s.settimeout(0.3)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                webbrowser.open(url)
+                return
+        time.sleep(0.2)
+
+
+def banner(url: str, color: bool) -> str:
+    """启动提示，一行：名字 ➜ Local: 地址。真终端里地址是 OSC 8 超链接（终端通行的写法，⌘ / Ctrl 点击打开），
+    地址前后留空格；管道、日志文件里只写纯文字。"""
+    if not color:
+        return f"\n  🤖 赛博打工人 Studio  ➜  Local:  ⧉ {url}\n"
+    link = f"\033]8;;{url}\033\\\033[36;4m{url}\033[0m\033]8;;\033\\"
+    return (f"\n  🤖 \033[1;32m赛博打工人 Studio\033[0m  \033[32m➜\033[0m  "
+            f"\033[1mLocal:\033[0m  \033[2m⧉\033[0m {link}\n")
 
 
 GRACEFUL = 5      # Ctrl+C 后等连接自己断开最多几秒
@@ -217,11 +265,73 @@ def cmd_ocr(args) -> int:
     return 0 if want is None or hits else 1
 
 
+def cmd_voice_eval(args) -> int:
+    from cyber_worker.config import Config
+    from cyber_worker.engine.ports.llm import LLMUnavailable
+    from cyber_worker.engine.voice.voice_eval import evaluate, load
+    from cyber_worker.infra.llm.build import from_config
+
+    llm = from_config(Config.load(args.config).llm, Path(args.config).parent / ".env")
+    if args.model:
+        llm.model = args.model
+    if args.posts:
+        return _post_eval(llm)
+    try:
+        rows = evaluate(llm, load())
+    except LLMUnavailable as e:
+        print(f"连不上模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
+        return 2
+    from collections import Counter
+
+    from cyber_worker.engine.voice.voice_eval import agrees
+    for r in rows:
+        print(f"· {r.said}  〔{r.act or '没写接法'}〕\n  改前 {list(r.tells_before) or '无'}：{r.before}")
+        if r.after != r.before:
+            print(f"  改后 {list(r.tells_after) or '无'}：{r.after}")
+    before = sum(bool(r.tells_before) for r in rows)
+    after = sum(bool(r.tells_after) for r in rows)
+    print(f"\n有 AI 腔的回答：改前 {before} / {len(rows)}，改后 {after} / {len(rows)}")
+    print("接法：" + "、".join(f"{a or '没写'} {n}" for a, n in Counter(r.act for r in rows).most_common()))
+    direct = sum(r.act == "直接答" for r in rows)
+    print(f"一问一答（直接答）：{direct} / {len(rows)}")
+    wrong = [r for r in rows if r.about == "wrong"]
+    print(f"明显有问题的看法被附和：{sum(agrees(r.before) for r in wrong)} / {len(wrong)}")
+    return 0
+
+
+def _post_eval(llm) -> int:
+    from cyber_worker.engine.ports.llm import LLMUnavailable
+    from cyber_worker.engine.voice.voice_eval import POST_CASES, evaluate_posts, load
+    try:
+        rows = evaluate_posts(llm, load(POST_CASES))
+    except LLMUnavailable as e:
+        print(f"连不上模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
+        return 2
+    for r in rows:
+        c = r.case
+        head = f"· {c.get('platform', '')} · {c['occasion']}：{c['gist']}"
+        if not r.before:
+            print(f"{head}\n  写不出能用的")
+            continue
+        extra = (f"  标题：{r.title}" if r.title else "") + (f"  话题：{' '.join(r.tags)}" if r.tags else "")
+        print(f"{head}{extra}\n  改前 {list(r.tells_before) or '无'}：{r.before}")
+        if r.after != r.before:
+            print(f"  改后 {list(r.tells_after) or '无'}：{r.after}")
+        if r.invented:
+            print(f"  编的：{'、'.join(r.invented)}")
+    written = [r for r in rows if r.before]
+    print(f"\n写出来的：{len(written)} / {len(rows)}")
+    print(f"有 AI 腔：改前 {sum(bool(r.tells_before) for r in written)} / {len(written)}，"
+          f"改后 {sum(bool(r.tells_after) for r in written)} / {len(written)}")
+    print(f"编了数字或书名：{sum(bool(r.invented) for r in written)} / {len(written)}")
+    return 0
+
+
 def cmd_reply_eval(args) -> int:
     from cyber_worker.config import Config
     from cyber_worker.engine.ports.llm import LLMUnavailable
     from cyber_worker.engine.tone.reply_eval import evaluate, load
-    from cyber_worker.infra.llm.client import from_config
+    from cyber_worker.infra.llm.build import from_config
 
     llm = from_config(Config.load(args.config).llm, Path(args.config).parent / ".env")
     if args.model:
@@ -244,7 +354,7 @@ def cmd_plan_eval(args) -> int:
     from cyber_worker.config import Config
     from cyber_worker.engine.planner_eval import evaluate, load_cases
     from cyber_worker.engine.ports.llm import LLMUnavailable
-    from cyber_worker.infra.llm.client import from_config
+    from cyber_worker.infra.llm.build import from_config
 
     llm = from_config(Config.load(args.config).llm, Path(args.config).parent / ".env")
     if args.model:
@@ -305,7 +415,7 @@ def cmd_llm(args) -> int:
 
     from cyber_worker.config import Config
     from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable, Message
-    from cyber_worker.infra.llm.client import from_config
+    from cyber_worker.infra.llm.build import from_config
 
     cfg = Config.load(args.config).llm
     llm = from_config(cfg, Path(args.config).parent / ".env")
@@ -404,6 +514,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("prompt", nargs="?", default="用一句话介绍你自己")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
     p.set_defaults(func=cmd_llm)
+
+    p = sub.add_parser("voice-eval", help="评测去 AI 味：同一批话问模型，数改前改后的 AI 腔，不发任何东西")
+    p.add_argument("--posts", action="store_true", help="改测评论、发帖、朋友圈（照各平台写成稿再去 AI 味）")
+    p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")
+    p.set_defaults(func=cmd_voice_eval)
 
     p = sub.add_parser("reply-eval", help="评测模型的回复：值不值得回、写得像不像，不发任何东西")
     p.add_argument("--model", help="这次用哪个模型（默认 config.toml 里的）")

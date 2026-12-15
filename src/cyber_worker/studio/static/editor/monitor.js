@@ -1,5 +1,12 @@
-// 流程编辑页：「监控」步骤、自动运行、页面锚点
+// 流程编辑页：「监控」步骤和它的自动运行：框区域、试读、触发方式，「运行」里每次读到了什么
 "use strict";
+
+let monitorTourChecked = false;
+function maybeMonitorTour() {
+  if (monitorTourChecked || S.flow?.steps[S.selected]?.action !== "read") return;
+  monitorTourChecked = true;
+  if (!Tour.seen("cw.tour.monitor")) requestAnimationFrame(startMonitorTour);
+}
 
 // 「监控」步骤只有 3 行：盯谁、监控区域、触发方式（新内容在哪不用选：没见过的就是新的）；不常用的（检查间隔、触发区域）收进「更多」，
 // 说明放 ⓘ 和新手引导里
@@ -240,36 +247,6 @@ $("#auto-box").addEventListener("click", async (e) => {
   }
 });
 
-function nextPageName() {
-  const used = new Set(Object.keys(S.detail?.pages || {}));
-  let n = 1;
-  while (used.has(`页面${n}`)) n++;
-  return `页面${n}`;
-}
-
-// 页面的锚点截自哪些窗口（null = 主窗口）：页面只能用在同一个窗口的步骤上
-function pageWins(page) {
-  return new Set((S.detail?.pages?.[page] || []).map((a) => a.win || null));
-}
-
-// 页面锚点所在的窗口；这个页面还没有锚点就用 fallback
-function pageWindow(page, fallback = null) {
-  const wins = [...pageWins(page)];
-  return wins.length ? wins[0] : fallback;
-}
-
-// 同一窗口里的输入 / 发送步骤还没指定页面的，自动填上 page 并保存。别的窗口的步骤不填：
-// 主窗口的锚点拿去核对聊天窗口，永远对不上
-async function autoAssignPage(page) {
-  const wins = pageWins(page);
-  const idx = S.flow.steps
-    .map((s, i) => (NEEDS_PAGE(s) && !s.expected_page && wins.has(s.win || null) ? i : -1))
-    .filter((i) => i >= 0);
-  if (!idx.length) return;
-  mutate((sc) => idx.forEach((i) => (sc.steps[i].expected_page = page)));
-  if (await ensureSaved()) toast(`已把「${page}」设为第 ${idx.map((i) => actionNo(S.flow.steps, i)).join("、")} 步的所在页面`);
-}
-
 
 // 现在读一次 / 取消这次：编辑器里点的先存好再读（读的是存下来的流程）
 Commands.on("monitor.read", async (args) => {
@@ -282,3 +259,11 @@ Commands.on("monitor.cancel", async (args) => {
   loadAuto();
   return "";
 });
+
+// 「监控」这一步的新手引导：第一次选中它时自动开始。每张只有标题、一句话、一张小图
+function startMonitorTour() {
+  Tour.start([
+    { el: "#pane-step [data-read-region]", title: "监控区域", body: "在画面上框住会出新内容的地方", pic: Pics.area() },
+    { el: '#pane-step [data-auto-when="signal"]', title: "触发方式", body: "选「画面变化」就行", pic: Pics.when() },
+  ], "cw.tour.monitor");
+}

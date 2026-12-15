@@ -112,7 +112,7 @@ const Greet = (() => {
     const r = p && Growth.realm(p.xp);
     const news = [
       untried(level) && ["fresh", { move: moveName(level) }],
-      r?.almost && waiting && ["almost", { next: r.nextName }],
+      r?.almost && ["almost", { next: r.nextName }],  // 快突破了：修为从做成的事来，不看有没有待审的
       ranOk && ["done", {}],
       waiting && ["pending", { n: waiting }],
     ].filter(Boolean);
@@ -401,7 +401,9 @@ const Greet = (() => {
   }
 
   // 突破：全屏变黑，光打到头像上，引导用户按住试招；放完亮回来。放不下或减弱动态效果时什么也不做。
-  function unlock(level, ring, name) {
+  // 突破时的「解锁新招式」：聚光灯打在头像上请你按住试一下（不按也会自己放一次）。
+  // done：这一段结束（试完、Esc、点暗处跳过）时调一次，突破画面这时才弹出新招式卡片
+  function unlock(level, ring, name, done = () => {}) {
     stop();
     if (calm() || !fits(level)) return false;
     const fab = document.createElement("div");
@@ -424,10 +426,11 @@ const Greet = (() => {
     const pulse = document.createElement("div");
     pulse.className = "greet-pulse";
     document.body.append(dark, words, arrow, pulse);
-    let played = false;
+    let played = false, over = false;
     const lightsUp = () => {
       [dark, words, arrow, pulse].forEach((n) => n.remove());
       document.removeEventListener("keydown", onKey, true);
+      if (!over) { over = true; done(); }
     };
     const onKey = (e) => {
       if (e.key !== "Escape") return;

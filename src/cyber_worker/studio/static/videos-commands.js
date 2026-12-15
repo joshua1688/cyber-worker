@@ -59,12 +59,13 @@ Commands.on("video.download", async (args) => {
 });
 // 删除：后台删，页面关掉播放器、说一声、重新拉列表（助手删的也会推事件过来刷新）
 const dropped = (id, text) => Commands.on(id, async (args) => {
-  await Commands.server(id, args);
+  const got = await Commands.call(id, args);
   closeDialogs();
-  toast(text);
+  undoToast(got, text);
   attempt(load);
   return "";
 });
+document.addEventListener("cw:command", (e) => { if (e.detail?.id === "action.undo") attempt(load); });  // 撤销了删除
 dropped("video.delete", "已删除这个视频");
 dropped("recording.delete", "已删除这段录像");
 dropped("edit.delete", "已删除剪好的视频（原片没动）");

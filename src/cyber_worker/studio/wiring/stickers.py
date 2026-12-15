@@ -1,4 +1,4 @@
-"""聊天发表情包：库按意思粗筛、后台换字；模型没下好先问一次。"""
+"""发表情包：库按意思粗筛、后台换字；模型没下好先问一次。"""
 
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ class StickerKit:
     ASKED = "models_asked.json"  # 问过要不要下模型的功能：每个只在聊天里问一次
 
     def ask_first(self) -> bool:
-        """有表情包库、这句本该带表情包，但按意思找的模型还没下：第一次在聊天里问一声（只问一次）。"""
-        if not (self.root / "index.json").is_file() or models.ready(self.app.user_data / "models", "bge"):
+        """这句本该带表情包，但表情包图片（资源包）或按意思找的模型还没下：第一次在聊天里问一声（只问一次）。"""
+        if (self.root / "index.json").is_file() and models.ready(self.app.user_data / "models", "bge"):
             return False
         path = self.app.user_data / self.ASKED
         try:

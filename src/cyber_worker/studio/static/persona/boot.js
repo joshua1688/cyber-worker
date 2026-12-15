@@ -1,5 +1,14 @@
-// 人格页：地址（/init、/persona）和启动
+// 人格页：地址（/init 只有测试、/persona 要先有角色）、启动、新手引导
 "use strict";
+
+function startTour() {
+  Tour.start([
+    { el: ".pn-stage", title: "这是你的角色", body: "点形象可以换图，点名字可以改名字。进度条走满就能突破到下一个境界。" },
+    { el: ".pn-ladder", title: "境界", body: "修为涨够就突破，每个境界解锁一招，点这里看。招式只是样子不同，能做的事不变。" },
+    { el: ".pn-badge", title: "最近修炼", body: "点开看它最近学到了什么。你审核得越多，它学得越多。" },
+    { el: ".pn-tiles", title: "角色设定", body: "点一块就能改，改完马上保存。「记忆」里是它记得的你和它学会的本事，解锁的招式也在这里换。" },
+  ], "cw.tour.persona", () => render());
+}
 
 // 地址：/init 是初始化，只有测试；测完才进 /persona。还没有角色就进不了人格页
 const params = new URLSearchParams(location.search);
@@ -36,7 +45,10 @@ if (onInit) {
 if (goTo) {
   location.replace(goTo);
 } else {
-  connectEvents((ev) => { if (ev.type === "settings") Settings.applyRemote(ev); });
+  connectEvents((ev) => {
+    if (ev.type === "settings") Settings.applyRemote(ev);
+    if (ev.type === "memory") window.reloadMem?.();
+  });
   hydrateIcons();
   if (onInit) document.title = "初始设定 · 赛博打工人";
   if (onInit) S.wiz = loadDraft(retesting);
@@ -44,6 +56,7 @@ if (goTo) {
   else render();
   // 助手改了人格（「换个温和点的语气」）：工作室推过来，页面跟着变；正在做测试、正在改一格字时不打断
   window.addEventListener("cw:persona", () => { if (!S.wiz && !S.slotEdit && !document.activeElement?.matches("input, textarea")) render(); });
+  window.addEventListener("cw:xp-landed", (e) => xpLanded(e.detail));
   if (!onInit) {
     if (preview === "up") Growth.celebrate(Growth.load(), Math.max(0, Growth.realm(Growth.load().xp).i - 1));
     api("GET", "/api/apps").then((a) => {
@@ -60,24 +73,3 @@ if (goTo) {
   }
 }
 loadMem();
-MAIN.addEventListener("keydown", (e) => {
-  if (e.isComposing) return;
-  if (e.target.id === "mem-input" && e.key === "Enter") {
-    const text = e.target.value.trim();
-    S.memAdding = false;
-    if (text) memDo("POST", "/api/memory/about", { content: text }); else render();
-    return;
-  }
-  const row = e.target.classList?.contains("pn-mt-ed") && e.target.closest("[data-mem-row]");
-  if (row && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); memSaveRow(row); }  // 回车保存，Shift+回车换行
-});
-MAIN.addEventListener("input", (e) => {
-  if (e.target.classList?.contains("pn-mt-ed")) memGrow(e.target);
-  if (e.isComposing) return;  // 输入法还在拼字：等 compositionend
-  if (e.target.id === "mem-q") { S.memQ = e.target.value; memRefreshRows(); }
-  if (e.target.id === "mem-appq") { S.memAppQ = e.target.value; memRefreshTree(); }
-});
-MAIN.addEventListener("compositionend", (e) => {
-  if (e.target.id === "mem-q") { S.memQ = e.target.value; memRefreshRows(); }
-  if (e.target.id === "mem-appq") { S.memAppQ = e.target.value; memRefreshTree(); }
-});

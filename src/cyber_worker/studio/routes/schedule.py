@@ -1,4 +1,4 @@
-"""定时页的接口：列出定时任务（带待审核几条）、开关、删除。新建和改规则走助手（在聊天里说一句）。"""
+"""定时页的接口：列出定时任务（带待审核几条）、开关、删除、表单的「下次什么时候」；新建和改走命令。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from cyber_worker.engine.schedule import describe
+from cyber_worker.engine.ports.schedule import Job
+from cyber_worker.engine.schedule import check, describe, iso, next_after
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/schedule")
@@ -51,3 +52,29 @@ def delete(job_id: int, request: Request):
     except KeyError as e:
         raise HTTPException(404, "没有这个定时任务了") from e
     return {"ok": True}
+
+
+class Preview(BaseModel):
+    every_minutes: int = 0
+    at: str = ""
+    days: list[int] = []
+    monthday: int = 0
+    once: str = ""
+    between: str = ""
+
+
+@router.post("/preview")
+def preview(body: Preview, request: Request):
+    """表单还没建：照这样填，规则怎么念、下次什么时候。填得不对回 400 和一句怎么改。"""
+    sched = _scheduler(request)
+    try:
+        rule = check(every=body.every_minutes, at=body.at, days=body.days, monthday=body.monthday,
+                     once=body.once, between=body.between)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    job = Job(0, "", "", **rule)
+    now = sched.now()
+    nxt = next_after(job, now)
+    if nxt is None or (rule["once"] and nxt <= now):
+        raise HTTPException(400, "这个时间已经过了，选一个以后的时间")
+    return {"rule": describe(job), "next_at": iso(nxt)}

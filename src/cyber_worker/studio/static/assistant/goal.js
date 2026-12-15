@@ -1,14 +1,10 @@
-// 助手窗：任务卡片（objective tracker）和画面标注（callout）
-import { late } from "./late.js";
-import {
-  S,
-  SCENE,
-  active,
-  canvas,
-  el,
-  esc,
-  live,
-} from "./shell.js";
+// 直播画面上的目标卡片和标注：要做什么、进度、等你、重试，找到的地方圈出来
+import { note } from "./bubbles.js";
+import { toYou } from "./chain.js";
+import { active, el, esc, S, SCENE } from "./core.js";
+import { canvas, live } from "./dom.js";
+import { fresh } from "./voice.js";
+import { calmMotion } from "./window.js";
 
 // ---------- 任务卡片（objective tracker）和画面标注（callout） ----------
 // 都画在直播画面自己的坐标里：按 1920 宽的录像画面排好，整层跟着画面等比缩放。
@@ -30,7 +26,7 @@ const STOP_IC = `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentCo
 export const over = el(`<div class="lv-over" aria-hidden="true" hidden><div class="lv-stage"><img class="lv-wm" alt="" hidden><div class="lv-marks"></div><div class="ga" hidden></div></div></div>`);
 live.append(over);
 const stage = over.querySelector(".lv-stage"), goalCard = over.querySelector(".ga"), marksLayer = over.querySelector(".lv-marks");
-const G = { run: "", n: -1, text: "", side: "", got: 0, sec: 0, ended: false, timer: 0, upd: 0, shown: new Map(), notes: [] };
+export const G = { run: "", n: -1, text: "", side: "", got: 0, sec: 0, ended: false, timer: 0, upd: 0, shown: new Map(), notes: [] };
 const ovH = () => Math.round(OV_W / (S.ratio || 16 / 9));
 // 画面画在画布的哪一块（画布像素）→ 标注层放到同一块上、按比例缩放
 export function placeOver(ox, oy, iw, ih) {
@@ -87,20 +83,20 @@ export function renderGoal() {
   const label = { done: "已完成", failed: "没做成", stopped: "已停下", wait: "等你回答" }[st] || "任务目标";
   const ic = { done: CHECK_IC, failed: CROSS_IC, stopped: STOP_IC }[st] || TARGET_IC;
   const fresh = G.run !== d.id;
-  const updated = !fresh && d.objective_n > G.n && G.n >= 1 && G.text && G.text !== d.objective && !late.calmMotion();
+  const updated = !fresh && d.objective_n > G.n && G.n >= 1 && G.text && G.text !== d.objective && !calmMotion();
   const old = G.text;
   G.run = d.id; G.n = d.objective_n; G.text = d.objective;
   G.sec = d.sec || 0; G.got = performance.now(); G.ended = ended;
   const p = d.progress;
-  const bump = !!p?.side && p.side !== G.side && !fresh && !late.calmMotion();
+  const bump = !!p?.side && p.side !== G.side && !fresh && !calmMotion();
   G.side = p?.side || "";
   // 最多四行：标题、目标、再加两样，挤的时候 等你回答 > 进度 > 在重试
   // 等你回答：只放它问的那一句（回答里常先列一大段，问题在最后）
   const asked = (d.note || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
-  const question = waiting ? late.toYou(asked.reverse().find((x) => /[？?]$/.test(x)) || asked[0] || "") : "";
+  const question = waiting ? toYou(asked.reverse().find((x) => /[？?]$/.test(x)) || asked[0] || "") : "";
   // 同一个地方换了做法再试：标题旁写「第 N 次尝试」，刚换的那一下亮一下（原样再来一遍不算，有进展就收起）
   const sg = d.strategy || {};
-  const switched = !!sg.n && G.strat?.run === d.id && sg.n > G.strat.n && !late.calmMotion();
+  const switched = !!sg.n && G.strat?.run === d.id && sg.n > G.strat.n && !calmMotion();
   G.strat = { run: d.id, n: sg.n || 0 };
   if (switched) G.flashTill = performance.now() + 1600;  // 速度每半秒一更新会重画：亮的这一下按时间留着，不被打断
   const flash = performance.now() < (G.flashTill || 0);
@@ -164,7 +160,7 @@ function dropMark(id, timeUp = false) {
   if (!cur) return;
   clearTimeout(cur.timer);
   cur.node.classList.add("out");
-  setTimeout(() => cur.node.remove(), late.calmMotion() ? 0 : MARK_FADE);
+  setTimeout(() => cur.node.remove(), calmMotion() ? 0 : MARK_FADE);
 }
 // 便签放哪：先在程序窗口外面（桌面空地），再是那句旁边、上面、下面；不压卡片、水印、底部字幕。都放不下就贴在那句上方
 function noteSpot(box, nh, d) {

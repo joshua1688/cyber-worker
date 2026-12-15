@@ -1,0 +1,153 @@
+/* 助手 show 积木卡片（assistant/blocks.js）：设计图 https://claude.ai/artifact/WN9CJnuYsFq9FvAUNNnti8 第 4 轮。
+   列数是「最多几列」：每格至少 56px，窗口窄了自动少几列（auto-fill + minmax），不靠写死断点 */
+.ui-blocks { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.ui-blocks > :first-child { margin-top: 0; }
+.ui-p { position: relative; display: block; overflow: hidden; border-radius: 6px; background: var(--surface-2); padding: 0; border: 0; cursor: zoom-in; }
+.ui-p img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ui-p:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ui-tag { position: absolute; right: 4px; bottom: 4px; font-size: 10px; line-height: 15px; padding: 0 5px; border-radius: 4px; background: rgba(0, 0, 0, .6); color: #fff; }
+.ui-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .5); color: #fff; font-size: 20px; font-weight: 600; }
+.ui-hl { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ui-cap-h { font-size: 13px; font-weight: 600; }
+.ui-cap { font-size: 12px; color: var(--text-2); margin-top: 4px; text-align: center; }
+.ui-cap.left { text-align: left; margin-top: -4px; }
+
+/* 图片组：网格 / 一大几小 / 瀑布流 / 左右划 / 对比 */
+.ui-g { display: grid; gap: 4px; grid-template-columns: repeat(auto-fill, minmax(max(56px, calc((100% - (var(--cols) - 1) * 4px) / var(--cols))), 1fr)); }
+.ui-g .ui-p { aspect-ratio: var(--ar); }
+.ui-g.one { grid-template-columns: minmax(0, 220px); }
+.ui-g.one .ui-p img { height: auto; max-height: 220px; }
+.ui-msg .ui-g.one { grid-template-columns: minmax(0, 180px); }
+.ui-msg .ui-g.one .ui-p img { max-height: 180px; }
+.ui-hero { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.ui-hero .ui-p { aspect-ratio: 1; }
+.ui-hero .ui-p:first-child { grid-column: span 2; grid-row: span 2; aspect-ratio: auto; }
+.ui-mason { columns: var(--cols); column-gap: 4px; }
+.ui-mason .ui-p { margin-bottom: 4px; break-inside: avoid; }
+.ui-mason .ui-p img { height: auto; }
+.ui-car { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.ui-car .ui-p { flex: none; height: 150px; }
+.ui-car .ui-p img { width: auto; height: 150px; }
+.ui-cmp { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 8px; }
+.ui-cmp .ui-p { aspect-ratio: 1; }
+
+/* 分段、并排 */
+.ui-sec { display: flex; flex-direction: column; gap: 8px; }
+.ui-sec + .ui-sec { padding-top: 10px; border-top: 1px solid var(--border); }
+.ui-sec-h { display: flex; align-items: baseline; gap: 8px; }
+.ui-sec-h b { font-size: 14px; }
+.ui-sec-h small { color: var(--text-2); font-size: 12px; }
+.ui-row { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 10px; }
+@container (max-width: 300px) { .ui-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* 文字、引用、键值 */
+.ui-text { margin: 0; font-size: 14px; white-space: pre-line; }
+.ui-quote-b { margin: 0; border-left: 3px solid var(--border); padding: 2px 10px; font-size: 13px; color: var(--text-2); white-space: pre-line; }
+.ui-quote-b b { display: block; color: var(--text); font-size: 12px; }
+.ui-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
+.ui-kv dt { color: var(--text-2); }
+.ui-kv dd { margin: 0; overflow-wrap: anywhere; }
+
+/* 聊天消息：头像 + 名字 + 内容 */
+.ui-msg { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 9px; }
+.ui-msg + .ui-msg, .ui-replies + .ui-msg { padding-top: 10px; border-top: 1px solid var(--border); }
+.ui-av { position: relative; overflow: hidden; }
+.ui-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* 楼中楼：挂在上面那条下面，左边一条线，小一号头像 */
+.ui-replies { margin: 8px 0 2px 43px; padding-left: 12px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 9px; }
+.ui-replies .ui-msg { grid-template-columns: 24px minmax(0, 1fr); gap: 8px; padding-top: 0; border-top: 0; }
+.ui-replies .ui-av { width: 24px; height: 24px; font-size: 11px; border-radius: 6px; }
+.ui-to { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; background: var(--surface-2); color: var(--accent); font-size: 12px; }
+.ui-time { display: flex; flex-wrap: wrap; gap: 10px; }
+.ui-time b { font-weight: 500; color: var(--text); }
+.ui-av { width: 34px; height: 34px; border-radius: 7px; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 14px; background: hsl(var(--h) 50% 52%); }
+.ui-name { font-weight: 600; color: hsl(220 50% 66%); font-size: 14px; }
+[data-theme="light"] .ui-name { color: hsl(220 40% 42%); }
+.ui-txt { font-size: 14px; margin-top: 1px; white-space: pre-line; overflow-wrap: anywhere; }
+.ui-time { font-size: 12px; color: var(--text-2); margin-top: 6px; }
+.ui-msg .ui-g { width: min(100%, 234px); margin-top: 6px; }
+.ui-msg .ui-g.one { width: auto; }
+.ui-quote { border-left: 3px solid var(--border); padding: 2px 8px; margin-top: 5px; font-size: 12px; color: var(--text-2); }
+
+/* 表格：格子里可以是图；要标出来的格子用强调色 */
+.ui-tw { overflow-x: auto; }
+.ui-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ui-t td, .ui-t th { padding: 7px 4px; border-top: 1px solid var(--border); text-align: center; vertical-align: middle; }
+.ui-t th { font-weight: 600; border-top: 0; }
+.ui-t tr:first-child td { border-top: 0; }
+.ui-t td:first-child { text-align: left; color: var(--text-2); white-space: nowrap; }
+.ui-t .ui-p { aspect-ratio: 1; min-width: 44px; margin: 0 auto 2px; }
+.ui-t .best { color: var(--accent); font-weight: 600; }
+
+/* 时间线 */
+.ui-tl { display: flex; flex-direction: column; }
+.ui-st { display: grid; grid-template-columns: 44px 12px minmax(0, 1fr); gap: 8px; padding-bottom: 14px; position: relative; }
+.ui-st .tm { font-size: 13px; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ui-st .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); margin-top: 5px; }
+.ui-st:not(:last-child)::before { content: ""; position: absolute; left: 56px; top: 17px; bottom: -2px; width: 2px; background: var(--border); }
+.ui-st b { font-size: 14px; }
+.ui-st p { margin: 2px 0 6px; font-size: 13px; color: var(--text-2); }
+.ui-st .ui-p { width: 150px; aspect-ratio: 4 / 3; }
+
+/* 大数字、条形图 */
+.ui-big { font-size: 32px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ui-delta { font-size: 13px; color: var(--accent); font-weight: 600; margin-left: 6px; }
+.ui-sub { font-size: 12px; color: var(--text-2); }
+.ui-bars { display: grid; gap: 7px; }
+.ui-bar { display: grid; grid-template-columns: minmax(40px, auto) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; }
+.ui-bar i { display: block; height: 10px; border-radius: 5px; background: var(--accent); }
+.ui-bar span:last-child { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* 链接 */
+.ui-link { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; color: inherit; text-decoration: none; }
+.ui-link:hover { border-color: var(--accent); }
+.ui-link span { font-size: 13px; color: var(--text-2); }
+.ui-link small { font-size: 12px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 图片查看器「看是在哪截的」：截的那块框起来 */
+.va-pic.big .va-where { position: absolute; border: 3px solid var(--accent); border-radius: 4px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); pointer-events: none; }
+
+/* 回答里的排版（设计图 https://claude.ai/artifact/A4qEkQgCQwwGMLboSknGW2：A 一个大气泡 + T1 左边色条提示框 + L1 名字 + 引用框）。
+   卡片和气泡里都能用；行内 **加粗** `代码` [链接] 由 markdown.js inline 画 */
+.ui-h { font-weight: 600; font-size: 14px; }
+.ui-h + * { margin-top: -6px; }
+:is(.ui-text, .ui-list, .ui-call, .ui-quote-b, .ui-t) code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+:is(.ui-text, .ui-list, .ui-call, .ui-quote-b) a { color: var(--accent); }
+.ui-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.ui-list > li { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 6px; white-space: pre-line; }
+.ui-list > li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); margin: 8px 0 0 6px; }
+.ui-list.num { counter-reset: n; }
+.ui-list.num > li { counter-increment: n; }
+.ui-list.num > li::before { content: counter(n); width: 18px; height: 18px; margin: 2px 0 0; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--text-2); background: color-mix(in srgb, var(--text) 12%, transparent); }
+/* 分点里再分点：往里缩一层，跟上一层的字左边对齐；第二层起不用圆圈，数字写「1.」、圆点换成空心小圆 */
+.ui-list.sub { margin-top: 6px; gap: 4px; }
+.ui-list.sub > li { grid-template-columns: 18px minmax(0, 1fr); column-gap: 4px; }
+.ui-list.sub > li::before { width: 5px; height: 5px; margin: 8px 0 0 5px; background: none; border: 1.2px solid var(--text-3); }
+.ui-list.sub .ui-list.sub:not(.num) > li::before { border: 0; background: var(--text-3); width: 4px; height: 4px; border-radius: 1px; margin: 9px 0 0 6px; }
+.ui-list.num.sub > li { grid-template-columns: 1.5em minmax(0, 1fr); }
+.ui-list.num.sub > li::before { content: counter(n) "."; width: auto; height: auto; margin: 0; border: 0; border-radius: 0; background: none; display: block; font-size: inherit; font-weight: 400; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ui-li-t { font-weight: 600; }
+.ui-li-q { margin: 4px 0 0; padding: 6px 10px; border-left: 3px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--text) 5%, transparent); }
+.ui-call { display: flex; gap: 8px; align-items: flex-start; padding: 8px 11px; border-left: 3px solid var(--info); border-radius: 0 10px 10px 0; background: var(--info-soft); font-size: 14px; white-space: pre-line; }
+.ui-call > .icon { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--info); }
+.ui-call b:first-child { margin-right: 6px; }
+.ui-call.tip { border-color: var(--accent); background: var(--accent-soft); } .ui-call.tip > .icon { color: var(--accent); }
+.ui-call:is(.warning, .important) { border-color: var(--warn); background: var(--warn-soft); } .ui-call:is(.warning, .important) > .icon { color: var(--warn); }
+.ui-call.caution { border-color: var(--danger); background: var(--danger-soft); } .ui-call.caution > .icon { color: var(--danger); }
+.ui-code { border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 70%, #000 30%); overflow: hidden; }
+[data-theme="light"] .ui-code { background: color-mix(in srgb, var(--surface-2) 80%, var(--text) 4%); }
+.ui-code-h { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-3); padding: 3px 6px 3px 10px; border-bottom: 1px solid var(--border); }
+.ui-copy { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 2px 4px; border-radius: 5px; }
+.ui-copy:hover { color: var(--text); background: var(--hover); }
+.ui-copy .icon { width: 12px; height: 12px; }
+.ui-copy.done span { font-size: 0; } .ui-copy.done span::after { content: "已复制"; font-size: 11px; }
+.ui-code pre { margin: 0; padding: 8px 10px; font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--text); white-space: pre; overflow-x: auto; }
+.ui-t.plain td, .ui-t.plain th { text-align: left; padding: 5px 8px; }
+.ui-t.plain th { color: var(--text-2); border-bottom: 1px solid var(--border-strong); }
+.ui-t.plain td:first-child { color: inherit; white-space: normal; }
+
+/* 气泡里的排版：一大段回答还是聊天气泡的样子，只是里面分了块 */
+.assist-result.bub.rich { white-space: normal; max-width: 92%; }
+.assist-result.bub.rich .ui-blocks { margin-top: 0; }
+.assist-result.bub.rich .ui-text, .assist-result.bub.rich .ui-list, .assist-result.bub.rich .ui-call { font-size: 13px; }
+.assist-result.bub.rich .ui-quote-b { color: var(--text); }

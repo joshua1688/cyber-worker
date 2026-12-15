@@ -1,8 +1,8 @@
 // 录像、直播的场景页：你在输入框里打字，照助手打字的样子来：字一个一个匀速出来（和助手一样每个字 TYPE_MS），
 // 标签「输入  …」逐字变长、位置不动（助手的标签挂在不动的鼠标光标旁边；这里挂在开始打字时输入框里光标的位置），
 // 回车只有一声，不显示。位置照助手打字的规则：光标右下方（往右 20、第二行），出不了画面。声音由后台按 you 操作合成，节奏一样。
-import { el } from "./shell.js";
-import { TYPED_MS, typedText } from "./task.js";
+import { el } from "./core.js";
+import { TYPED_MS, typedText } from "./effects.js";
 
 export const TYPE_MS = 150, TYPE_MAX_MS = 3000;  // 两个字之间、一次进来的一段最多打多久（和后台 YOU_TYPE_GAP / YOU_TYPE_MAX 一样：照人打字的速度，字多才打快点）
 let tag = null, hide = 0, anchor = null;  // anchor：这一串字的标签挂在哪，打完淡出前不动

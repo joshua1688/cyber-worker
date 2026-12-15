@@ -100,7 +100,7 @@ class StudioLibrary:
                 built.append(TypeText(id=sid, text=rec.text, clear_first=False, expected_page=page,
                                       note=rec.label, shot=shot))
         notes = {VARIABLE: "要算的式子，如 12×8"}
-        Flow(name=name, description=description or "用计算器算一个算式", platform=platform, backstage=True,
+        Flow(name=name, description=description, platform=platform, backstage=True,
              window=Window(app=app, width=round(geo.width), height=round(geo.height), scale=scale),
              reference=path.with_suffix(".png").name, variables=list(variables),
              variable_notes={v: notes[v] for v in variables if v in notes}, steps=built).dump(path)

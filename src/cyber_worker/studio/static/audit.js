@@ -99,31 +99,17 @@ function renderDay() {
 // 月历：一周从周一开始。全部成功的日子下面一个绿点，有失败的红点，没有记录的灰着点不了；今天、选中的那天加框
 function renderCalendar() {
   A.calMonth ||= monthOf(A.day);
-  const today = dayStr(new Date());
   const byDay = Object.fromEntries(A.days.map((x) => [x.day, x]));
-  const first = new Date(`${A.calMonth}-01T00:00:00`);
-  const blanks = (first.getDay() + 6) % 7;
-  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  let cells = "";
-  for (let k = 0; k < blanks; k++) cells += `<span></span>`;
-  for (let n = 1; n <= count; n++) {
-    const day = `${A.calMonth}-${String(n).padStart(2, "0")}`;
-    const rec = byDay[day];
-    const cls = [day === A.day && "on", day === today && "today", rec?.runs && "has", rec?.bad && "bad"].filter(Boolean).join(" ");
-    const tip = rec?.runs ? `${rec.runs} 次${rec.bad ? `，${rec.bad} 次失败` : ""}` : "没有记录";
-    cells += `<button type="button" data-ui="nav" class="cal-day ${cls}" data-day="${day}" title="${tip}" ${rec ? "" : "disabled"}>${n}<i></i></button>`;
-  }
-  const oldest = monthOf(A.days[A.days.length - 1].day);
-  const [y, m] = A.calMonth.split("-");
-  $("#day-menu").innerHTML = `
-    <div class="cal-head">
-      <button type="button" data-ui="nav" class="day-arrow" data-cal="-1" aria-label="上个月" ${A.calMonth <= oldest ? "disabled" : ""}>${icon("chevron")}</button>
-      <b>${y} 年 ${+m} 月</b>
-      <button type="button" data-ui="nav" class="day-arrow next" data-cal="1" aria-label="下个月" ${A.calMonth >= monthOf(today) ? "disabled" : ""}>${icon("chevron")}</button>
-    </div>
-    <div class="cal-grid cal-week">${[..."一二三四五六日"].map((w) => `<span>${w}</span>`).join("")}</div>
-    <div class="cal-grid">${cells}</div>
-    <div class="cal-legend"><span><i class="has"></i>成功</span><span><i class="bad"></i>失败</span></div>`;
+  $("#day-menu").innerHTML = Calendar.html({
+    month: A.calMonth, selected: A.day,
+    min: monthOf(A.days[A.days.length - 1].day), max: monthOf(dayStr(new Date())),
+    mark(day) {
+      const rec = byDay[day];
+      return { cls: [rec?.runs && "has", rec?.bad && "bad"].filter(Boolean).join(" "), off: !rec,
+               tip: rec?.runs ? `${rec.runs} 次${rec.bad ? `，${rec.bad} 次失败` : ""}` : "没有记录" };
+    },
+    legend: `<div class="cal-legend"><span><i class="has"></i>成功</span><span><i class="bad"></i>失败</span></div>`,
+  });
 }
 
 function setDay(day) {

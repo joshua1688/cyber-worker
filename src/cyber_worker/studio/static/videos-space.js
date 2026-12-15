@@ -1,7 +1,6 @@
 // 视频页的空间：每栏占多少（规则放在鼠标悬停的提示里），磁盘快满时露出磁盘那一段、提醒挑几个删，下载放不下时拦一下。
 // 在 videos.js 之前加载：这里只定义函数，用到的 R、size、api 等都在调用时才取。
 
-const SPACE_GB = 1 << 30;
 const DISK_LATER = "cw.diskLater";  // 点过「先不管」：磁盘回到不紧张之前不再在顶上提示
 
 const bytesOf = (list) => list.reduce((n, it) => n + (it.bytes || 0), 0);
@@ -11,7 +10,7 @@ function tabMeta(tab, shelf) {
   let own;
   if (tab === "rec") {
     const used = bytesOf(R.items), max = R.maxBytes || 0;
-    own = `<span class="vid-tip" data-tip="满了自动删最旧的">${R.items.length} 个 · ${size(used)}${max ? ` / ${Math.round(max / SPACE_GB)} GB` : ""}</span>`;
+    own = `<span class="vid-tip" data-tip="满了自动删最旧的">${R.items.length} 个 · ${size(used)}${max ? ` / ${fileSize(max)}` : ""}</span>`;
   } else {
     const list = tab === "dl" ? R.videos : R.edits;
     own = `<span class="vid-tip" data-tip="不会自动删">${tab === "dl" ? shelf.length : list.length} 个 · ${size(bytesOf(list))}</span>`;

@@ -47,3 +47,24 @@ def file_retry(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import files
     row = asyncio.run(files.retry(ctx.request, a["id"]))  # 路由是异步的（要等浏览器接手）；命令在工作线程里跑
     return Done([], "又开始下了", data=row)
+
+
+# ---------- 聊天记录 ----------
+def _idle(ctx) -> str | None:
+    return "等手上的活干完再清" if ctx.st.live.busy() else None
+
+
+@command("chat.clear", "清空助手窗里的聊天记录（记忆和学会的本事不动）", agent=False, when=_idle)
+def chat_clear(ctx, a: dict) -> Done:
+    if not ctx.st.live.clear_chat():
+        raise ValueError("等手上的活干完再清")
+    ctx.st.hub.publish({"type": "chat_cleared"})
+    return Done([], "聊天记录清空了")
+
+
+@command("chat.clear_undo", "撤销刚才的清空聊天记录", agent=False)
+def chat_clear_undo(ctx, a: dict) -> Done:
+    if not ctx.st.live.clear_undo():
+        raise ValueError("没有能撤销的")
+    ctx.st.hub.publish({"type": "chat_restored"})
+    return Done([], "聊天记录放回来了")

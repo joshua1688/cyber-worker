@@ -1,0 +1,210 @@
+/* 流程编辑页：左边的步骤列表、添加菜单、步骤类型图标和标签、按文字找的目标 */
+
+.add-menu { width: 300px; padding: 6px; animation: menu-in .12s ease-out; }
+.add-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 7px 8px; border: none; border-radius: 8px;
+  background: transparent; color: var(--text); text-align: left; cursor: pointer;
+}
+.add-item:hover, .add-item:focus-visible { background: var(--hover); outline: none; }
+.add-item b { display: block; font-size: 13px; font-weight: 500; }
+.add-item small { display: block; font-size: 12px; color: var(--text-3); }
+
+.type-ico {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.type-ico.wait { background: var(--surface-2); color: var(--text-2); }
+.type-ico.wait_page { background: var(--info-soft); color: var(--info); }
+.type-ico.read { background: var(--teal-soft); color: var(--teal); }
+.type-ico.if, .type-ico.repeat, .type-ico.end, .type-ico.ai { background: var(--violet-soft); color: var(--violet); }
+/* 「读取」步骤试读出来的段 */
+.read-preview { grid-column: 1 / -1; }
+.read-blocks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.read-blocks li { display: flex; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12px; }
+.read-blocks li.image { color: var(--text-3); }
+.type-ico.key { background: var(--info-soft); color: var(--info); }  /* 键盘类（输入、按键）同一种颜色 */
+.type-ico.click, .type-ico.scroll, .type-ico.drag, .type-ico.hover { background: var(--orange-soft); color: var(--orange); }
+.type-ico.type { background: var(--info-soft); color: var(--info); }
+.type-ico.sm { width: 26px; height: 26px; border-radius: 7px; }
+.type-ico.sm .icon { width: 14px; height: 14px; }
+
+/* 中：步骤 */
+.total { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: 13px; }
+/* 步骤工具栏保持一行：录制按钮带了快捷键提示会变宽，空间不够时让「耗时 · 步数」省略，而不是把按钮挤到第二行 */
+.steps-card > .card-head { flex-wrap: nowrap; }
+.steps-card .total { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+.steps-card .total .icon { margin-right: 4px; }
+.steps-card .card-head > :not(.total):not(.grow) { flex: none; }
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 220px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  z-index: 30;
+}
+.menu small { display: block; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+
+/* 录制选项（录制按钮旁的 ▾） */
+.rec-menu { width: 300px; padding: 6px; animation: menu-in .12s ease-out; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .rec-menu { animation: none; } }
+.menu-title { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+/* 添加菜单的分组：「──── 鼠标 ────」，名字居中、两边一条细线 */
+.menu-group { display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; font-size: 11px; color: var(--text-3);
+  letter-spacing: .04em; }
+.menu-group::before, .menu-group::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.menu-title + .menu-group, .menu-group:first-child { padding-top: 4px; }
+/* 添加 / 换成菜单的标题：说的是「点了会怎样」，比分组名重要：白色半粗，前面一个淡灰的小图标（＋ 添加、⇄ 换成） */
+.menu-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 6px; font-size: 13px; font-weight: 600;
+  color: var(--text); letter-spacing: 0; }
+.menu-head .icon { width: 14px; height: 14px; color: var(--text-3); }
+.menu-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.menu-row:hover { background: var(--hover); }
+.menu-ico {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; border-radius: 8px; background: var(--surface-2); color: var(--text-2);
+}
+.menu-text { flex: 1; min-width: 0; }
+.menu-text b, .menu-field b { display: block; font-size: 13px; font-weight: 600; color: var(--text); }
+.menu-sep { height: 1px; margin: 6px 4px; background: var(--border); }
+.menu-field { display: flex; flex-direction: column; gap: 8px; padding: 6px 10px 8px; }
+.seg-full { display: flex; }
+.seg-full button { flex: 1; }
+/* 菜单底色就是 --surface，选中格再用 --surface 会像个凹坑：改用主题色淡底，两种主题都一眼看得出选了哪个 */
+.rec-menu .seg button.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.menu-foot { display: flex; align-items: center; gap: 8px; padding: 4px 10px 6px; font-size: 12px; color: var(--text-3); }
+.menu-foot > span { flex: 1; min-width: 0; }
+.menu-foot kbd { font-size: 11px; }
+.menu-link {
+  flex: none; padding: 2px 4px; border: none; border-radius: 4px; background: none;
+  color: var(--accent); font-size: 12px; cursor: pointer;
+}
+.menu-link:hover { text-decoration: underline; }
+.menu-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+#step-list { list-style: none; margin: 0; padding: 4px; flex: 1; }
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+.step:hover { background: var(--hover); }
+.step.selected { background: var(--accent-soft); }
+.step.selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.step.recording { opacity: .6; }
+.step.drag-over { box-shadow: inset 0 2px 0 var(--accent); }
+.step .check { opacity: 0; transition: opacity .1s; }
+.step:hover .check, .step .check:checked, .steps-card.has-checked .step .check { opacity: 1; }
+.step .num { width: 20px; text-align: right; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.step .body { flex: 1; min-width: 0; }
+.step .summary { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step .sub { display: block; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step .grip { color: var(--text-3); opacity: 0; cursor: grab; }
+.step:hover .grip { opacity: 1; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.badge .icon { width: 12px; height: 12px; vertical-align: -2px; }
+.badge.send { background: var(--danger-soft); color: var(--danger); }
+.badge.page { background: var(--info-soft); color: var(--info); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.ok { background: var(--accent-soft); color: var(--accent); }
+.badge.find { background: var(--orange-soft); color: var(--orange); }
+.badge.text { background: var(--violet-soft); color: var(--violet); }
+/* 按文字找的目标：紫框里是要找的字（和按图找的橙框缩略图同一个位置），下面一行说找不找得到 */
+.text-chip {
+  min-width: 0; max-width: 190px; height: 44px; padding: 0 10px; border: 1px dashed var(--violet); border-radius: 6px;
+  background: var(--canvas-bg); color: var(--text); font: inherit; font-weight: 600; cursor: text;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.text-chip.editing { border-style: solid; font-weight: 400; cursor: auto; }
+.var-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-2); }
+.loc-status { font-size: 12px; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.loc-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.loc-status.ok { color: var(--accent); }
+.loc-status.warn { color: var(--warn); }
+.loc-status.info { color: var(--info); }
+.loc-status.muted { color: var(--text-3); }
+.target-thumb {
+  display: grid; place-items: center; min-width: 64px; height: 44px; padding: 3px; border-radius: 6px;
+  background: var(--canvas-bg); border: 1px dashed var(--orange); overflow: hidden;
+}
+.target-thumb img { max-width: 140px; max-height: 38px; image-rendering: auto; }
+.run-mark { width: 18px; display: grid; place-items: center; }
+.run-mark.ok { color: var(--accent); }
+.run-mark.bad { color: var(--danger); }
+.run-mark.skip { color: var(--warn); }
+.run-mark.stop { color: var(--text-3); }
+
+.empty {
+  margin: auto;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--text-2);
+  max-width: 340px;
+}
+.empty h3 { margin: 10px 0 6px; font-size: 15px; color: var(--text); }
+.empty p { margin: 0 0 16px; font-size: 13px; }
+.empty .actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.empty-ico {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.steps-guide { list-style: none; margin: 18px 0 0; padding: 0; text-align: left; font-size: 13px; }
+.steps-guide li { display: flex; gap: 10px; padding: 5px 0; color: var(--text-2); }
+.steps-guide li b {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 11px;
+  color: var(--text);
+}
+
+/* 中：画面，撑满整栏 */
+.stage-card .card-head { flex-wrap: nowrap; }

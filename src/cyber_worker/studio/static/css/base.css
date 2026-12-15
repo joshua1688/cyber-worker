@@ -218,9 +218,6 @@ input[type="number"].input { width: 96px; }
 .stepper > input.stepper-in[type="number"] { height: auto; min-width: 3ch; margin: 0; padding: 0 2px; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; color: var(--text); font: inherit; text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
 .stepper > input.stepper-in::-webkit-inner-spin-button, .stepper > input.stepper-in::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 /* 一句话里的（控制步骤的「最多 N 次」）：矮一点，数字颜色跟句子里可改的字一样 */
-.stepper.in-text { height: 24px; margin: 0 3px; }
-.stepper.in-text > button { width: 22px; }
-.stepper.in-text > input.stepper-in[type="number"] { color: var(--violet); }
 input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 
 .seg {
@@ -327,9 +324,24 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 
 /* 全站悬停提示（common.js Tip）：元素写 data-tip 就有。没边框、带小尖角，一看就是在说那个东西、不能点 */
 .tip { position: fixed; z-index: 10000; pointer-events: none; width: max-content; max-width: 320px; padding: 5px 9px; border-radius: 6px;
-  background: var(--tip-bg); color: var(--tip-fg); box-shadow: var(--tip-shadow); font-size: 12px; font-weight: 500; line-height: 1.4;
+  background: var(--tip-bg); color: var(--tip-fg); box-shadow: var(--tip-shadow); font-size: 12px; font-weight: 500; line-height: 1.4; white-space: pre-line;
   opacity: 0; transition: opacity .12s; }
 .tip.on { opacity: 1; }
 .tip::before { content: ""; position: absolute; left: var(--ax, 50%); top: -10px; margin-left: -5px; border: 5px solid transparent;
   border-bottom-color: var(--tip-bg); }
 .tip.up::before { top: auto; bottom: -10px; border-bottom-color: transparent; border-top-color: var(--tip-bg); }
+
+/* 列表一行末尾的删除（全站一个样子）：红色垃圾桶，平时藏着，移到这一行（.del-row）上才露出来；占最后一列 28px，贴行的右边 */
+.row-del { width: 28px; height: 28px; opacity: 0; }
+.row-del, .row-del:hover:not(:disabled) { color: var(--danger); }
+.row-del:hover:not(:disabled) { background: var(--danger-soft); }  /* 指到垃圾桶本身：垫浅红底 */
+.del-row:hover .row-del, .row-del:focus-visible { opacity: 1; }
+.row-del .icon { width: 15px; height: 15px; }
+
+/* 空图占位（common.js emptyPic）：铺满外面的盒子，盒子多大它多大；图标和字按盒子短边缩放，太窄 / 太矮只留图标 */
+.empty-pic { container-type: size; position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--text-3) 16%, transparent); border-radius: inherit; overflow: hidden; cursor: default; }
+.empty-pic > span { display: grid; justify-items: center; gap: max(2px, 4cqmin); color: var(--text-3); }
+.empty-pic .icon { width: clamp(14px, 34cqmin, 56px); height: auto; stroke-width: 1.6; }
+.empty-pic small { font-size: clamp(10px, 11cqmin, 14px); line-height: 1.2; white-space: nowrap; }
+@container (max-height: 70px) { .empty-pic small { display: none; } }
+@container (max-width: 90px) { .empty-pic small { display: none; } }

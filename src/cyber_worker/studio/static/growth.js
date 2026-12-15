@@ -5,9 +5,8 @@
 const Growth = (() => {
   const KEY = "cw.persona";
   const REALMS = [["炼气", 0], ["筑基", 200], ["金丹", 800], ["元婴", 2000], ["化神", 4000], ["飞升", 8000]];
-  const SAMPLE_REVIEWS = 36;
-  const REVIEW_CAP = 100;  // 审核每天最多涨这么多，连着点通过刷不上去
-  const TEST_BOOST = 30;   // 测试阶段审核修为放大，不设每日上限，几十条就能看完所有境界。正式发布前改成 1
+  const ALMOST = 100;  // 离下一境界这么近：问候里说「快突破了」
+  const EAT_MS = 1400;  // 吃经验的动画多长：突破的全屏等它放完
 
   const dayKey = () => new Date().toLocaleDateString("sv");
   // 人格存在工作室（state.db），这里是浏览器里的一份副本：页面同步读它，打开页面时和工作室对一遍，
@@ -54,9 +53,32 @@ const Growth = (() => {
       window.dispatchEvent(new CustomEvent("cw:persona"));
     } else if (here) push(JSON.parse(here));
   }
-  if (typeof connectEvents === "function") {
-    connectEvents((ev) => { if (ev.type === "persona" && ev.origin !== TAB) sync(); }, sync);
+  // 做成的事给的修为在工作室排着：看得见的页面领走（只给一个页面），加进人格，告诉助手窗放吃经验的动画
+  let claiming = false;
+  async function claim() {
+    if (PREVIEW || claiming || document.visibilityState !== "visible" || !load()) return;
+    claiming = true;
+    let gains = [];
+    try { gains = (await (await fetch("/api/growth/claim", { method: "POST" })).json()).gains || []; } catch (e) { /* 工作室没开 */ }
+    claiming = false;
+    if (!gains.length) return;
+    const p = load();
+    const points = gains.reduce((sum, g) => sum + (g.points || 0), 0);
+    const from = realm(p.xp);
+    for (const g of gains) {
+      p.log = [{ kind: "task", what: `做成：${g.what}`, note: g.first ? "第一次用这个程序做成事" : "", plus: g.points, at: Date.now() }, ...(p.log || [])].slice(0, 20);
+    }
+    holdPill(p.xp);
+    earn(p, points, EAT_MS);
+    window.dispatchEvent(new CustomEvent("cw:xp", { detail: { points, first: gains.some((g) => g.first), from, to: realm(p.xp) } }));
   }
+  if (typeof connectEvents === "function") {
+    connectEvents((ev) => {
+      if (ev.type === "persona" && ev.origin !== TAB) sync();
+      if (ev.type === "xp") setTimeout(claim, 600);  // 等做完那一行（「+N 修为」）先画出来，经验珠从那儿飞
+    }, () => { sync(); claim(); });
+  }
+  document.addEventListener("visibilitychange", claim);
 
   function realm(xp) {
     let i = 0;
@@ -65,9 +87,10 @@ const Growth = (() => {
     const part = next === null ? 1 : (xp - REALMS[i][1]) / (next - REALMS[i][1]);
     const stage = next === null ? "" : part < 1 / 3 ? "初期" : part < 2 / 3 ? "中期" : "后期";
     return {
-      i, next, stage, name: REALMS[i][0], almost: next !== null && next - xp <= REVIEW_CAP, nextName: REALMS[i + 1]?.[0] ?? null,
+      i, next, stage, name: REALMS[i][0], almost: next !== null && next - xp <= ALMOST, nextName: REALMS[i + 1]?.[0] ?? null,
       label: stage ? `${REALMS[i][0]} · ${stage}` : REALMS[i][0],
       pct: next === null ? 100 : Math.min(100, xp / next * 100),
+      levelPct: next === null ? 100 : Math.min(100, part * 100),  // 这一境界里走了多少：头像外圈、顶栏、人格主页的修为条用
     };
   }
 
@@ -81,15 +104,15 @@ const Growth = (() => {
   // 示例阶段：待审核条数。审核页打开过就用它记下的，否则是示例总数
   const pendingReviews = () => Number(sessionStorage.getItem("cw.sample.review") ?? 0);
   const todayGain = (p) => (p.day === dayKey() ? p.today || 0 : 0);
-  function earn(p, points) {
-    if (p.day !== dayKey()) { p.day = dayKey(); p.today = 0; p.reviewToday = 0; }
+  function earn(p, points, wait = 0) {
+    if (p.day !== dayKey()) { p.day = dayKey(); p.today = 0; }
     p.today = (p.today || 0) + points;
     const before = realm(p.xp).i;
     p.xp += points;
     const up = realm(p.xp).i > before;
     if (up) delete p.move;  // 突破了就用新招式，想用旧的再换回去
     save(p);
-    if (up) celebrate(p, before);
+    if (up) setTimeout(() => celebrate(p, before), wait);
   }
 
   // 改了多少：去掉头尾相同的部分，看中间变了几成
@@ -154,6 +177,33 @@ const Growth = (() => {
     }
     return out;
   }
+  // 学你的说法：你改稿时自己加进去的短说法（口头禅、骂人的话），在不同的稿子里加到 STYLE_STEP 次就放进口头禅
+  const QUIRK_MAX = 5;
+  const BREAK = /[\s，。！？、；：,.!?;:~～…“”"'「」（）()]+/;
+  function added(draft, final) {
+    let head = 0;
+    while (head < draft.length && head < final.length && draft[head] === final[head]) head++;
+    let tail = 0;
+    while (tail < draft.length - head && tail < final.length - head && draft[draft.length - 1 - tail] === final[final.length - 1 - tail]) tail++;
+    const mid = final.slice(head, final.length - tail);
+    return [...new Set(mid.split(BREAK).filter((w) => w.length >= 2 && w.length <= 6 && !/\d/.test(w) && !draft.includes(w)))];
+  }
+  function quirkLearn(p, draft, final) {
+    if (final === null) return [];
+    const seen = p.quirkSeen || (p.quirkSeen = {});
+    const got = [];
+    for (const w of added(draft, final)) {
+      if ((p.quirks || []).includes(w)) continue;
+      seen[w] = (seen[w] || 0) + 1;
+      if (seen[w] < STYLE_STEP) continue;
+      delete seen[w];
+      p.quirks = [...(p.quirks || []), w].slice(-QUIRK_MAX);
+      got.push(w);
+    }
+    const keep = Object.entries(seen).sort((a, b) => b[1] - a[1]).slice(0, 200);  // 只记最常见的，不无限长
+    p.quirkSeen = Object.fromEntries(keep);
+    return got;
+  }
   const learnedNote = (notes) => `学到：${notes.join("；")}`;
   // 点了「不像我」没改字：问模型是哪一条不对，回来再记一票（问不到就算了）
   async function guessStyle(draft, at) {
@@ -172,28 +222,26 @@ const Growth = (() => {
     save(p);
   }
 
-  // 一条审核的结果：没改最多，小改一点，大改或不像我不加分但会学
+  // 一条审核的结果：不加修为（修为只从做成的事来），只学你的说法：改了什么、哪句不像你
   function reviewed(draft, final, who = "") {
     const p = load();
     if (!p) return;
     const size = final === null ? 1 : editSize(draft, final);
-    const points = size === 0 ? 10 : size <= 0.3 ? 3 : 0;
     // 改过的原话先留着，等学习逻辑做好再总结成习惯（p.learned 才会显示给用户）
     if (size > 0) p.edits = [{ draft, final }, ...(p.edits || [])].slice(0, 50);
-    if (p.day !== dayKey()) { p.day = dayKey(); p.reviewToday = 0; }
-    const got = TEST_BOOST > 1 ? points * TEST_BOOST : Math.min(points, Math.max(0, REVIEW_CAP - (p.reviewToday || 0)));
-    p.reviewToday = (p.reviewToday || 0) + got;
     const line = final === null
       ? { kind: "no", what: `${who}那句没发`, note: "记下了：这种说法不像你" }
       : size === 0
         ? { kind: "ok", what: `给${who}的回复直接发了`, note: "这种说法没问题" }
         : { kind: "edit", what: `你改了给${who}的回复`, note: "记下了你的改法" };
-    const notes = [...(final === null ? [] : styleSignals(draft, final).flatMap(([k, d]) => vote(p, k, d))), ...quirkVotes(p, draft, final)];
+    const learned = quirkLearn(p, draft, final);
+    const notes = [...(final === null ? [] : styleSignals(draft, final).flatMap(([k, d]) => vote(p, k, d))), ...quirkVotes(p, draft, final), ...learned.map((w) => `会说「${w}」了`)];
     if (notes.length) line.note = learnedNote(notes);
     const at = Date.now();
-    p.log = [{ ...line, plus: got, at }, ...(p.log || [])].slice(0, 20);
-    earn(p, got);
+    p.log = [{ ...line, at }, ...(p.log || [])].slice(0, 20);
+    save(p);
     if (final === null) guessStyle(draft, at);
+    for (const w of learned) toast(`学到你的说法：「${w}」，放进了口头禅`, "done", { label: "撤销", command: "persona.remove", args: { field: "quirks", value: w } });
   }
 
   function portrait(p, cls = "") {
@@ -201,7 +249,26 @@ const Growth = (() => {
     return `<div class="pn-art ${cls}"><i></i><i></i><i></i><b class="pn-rays"></b><u></u><u></u>${img}<em></em></div>`;
   }
 
-  function renderPill() {
+  // 吃经验的动画放着时顶栏和人格主页的修为条先不动，等经验珠打到头像、环开始涨时一起涨（assistant/xp.js 调 releasePill，
+  // 发 cw:xp-landed 给人格主页）；动画没放成也不会一直卡着
+  let pillHeld = 0, pillTimer = 0, heldFrom = null;
+  function holdPill(fromXp, ms = 4000) {
+    if (!pillHeld) heldFrom = fromXp;  // 连着领两次：从最早那次的修为涨起
+    pillHeld = Date.now() + ms;
+    clearTimeout(pillTimer);
+    pillTimer = setTimeout(releasePill, ms);
+  }
+  function releasePill() {
+    if (!pillHeld) return;
+    pillHeld = 0;
+    clearTimeout(pillTimer);
+    renderPill(true);
+    const p = load();
+    if (p) window.dispatchEvent(new CustomEvent("cw:xp-landed", { detail: { from: heldFrom ?? p.xp, to: p.xp } }));
+    heldFrom = null;
+  }
+
+  function renderPill(glow = false) {
     const grow = document.querySelector(".topbar > .grow");
     if (!grow) return;
     let pill = document.getElementById("realm-pill");
@@ -213,10 +280,13 @@ const Growth = (() => {
       pill.className = "realm-pill";
       pill.href = "/persona";
       grow.after(pill);
-    }
+    } else if (pillHeld > Date.now()) return;
     const r = realm(p.xp);
     pill.title = `${p.name} · ${r.label}`;
-    pill.innerHTML = `<span>${r.name}</span><div><b style="width:${r.pct}%"></b></div>`;
+    const bar = pill.querySelector("b");
+    if (bar && pill.querySelector("span")?.textContent === r.name) bar.style.width = `${r.levelPct}%`;  // 同一境界就地改宽度，好有过渡
+    else pill.innerHTML = `<span>${r.name}</span><div><b style="width:${r.levelPct}%"></b></div>`;
+    if (glow) pill.animate([{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 14px 2px var(--gold)", offset: 0.35 }, { boxShadow: "0 0 0 0 transparent" }], { duration: 1000, easing: "ease-out" });
   }
 
   // 两段音乐，次数很少又是奖励，不受开关影响：突破是一串明亮的上行音，测完进新手村是一段暖和的小旋律
@@ -291,20 +361,29 @@ const Growth = (() => {
     box.innerHTML = `<div class="pn-evo" style="--music:${SOUNDS.breakthrough.sec}s">${card(from, REALMS[from][0], "old")}${card(to.i, to.name, "new")}</div>
       <span class="pn-up-from">${REALMS[from][0]} → ${to.name}</span><h1>${escapeHtml(p.name)}悟了！</h1>
       <p class="pn-up-quip">${escapeHtml(QUIPS.pick(QUIPS.up[to.i]))}</p>
-      <div class="pn-up-move"><i>✦</i><b>解锁新招式：${escapeHtml(QUIPS.moves[to.i].name)}</b></div>
+      <div class="pn-later"><div class="pn-up-move"><i>✦</i><b>解锁新招式：${escapeHtml(QUIPS.moves[to.i].name)}</b></div>
       ${learned.length ? `<p>这一境界里，它从你这儿学到了</p><ul>${learned.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : ""}
-      <button class="btn primary" type="button" data-ui="close" data-done>${to.next === null ? "功德圆满" : "继续修炼"}</button>`;
+      <button class="btn primary" type="button" data-ui="close" data-done>${to.next === null ? "功德圆满" : "继续修炼"}</button></div>`;
     const ring = p.portrait?.startsWith("data:") ? `<img src="${escapeHtml(p.portrait)}" alt="">` : escapeHtml(p.portrait || "🤖");
+    // 顺序：进化动画 → 聚光灯请你试新招式 → 试完才弹出「解锁新招式」卡片和「继续修炼」
+    let shown = false;
     const close = () => { box.remove(); document.removeEventListener("keydown", onKey); Greet.stop(); };
-    const onKey = (e) => { if (e.key === "Escape" || e.key === "Enter") close(); };
+    const onKey = (e) => { if (shown && (e.key === "Escape" || e.key === "Enter")) close(); };  // 卡片出来前按键不关掉突破画面
+    const reveal = () => {
+      if (shown || !box.isConnected) return;
+      shown = true;
+      box.querySelector(".pn-later").classList.add("on");
+      box.querySelector("[data-done]").focus();
+    };
     box.querySelector("[data-done]").addEventListener("click", close);
     document.addEventListener("keydown", onKey);
     document.body.append(box);
-    box.querySelector("[data-done]").focus();
     // 声音真的响了动画才开始，两边同一时刻起步；声音迟迟不来也不让画面干等
     const go = () => {
       box.querySelector(".pn-evo").classList.add("go");
-      setTimeout(() => { if (box.isConnected) Greet.unlock(to.i, ring, QUIPS.moves[to.i].name); }, SOUNDS.breakthrough.sec * 1000);  // 进化完，光打到头像上
+      setTimeout(() => {  // 进化完，光打到头像上；放不了聚光灯（减少动效、窗口太小）就直接弹卡片
+        if (box.isConnected && !Greet.unlock(to.i, ring, QUIPS.moves[to.i].name, reveal)) reveal();
+      }, SOUNDS.breakthrough.sec * 1000);
     };
     Promise.race([sound("breakthrough"), new Promise((ok) => setTimeout(ok, 300))]).then(go);
   }
@@ -323,5 +402,5 @@ const Growth = (() => {
     const [k, v] = top[Math.floor(Math.random() * top.length)];
     return `${k}${v > 5 ? "+" : "-"}`;
   };
-  return { REALMS, voiceOf, moodOf, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
+  return { REALMS, voiceOf, moodOf, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, claim, EAT_MS, releasePill, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
 })();

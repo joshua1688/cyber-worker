@@ -5,7 +5,7 @@
 [data-theme="dark"] { --gold: #e8b64c; --gold-soft: rgba(232, 182, 76, .15); }
 .realm-pill { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 11px; margin-right: 8px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border)); background: var(--gold-soft); color: var(--gold); font-size: 12.5px; font-weight: 600; text-decoration: none; }
 .realm-pill div { width: 54px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--gold) 28%, transparent); overflow: hidden; }
-.realm-pill b { display: block; height: 100%; background: var(--gold); }
+.realm-pill b { display: block; height: 100%; background: var(--gold); transition: width .5s cubic-bezier(.33,1,.68,1); }
 .pn-inner { width: 100%; max-width: 1160px; margin: 0 auto; padding-top: 8px; }
 .pn-card { position: relative; display: block; height: 480px; border-radius: 20px; overflow: hidden; border: 1px solid var(--border-strong); background: var(--surface); }
 .pn-card::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, .06) 45%, transparent 56%); pointer-events: none; }
@@ -39,7 +39,7 @@
 .pn-l2 .pn-realm, .pn-l3 .pn-realm, .pn-l4 .pn-realm, .pn-l5 .pn-realm { background: var(--gold-soft); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 .pn-title { display: block; color: var(--accent); font-size: 12.5px; font-weight: 600; letter-spacing: .5px; }
 .pn-track { height: 7px; margin-top: 14px; border-radius: 4px; background: var(--surface-2); overflow: hidden; pointer-events: auto; }
-.pn-track b { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--gold)); }
+.pn-track b { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--gold)); transition: width .5s cubic-bezier(.33,1,.68,1); }
 .pn-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .pn-plate .pn-tags { margin-top: 10px; }
 .pn-tags > span { padding: 3px 10px; border-radius: 12px; font-size: 12px; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border-strong); }
@@ -134,49 +134,6 @@ button.pn-slot { cursor: pointer; }
 .pn-l5 { box-shadow: 0 0 24px color-mix(in srgb, var(--violet) 55%, transparent), 0 0 46px color-mix(in srgb, var(--info) 30%, transparent); }
 @keyframes pn-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .pn-l4::before, .pn-l5::before, .pn-l5 .pn-rays { animation: none; } }
-/* 助手窗就是用户的角色，顶上跟着境界升级 */
-.assist-head.is-me { position: relative; height: 82px; gap: 11px; padding: 0 8px 0 14px; overflow: hidden; background: var(--surface); }
-.assist-head.is-me .icon-btn { align-self: flex-start; margin-top: 6px; position: relative; }
-.assist-me { position: relative; flex: none; width: 60px; display: grid; place-items: center; font-size: 50px; line-height: 1; }
-.assist-me img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; }
-.assist-who { position: relative; min-width: 0; font-weight: 400; }
-.assist-name { display: flex; align-items: center; gap: 7px; min-width: 0; }  /* 名字和境界标签按上下中心对齐：按文字底线排，小字的标签会往下坠 */
-.assist-who b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; font-weight: 600; letter-spacing: 1px; line-height: 1.3; }
-.assist-name .assist-realm { flex: none; padding: 0 4px 0 5px; font-size: 12px; letter-spacing: 1px; line-height: 16px; border-radius: 5px; }  /* 和人格页舞台的境界标签同一套：12 号、字间距 1；圆角按高度同比例 */  /* 标签比名字矮一截，靠底色认出来（和 QQ 群头衔一样） */
-.assist-realm { padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600; white-space: nowrap; }
-.assist-who small { display: block; margin-top: 5px; color: var(--text-3); font-size: 12px; }
-.assist-who small i { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--text-3); vertical-align: 1px; }
-.assist-who small.busy { color: var(--accent); }
-.assist-who small.busy i { background: var(--accent); }
-.assist-who small.typing { color: var(--accent); }  /* 正在打字「正在输入…」、在想怎么回你「思考中…」 */
-.assist-who small.typing i { display: none; }
-/* 形象不变，名字和境界标签跟着境界变，和舞台一个样 */
-.assist-head.me-l1 .assist-realm { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.assist-head.me-l2 .assist-realm, .assist-head.me-l3 .assist-realm, .assist-head.me-l4 .assist-realm { background: var(--gold-soft); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
-.assist-head.me-l4 .assist-who b { background: linear-gradient(90deg, var(--gold), #d9a93a); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.assist-head.me-l5 .assist-who b { background: linear-gradient(90deg, #ff6ec7, #e2a400, #2fc98e, #3a9bff, #a06bff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.assist-head.me-l5 .assist-realm { color: #1a1208; background: linear-gradient(90deg, #ffe08a, #fff3c4); border-color: transparent; }
-.assist-fab.is-me { position: fixed; width: 54px; height: 54px; padding: 0; justify-content: center; border-radius: 50%; border: 2px solid var(--border-strong); }
-/* 收起时的圆头像：形象不变，只有边框跟着境界变 */
-.assist-fab.is-me.me-l1 { border-color: var(--accent); box-shadow: 0 0 16px var(--accent-soft); }
-.assist-fab.is-me.me-l2 { border-color: var(--gold); box-shadow: 0 0 12px var(--gold-soft); }
-.assist-fab.is-me.me-l3 { border-color: var(--gold); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--gold), 0 0 18px var(--gold-soft); }
-.assist-fab.is-me.me-l4 { border: 0; padding: 4px; background: conic-gradient(from 45deg, var(--gold), #fff3c4, var(--gold), #fff3c4, var(--gold)); box-shadow: 0 0 26px color-mix(in srgb, var(--gold) 70%, transparent); }
-.assist-fab.is-me.me-l4 .assist-me-sm { display: grid; width: 100%; height: 100%; border-radius: 50%; background: var(--surface); }
-.assist-fab.is-me.me-l5 { border: 0; padding: 4px; background: conic-gradient(from 0deg, #ff6ec7, #ffd86e, #6effa8, #6ec8ff, #b86eff, #ff6ec7); box-shadow: 0 0 26px color-mix(in srgb, var(--violet) 65%, transparent); }
-.assist-fab.is-me.me-l5 .assist-me-sm { display: grid; width: 100%; height: 100%; border-radius: 50%; background: var(--surface); }
-.assist-fab.is-me.me-l3 .assist-dot { right: -3px; bottom: -3px; }
-.assist-me-sm { display: inline-grid; place-items: center; font-size: 22px; line-height: 1; }
-.assist-fab.is-me .assist-me-sm { font-size: 30px; }
-.assist-me-sm img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
-.assist-fab.is-me .assist-me-sm img { display: block; width: 46px; height: 46px; }  /* 圈的内径最小 46：大了会偏到一边 */
-.assist-dot { position: absolute; right: 1px; bottom: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); border: 2px solid var(--bg); }
-.assist-dot.on { background: var(--accent); animation: assist-breathe 1.8s ease-in-out infinite; }  /* 在干活：小点亮起来，外面一圈光一明一暗 */
-@keyframes assist-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent), 0 0 2px var(--accent); }
-  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 10px var(--accent); }
-}
-@media (prefers-reduced-motion: reduce) { .assist-dot.on { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); } }
 /* 人格页：舞台 + 最近修炼 + 设定。形象不变，舞台跟着境界升级（.pn-s0 … .pn-s5） */
 .pn-page { padding-top: 16px; padding-bottom: 16px; }
 .pn-top { display: block; }
@@ -245,6 +202,7 @@ button.pn-slot { cursor: pointer; }
 .pn-log > span.no { background: var(--orange-soft); color: var(--orange); }
 .pn-log > span.ok { background: var(--accent-soft); color: var(--accent); }
 .pn-log > span.talk { background: var(--teal-soft); color: var(--teal); }
+.pn-log > span.task { background: var(--gold-soft); color: var(--gold); }
 .pn-go { justify-content: center; margin-top: 12px; text-decoration: none; }
 .pn-tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-top: 14px; }
 .pn-tile { min-width: 0; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: flex-start; }  /* 字多换行时，每块的图标和名字仍然对齐在顶上 */

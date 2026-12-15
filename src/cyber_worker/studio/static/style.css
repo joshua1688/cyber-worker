@@ -2,16 +2,36 @@
  * 设计：中性灰底 + 单一强调色，细边框、少阴影；亮 / 暗两套变量（css/base.css），组件只引用变量。
  */
 @import url("css/base.css");  /* 设计变量（亮 / 暗两套）、全局、图标、按钮表单、顶栏 */
-@import url("css/editor.css");  /* 流程编辑页 */
-@import url("css/dialogs.css");  /* 弹窗、提示、设置、新手引导 */
+@import url("css/editor.css");  /* 流程编辑页：三栏布局、顶上一栏（流程选择器、录制 / 空跑 / 执行）、拖文件进页面 */
+@import url("css/editor-steps.css");  /* 流程编辑页：左边的步骤列表、添加菜单、步骤类型图标和标签、按文字找的目标 */
+@import url("css/editor-panel.css");  /* 流程编辑页：中间的画面、右边的参数面板、问题提示、步骤右键菜单、变量和按键框 */
+@import url("css/editor-run.css");  /* 流程编辑页：「运行」里的倒计时和运行日志 */
+@import url("css/dialogs.css");  /* 弹窗的底子、右下角的提示 */
+@import url("css/settings.css");  /* 设置弹窗：各分组、开关、主题、快捷键、模型服务 */
+@import url("css/new-flow.css");  /* 新建流程：点一下目标窗口、窗口列表、自定义 */
+@import url("css/tour.css");  /* 新手引导和引导里的示意小图 */
+@import url("css/calendar.css");  /* 月历 */
+@import url("css/time-picker.css");  /* 选时间 */
 @import url("css/audit.css");  /* 审计页 */
-@import url("css/apps.css");  /* 应用页、自动运行、模型服务设置 */
-@import url("css/assistant.css");  /* 助手窗 + 直播窗 */
-@import url("css/review.css");  /* 定时、审核页、右上角切换 */
+@import url("css/apps.css");  /* 应用页：应用卡片、流程卡片、筛选和搜索 */
+@import url("css/monitor.css");  /* 监控和自动运行：选项卡片、读到的内容、自动运行面板、区域标签 */
+@import url("css/assistant.css");  /* 助手窗：停靠、标题栏（跟着境界）、聊天记录和气泡、表情包、帮手切换条、回到底部、输入框、右下角头像 */
+@import url("css/assistant-chain.css");  /* 助手窗：思考链（一步步做了什么、进度饼） */
+@import url("css/assistant-cards.css");  /* 助手窗：聊天里的卡片（设置改了、删除确认、选择题、文件、记忆更新、保密表单、一次问几道） */
+@import url("css/video-cards.css");  /* 视频卡片和查看器：分镜和文字稿、挑视频、找到的片段、整理给你看的、剪辑核对 */
+@import url("css/live.css");  /* 直播窗：画面、开播和平台标识、没在干活的提示、你打字的标签 */
+@import url("css/fullscreen.css");  /* 全屏看直播：底栏、字幕、推出聊天窗 */
+@import url("css/goal.css");  /* 直播画面上的目标卡片、进度、清单、标注和游戏高光 */
+@import url("css/show-blocks.css");  /* 助手 show 积木卡片（assistant/blocks.js）：设计图 https://claude.ai/arti */
+@import url("css/schedule.css");  /* 定时页 */
+@import url("css/review.css");  /* 审核页、右上角的切换 */
+@import url("css/post-view.css");  /* 评论、发帖、朋友圈的样子：审核页和聊天卡片共用 */
 @import url("css/persona.css");  /* 人格页、/init 测试、突破 */
 @import url("css/control-steps.css");  /* 控制步骤、添加菜单的分组 */
 @import url("css/greet.css");  /* 助手打招呼、招式、突破解锁 */
 @import url("css/memory.css");  /* 人格页 › 记忆弹窗 */
 @import url("css/assistant-talk.css");  /* 干活时把玩、插话、排队 */
 @import url("css/videos.css");  /* 视频页 */
+@import url("css/video-trace.css");  /* 录像旁边的执行过程：你说的话、每一步、进度条上的标记 */
 @import url("css/push.css");  /* 设置 › 推送 */
+@import url("css/xp.css");  /* 做成一件事吃经验 */

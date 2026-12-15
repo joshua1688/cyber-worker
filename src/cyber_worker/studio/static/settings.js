@@ -17,6 +17,7 @@ const Settings = (() => {
     ["model", "brain", "模型服务"],
     ["models", "download", "功能组件"],
     ["push", "plug", "推送"],
+    ["mcp", "puzzle", "MCP"],
     ["about", "info", "关于"],
   ];
   const OLD_SERVER = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";
@@ -26,13 +27,19 @@ const Settings = (() => {
   let section = "general";
   const hk = { items: [], msgs: {}, capturing: null };
   // 模型服务：data = GET /api/llm；check = 最近一次连接的结果；open = 展开着的下拉（provider / model）
-  const llm = { data: null, check: null, open: null, seq: 0 };
+  const llm = { data: null, check: null, open: null, seq: 0, waiting: 0 };  // waiting = 在等浏览器里登录（到点就不等了）
   const strm = { data: null, open: false };  // 直播推流设置（GET /api/stream）
   // 解析服务：list = 地址列表（GET /api/parse）；checks[地址] = 检测结果；adding = 最下面多一行空框在填
   const prs = { list: null, checks: {}, adding: false };
   const mdl = { list: null, used: 0, timer: 0, was: {}, hold: {} };  // 功能组件：was = 上次的状态，hold = 刚下完满格停一下
   // 推送（通知渠道）：list 列表 / bot 管理一个 / add 添加
   const push = { data: null, view: "list", bot: null, plat: "feishu", busy: false };
+  let Mcp = null;  // 设置 › MCP（settings-mcp.js，第一次打开那一栏时才加载）
+  const loadMcp = async () => {
+    Mcp = Mcp || await import("/static/settings-mcp.js");
+    Mcp.init({ render: () => section === "mcp" && dlg?.open && render(), body: () => dlg.querySelector("#set-body") });
+    return Mcp.load();
+  };
 
   // ---------------- 同步 ----------------
 
@@ -91,6 +98,7 @@ const Settings = (() => {
       if (backdropClick(e, dlg)) dlg.close(); // 点遮罩关闭（在里面按下、拖到遮罩上松开不算）
       const sec = e.target.closest("[data-sec]");
       if (sec) show(sec.dataset.sec);
+      if (e.target.closest("#set-title [data-push-back]")) section === "mcp" ? Mcp?.back() : onPushClick(e);  // 标题路径里的上一层：回到列表
     });
     dlg.addEventListener("close", stopCapture);
     dlg.addEventListener("cancel", (e) => {
@@ -120,13 +128,14 @@ const Settings = (() => {
     if (!data) await load();
     if (!data) return toast(OLD_SERVER, true);
     await loadHotkeys();
-    section = sec;
+    section = SECTIONS.some((x) => x[0] === sec) ? sec : "general";  // 不认识的栏目（旧链接、说错名字）开「通用」
     render();
     if (sec === "model") loadLlm();
     if (sec === "parse") loadParse();
     if (sec === "models") loadModels();
     if (sec === "media") loadStream();
     if (sec === "push") loadPush();
+    if (sec === "mcp") Mcp ? Mcp.back() : loadMcp();
     if (!dlg.open) dlg.showModal();
   }
 
@@ -135,16 +144,14 @@ const Settings = (() => {
     llm.open = null;
     strm.open = false;
     prs.adding = false;
-    section = sec;
-    render();
-    prs.adding = false;
-    section = sec;
+    section = SECTIONS.some((x) => x[0] === sec) ? sec : "general";  // 不认识的栏目（旧链接、说错名字）开「通用」
     render();
     if (sec === "model") loadLlm();
     if (sec === "parse") loadParse();
     if (sec === "models") loadModels();
     if (sec === "media") loadStream();
     if (sec === "push") { push.view = "list"; loadPush(); }
+    if (sec === "mcp") Mcp ? Mcp.back() : loadMcp();
   }
 
   async function loadPush() {
@@ -173,8 +180,15 @@ const Settings = (() => {
 
   function render() {
     dlg.querySelectorAll("[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === section));
-    dlg.querySelector("#set-title").textContent = SECTIONS.find((x) => x[0] === section)[2];
-    dlg.querySelector("#set-body").innerHTML = { general, hotkeys, run, media, parse: parseView, model, models: modelsView, push: pushView, about }[section]();
+    const title = SECTIONS.find((x) => x[0] === section)[2], sub = section === "push" ? pushCrumb() : section === "mcp" ? Mcp?.crumb() || "" : "";
+    // 点进去的一页：标题就是路径「推送 › 渠道名」，灰色的上一层点了就回去，不再另放一行返回
+    dlg.querySelector("#set-title").innerHTML = sub
+      ? `<button type="button" class="set-crumb" data-ui="nav" data-push-back>${escapeHtml(title)}</button><span class="set-crumb-sep" aria-hidden="true">›</span><span>${escapeHtml(sub)}</span>`
+      : escapeHtml(title);
+    const view = { general, hotkeys, run, media, parse: parseView, model, models: modelsView, push: pushView, mcp: () => Mcp ? Mcp.view() : `<p class="muted">正在读取…</p>`, about }[section];
+    let html;  // 画这一栏出错（多半是页面代码旧了）：说出来，不停在「正在读取…」
+    try { html = view(); } catch (e) { console.error(e); html = `<p class="muted">这一栏没显示出来，刷新页面再试一次</p>`; }
+    dlg.querySelector("#set-body").innerHTML = html;
   }
 
   const row = (title, desc, control, cls = "") => `
@@ -196,7 +210,7 @@ const Settings = (() => {
     const themes = [["dark", "深色"], ["light", "浅色"], ["system", "跟随系统"]];
     return `
       <div class="set-group">
-        <div class="set-label"><b>外观</b><small>选「跟随系统」会随系统的深色 / 浅色模式自动切换</small></div>
+        <div class="set-label"><b>外观</b><small>跟随系统：随电脑的深色、浅色切换</small></div>
         <div class="theme-cards" role="radiogroup" aria-label="外观">
           ${themes.map(([v, name]) => `
             <button type="button" class="theme-card ${data.theme === v ? "on" : ""}" data-command="setting.set" data-args='{"key":"theme","value":"${v}"}' data-theme-pref="${v}" role="radio"
@@ -207,19 +221,23 @@ const Settings = (() => {
         </div>
       </div>
       <div class="set-group">
+        <div class="set-group-head"><b>启动</b></div>
+        ${row("启动时打开浏览器", "启动后自动打开这个页面", sw("open_browser"))}
+      </div>
+      <div class="set-group">
         <div class="set-group-head"><b>声音</b></div>
-        ${row("录制提示音", "开始、停止录制时「叮」一声，用快捷键录制时能听出按成功了没有", sw("record_chime"))}
-        ${row("执行提示音", "点空跑 / 执行（或按空跑快捷键）时「叮」一声，表示已经排上队", sw("run_chime"))}
-        ${row("操作音效", "执行和空跑时给操作配上声音：单击、双击是鼠标按键声，滚轮「咔咔」，打字是青轴机械键盘声，Enter 是键盘回车大键。晚上无人值守时可以只关声音、保留画面效果", sw("play_sounds"))}
+        ${row("录制提示音", "开始、停止录制时「叮」一声", sw("record_chime"))}
+        ${row("执行提示音", "空跑、执行开始时「叮」一声", sw("run_chime"))}
+        ${row("操作音效", "执行时给点击、打字、滚轮配上声音", sw("play_sounds"))}
         ${row("助手音效", "助手放招、飞进聊天窗时的声音", sw("assistant_sounds"))}
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>审计</b></div>
-        ${row("审计记录保留", "更早的审计记录和截图，下次启动程序时自动删掉。想马上删某一天，在审计页右上角点垃圾桶「清空这一天」", days("audit_keep_days", 1, 3650))}
+        ${row("审计记录保留", "更早的记录和截图，下次启动时自动删掉", days("audit_keep_days", 1, 3650))}
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>开发者</b></div>
-        ${row("调试模式", "打开后显示调试用的界面，比如助手玩游戏时另开一个窗口，看游戏控制器认出了什么、为什么这么走，旁边滚着日志。这些窗口会弹到最前面、把你的全屏顶掉，平时关着。下一局开始生效", sw("debug_mode"))}
+        ${row("调试模式", "显示调试用的窗口，会弹到最前面，平时关着", sw("debug_mode"))}
       </div>`;
   }
 
@@ -384,20 +402,20 @@ const Settings = (() => {
     return `
       <div class="set-group">
         <div class="set-group-head"><b>录制</b></div>
-        ${row("录制延迟", "把操作之间的间隔录成单独的延迟行，回放节奏和你操作时一样。录制按钮旁的 ▾ 里也能切换", sw("record_delays"))}
-        ${row("重新录制时接在后面", "新步骤接在已有步骤后面。关着时替换掉旧步骤，录完按 Ctrl+Z 能找回。录制按钮旁的 ▾ 里也能切换", sw("record_append"))}
+        ${row("录制延迟", "操作之间的停顿也录下来，回放节奏和你一样", sw("record_delays"))}
+        ${row("重新录制时接在后面", "关着时，重新录会替换掉旧步骤", sw("record_append"))}
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>应用包</b></div>
-        ${row("导出时带上截图", "导出应用包时带上录制时的窗口截图（参考图、每一步的画面），别人导入后能看到每一步在哪操作。截图里可能有聊天内容，不想分享就关掉；执行不受影响", sw("pack_screenshots"))}
+        ${row("导出时带上截图", "别人导入后能看到每一步点在哪。截图里可能有聊天内容", sw("pack_screenshots"))}
       </div>
       <div class="set-group">
         <div class="set-group-head"><b>执行</b></div>
-        ${row("显示操作效果", "执行、空跑和直播小窗里，鼠标变成一个绿色光标，顺着圆滑的路线游过去，到了才点；每一下点击（双击两圈、右键橙色）、长按、拖动轨迹、滚动和按键 / 输入的内容也都画出来，看得清它在做什么。只是画出来，点不到也截不进截图。关掉后鼠标直接快速移过去，执行更快", sw("show_effects"))}
-        ${row("开始前等你停手", "点空跑 / 执行后，等你停手才开始，免得跟你抢着操作", secs("run_idle_sec", 0, 60, 0.5))}
-        ${row("任务结束后保留虚拟显示器", "助手做完一件事后，虚拟显示器和上面打开的程序都留着，下一件事直接接着用，直播窗也一直能看。关掉后每件事做完就关掉虚拟显示器，打开的程序放回原处再关", sw("keep_virtual_display"))}
-        ${row("你在用电脑时让开", "先等你停手再开始；跑起来以后你一动鼠标或键盘就停下。关掉就完全不管你在不在用", sw("pause_on_user_input"))}
-        ${row("无人值守时等你停手多久", "无人值守执行开始前，要等你停手才开始（在页面上点的空跑 / 执行，看上面的「开始前等你停手」）", secs("resume_after_idle_sec", 0, 3600, 5),
+        ${row("显示操作效果", "把光标、点击和输入画出来，看得清在做什么。关掉执行更快", sw("show_effects"))}
+        ${row("开始前等你停手", "点执行后，等你停手才开始，免得抢鼠标", secs("run_idle_sec", 0, 60, 0.5))}
+        ${row("任务结束后保留虚拟显示器", "助手做完一件事不关，下一件事接着用", sw("keep_virtual_display"))}
+        ${row("你在用电脑时让开", "你一动鼠标或键盘就停下", sw("pause_on_user_input"))}
+        ${row("无人值守时等你停手多久", "自动执行开始前，等你停手这么久", secs("resume_after_idle_sec", 0, 3600, 5),
           data.pause_on_user_input ? "" : "disabled")}
       </div>`;
   }
@@ -410,29 +428,32 @@ const Settings = (() => {
   // 下载中不另起一行写进度（会把这一行撑高，开头几秒估的时间也不准）：按钮自己在涨，百分比在鼠标提示里
   // 下载按钮和视频页「下载视频」一样：下载时按钮本身从左往右涨满，箭头一直往下掉，下好满格停一下再变「已下好」
   const DONE_HOLD = 1200;
-  const mbOf = (n) => `${Math.max(1, Math.round(n / 1e6))} MB`;
   const dlFace = (label) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="dl-arrow" d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg><span>${label}</span>`;
 
+  // 移动设备按连接状态说（ⓘ 下载前就有，先看清怎么连）：接着 = 绿点 + 设备名；插着没授权 = 去设备上点允许；没接 = 原来那句说明 + ⓘ，悬停看怎么连（Android 官方说法）
   function modelsView() {
     if (!mdl.list) return `<p class="muted">正在读取…</p>`;
     const rows = mdl.list.map((f) => {
       const held = mdl.hold[f.id], going = f.state === "go" || held;
       const p = held ? 100 : f.state === "go" && f.total ? (100 * f.got) / f.total : 0;
       const pct = Math.floor(p);
-      const sub = f.state === "bad" ? `<span class="ml-eta bad" title="${escapeHtml(f.error)}">下不下来，看看网络再试一次</span>` : "";
+      const sub = f.state === "bad" ? `<span class="ml-eta bad" title="${escapeHtml(f.error)}">${escapeHtml(f.id === "mobile" ? f.error : "下不下来，看看网络再试一次")}</span>`
+        : f.state === "no" && f.note ? `<span class="ml-eta">${escapeHtml(f.note)}</span>` : "";
+      const doing = f.step ? `${f.step} ${pct}%` : `正在下载 ${pct}%`;
       const cell = f.state === "ok" && !held ? `<span class="ml-st">${icon("check")}已下好</span>`
         : `<button type="button" class="btn primary dl-open ml-dl ${going ? "going" : ""}" data-command="model.download" data-args='{"feature":"${f.id}"}' data-model-dl="${f.id}" style="--p:${p.toFixed(1)}%"
-            ${going ? "disabled" : ""} title="${going ? `正在下载 ${pct}%` : ""}" aria-label="${going ? `正在下载 ${pct}%` : `下载${f.title}`}">${dlFace(going ? "下载中" : f.state === "bad" ? "重试" : "下载")}<span class="dl-fill" aria-hidden="true">${dlFace("下载中")}</span></button>`;
+            ${going ? "disabled" : ""} title="${going ? escapeHtml(doing) : ""}" aria-label="${going ? escapeHtml(doing) : `下载${f.title}`}">${dlFace(going ? "下载中" : f.state === "bad" ? "重试" : "下载")}<span class="dl-fill" aria-hidden="true">${dlFace("下载中")}</span></button>`;
       const end = f.state === "go" ? `<button type="button" class="icon-btn ml-x" data-command="model.stop" data-args='{"feature":"${f.id}"}' title="停下">${icon("x")}</button>`
-        : f.state === "ok" && !held ? `<button type="button" class="icon-btn ml-x ml-del" data-command="model.delete" data-args='{"feature":"${f.id}"}' title="删除">${icon("trash")}</button>` : `<span></span>`;
-      return `<div class="ml-row"><span class="ml-ic" aria-hidden="true">${f.icon}</span>
-        <div class="ml-main"><b>${escapeHtml(f.title)}</b><small>${escapeHtml(f.text)}</small>${sub}</div>
-        <div class="ml-cols"><span class="ml-size">${mbOf(f.size)}</span>${cell}${end}</div></div>`;
+        : f.state === "ok" && !held ? `<button type="button" class="icon-btn ml-x row-del" data-command="model.delete" data-args='{"feature":"${f.id}"}' title="删除">${icon("trash")}</button>` : `<span></span>`;
+      const desc = f.id === "mobile" ? mobileState(f, f.state === "ok" && !held) : `<small>${escapeHtml(f.text)}</small>`;
+      return `<div class="ml-row del-row"><span class="ml-ic" aria-hidden="true">${f.icon}</span>
+        <div class="ml-main"><b>${escapeHtml(f.title)}</b>${desc}${sub}</div>
+        <div class="ml-cols"><span class="ml-size">${fileSize(f.size)}</span>${cell}${end}</div></div>`;
     }).join("");
     return `<div class="set-group ml">
-        <p class="muted px-lead">有的功能要在这台电脑上跑一个小模型。第一次用到时会问你要不要下；也可以在这里先下好，或者删掉腾地方。</p>
+        <p class="muted px-lead">有些功能要先下载才能用，可以在这里下载或删除。</p>
         ${rows}
-        ${mdl.used ? `<div class="ml-sum">占用空间 <b>${mbOf(mdl.used)}</b></div>` : ""}
+        ${mdl.used ? `<div class="ml-sum">占用空间 <b>${fileSize(mdl.used)}</b></div>` : ""}
       </div>`;
   }
 
@@ -509,14 +530,14 @@ const Settings = (() => {
     const top = Math.max(0, ...prs.list.map((s) => (prs.checks[s.url]?.state === "ok" ? s.height || 0 : 0)));
     const input = (i, v) => `<input class="px-in" data-parse-i="${i}" value="${escapeHtml(v)}" title="${escapeHtml(v)}"
       spellcheck="false" autocomplete="off" placeholder="粘贴解析地址，例如 https://…/?url=">`;
-    const del = (i) => `<button type="button" class="icon-btn px-del" data-command="parse.save" data-args="${escapeHtml(JSON.stringify({ urls: prs.list.map((s) => s.url).filter((_, n) => n !== i) }))}" title="删除">${icon("trash")}</button>`;
+    const del = (i) => `<button type="button" class="icon-btn row-del" data-command="parse.save" data-args="${escapeHtml(JSON.stringify({ urls: prs.list.map((s) => s.url).filter((_, n) => n !== i) }))}" title="删除">${icon("trash")}</button>`;
     const rows = prs.list.map((s, i) => {
       const c = prs.checks[s.url] || { state: "checking" };
       const cells = c.state === "ok"
         ? `<span class="px-num">${c.ms}<small>毫秒</small></span>
            <span class="px-num ${s.height ? (s.height === top ? "best" : "") : "dim"}" ${s.at ? `title="上次解出：${escapeHtml(s.at.replace("T", " "))}"` : ""}>${s.height ? `${s.height}p` : "—"}</span>`
         : `<span class="px-msg ${c.state === "bad" ? "" : "wait"}">${c.state === "bad" ? escapeHtml(c.error || "连不上，检查地址") : "正在检测…"}</span>`;
-      return `<div class="px-row"><span class="px-dot ${c.state}"></span>${input(i, s.url)}${cells}${del(i)}</div>`;
+      return `<div class="px-row del-row"><span class="px-dot ${c.state}"></span>${input(i, s.url)}${cells}${del(i)}</div>`;
     }).join("");
     const adding = prs.adding ? `<div class="px-row"><span class="px-dot"></span>${input("new", "")}<span></span><span></span><span></span></div>` : "";
     const head = rows || adding ? `<div class="px-head"><span></span><span>地址</span><span>连接时间</span><span>清晰度</span><span></span></div>` : "";
@@ -545,10 +566,12 @@ const Settings = (() => {
   }
 
   // ---------------- 模型服务 ----------------
-  // 只做两件事：选服务商、填地址（本地）或密钥（云端）。填完自动连，模型自动列出、自动选上（只有一个就一项）
+  // 只做两件事：选服务商、登录（订阅）或填地址（本地）、密钥（云端）。填完自动连，模型自动列出、自动选上（只有一个就一项）
 
   const LINK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7H6a5 5 0 0 0 0 10h3M15 7h3a5 5 0 0 1 0 10h-3M8 12h8"/></svg>`;
-  const GROUPS = [["local", "本地"], ["cloud", "云端"], ["custom", "其他"]];
+  const GROUPS = [["subscription", "订阅"], ["local", "本地"], ["cloud", "云端 API"], ["custom", "其他"]];
+  const LOGIN_WAIT = 180000;  // 点了登录以后最多等这么久（每 2 秒查一次）
+  const modelName = (m) => (m === "auto" ? "默认" : m);
 
   async function loadLlm() {
     const r = await api("GET", "/api/llm").catch(() => null);
@@ -564,7 +587,8 @@ const Settings = (() => {
     if (section === "model") render();
     const r = await api("POST", "/api/llm/check").catch((e) => ({ ok: false, error: e.message, models: [] }));
     if (seq !== llm.seq) return;
-    llm.check = { state: r.ok ? "ok" : r.need_key ? "need_key" : "error", ...r };
+    llm.check = { state: r.ok ? "ok" : r.need_login ? "need_login" : r.need_key ? "need_key" : "error", ...r };
+    if (r.ok) llm.waiting = 0;
     if (r.ok && llm.data) llm.data.model = r.model;
     if (section === "model" && dlg?.open) render();
   }
@@ -612,7 +636,17 @@ const Settings = (() => {
     const models = c.state === "ok" ? c.models : [];
     const modelMenu = models.map((m) => `
       <button type="button" class="ctx-item dd-item ${m === d.model ? "on" : ""}" role="option" data-command="llm.set" data-args="${escapeHtml(JSON.stringify({ model: m }))}">
-        <span class="mono">${escapeHtml(m)}</span>${m === d.model ? icon("check") : ""}</button>`).join("");
+        <span class="mono">${escapeHtml(modelName(m))}</span>${m === d.model ? icon("check") : ""}</button>`).join("");
+    const brand = p.name.replace(/ 订阅$/, "");
+    const acct = c.account || {};
+    const signIn = Date.now() < llm.waiting
+      ? `<button type="button" class="btn primary" data-ui="view" disabled>在浏览器里登录…</button>`
+      : `<button type="button" class="btn primary" data-command="llm.login">用 ${escapeHtml(brand)} 账号登录</button>`;
+    const account = c.state === "checking" && !c.account ? `<span class="llm-stat muted">正在查…</span>`
+      : acct.state === "in" ? `<span class="llm-stat ok">已登录 · ${escapeHtml(brand)}${acct.plan ? ` ${escapeHtml(acct.plan)}` : ""}</span>
+          <button type="button" class="llm-out" data-command="llm.logout" data-confirm="确认退出">退出登录</button>`
+      : acct.state === "missing" ? `<span class="llm-stat bad">${icon("alert")}${escapeHtml(acct.note || "")}</span>`
+      : `${signIn}${acct.state === "api" ? `<span class="llm-stat muted">${escapeHtml(acct.note || "")}</span>` : ""}`;
     const keyPh = d.has_key ? `已保存${d.key_tail ? `（尾号 ${escapeHtml(d.key_tail)}）` : ""}，要换就贴新的` : "sk-…";
     const field = (label, html) => `<div class="llm-f"><label>${label}</label>${html}</div>`;
     return `
@@ -621,14 +655,15 @@ const Settings = (() => {
           <button type="button" class="dd-trigger" data-ui="toggle" data-llm-dd="provider" aria-haspopup="listbox"
             aria-expanded="${llm.open === "provider"}">${provLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
           <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "provider" ? "" : "hidden"}>${provMenu}</div></div>`)}
-        ${p.kind !== "cloud" ? field("API 地址", `<input class="input" data-llm="base_url" value="${escapeHtml(d.base_url)}"
+        ${p.kind === "subscription" ? field("账号", `<div class="llm-acct">${account}</div>`) : ""}
+        ${p.kind === "local" || p.kind === "custom" ? field("API 地址", `<input class="input" data-llm="base_url" value="${escapeHtml(d.base_url)}"
             spellcheck="false" autocomplete="off" placeholder="${escapeHtml(p.base_url)}">${p.kind === "local" ? status : ""}`) : ""}
-        ${p.kind !== "local" ? field(`API 密钥${p.key_url ? ` <a href="${escapeHtml(p.key_url)}" target="_blank" rel="noopener">去 ${escapeHtml(p.name)} 官网获取 ›</a>` : ""}`,
+        ${p.kind === "cloud" || p.kind === "custom" ? field(`API 密钥${p.key_url ? ` <a href="${escapeHtml(p.key_url)}" target="_blank" rel="noopener">去 ${escapeHtml(p.name)} 官网获取 ›</a>` : ""}`,
             `<input class="input" type="password" data-llm="api_key" placeholder="${keyPh}" autocomplete="off">${status}`)
           : ""}
         ${field("模型", `<div class="dd">
           <button type="button" class="dd-trigger" data-ui="toggle" data-llm-dd="model" aria-haspopup="listbox" aria-expanded="${llm.open === "model"}"
-            ${models.length ? "" : "disabled"}><span class="${models.length ? "mono" : "muted"}">${models.length ? escapeHtml(d.model) : "连上以后自动列出"}</span>${icon("chevron")}</button>
+            ${models.length ? "" : "disabled"}><span class="${models.length ? "mono" : "muted"}">${models.length ? escapeHtml(modelName(d.model)) : p.kind === "subscription" ? "登录以后自动列出" : "连上以后自动列出"}</span>${icon("chevron")}</button>
           <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "model" ? "" : "hidden"}>${modelMenu}</div></div>`)}
       </div>`;
   }
@@ -643,7 +678,7 @@ const Settings = (() => {
     return `
       <div class="set-group">
         <div class="set-group-head"><b>录像</b></div>
-        ${row("自动录像", "玩游戏时每一局自动录一个视频，存在本机。录下来的就是直播窗口里看到的样子，右上角带「赛博打工人」水印", sw("recording_enabled"))}
+        ${row("自动录像", "玩游戏时每一局自动录一个视频，存在本机", sw("recording_enabled"))}
         ${row("最多占用", "录像加起来超过这么大，从最旧的删起", gb)}
         ${row("存放位置", `<span title="${escapeHtml(`${data.user_data}/recordings`)}">${escapeHtml(`${String(data.user_data).split(/[\\/]/).pop()}/recordings`)}</span>`,
           `<button type="button" class="btn sm" data-command="recording.reveal">打开文件夹</button>`)}
@@ -701,21 +736,33 @@ const Settings = (() => {
       </div>`;
   }
 
+  function pushCrumb() {  // 推送里点进去的那一页叫什么；在列表（或还没有渠道、只能添加）时是空的
+    const bots = push.data?.bots || [];
+    if (push.view === "add") return bots.length ? "添加" : "";
+    const b = push.view === "bot" && bots.find((x) => x.id === push.bot);
+    return b ? botTitle(b) : "";
+  }
+
   function pushBot(b) {
     const p = platOf(b.platform);
-    const status = b.state === "connected" ? `<span class="bot-st ok">已连接 · ${b.two_way ? "双向" : "仅推送"}</span>` : botState(b);
+    const status = b.state === "connected" && b.failed ? `<span class="bot-st warn" title="${escapeHtml(b.failed)}"><span class="bot-st-t">${escapeHtml(b.failed)}</span></span>`
+      : b.state === "connected" ? `<span class="bot-st ok">已连接 · ${b.two_way ? "双向" : "仅推送"}</span>` : botState(b);
     const kinds = push.data.kinds.map((k) => row(escapeHtml(k.title), escapeHtml((b.two_way ? k.two_way : k.push_only).replace("{name}", p.name)),
       `<label class="switch"><input type="checkbox" data-command="push.set" data-args='{"bot":"${escapeHtml(b.id)}","event":"${k.id}"}' data-push-ev="${k.id}" ${b.events.includes(k.id) ? "checked" : ""}><span></span></label>`)).join("");
     return `
-      <button type="button" class="push-back" data-ui="nav" data-push-back>${icon("chevron")}推送</button>
-      <div class="push-head">${botLogo(p, true)}<span class="push-name"><b>${escapeHtml(botTitle(b))}</b>${status}</span>
+      <div class="push-head">${botLogo(p, true)}<span class="push-name">${status}<small class="push-sub">${b.two_way
+        ? `有事发到这里，也能在${escapeHtml(p.name)}里给助手派活` : "有事发到这里；在那边回话不会传给助手"}</small></span>
         <span class="push-acts"><button type="button" class="btn sm" data-command="push.test" data-args='{"bot":"${escapeHtml(push.bot)}"}' ${push.busy ? "disabled" : ""}>发测试消息</button>
-        <button type="button" class="btn sm" data-command="push.delete" data-confirm="确认删除" data-args='{"bot":"${escapeHtml(push.bot)}"}'>删除</button></span></div>
+        <button type="button" class="btn sm" data-command="push.delete" data-args='{"bot":"${escapeHtml(push.bot)}"}'>删除</button></span></div>
       <div class="set-group"><div class="set-group-head"><b>推什么</b></div>${kinds}</div>
       ${b.two_way ? `<div class="set-group"><div class="set-group-head"><b>回过来</b></div>
         ${row(`在${escapeHtml(p.name)}里给助手派任务`, "像在助手小窗里说话一样：派活、回答它的问题、批准审核",
           `<label class="switch"><input type="checkbox" data-command="push.set" data-args='{"bot":"${escapeHtml(b.id)}","field":"inbound"}' data-push-in ${b.inbound ? "checked" : ""}><span></span></label>`)}</div>` : ""}`;
   }
+
+  // 说明里的平台后台名字做成链接，点了在新窗口打开
+  const stepHtml = (t, links) => links.reduce((h, [text, url]) => h.replace(escapeHtml(text),
+    `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(text)}</a>`), escapeHtml(t));
 
   function pushAdd() {
     const p = platOf(push.plat);
@@ -726,10 +773,9 @@ const Settings = (() => {
     const fields = p.fields.map((f) => `<label class="push-f"><span>${escapeHtml(f.label)}</span>
       <input class="input" data-push-f="${f.key}" ${f.secret ? 'type="password"' : ""} spellcheck="false" autocomplete="off" placeholder="${escapeHtml(f.placeholder)}"></label>`).join("");
     return `
-      ${push.data.bots.length ? `<button type="button" class="push-back" data-ui="nav" data-push-back>${icon("chevron")}推送</button>` : ""}
       <p class="muted push-lead">选一个你常用的聊天软件</p>
       <div class="push-grid">${cards}</div>
-      <ol class="push-steps">${p.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
+      <ol class="push-steps">${p.steps.map((t) => `<li>${stepHtml(t, p.links || [])}</li>`).join("")}</ol>
       ${fields}
       <button type="button" class="btn primary push-go" data-command="push.add" ${push.busy ? "disabled" : ""}>${push.busy ? "正在连接…" : "连接"}</button>
       <p class="muted push-note">密钥只存在本机。推送的内容（截图、对话）会经过${escapeHtml(p.name)}</p>`;
@@ -757,6 +803,15 @@ const Settings = (() => {
     if (plat) { push.plat = plat.dataset.pushPlat; return render(); }
   }
 
+  function updateCard(u) {
+    const notes = (u.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("");
+    return `<div class="about-new">
+        <b>有新版本 ${escapeHtml(u.version)}</b>
+        ${notes ? `<ul>${notes}</ul>` : ""}
+        <div class="about-new-acts"><button type="button" class="btn sm primary" data-command="update.install" data-toast>更新</button></div>
+      </div>`;
+  }
+
   function about() {
     const path = (p) => p ? `<code class="path">${escapeHtml(p)}</code>` : `<span class="muted">没有（只改内存）</span>`;
     return `
@@ -765,8 +820,10 @@ const Settings = (() => {
         <b class="about-name">赛博打工人 <span class="brand-tag">Studio</span></b>
         <span class="about-version">版本 ${escapeHtml(data.version)}</span>
         <p class="about-slogan">将另一个自己派去数字世界上班</p>
+        ${data.update ? updateCard(data.update) : `<p class="about-update"><span class="ok">${icon("check")}已是最新版本</span>·<button type="button" class="link" data-command="update.check" data-toast>检查更新</button></p>`}
       </div>
       <div class="set-group">
+        ${row("自动检查更新", "有新版本时在这里提醒你", sw("update_check"))}
         ${row("配置文件", "这里的设置都保存在这个文件里", path(data.config_path))}
         ${row("数据目录", "流程、截图、审计记录都在这里", path(data.user_data))}
         ${row("新手引导", "看过的引导不会再自动出现，可以在这里重新打开",
@@ -784,6 +841,7 @@ const Settings = (() => {
       dlg.querySelector('.px-in[data-parse-i="new"]')?.focus();
       return;
     }
+    if (section === "mcp" && Mcp?.click(e)) return;
     if (section === "push" && e.target.closest("[data-push-bot], [data-push-new], [data-push-back], [data-push-plat]")) {
       return onPushClick(e);
     }
@@ -838,6 +896,12 @@ const Settings = (() => {
 
   // ---------------- 命令：按钮和助手说的走同一条（docs/commands.md） ----------------
   // 设置页上点的就照以前的路走（页面状态跟着改）；助手说的在后台直接做（commands/setting.py、services.py）
+  // 新版本在后台下好了（或没下下来）：哪一页都弹一句
+  if (location.pathname !== "/scene") connectEvents((ev) => {
+    if (ev.type === "update_note") toast(ev.text, "info");
+    if (ev.type === "mobile" && section === "models" && dlg?.open) loadModels();  // 手机 / 平板插上、拔掉
+  });
+
   Commands.on("setting.set", async ({ key, value }) => {
     if (key === "theme") Theme.set(value);  // 先换上，不等服务端
     await update({ [key]: value });
@@ -857,6 +921,32 @@ const Settings = (() => {
     await patchLlm(args);
     return "";
   });
+  Commands.on("llm.login", async () => {
+    try {
+      await api("POST", "/api/llm/login");
+    } catch (e) {
+      toast(e.message, true);
+      return "";
+    }
+    llm.waiting = Date.now() + LOGIN_WAIT;
+    render();
+    const poll = async () => {  // 登好了 check 会把 waiting 清掉
+      if (!llm.waiting || Date.now() > llm.waiting) { llm.waiting = 0; if (section === "model") render(); return; }
+      await checkLlm();
+      if (llm.waiting) setTimeout(poll, 2000);
+    };
+    setTimeout(poll, 2000);
+    return "";
+  });
+  Commands.on("llm.logout", async () => {
+    try {
+      await api("POST", "/api/llm/logout");
+    } catch (e) {
+      toast(e.message, true);
+    }
+    checkLlm();
+    return "";
+  });
   Commands.on("stream.set", async (args) => {
     if (args.platform && args.platform === strm.data?.platform) { strm.open = false; render(); return ""; }
     await patchStream(args);
@@ -872,14 +962,16 @@ const Settings = (() => {
     } else render();
     return "";
   });
+  document.addEventListener("cw:command", (e) => { if (e.detail?.id === "action.undo" && dlg?.open) loadPush(); });  // 撤销了删除
   Commands.on("push.test", async ({ bot }) => {
     if (await pushCall("POST", `/api/notify/${bot}/test`, {})) toast("发了，去看看收到没有");
     await loadPush();
     return "";
   });
-  Commands.on("push.delete", async ({ bot }) => {
-    const r = await pushCall("DELETE", `/api/notify/${bot}`);
-    if (r) { push.data = r; push.view = "list"; }
+  Commands.on("push.delete", async ({ bot }) => {  // 点一下就删，提示里能撤销
+    const got = await Commands.call("push.delete", { bot });
+    if (got.data) { push.data = got.data; push.view = "list"; }
+    undoToast(got);
     render();
     return "";
   });

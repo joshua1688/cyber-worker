@@ -1,0 +1,18 @@
+/* 选时间（time-picker.js）：时、分两列滚动，正中那一行绿底是选中的，上下渐隐 */
+.tp-pop { padding: 10px 12px 12px; }
+.tp-hd { display: flex; gap: 6px; }
+.tp-hd b { width: 64px; padding-bottom: 6px; font-size: 11px; font-weight: 500; color: var(--text-3); text-align: center; }
+.tp-cols { display: flex; gap: 6px; }
+.tp-col {
+  position: relative;  /* 行的 offsetTop 从这一列顶上量，不然把标题行也算进去，差将近一行 */
+  display: flex; flex-direction: column; gap: 2px; width: 64px; height: 236px; padding: 102px 0; box-sizing: border-box;
+  overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+}
+.tp-col::-webkit-scrollbar { display: none; }
+.tp-c {
+  flex: none; height: 32px; padding: 0; border: none; border-radius: 8px; background: none; scroll-snap-align: center;
+  color: var(--text-2); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.tp-c:hover { color: var(--text); background: var(--hover); }
+.tp-c.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }

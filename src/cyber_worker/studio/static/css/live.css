@@ -1,0 +1,109 @@
+/* 直播窗：画面、开播和平台标识、没在干活的提示、你打字的标签 */
+
+.live-win { width: var(--live-w, 600px); height: var(--live-h, 410px); }
+.live-head { height: 46px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 13px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); cursor: grab; user-select: none; touch-action: none; }
+.live-head.dragging { cursor: grabbing; }
+.live-head .icon-btn { width: 26px; height: 26px; }
+.live-head .tools { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.live-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.live-seg button { width: 26px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.live-seg button:hover { color: var(--text); }
+.live-seg button.on { background: var(--seg-on, var(--hover)); color: var(--text); }
+.live-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.live-seg .icon { width: 15px; height: 15px; }
+.go-live { height: 28px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px 0 10px; margin-right: 6px; border-radius: 14px;
+  border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.go-live[hidden] { display: none; }
+.go-live:hover { background: var(--hover); }
+.go-live:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.go-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+.go-live.on { background: var(--danger); border-color: var(--danger); color: #fff; }
+.go-live.on:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+.go-live.on .go-dot { background: #fff; animation: pulse 1.2s infinite; }
+/* 接管：「✋ 我来操作」接管着时变橙色「你在操作」；画面上盖一层「窗口在你的屏幕上」 */
+.live-take.taken { background: #f59e0b; border-color: #f59e0b; color: #1b1203; }
+.live-take.taken:hover { background: #fbbf24; border-color: #fbbf24; }
+.live-held { position: absolute; left: 0; right: 0; bottom: 0; display: grid; place-items: center; background: #0d0e10; }
+.live-held[hidden] { display: none; }
+.live-held > div { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 440px; padding: 0 20px; text-align: center; color: #e9edf1; }
+.live-held .held-ico { font-size: 40px; line-height: 1; }
+.live-held b { font-size: 18px; }
+.live-held small { color: #9aa4ad; font-size: 13px; line-height: 1.6; }
+.go-live small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .9; }
+@media (prefers-reduced-motion: reduce) { .go-live.on .go-dot { animation: none; } }
+/* 开播面板（首次开播）：浮在直播窗外，贴着开播按钮右下 */
+.go-pop > * { flex: none; }
+.go-pop { position: fixed; z-index: 160; width: min(340px, calc(100vw - 16px)); overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 6px;
+  border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); animation: menu-in .12s ease-out; cursor: default; }
+.go-pop .go-title { font-size: 15px; }
+.go-pop > p { margin: 0 0 4px; font-size: 12.5px; }
+.go-label { margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
+.go-lh { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.go-get { font-size: 12.5px; color: var(--accent); text-decoration: none; }
+.go-get:hover { text-decoration: underline; }
+.go-note { font-size: 12px; color: var(--text-3); }
+.go-pop .input { width: 100%; }
+.go-pop .dd-pop { position: static; margin-top: 6px; width: 100%; }
+.go-seg { display: flex; }
+.go-seg button { flex: 1; }
+.go-start { margin-top: 12px; height: 38px; justify-content: center; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .go-pop { animation: none; } }
+.stream-dd { width: 240px; }
+.dd-trigger .plat-logo { flex: none; }
+/* 平台图标在下拉里也是固定 22px 的方块（不吃 .dd-item > span 的弹性布局），文字才对得齐 */
+.dd-item > .plat-logo, .dd-trigger > .plat-logo { display: grid; flex: none; width: 22px; height: 22px; overflow: hidden; gap: 0; }
+.dd-item > .plat-logo .icon, .dd-trigger > .plat-logo .icon { width: 14px; height: 14px; color: var(--text-2); }
+.stream-dd .dd-pop, .go-pop .dd-pop { max-height: 300px; overflow: auto; }
+.dd-pop.up { top: auto; bottom: calc(100% + 6px); }
+.set-label small a { color: var(--accent); text-decoration: none; }
+.set-label small a:hover { text-decoration: underline; }
+.stream-in { width: 240px; }
+/* 直播平台标识（直播窗、设置共用） */
+.plat-logo { width: 22px; height: 22px; flex: none !important; display: grid; place-items: center; border-radius: 6px; overflow: hidden; }
+.plat-logo img { width: 100%; height: 100%; display: block; }
+.plat-logo.plain { background: var(--surface-2); color: var(--text-2); }
+.plat-logo .icon { width: 14px; height: 14px; }
+.live-sep { width: 1px; height: 16px; margin: 0 4px; align-self: center; background: var(--border); }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.live-win.idle .live-dot { background: var(--text-3); box-shadow: none; }
+/* 常驻的直播窗没事干：画面调暗、卡片和标注收起，正中写「空闲中」和上一个目标 */
+.live-win .live-screen { transition: filter .5s; }
+.live-win.rest .live-screen { filter: brightness(.42) saturate(.7); }
+.live-win.rest .lv-over { visibility: hidden; }
+.lv-rest { position: absolute; left: 0; right: 0; top: 46px; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 24px; text-align: center; color: #fff; pointer-events: none; }
+.lr-p { display: inline-flex; align-items: center; gap: 8px; padding: 8px 18px; border-radius: 999px; font-size: 15px; font-weight: 650; background: rgba(22, 23, 28, .6); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.lr-p i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .5); }
+.lr-s { max-width: 80%; font-size: 13px; color: rgba(255, 255, 255, .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lr-s b { font-weight: 600; color: rgba(255, 255, 255, .8); }
+.lr-s b.ok { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .live-win .live-screen { transition: none; } }
+.live-screen { flex: 1; min-height: 0; background: #000; display: block; width: 100%; }
+.live-chip { position: fixed; z-index: 150; right: 412px; bottom: 16px; height: 36px; padding: 0 13px; border-radius: 18px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.live-chip[hidden] { display: none; }
+.live-chip:hover { background: var(--hover); }
+/* 全屏看直播：画面铺满，底下一个输入框，上面是字幕；点聊天按钮，聊天窗从右边推出来，画面往左让 */
+body.live-full { overflow: hidden; }
+.live-full .live-win { left: 0 !important; top: 0 !important; width: 100vw; height: 100vh; border: 0; border-radius: 0; box-shadow: none; z-index: 400; animation: none; background: #000; }
+.live-full .live-head { display: none; }
+.live-full .live-win::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 46vh; pointer-events: none;
+  background: linear-gradient(transparent, rgba(6, 7, 10, .3) 30%, rgba(6, 7, 10, .6) 58%, rgba(6, 7, 10, .68)); }
+.live-full.live-chat .live-win { width: calc(100vw - 400px); }
+.live-full.live-chat .live-win::after { display: none; }
+.live-full .assist-win { top: 0; right: 0; bottom: 0; width: 400px; height: 100vh; border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none; z-index: 401; animation: none; }
+.live-full .assist-fab, .live-full .live-chip, .live-full .greet-bubble:not(.assist-mine, .greet-tease) { display: none; }
+/* 任务卡片（objective tracker）和画面标注：排在 1920 宽的画面坐标里，整层跟着画面等比缩放（录像和直播窗一模一样） */
+.lv-over { position: absolute; z-index: 1; overflow: hidden; pointer-events: none; }
+.lv-over[hidden], .lv-over .ga[hidden], .lv-wm[hidden] { display: none; }
+.lv-wm { position: absolute; pointer-events: none; }
+.lv-stage { position: absolute; left: 0; top: 0; width: 1920px; transform-origin: 0 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+/* 画面标注：关键句涂荧光（拿不到一段字的位置就整块绿框），虚线连到旁边空地上的便签；留一会儿就淡出 */
+.lv-mark { position: absolute; inset: 0; animation: lv-in .35s ease-out; transition: opacity .4s; }
+.lv-mark.out { opacity: 0; }
+.live-snap { position: fixed; z-index: 149; border: 2px dashed var(--accent); border-radius: 14px; opacity: .55; pointer-events: none; }
+.live-snap[hidden] { display: none; }
+
+/* 录像场景：你在输入框里打字的标签，和助手打字的标签一个样子（画布上的 pill），放在最顶层 */
+.you-key { position: fixed; z-index: 2147483600; height: 26px; display: flex; align-items: center; line-height: 1; padding: 0 12px; box-sizing: border-box; border-radius: 13px;
+  font: 13px sans-serif; color: #fff; white-space: pre; background: rgba(24, 24, 27, .88); border: 1px solid rgba(255, 255, 255, .24);
+  transform: translate(-50%, -50%); pointer-events: none; opacity: 0; transition: opacity .3s; }
+.you-key.on { opacity: 1; transition: opacity .1s; }

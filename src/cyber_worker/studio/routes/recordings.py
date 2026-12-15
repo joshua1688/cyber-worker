@@ -13,6 +13,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from cyber_worker.flow import run_trace
+from cyber_worker.flow.media import captures
+from cyber_worker.studio import recording_topics
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/recordings")
@@ -39,8 +41,8 @@ def _item(root: Path, video: Path) -> dict:
         meta = {}
     rid = video.relative_to(root).as_posix()
     return {"id": rid, "day": video.parent.name, "game": meta.get("game") or video.stem.split("-")[0],
-            "round": meta.get("round"), "title": meta.get("title") or "", "score": meta.get("score"),
-            "seconds": meta.get("seconds"),
+            "round": meta.get("round"), "title": meta.get("title") or "", "topic": meta.get("topic") or "",
+            "score": meta.get("score"), "seconds": meta.get("seconds"),
             "started": meta.get("started"), "reason": meta.get("reason"), "marks": meta.get("marks", []),
             "partial": bool(meta.get("partial")), "height": meta.get("height"), "width": meta.get("width"),
             "thumb": video.with_suffix(".jpg").exists(), "bytes": video.stat().st_size,
@@ -72,7 +74,9 @@ def list_recordings(request: Request):
             items += [_item(root, v) for v in day.glob("*.mp4") if _listed(v)]
     items.sort(key=lambda x: (x["day"], x["started"] or ""), reverse=True)
     rec = studio(request).app.config.recording
-    return {"items": items, "games": sorted({x["game"] for x in items}), "enabled": rec.enabled,
+    # 游戏局按游戏名；任务录像的 game 是截短的任务名，只当标题用，分组看后台归好的类别（recording_topics）
+    games = sorted({x["game"] for x in items if x["round"] is not None})
+    return {"items": items, "games": games, "tags": recording_topics.tags(items), "enabled": rec.enabled,
             "max_bytes": int(rec.max_gb * (1 << 30))}  # 超过就从最旧的删（broadcast.retention）
 
 
@@ -139,8 +143,8 @@ def open_default(path: Path) -> None:
 
 
 def downloads_dir() -> Path:
-    """用户的「下载」文件夹（macOS / Windows 都是 主目录/Downloads）。"""
-    return Path.home() / "Downloads"
+    """用户的「下载」文件夹（同 flow/media/captures.downloads_dir）。"""
+    return captures.downloads_dir()
 
 
 class RevealBody(BaseModel):

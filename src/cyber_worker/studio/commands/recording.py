@@ -22,13 +22,32 @@ def reveal(ctx, a: dict) -> Done:
     return Done([], "在文件夹里打开了")
 
 
-@command("recording.delete", "删掉一段录像（连同过程记录）。删了找不回来", risk="delete", params={
+@command("recording.delete", "删掉一段录像（连同过程记录）。挪进回收站，几天内能撤销", risk="delete", params={
     "properties": {"id": RID}, "required": ["id"]})
 def delete(ctx, a: dict) -> Done:
+    import datetime
+    import shutil
+    import uuid
+
     from cyber_worker.studio.routes import recordings
-    route(recordings.delete, ctx.request, a["id"])
+    video = recordings.resolve(ctx.request, a["id"])
+    files = [f for f in [video] + [video.with_suffix(x) for x in recordings.SIDECARS] if f.exists()]
+    # 目录名以删除时间结尾：过 TRASH_DAYS 天 studio 启动时清掉
+    bin_ = ctx.st.trash / f"recording-{uuid.uuid4().hex[:6]}-{datetime.datetime.now():%Y%m%d-%H%M%S}"
+    bin_.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.move(str(f), str(bin_ / f.name))
+    if video.parent.is_dir() and not any(video.parent.iterdir()):
+        video.parent.rmdir()
     _changed(ctx)
-    return Done([], "已删除这段录像")
+
+    def undo() -> None:
+        video.parent.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            shutil.move(str(bin_ / f.name), str(f))
+        shutil.rmtree(bin_, ignore_errors=True)
+        _changed(ctx)
+    return Done([{"label": "删掉录像", "before": video.stem, "after": ""}], "已删除这段录像", undo)
 
 
 @command("recording.export", "把一段录像导出成带水印的视频（整局 / 最后 30 秒 / 精彩时刻），放进导出文件夹", params={
@@ -59,10 +78,18 @@ def reveal_edit(ctx, a: dict) -> Done:
 @command("edit.delete", "删掉一个剪好的视频（挪进废纸篓，原片不动）", risk="delete", params={
     "properties": {"id": EID}, "required": ["id"]})
 def delete_edit(ctx, a: dict) -> Done:
+    from cyber_worker.flow.media import library
     from cyber_worker.studio.routes import edited_videos
-    route(edited_videos.delete, ctx.request, a["id"])
+    folder = edited_videos.folder_of(ctx.request, a["id"])
+    binned = library.trash(folder)
     ctx.st.hub.publish({"type": "edits"})
-    return Done([], "已删除剪好的视频（原片没动）")
+
+    def undo() -> None:  # 从废纸篓挪回来
+        if binned is not None:
+            library.untrash(binned, folder)
+        ctx.st.hub.publish({"type": "edits"})
+    return Done([{"label": "删掉剪好的视频", "before": folder.name, "after": ""}], "已删除剪好的视频（原片没动）",
+                undo if binned else None)
 
 
 page_command("edit.review", "打开「核对剪了哪里」：剪后 / 原片对照、每一处剪了什么", page="", params={
