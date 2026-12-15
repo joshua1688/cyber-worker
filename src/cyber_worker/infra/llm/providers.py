@@ -1,7 +1,8 @@
 """「设置 › 模型服务」里能选的服务商：只放最常用的几家，其余走「自定义（OpenAI 兼容）」。
 
+订阅的用本机已登录的官方程序（Claude Code / Codex），只要登录（infra/llm/subscription.py）；
 本地的要填 API 地址（默认地址只是起点，一般要把 localhost 换成本地服务器的 IP）；
-云端的地址固定用官方的，只填 API 密钥。都走兼容 OpenAI 的接口（infra/llm/client.py）。
+云端的地址固定用官方的，只填 API 密钥。本地和云端都走兼容 OpenAI 的接口（infra/llm/client.py）。
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Literal
 class Provider:
     id: str
     name: str
-    kind: Literal["local", "cloud", "custom"]
+    kind: Literal["subscription", "local", "cloud", "custom"]
     base_url: str  # 默认地址（到 /v1 为止）
     logo: str | None = None  # studio/static/providers/<logo>.svg
     key_url: str | None = None  # 去哪儿拿 API 密钥
@@ -25,6 +26,8 @@ class Provider:
 
 
 PROVIDERS: list[Provider] = [
+    Provider("claude_sub", "Claude 订阅", "subscription", "", "claude"),
+    Provider("chatgpt_sub", "ChatGPT 订阅", "subscription", "", "openai"),
     Provider("ollama", "Ollama", "local", "http://localhost:11434/v1", "ollama"),
     Provider("llamacpp", "llama.cpp", "local", "http://localhost:8080/v1", "llamacpp"),
     Provider("vllm", "vLLM", "local", "http://localhost:8000/v1", "vllm"),

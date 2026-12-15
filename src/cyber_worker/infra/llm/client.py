@@ -18,6 +18,7 @@ import urllib.request
 from contextlib import suppress
 
 from cyber_worker.engine.ports.llm import (
+    LLMBusy,
     LLMCancelled,
     LLMError,
     LLMTooLong,
@@ -114,6 +115,16 @@ def _timings(payload: bytes) -> dict:
 
 
 _PREFILL: dict[str, float] = {}  # 每个服务上一次实测的读提示速度（每秒词元数）：这次读的时候先拿它顶着
+CHARS_PER_TOKEN = 1.5  # 估提示有多少词元：中文约一个半字一个词元，往多里估
+PREFILL_GUESS = 400.0  # 还没量过读提示速度时按这么慢算
+FIRST_MARGIN = 2.0  # 读提示的预计用时乘这么多，才算「没有动静」
+
+
+def first_wait(data: bytes, base: float, speed: float | None) -> float:
+    """等第一段回来最多多久：缓存没命中时，大提示要读很久，读的时候一个字都不回；
+    按提示长短和测过的读提示速度放宽，不然读到一半就被当成断线挂掉，重问又得从头读。"""
+    tokens = len(data.decode("utf-8", "replace")) / CHARS_PER_TOKEN
+    return max(base, tokens / (speed or PREFILL_GUESS) * FIRST_MARGIN)
 
 
 def prefill_speed(stats: dict) -> float | None:
@@ -135,6 +146,17 @@ def _progress_speed(payload: bytes) -> float | None:
         return None
     done, ms = (p.get("processed") or 0) - (p.get("cache") or 0), p.get("time_ms") or 0
     return round(done / (ms / 1000), 1) if done >= PREFILL_MIN and ms >= 300 else None
+
+
+def _progress_read(payload: bytes) -> int:
+    """读提示的进度报到读了多少词元；读不出来算 -1。"""
+    try:
+        return int((json.loads(payload).get("prompt_progress") or {}).get("processed") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return -1
+
+
+UNAVAILABLE = 503  # 服务暂时不可用（正在加载模型、过载）：稍后再试，不是模型回了什么
 
 
 class Meter:
@@ -282,6 +304,8 @@ class OpenAICompatLLM:
                 raw = resp.read()
         except urllib.error.HTTPError as e:  # 连上了，服务说不行
             detail = e.read().decode("utf-8", "replace")[:300]
+            if e.code == UNAVAILABLE:
+                raise LLMBusy(f"模型服务暂时不可用（{self.base_url}）：{detail}") from e
             raise LLMError(f"模型服务报错（{e.code}）：{detail}", e.code) from e
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             reason = getattr(e, "reason", e)
@@ -396,6 +420,7 @@ class OpenAICompatLLM:
         data = json.dumps({**body, "stream": True, **({"return_progress": True} if progress else {})},
                           ensure_ascii=False).encode()
         req = urllib.request.Request(f"{self.base_url}/chat/completions", data=data, headers=headers, method="POST")
+        wait = first_wait(data, self.timeout, _PREFILL.get(self.base_url))
         began = time.monotonic()
         parts: list[str] = []
         first: float | None = None
@@ -403,8 +428,9 @@ class OpenAICompatLLM:
         self.stats = {}
         meter = Meter(token_meter(), _PREFILL.get(self.base_url))
         hang_up: threading.Event | None = None
+        moved, read_so_far = began, -1  # 最近一次有进展（出字，或读提示的进度往前走了）
         try:
-            with _opener.open(req, timeout=self.timeout) as resp:
+            with _opener.open(req, timeout=wait) as resp:
                 hang_up = _hang_up_on_cancel(resp)  # 叫停了：连接马上断开，不等模型把这一步想完
                 if "event-stream" not in resp.headers.get("Content-Type", ""):
                     return _whole_answer(resp.read(), calls)
@@ -422,7 +448,13 @@ class OpenAICompatLLM:
                     if b'"prompt_progress"' in payload:  # 读提示的进度：不是回答，不算出了第一个字
                         if (tps := _progress_speed(payload)) is not None:
                             meter.prefill(tps)
+                        now = time.monotonic()
+                        if (got := _progress_read(payload)) > read_so_far:
+                            moved, read_so_far = now, got
+                        elif now - moved > self.timeout:  # 一直报进度、进度却不动：服务卡住了，按断线算
+                            raise LLMBusy(f"模型 {self.timeout:.0f} 秒读提示没有进展（{self.base_url}）")
                         continue
+                    moved = time.monotonic()
                     if first is None:
                         first = time.monotonic() - began
                     meter.chunk()
@@ -441,6 +473,8 @@ class OpenAICompatLLM:
                         break  # 回答写完了还在接着写（复读同一段、一直写「}」）：收下写完的那一个
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
+            if e.code == UNAVAILABLE:
+                raise LLMBusy(f"模型服务暂时不可用（{self.base_url}）：{detail}") from e
             raise LLMError(f"模型服务报错（{e.code}）：{detail}", e.code) from e
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, AttributeError) as e:
             if (stop := cancel_event()) is not None and stop.is_set():
@@ -449,7 +483,7 @@ class OpenAICompatLLM:
                 raise
             reason = getattr(e, "reason", e)
             if isinstance(reason, TimeoutError):  # socket.timeout 也是它
-                raise LLMUnavailable(f"模型 {self.timeout:.0f} 秒没有动静（{self.base_url}）") from e
+                raise LLMUnavailable(f"模型 {wait:.0f} 秒没有动静（{self.base_url}）") from e
             raise LLMUnavailable(f"连不上模型（{self.base_url}）：{reason}") from e
         finally:
             if hang_up is not None:
@@ -512,12 +546,6 @@ def api_key(env_file: str | os.PathLike = ".env") -> str | None:
         if sep and key.strip() == "LLM_API_KEY":
             return value.split("#", 1)[0].strip().strip("'\"") or None
     return None
-
-
-def from_config(cfg, env_file: str | os.PathLike = ".env") -> OpenAICompatLLM:
-    """按 config.toml 的 [llm] 建客户端（不连网，用到时才连）。"""
-    return OpenAICompatLLM(cfg.base_url, cfg.model, api_key=api_key(env_file), timeout=cfg.timeout,
-                           effort=getattr(cfg, "reasoning_effort", ""))
 
 
 def _answered_then_more(text: str) -> bool:

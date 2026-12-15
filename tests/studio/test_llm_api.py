@@ -87,7 +87,29 @@ def test_old_provider_reads_as_custom_and_lists_providers(env):
     r = c.get("/api/llm").json()
     assert r["provider"] == "custom" and not r["has_key"]
     ids = [p["id"] for p in r["providers"]]
-    assert ids[:3] == ["ollama", "llamacpp", "vllm"] and ids[-1] == "custom"
+    assert ids[:5] == ["claude_sub", "chatgpt_sub", "ollama", "llamacpp", "vllm"] and ids[-1] == "custom"
+
+
+def test_subscription_checks_the_account_not_an_address(env, monkeypatch):
+    from cyber_worker.infra.llm import subscription
+    from cyber_worker.infra.llm.claude_sub import ClaudeSubscription
+    c, app, tmp = env
+    state = {"state": "out", "plan": "", "note": ""}
+    monkeypatch.setattr(subscription, "account", lambda p: dict(state))
+    r = c.patch("/api/llm", json={"provider": "claude_sub", "base_url": "http://x"}).json()
+    assert r["provider"] == "claude_sub" and r["base_url"] == ""  # 订阅没有地址，传了也不收
+    assert isinstance(app.llm, ClaudeSubscription)
+    got = c.post("/api/llm/check").json()
+    assert not got["ok"] and got["need_login"]
+    state.update(state="in", plan="Pro")
+    got = c.post("/api/llm/check").json()
+    assert got["ok"] and got["account"]["plan"] == "Pro" and got["model"] == "claude-opus-5-5"
+    assert 'model = "claude-opus-5-5"' in (tmp / "config.toml").read_text(encoding="utf-8")
+
+
+def test_login_needs_a_subscription_provider(env):
+    c, *_ = env
+    assert c.post("/api/llm/login").status_code == 400
 
 
 def test_switching_provider_takes_its_default_address(env):
@@ -98,6 +120,20 @@ def test_switching_provider_takes_its_default_address(env):
     assert 'provider = "llamacpp"' in saved and 'base_url = "http://localhost:8080/v1"' in saved
     assert app.llm.base_url == "http://localhost:8080/v1"  # 立即生效
     assert c.patch("/api/llm", json={"provider": "nope"}).status_code == 400
+
+
+def test_switching_back_restores_the_last_working_address(env, server):
+    c, *_ = env
+    c.patch("/api/llm", json={"provider": "llamacpp"})
+    c.patch("/api/llm", json={"base_url": server})
+    assert c.post("/api/llm/check").json()["ok"]
+    c.patch("/api/llm", json={"provider": "ollama"})
+    c.patch("/api/llm", json={"base_url": "http://127.0.0.1:1/v1"})  # 连不上：不记
+    assert not c.post("/api/llm/check").json()["ok"]
+    r = c.patch("/api/llm", json={"provider": "llamacpp"}).json()
+    assert r["base_url"] == server and r["model"] == "qwen3-27b"
+    r = c.patch("/api/llm", json={"provider": "ollama"}).json()
+    assert r["base_url"] == "http://localhost:11434/v1" and r["model"] == ""
 
 
 def test_address_is_checked(env):

@@ -33,6 +33,10 @@ class LLMUnavailable(RuntimeError):
     """连不上（地址不对、本地服务器没开、超时）：稍后再试，别当成模型说了什么。"""
 
 
+class LLMBusy(LLMUnavailable):
+    """连得上，但服务暂时答不了（正在加载模型、卡住不动）：等一会儿再试，不用查网络。"""
+
+
 class LLMError(RuntimeError):
     """连上了但出错（模型名不对、服务报错、回的东西读不懂）。status：服务回的 HTTP 状态码（401 = 密钥不对）。"""
 

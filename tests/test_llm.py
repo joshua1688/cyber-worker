@@ -116,3 +116,83 @@ def test_a_model_gets_its_family_icon():
     assert icon_of("deepseek-chat", "deepseek") == "deepseek"
     assert icon_of("my-own-model", "ollama") == "ollama"
     assert icon_of("my-own-model", "custom") == ""
+
+
+def _serve(handler):
+    import threading
+    from http.server import ThreadingHTTPServer
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_progress_that_never_moves_counts_as_a_dead_server():
+    """一直报读提示的进度、进度却不动：不能一直等下去，按断线算。"""
+    import time
+    from http.server import BaseHTTPRequestHandler
+
+    import pytest
+
+    from cyber_worker.engine.ports.llm import LLMBusy, Message
+    from cyber_worker.infra.llm.client import OpenAICompatLLM
+
+    class Stuck(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for _ in range(40):
+                self.wfile.write(b'data: {"prompt_progress": {"total": 9000, "processed": 512, "time_ms": 100}}\n\n')
+                self.wfile.flush()
+                time.sleep(0.1)
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(Stuck)
+    try:
+        llm = OpenAICompatLLM(f"http://127.0.0.1:{server.server_port}/v1", "m", timeout=0.5)
+        began = time.monotonic()
+        with pytest.raises(LLMBusy, match="没有进展"):
+            llm.chat([Message("user", "你好")])
+        assert time.monotonic() - began < 2
+    finally:
+        server.shutdown()
+
+
+def test_a_server_loading_its_model_is_unavailable_not_an_answer():
+    from http.server import BaseHTTPRequestHandler
+
+    import pytest
+
+    from cyber_worker.engine.ports.llm import LLMBusy, Message
+    from cyber_worker.infra.llm.client import OpenAICompatLLM
+
+    class Loading(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = b'{"error":{"message":"Loading model","code":503}}'
+            self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(Loading)
+    try:
+        llm = OpenAICompatLLM(f"http://127.0.0.1:{server.server_port}/v1", "m", timeout=5)
+        with pytest.raises(LLMBusy, match="暂时不可用"):
+            llm.chat([Message("user", "你好")])
+    finally:
+        server.shutdown()
+
+
+def test_first_wait_grows_with_prompt():
+    from cyber_worker.infra.llm.client import first_wait
+    small = first_wait("短".encode() * 100, 60, 1000)
+    big = first_wait(("字" * 90000).encode(), 60, 1000)
+    assert small == 60  # 小提示照旧
+    assert big > 100  # 6 万词元、每秒读 1000：两倍余量，不在读到一半时挂掉
+    assert first_wait(("字" * 90000).encode(), 60, None) > big  # 没量过速度：按慢的算
