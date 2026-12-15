@@ -24,18 +24,18 @@ _IDLIKE = re.compile(r"^[0-9a-fA-F_\-:=+/.]{8,}$")
 _CODE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")   # send_uid：程序里的名字，不是人写的
 
 
-def _is_url(v: object) -> bool:
+def is_url(v: object) -> bool:
     return isinstance(v, str) and v.startswith(("http://", "https://", "//")) and " " not in v[:200]
 
 
-def _human(v: object) -> bool:
+def is_human_text(v: object) -> bool:
     """像人写的字：有汉字，或有两个以上字母；不是网址、不是编号、不是程序里的名字。"""
-    if not isinstance(v, str) or not v.strip() or _is_url(v) or _IDLIKE.match(v.strip()) or _CODE.match(v.strip()):
+    if not isinstance(v, str) or not v.strip() or is_url(v) or _IDLIKE.match(v.strip()) or _CODE.match(v.strip()):
         return False
     return bool(_CJK.search(v)) or sum(c.isalpha() for c in v) >= 2
 
 
-def _epoch(v: object) -> float | None:
+def epoch_of(v: object) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float, str)):
         return None
     try:
@@ -97,14 +97,14 @@ class _Col:
         self.fill = len(have) / len(values)
         strs = [v for v in have if isinstance(v, str)]
         self.is_str = bool(have) and len(strs) == len(have)
-        self.urls = sum(_is_url(v) for v in strs) / max(1, len(strs))
-        self.human = sum(_human(v) for v in strs) / max(1, len(strs))
+        self.urls = sum(is_url(v) for v in strs) / max(1, len(strs))
+        self.human = sum(is_human_text(v) for v in strs) / max(1, len(strs))
         self.mean = sum(len(v) for v in strs) / max(1, len(strs))
         self.distinct = len({repr(v) for v in have})
         n = len(have)
         # 固定不变的类型名（WebcastChatMessage 这类）：每行都一样、又不是人话里常见的样子
         self.constant = n >= MIN_ROWS and self.distinct == 1 and not (strs and (_CJK.search(strs[0]) or " " in strs[0]))
-        self.times = sum(_epoch(v) is not None for v in have) / max(1, n)
+        self.times = sum(epoch_of(v) is not None for v in have) / max(1, n)
 
 
 def _named(path: str) -> bool:
@@ -153,10 +153,10 @@ def extract(rows: list[dict], talk_kind: str = "post") -> list[dict | None]:
         item: dict = {"text": said.strip()}
         if who is not None and isinstance(c.get(who.path), str):
             item["who"] = str(c[who.path]).strip()
-        if avatar is not None and _is_url(c.get(avatar.path)):
+        if avatar is not None and is_url(c.get(avatar.path)):
             u = str(c[avatar.path])
             item["avatar"] = "https:" + u if u.startswith("//") else u
-        if at is not None and (t := _epoch(c.get(at.path))) is not None:
+        if at is not None and (t := epoch_of(c.get(at.path))) is not None:
             item["at"] = datetime.fromtimestamp(t, UTC).astimezone().isoformat(timespec="seconds")
         if ident is not None:
             item["id"] = str(c[ident.path])

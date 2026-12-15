@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from datetime import datetime
 
 from cyber_worker.flow.netcap import msgpack_frames, packets, protobuf, records, stt, tars
-from cyber_worker.flow.netcap.shapes import _epoch, _human, _is_url, unzip
+from cyber_worker.flow.netcap.shapes import epoch_of, is_human_text, is_url, unzip
 
 _MESSAGE_NAME = re.compile(r"^[A-Z][A-Za-z]*(?:Message|Msg)$")  # WebcastChatMessage / XxxMsg
 # 事件名还可以是三个词以上的驼峰名（CommonActionSignalComment）；只在「旁边有一块内容」时才这么认，昵称不受影响
@@ -109,7 +109,7 @@ def _expand(v: object, depth: int = 0) -> object:
             tree = protobuf.decode(raw)
         except (binascii.Error, ValueError, IndexError):
             return v
-        if isinstance(tree, dict) and any(isinstance(s, str) and _human(s) for s, _ in _strings(tree)):
+        if isinstance(tree, dict) and any(isinstance(s, str) and is_human_text(s) for s, _ in _strings(tree)):
             return tree
     return v
 
@@ -183,7 +183,7 @@ def _loose_name(s: str) -> bool:
     """可能是昵称：短、不是编号 / 网址 / 资源路径 / 颜色 / 模板 / 程序里的名字、不是带句读的一句话（提示语）。
     「🌈08」「$」「睡不醒。」这种也算。"""
     t = s.strip()
-    return 0 < len(t) <= _NICK_MAX and not t.isdigit() and not _is_url(t) and not _avatarish(t) \
+    return 0 < len(t) <= _NICK_MAX and not t.isdigit() and not is_url(t) and not _avatarish(t) \
         and not _PATH.match(t) and not _COLOR.match(t) and not _HEX.match(t) and not _IDENT.match(t) \
         and not _JSON_EVENT.match(t) and not _MESSAGE_NAME.match(t) and t.lower() not in _PLACEHOLDER \
         and "{" not in t and "<%" not in t \
@@ -192,11 +192,11 @@ def _loose_name(s: str) -> bool:
 
 def _nameish(s: str) -> bool:
     """更像昵称：还是人话。"""
-    return _loose_name(s) and _human(s)
+    return _loose_name(s) and is_human_text(s)
 
 
 def _avatarish(s: str) -> bool:
-    return _is_url(s) or s.lower().split("?")[0].endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))
+    return is_url(s) or s.lower().split("?")[0].endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))
 
 
 def _direct_name(d: dict) -> str | None:
@@ -257,7 +257,7 @@ def _named_owner(payload: object) -> tuple[dict | None, str | None]:
 def _said(s: str) -> bool:
     """弹幕正文：「666」、表情也算，只排开网址、事件名、模板、编号、颜色、一整段数据。"""
     t = s.strip()
-    return bool(t) and not _is_url(t) and not _JSON_EVENT.match(t) and not _PB_METHOD.match(t) and "{" not in t \
+    return bool(t) and not is_url(t) and not _JSON_EVENT.match(t) and not _PB_METHOD.match(t) and "{" not in t \
         and t.lower() not in _PLACEHOLDER and not _COLOR.match(t) and not _HEX.match(t) and not _IDENT.match(t) \
         and "<%" not in t and len(t) <= 500
 
@@ -286,7 +286,7 @@ def _at(payload: object, around: float | None) -> str | None:
     for _ in range(3):
         for n in level:
             for v in (n.values() if isinstance(n, dict) else n if isinstance(n, list) else ()):
-                sec = _epoch(v)
+                sec = epoch_of(v)
                 if sec is not None and (around is None or abs(sec - around) <= AROUND):
                     return datetime.fromtimestamp(sec).astimezone().isoformat(timespec="seconds")
         level = [v for n in level for v in (n.values() if isinstance(n, dict) else n if isinstance(n, list) else ())
