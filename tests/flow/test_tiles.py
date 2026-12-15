@@ -77,3 +77,21 @@ def test_one_picture_with_thin_grid_lines_drawn_over_it_is_a_grid():
         cells = find_tiles(img)
         assert cells is not None and len(cells) == n * n, (n, line, cells and len(cells))
         assert abs(cells[0][2] - cells[0][0] - step) <= step * 0.1
+
+
+def test_rows_of_flat_bricks_are_not_called_a_picture_grid():
+    """打砖块那种一排排纯色砖：认格子时会认出套住一部分的、或者一格里还有砖缝的粗格子，都不算这一块的宫格图。"""
+    from cyber_worker.flow.vision.tiles import whole_grid
+    rng = np.random.default_rng(3)
+    card = _card(3, 6, False, rng)
+    assert whole_grid(card, find_tiles(card))  # 选图题：连着题目那一条和按钮也还是宫格
+    field = np.zeros((230, 480, 3), np.uint8)
+    colours = [(60, 60, 230), (100, 160, 240), (110, 200, 230), (150, 160, 40), (170, 120, 60)]
+    for r, (colour, n) in enumerate(zip(colours, (8, 7, 7, 6, 5), strict=True)):
+        for k in range(n):
+            if r == 4 and k == 2:
+                continue  # 最下面一行中间空一格
+            y, x = 40 + r * 22, 8 + k * 58
+            field[y:y + 18, x:x + 56] = colour
+    assert not whole_grid(field, find_tiles(field))
+    assert not whole_grid(field, [(8, 128, 122, 146), (66, 128, 180, 146), (124, 128, 238, 146), (182, 128, 296, 146)])

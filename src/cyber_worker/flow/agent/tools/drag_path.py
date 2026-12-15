@@ -13,8 +13,10 @@ KEYS = 60        # 直播窗光标沿路线走的关键帧数
 SPEED = 300.0    # 沿通道拖多快（点 / 秒）：比描线慢些，拐弯多也跟得上
 
 
-def press_along(rt, step, driver, screen: Rect, path: list[tuple[float, float]], seconds: float) -> tuple[float, float]:
-    """按住、沿 path（屏幕上的点，已经按间距铺好）走完、松开；直播窗的光标照同一条路走。回最后停在哪。"""
+def press_along(rt, step, driver, screen: Rect, path: list[tuple[float, float]], seconds: float,
+                held=None) -> tuple[float, float]:
+    """按住、沿 path（屏幕上的点，已经按间距铺好）走完、松开；直播窗的光标照同一条路走。回最后停在哪。
+    held：走完、松开之前调一下（笔还按着时截图：有的页面一松手就判、清掉笔迹换新题）。"""
     x0, y0 = path[0]
     sx, sy, sw, sh = screen
     gap = seconds / max(len(path) - 1, 1)
@@ -31,6 +33,8 @@ def press_along(rt, step, driver, screen: Rect, path: list[tuple[float, float]],
         for last in path[1:]:
             driver.mouse_event("drag", *last)
             rt._sleep(gap)
+        if held is not None:
+            held()
     finally:  # 叫停了也要松开，不能让鼠标一直按着
         driver.mouse_event("up", *last)
     if getattr(rt, "_glider", None) is not None:

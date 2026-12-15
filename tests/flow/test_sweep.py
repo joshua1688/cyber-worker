@@ -93,7 +93,7 @@ def test_sweep_look_slides_through_picks_the_upright_one_refines_and_lets_go_the
     released_at = page.events[-1][1]
     final = (137 + (released_at - 100) / 400 * 360) % 360
     assert _off(final) <= 4, (said, final)                      # 细挑以后差不到 4 度（粗挑一格 15 度）
-    assert "松手" in said and "整张图在转" in said              # 认出是转图：程序算方向，模型只挑四张里的一张
+    assert "松手" in said
 
 
 def test_sweep_look_lets_go_and_says_so_when_the_picture_does_not_change():
@@ -138,13 +138,28 @@ def test_sweep_look_looks_again_before_letting_go_and_repicks_when_the_first_pic
     assert _off(final) <= 4, (said, final)
 
 
-def test_sweep_look_lets_go_and_says_so_when_every_pick_looks_wrong_up_close():
+def test_sweep_look_still_hands_in_the_best_pick_when_every_one_looks_wrong_up_close():
+    """放大看都说不对：照样停在最像的那张交（交错了会换题），话里说交的是最像的。"""
     page = _RotatePage(start=60)
     r = _runner(page)
     r.check_frame = lambda png, want: False
     said = r._sweep_look(Run("r1", "转正"), NS(tool="sweep_look", think="", args={
         "look": "滑块", "to_look": "滑轨最右端", "watch": "圆形图片", "want": "图片转正"}), page.driver(), SCREEN)
-    assert "放大看都不是" in said and page.events[-1][0] == "up"
+    final = (60 + max(0, min(400, page.events[-1][1] - 100)) / 400 * 360) % 360
+    assert "交的是最像的" in said and page.events[-1][0] == "up" and _off(final) <= 4, (said, final)
+
+
+def test_sweep_look_measures_the_whole_track_when_the_end_was_recognised_on_the_handle_itself():
+    """滑块上印着「→」，终点认成了滑块自己：照样量出整条滑轨，转正，报的位置不超过 100%。"""
+    page = _RotatePage(start=100)
+    r = _runner(page)
+    r.locate_many = lambda png, names: [(90 / 600, 0.8, 110 / 600, 0.86), (95 / 600, 0.8, 108 / 600, 0.86),
+                                        (240 / 600, 0.1, 360 / 600, 0.4)]
+    said = r._sweep_look(Run("r1", "转正"), NS(tool="sweep_look", think="", args={
+        "look": "滑块", "to_look": "→", "watch": "圆形图片", "want": "图片转正"}), page.driver(), SCREEN)
+    final = (100 + max(0, min(400, page.events[-1][1] - 100)) / 400 * 360) % 360
+    pct = int(said.split("停在滑轨 ")[1].split("%")[0])
+    assert _off(final) <= 4 and 0 <= pct <= 100, (said, final)
 
 
 def test_sweep_look_finds_where_the_track_really_ends_when_the_recognised_end_is_short():
@@ -169,3 +184,49 @@ def test_sweep_look_never_draws_the_hand_past_where_the_handle_stopped():
     r._sweep_look(Run("r1", "转正"), NS(tool="sweep_look", think="", args={
         "look": "滑块", "to_look": "滑轨最右端", "watch": "圆形图片", "want": "图片转正"}), page.driver(), SCREEN)
     assert max(ends) <= 500 + 400 * 0.05 and max(x for k, x in page.events) > 500
+
+
+def _smooth(seed: int, blur: float, size: int):
+    rng = np.random.default_rng(seed)
+    return cv2.normalize(cv2.GaussianBlur(rng.integers(0, 255, (size, size, 3)).astype(np.uint8), (0, 0), blur),
+                         None, 0, 255, cv2.NORM_MINMAX)
+
+
+def _rings(base, a: float, still: bool = False):
+    """双环转正：里圈、外圈往相反方向各转了 a 度，滑块每格让两圈各转回 7.5 度（still：只有里圈转，每格 15 度）。"""
+    yy, xx = np.mgrid[:200, :200]
+    d = np.hypot(xx - 100, yy - 100)
+
+    def turn(deg):
+        return cv2.warpAffine(base, cv2.getRotationMatrix2D((100, 100), deg, 1), (200, 200))
+
+    def frame(inner):
+        img = np.where((d < 62)[..., None], turn(inner), base if still else turn(-inner))
+        img[d >= 100] = 255
+        cv2.circle(img, (100, 100), 62, (255, 255, 255), 3)  # 接缝上的描边
+        return img
+    step = 15 if still else 7.5
+    return [frame(a - np.sign(a) * step * t) for t in range(25)]
+
+
+def test_coherence_finds_where_the_moving_parts_join_up_whatever_their_shape():
+    """几部分各动各的画面：转的（两圈各转、只转里圈）、平移的（下半条左右滑）都量得出对上的那一点；
+    整张一起转、只变亮度的没有各动各的几部分，交回模型。"""
+    from cyber_worker.flow.vision import coherence
+    base = _smooth(24, 10, 200)
+    assert abs(coherence.fit_zero(_rings(base, 70)) - 70 / 7.5) < 1  # 两圈各转
+    assert abs(coherence.fit_zero(_rings(base, 150)) - 150 / 7.5) < 1
+    assert abs(coherence.fit_zero(_rings(base, 70, still=True)) - 70 / 15) < 1  # 只转里圈
+    wide = _smooth(21, 8, 400)
+
+    def strip(dx):
+        img = wide[100:300, 100:300].copy()
+        img[100:] = wide[200:300, 100 + dx:300 + dx]
+        return img
+    ts = [0, 1, 2, 3, 5, 6, 8, 9, 10, 12, 14, 15, 16, 20]  # 到头那几张一样被去掉了：按滑轨位置算
+    zero = coherence.fit_zero([strip(-30 + (t - 12) * 5) for t in ts], at=ts)
+    assert zero is not None and abs(zero - 18) < 1
+    assert coherence.fit_zero([cv2.warpAffine(base, cv2.getRotationMatrix2D((100, 100), t * 15, 1), (200, 200))
+                               for t in range(25)]) is None
+    assert coherence.fit_zero([np.clip(base.astype(int) + t * 6 - 70, 0, 255).astype(np.uint8)
+                               for t in range(25)]) is None

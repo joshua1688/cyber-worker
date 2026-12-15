@@ -51,6 +51,18 @@ def test_a_loop_goes_round_both_sides_and_comes_back():
     assert math.dist(route[0], route[-1]) < 12
 
 
+def test_a_loop_given_only_its_start_dot_finds_its_own_way_round():
+    """描一圈，起点终点是同一个色点（模型两个都写「绿点」）：程序自己找圈上最远的一点，整圈都描到。"""
+    img = np.full((400, 600, 3), 90, np.uint8)
+    cv2.ellipse(img, (300, 200), (200, 130), 0, 0, 360, (255, 255, 255), 6)
+    cv2.circle(img, (500, 200), 9, (50, 160, 50), -1)
+    path, on = line_follow.follow(img, [(500, 200), (501, 199)], close=True, radii=[9, 9])
+    route = stroke.resample(path, 4.0)
+    assert on > 0.8
+    assert any(p[1] < 90 for p in route) and any(p[1] > 310 for p in route) and any(p[0] < 120 for p in route)
+    assert math.dist(route[0], route[-1]) < 12
+
+
 def test_follow_shape_keeps_waypoints_only():
     assert stroke.expand("follow", points=[[0, 0], [500, 500]], close=True) == [(0.0, 0.0), (500.0, 500.0)]
 

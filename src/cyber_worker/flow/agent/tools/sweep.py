@@ -18,20 +18,19 @@ from cyber_worker.flow.agent.common import DRAG_HOLD, human_drag, new_texts, on_
 from cyber_worker.flow.agent.registry import Turn, tool
 from cyber_worker.flow.agent.state import Run, Step
 from cyber_worker.flow.agent.tools.look import label_of
-from cyber_worker.flow.vision import sweep, turn
+from cyber_worker.flow.vision import coherence, sweep
 
 PAD = 0.04  # 截那块画面时四周多留一点（按它的大小）
 SHOT_WAIT = 0.15  # 滑到一处后等这么久再截图：画面跟上
 SEGMENT = 0.1  # 滑一小段用几秒
 SAME = 4.0  # 滑到挑中的位置后，和挑中那张平均差不到这么多（0–255）才算到位
 END_STEP = 0.25  # 量滑轨时每次往外多走认出的那段滑轨的几分之几
-END_MAX = 4.0  # 最多试到认出的终点的几倍远
+END_NEAR = 3.0  # 认出的终点离滑块不到它宽的这么多倍（认成了滑块自己身上的箭头）：先按这么远算，再往外量
+END_TRIES = 40  # 往外量滑轨最多试这么多步（另外手不出窗口）
 END_BISECT = 3  # 对半找滑块顶到头的那一点找几次（0.25 → 约 3%）
 RECHECK = 2  # 松手前看着不对，排除它再挑最多几次
 CHECK_SIDE = 360  # 松手前放大看的那一张多大（像素）
 NO_CHANGE = 2.0  # 滑了一段，那块画面平均变不到这么多：没拖住，或者滑块不管这块
-TURN_SIDE = 320  # 转图时给模型挑的四张大图每张多大（像素）
-TURN_OFF = 2.0  # 转图时滑到算好的位置后还差超过这么多度，按差的再滑一次
 
 
 class SweepTools:
@@ -72,6 +71,9 @@ class SweepTools:
         k, (H, W) = geo.scale or 1.0, img.shape[:2]
         centre = lambda b: (geo.x + (b[0] + b[2]) / 2 * W / k, geo.y + (b[1] + b[3]) / 2 * H / k)  # noqa: E731
         (sx, sy), (ex, ey) = centre(boxes[0]), centre(boxes[1])
+        reach = END_NEAR * (boxes[0][2] - boxes[0][0]) * W / k
+        if abs(ex - sx) < reach:  # 终点认到滑块身上了：滑轨多半往右，先按这么远算，_track_end 再量到真正的头
+            ex, ey = sx + reach, sy
         wb = boxes[2]
         pw, ph = (wb[2] - wb[0]) * W * PAD, (wb[3] - wb[1]) * H * PAD
         x0, y0 = max(0, int(wb[0] * W - pw)), max(0, int(wb[1] * H - ph))
@@ -94,7 +96,7 @@ class SweepTools:
             if to != tuple(drawn):
                 self._glide(drag, screen, drawn, to)
                 drawn[:] = list(to)
-            human_drag(driver, self._sleep, hand[0], hand[1], tx - hand[0], ty - hand[1], steps=4, seconds=SEGMENT)
+            human_drag(driver, self._sleep, hand[0], hand[1], tx - hand[0], ty - hand[1], seconds=SEGMENT)
             hand[:] = [tx, ty]
             self._sleep(SHOT_WAIT)
             return grab()
@@ -114,16 +116,22 @@ class SweepTools:
                 drag.failed, drag.think = True, "滑了一遍，那块画面没跟着变"
                 return (f"按看到的滑「{look}」：从头滑到尾，「{watch}」一直没变，多半没按住滑块，或者滑块调的不是它。"
                         "看清楚要按住的是哪个、跟着变的是哪块再试")
-            turning = turn.rate(crops, spots)
-            by_turn = self._by_turn(drag, crops[0], turning, top, want, go) if turning else None
             shown = [crops[i] for i in keep]
             rejected: list[int] = []  # 松手前看过、不对的（拼图里的编号，1 开始）
             checked = None
             pick: int | None = None
-            if by_turn is not None:
-                spot, checked, now, aim = by_turn
-                pick = 0
-            for _ in range(0 if by_turn is not None else 1 + RECHECK):
+            best = None  # 放大看都说不对时交的：第一次挑中的（最像的）
+            # 几部分各动各的画面（对圈、上下两条对齐）程序自己量出对上的那一点，放大看一眼对就直接用；
+            # 量不出、或者看着不对，交给模型从拼图里挑
+            zero = coherence.fit_zero(shown, at=[spots[i] for i in keep])
+            seam = None
+            if zero is not None:
+                spot = min(max(zero, 0.0), top)
+                now = aim = go(spot)
+                if self._looks_right(drag, now, want) is not False:
+                    seam, checked = spot, True
+            fit = seam
+            for _ in range(0 if fit is not None else 1 + RECHECK):
                 pick = self._pick(drag, shown, want, rejected)
                 if pick is None:
                     break
@@ -138,16 +146,19 @@ class SweepTools:
                 checked = self._looks_right(drag, now, want)  # 松手就是交答案：先放大看一眼对不对
                 if checked is not False:
                     break
+                best = best or (spot, now, aim)
                 rejected += [i + 1 for i in (pick - 1, pick, pick + 1) if 0 <= i < len(shown) and i + 1 not in rejected]
-            if pick is None or checked is False:
+            if seam is None and pick is None and best is None:
                 go(0.0)
                 driver.mouse_event("up", *hand)
                 drag.failed, drag.think = True, "挑不出哪一张对"
-                return (f"按看到的滑「{look}」：滑了一遍截了 {len(keep)} 张，"
-                        + (f"挑出来的放大看都不是「{want}」" if checked is False else f"看不出哪一张是「{want}」")
-                        + "，松手了。看清题目、换个说法写 want 再试")
+                return (f"按看到的滑「{look}」：滑了一遍截了 {len(keep)} 张，看不出哪一张是「{want}」，"
+                        "松手了。看清题目、换个说法写 want 再试")
+            if checked is False and best is not None:  # 放大看都说不像：照样停在最像的那张交（交错了会换题，比空手松手省一轮）
+                spot, now, aim = best
+                now = go(spot)
             drag.record = {"looks": [look, end, watch], "want": want, "top": round(top, 2), "coarse": len(keep),
-                           "turn": round(turning[0], 1) if by_turn is not None and turning else None,
+                           "by": "seam" if seam is not None else "model",
                            "spot": round(spot, 3),
                            "off": round(_diff(now, aim), 1), "rejected": rejected, "checked": checked}
             seen = dict(driver.elements())  # 松手前读一次：松手后冒出来的提示才算新的
@@ -160,43 +171,12 @@ class SweepTools:
             return f"按看到的滑「{look}」失败：{e}"
         self._touch()
         self._settled(driver, seen)
-        how = ("认出是整张图在转，按图上线条算出四个摆正的方向，挑最像" if by_turn is not None
-               else f"从头滑到尾看了 {len(keep)} 种样子，挑最像")
-        return (f"按看到的滑「{look}」：{how}「{want}」的再细看一遍，"
-                f"停在滑轨 {round(spot * 100)}% 处松手"
+        how = (f"从头滑到尾看了 {len(keep)} 种样子，量出画面正好接上的那一点"
+               if seam is not None else f"从头滑到尾看了 {len(keep)} 种样子，挑最像「{want}」的再细看一遍")
+        unsure = "（放大看着都不太像，交的是最像的那张）" if checked is False else ""
+        return (f"按看到的滑「{look}」：{how}，"
+                f"停在滑轨 {round(spot / top * 100) if top > 0 else 0}% 处松手{unsure}"
                 + new_texts(seen, getattr(self, "_after", {}), getattr(self, "_flashes", {})))
-
-    def _by_turn(self, step: Step, first: np.ndarray, turning: tuple, top: float, want: str,
-                 go: Callable[..., np.ndarray]) -> tuple[float, bool | None, np.ndarray, np.ndarray] | None:
-        """滑块转的是一整张图：四个线条横平竖直的方向画成大图让模型挑，按「滑一格转几度」算出位置滑过去，
-        差几度再补一下，放大看一眼对不对；不对就换一张再挑。
-        回 (位置, 看对没有, 现在那块, 挑中的那张)；挑不出回 None（照老办法一张张挑）。"""
-        per, area = turning
-        small = turn.square(first, area)
-        turns = [t for t in turn.upright(small) if turn.place(t, per, top) is not None]
-        if len(turns) < 2:
-            return None
-        shown = [turn.shown(first, area, t, TURN_SIDE) for t in turns]
-        skip: list[int] = []
-        while len(skip) < len(turns):
-            i = self._pick(step, shown, want, skip or None)
-            if i is None or i + 1 in skip:
-                return None
-            spot = turn.place(turns[i], per, top)
-            if spot is None:
-                return None
-            aim = turn.rotate(small, turns[i])
-            crop = go(spot)
-            deg, _, _ = turn.turned(aim, turn.square(crop, area))
-            off = (deg + 180) % 360 - 180  # 现在的比挑中的还多转了几度
-            if abs(off) > TURN_OFF:
-                spot = min(max(spot - off / per, 0.0), top)
-                crop = go(spot)
-            checked = self._looks_right(step, crop, want)
-            if checked is not False:
-                return spot, checked, crop, crop
-            skip.append(i + 1)
-        return None
 
     @staticmethod
     def _track_end(go: Callable[..., np.ndarray], geo, sx: float, ex: float) -> float:
@@ -206,11 +186,12 @@ class SweepTools:
         def inside(p: float) -> bool:  # 手别滑出窗口
             x = sx + (ex - sx) * p
             return geo.x <= x <= geo.x + geo.width
-        lo, hi = 0.0, 1.0
+        lo, hi, tries = 0.0, 1.0, 0
         last = go(hi)
         while True:
             further = hi + END_STEP
-            if further > END_MAX or not inside(further):
+            tries += 1
+            if tries > END_TRIES or not inside(further):
                 return hi
             nxt = go(further, show=hi)
             if _diff(nxt, last) < NO_CHANGE:  # 再往外画面不变：到 hi 时已经顶到头，头在上一步和 hi 之间

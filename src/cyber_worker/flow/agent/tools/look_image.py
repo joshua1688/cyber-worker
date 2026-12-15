@@ -61,6 +61,9 @@ def follow_line(driver, img, area: Rect, waypoints: list[tuple[float, float]],
     return [((px + x0) / k + g.x, (py + y0) / k + g.y) for px, py in path], on
 
 
+NOT_INKED = "（没画上："
+
+
 def ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
     """画完前后一比：出没出墨、有没有弹出别的东西。看不了就不说。"""
     geo = getattr(driver, "geometry", None)
@@ -73,7 +76,7 @@ def ink_note(driver, before, after, path: list[tuple[float, float]]) -> str:
     k = after.shape[1] / g.width
     covered, stray = stroke.ink(before, after, [((x - g.x) * k, (y - g.y) * k) for x, y in path])
     if covered < stroke.INKED:
-        return "（没画上：笔走过的地方没有变化。多半是没选上画笔、按在了不能画的地方，或者这里按住拖是在挪东西）"
+        return NOT_INKED + "笔走过的地方没有变化。多半是没选上画笔、按在了不能画的地方，或者这里按住拖是在挪东西）"
     if stray > stroke.STRAY:
         return "（画上了，可路线以外也变了一大片：可能弹出了别的东西、选中了别的图形，看一眼画面）"
     return f"（画上了，路线上 {round(covered * 100)}% 有笔迹）"
@@ -260,6 +263,28 @@ def same_look(a, b) -> bool:
     return a is None or b is None or float(np.mean(np.abs(a - b))) < LOOK_SAME
 
 
+MARK_SIDE = 48     # 认选中标记：缩成这么大的灰度图（缩到 12 格时一个小勾只差 7–23，和没变分不开）
+MARK_DIFF = 40     # 一格差这么多（0–255）算这里画上了东西 / 擦掉了东西
+MARK_SHARE = 0.01  # 这么多格变了就算这一块变了（勾、选中框、高亮都比这大）
+
+
+def mark_of(img, geo, spot) -> np.ndarray | None:
+    """截图上这一处的样子，细到认得出点上去以后多出的小勾、选中框。"""
+    import cv2
+    part = spot_of(img, geo, spot)
+    if part is None:
+        return None
+    gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY) if part.ndim == 3 else part
+    return cv2.resize(gray, (MARK_SIDE, MARK_SIDE), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def same_mark(a, b) -> bool:
+    """两次的样子一样（没多出、没少掉标记）；看不到算一样。"""
+    if a is None or b is None or a.shape != b.shape:
+        return True
+    return float(np.mean(np.abs(a - b) > MARK_DIFF)) < MARK_SHARE
+
+
 def own_box(driver, ref: str, geo) -> tuple[float, float, float, float] | None:
     """编号那一项在窗口里的位置（0–1 的 左、上、右、下）；它太大（整块区域）或不在窗口里就 None，让模型在截图上圈。"""
     try:
@@ -298,3 +323,41 @@ def blocked_side(dx: float, dy: float, wx: float, wy: float, free) -> tuple | No
     if free[1] and abs(wy) > 2 and wy * dy < 0:
         return SIDES["down" if wy > 0 else "up"]
     return None
+
+
+def page_only(img: np.ndarray, geo, frame) -> np.ndarray:
+    """给模型找东西的截图：网页以外（标签栏、地址栏这些浏览器自己的按钮）涂成灰的。网页上的题，要点要拖的
+    都在网页里；不涂的话，题目说「＋」，模型会圈到新建标签页的「＋」上。frame 是网页那块（屏幕上的点）。"""
+    if not (isinstance(frame, tuple) and len(frame) == 4 and all(isinstance(v, (int, float)) for v in frame)):
+        return img
+    k = geo.scale or 1.0
+    H, W = img.shape[:2]
+    x0, y0 = max(0, int((frame[0] - geo.x) * k)), max(0, int((frame[1] - geo.y) * k))
+    x1, y1 = min(W, int((frame[0] + frame[2] - geo.x) * k)), min(H, int((frame[1] + frame[3] - geo.y) * k))
+    if x1 - x0 < W * PAGE_MIN or y1 - y0 < H * PAGE_MIN:  # 量出来的网页小得不像话：多半量错了，不涂
+        return img
+    out = np.full_like(img, 128)
+    out[y0:y1, x0:x1] = img[y0:y1, x0:x1]
+    return out
+
+
+PAGE_MIN = 0.3  # 网页那块至少占截图这么宽、这么高，才按它涂
+
+
+MARK_WAIT = 0.4  # 秒：点完没看出变化，再等这么久看一次（选中的勾常有一点动画）
+
+
+def marked(driver, sleep, before_img, geo, spot):
+    """点完这一处看得出变化没有（多了勾、选中框、高亮，或整块换了）：回（现在的截图，变没变）。
+    标记常晚一点才画出来，没看出变化就再等一下看一次。截不到回（点之前的截图，False）。"""
+    before = mark_of(before_img, geo, spot)
+    now = before_img
+    for wait in (0.0, MARK_WAIT):
+        sleep(wait)
+        try:
+            now = driver.capture()
+        except (LiveError, OSError, AttributeError):
+            return before_img, False
+        if not same_mark(before, mark_of(now, geo, spot)):
+            return now, True
+    return now, False

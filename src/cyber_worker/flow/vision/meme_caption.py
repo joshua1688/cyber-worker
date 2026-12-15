@@ -1,6 +1,7 @@
 """表情包换字（meme caption replacement）：擦掉原配字，按聊天的意思写上新字。
 
 规矩：绝不盖住表情（主体的凸包外才能写）；原配字在哪就写在哪附近，没有原配字就写在表情下面；
+原配字压在画面上（擦了会留痕）：新字带描边直接盖在原字位置，超出原字的部分也不碰到主体；
 哪都放不下就加一条边写。动图每一帧都换、位置只算一次；配字本身一句句在变的动图不换（返回 None），
 压在画面上的大片字也不擦（擦了多半露出半张脸）。只认「像字」的框：有汉字或两个以上字母连着，
 「000」这种常是眼睛鼻孔。boxes 是建索引时 OCR 读到的字框（原图像素）。
@@ -20,7 +21,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 MIN_SCORE = 0.6
-PAD = 4
+# 字框外的宽度按字的行高算，图缩放后「能不能擦」的判断不变
+PAD = 0.08  # 字框外再留多少
+RING = 0.12  # 字框外取底色的那一圈多宽
 FONTS = {  # 粗一点的黑体：Mac 自带华文黑体中，Windows 自带微软雅黑粗体
     "darwin": ("/System/Library/Fonts/STHeiti Medium.ttc", "/System/Library/Fonts/PingFang.ttc"),
     "win32": ("C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf"),
@@ -79,15 +82,24 @@ def caption(boxes, w, h):
     return main, rest
 
 
+def _line_h(boxes) -> float:
+    return float(np.median([b["h"] for b in boxes]))
+
+
+def _width(boxes, share, least) -> int:
+    return max(least, round(_line_h(boxes) * share))
+
+
 def _region(boxes, w, h):
-    x0 = max(0, int(min(b["x"] for b in boxes)) - PAD)
-    y0 = max(0, int(min(b["y"] for b in boxes)) - PAD)
-    x1 = min(w, int(max(b["x"] + b["w"] for b in boxes)) + PAD)
-    y1 = min(h, int(max(b["y"] + b["h"] for b in boxes)) + PAD)
+    pad = _width(boxes, PAD, 2)
+    x0 = max(0, int(min(b["x"] for b in boxes)) - pad)
+    y0 = max(0, int(min(b["y"] for b in boxes)) - pad)
+    x1 = min(w, int(max(b["x"] + b["w"] for b in boxes)) + pad)
+    y1 = min(h, int(max(b["y"] + b["h"] for b in boxes)) + pad)
     return x0, y0, x1, y1
 
 
-def _ring(img, x0, y0, x1, y1, r=6):
+def _ring(img, x0, y0, x1, y1, r):
     h, w = img.shape[:2]
     a = img[max(0, y0 - r):min(h, y1 + r), max(0, x0 - r):min(w, x1 + r)].reshape(-1, 3)
     return a
@@ -97,12 +109,13 @@ def _erase(img, boxes):
     """擦掉原配字，返回 (图, 字色, 行高, 原配字中心)。"""
     h, w = img.shape[:2]
     x0, y0, x1, y1 = _region(boxes, w, h)
-    bg = np.median(_ring(img, x0, y0, x1, y1), axis=0)
+    r = _width(boxes, RING, 3)
+    bg = np.median(_ring(img, x0, y0, x1, y1, r), axis=0)
     patch = img[y0:y1, x0:x1].astype(float)
     dist = np.linalg.norm(patch - bg, axis=2)
     ink = patch[dist > np.percentile(dist, 85)]
     color = tuple(int(c) for c in np.median(ink, axis=0)[::-1]) if len(ink) else (0, 0, 0)
-    if _ring(img, x0, y0, x1, y1).std(axis=0).mean() < 12:  # 底色平：直接填
+    if _ring(img, x0, y0, x1, y1, r).std(axis=0).mean() < 12:  # 底色平：直接填
         img[y0:y1, x0:x1] = bg
     else:  # 底色不平：只修补笔画
         mask = np.zeros((h, w), np.uint8)
@@ -144,13 +157,48 @@ def _split(text, n):
     return lines
 
 
-def _layout(d, text, size, n):
+OUTLINE = 0.1  # 盖在画面上的字：描边宽度占字号的比例，盖住擦过的痕迹
+
+
+def _layout(d, text, size, n, outline=0.0):
     f = ImageFont.truetype(font_path(), size)
-    sw = size // 45  # 稍微加粗一点，不用太多
+    sw = max(size // 45, round(size * outline))  # 平常稍微加粗一点；盖字时是一圈描边
     lines = _split(text, n)
     bw = max(d.textlength(ln, font=f) for ln in lines) + 2 * sw
     bh = len(lines) * size * 1.15 + 2 * sw
     return f, sw, lines, int(bw) + 1, int(bh) + 1
+
+
+def _on_picture(img, boxes) -> bool:
+    """原配字压在画面上（字周围的底色不平）。"""
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = _region(boxes, w, h)
+    return _ring(img, x0, y0, x1, y1, _width(boxes, RING, 3)).std(axis=0).mean() >= 12
+
+
+def _cover(fig, boxes, d, text, start, cx, cy):
+    """新字盖在原配字的位置：以原字中心为准，放不下就缩小或折两行；超出原字的部分不能碰到人物。
+    找不到返回 None。"""
+    h, w = fig.shape
+    free = fig == 0
+    x0, y0, x1, y1 = _region(boxes, w, h)
+    free[y0:y1, x0:x1] = True  # 原字那块本来就有字
+    for size in range(start, 10, -2):
+        for n in (1, 2):
+            f, sw, lines, bw, bh = _layout(d, text, size, n, OUTLINE)
+            if bw > w * 0.96 or bh > h:
+                continue
+            left = int(min(max(2, cx - bw / 2), w - bw - 2))
+            top = int(min(max(2, cy - bh / 2), h - bh - 2))
+            if free[top:top + bh, left:left + bw].all():
+                return f, sw, lines, left, top
+    return None
+
+
+def _contrast(color) -> tuple:
+    """描边色：浅色字配深色边，深色字配白边。"""
+    r, g, b = color
+    return (20, 20, 20) if 0.299 * r + 0.587 * g + 0.114 * b > 140 else (255, 255, 255)
 
 
 def _place(fig, d, text, start, cx, cy, below=False):
@@ -187,7 +235,7 @@ def _erasable(img, boxes, rest) -> bool:
         if not group:
             continue
         x0, y0, x1, y1 = _region(group, w, h)
-        flat = _ring(img, x0, y0, x1, y1).std(axis=0).mean() < 12
+        flat = _ring(img, x0, y0, x1, y1, _width(group, RING, 3)).std(axis=0).mean() < 12
         if not flat and (x1 - x0) * (y1 - y0) > w * h * MAX_ERASE:
             return False
     return True
@@ -267,7 +315,11 @@ def swap(path: Path, text: str, out: Path, boxes, ocr=None) -> Path | None:
     for fr in cleaned[step::step]:
         fig = fig | _figure(fr)[0]
     d = ImageDraw.Draw(Image.new("RGB", (w, h)))
-    spot = _place(fig, d, text, start, cx, cy, below=not boxes)  # 没原配字：只写在表情下面
+    over = bool(boxes) and _on_picture(frames[0], boxes)
+    spot = _cover(fig, boxes, d, text, start, cx, cy) if over else None  # 原字压在画面上：擦不干净，带描边盖在原位置
+    over = spot is not None
+    if spot is None:
+        spot = _place(fig, d, text, start, cx, cy, below=not boxes)  # 没原配字：只写在表情下面
     pad = None
     if spot is None:  # 哪都放不下：加一条边写，不盖住表情
         n = 1 if _layout(d, text, start, 1)[3] <= w * 0.94 else 2
@@ -289,7 +341,8 @@ def swap(path: Path, text: str, out: Path, boxes, ocr=None) -> Path | None:
         bw = max(d.textlength(ln, font=f) for ln in lines)
         for i, ln in enumerate(lines):
             x = left + sw + (bw - d.textlength(ln, font=f)) / 2
-            d.text((x, top + sw + i * f.size * 1.15), ln, font=f, fill=color, stroke_width=sw, stroke_fill=color)
+            d.text((x, top + sw + i * f.size * 1.15), ln, font=f, fill=color, stroke_width=sw,
+                   stroke_fill=_contrast(color) if over else color)
         pics.append(pil)
     if not durs:
         pics[0].save(out)

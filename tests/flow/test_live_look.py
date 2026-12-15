@@ -264,9 +264,13 @@ def test_click_look_never_clicks_a_spot_twice_unless_asked_and_tells_the_model_w
 
     from cyber_worker.flow.live import LiveRunner, Run
     clicks, told = [], []
+    screen = np.zeros((600, 800, 3), np.uint8)
+
+    def click(x, y):  # 点上的那张打一个勾（选中看得出来）
+        clicks.append((round(x), round(y)))
+        screen[round(y) - 6:round(y) + 6, round(x) - 6:round(x) + 6] = 255
     driver = NS(geometry=lambda: NS(x=0.0, y=0.0, width=800.0, height=600.0, scale=1.0),
-                capture=lambda: np.zeros((600, 800, 3), np.uint8), elements=lambda: [("e1", "确认")],
-                click_at=lambda x, y: clicks.append((round(x), round(y))), rect=lambda ref: None)
+                capture=lambda: screen.copy(), elements=lambda: [("e1", "确认")], click_at=click, rect=lambda ref: None)
     r = LiveRunner(None, sleep=lambda s: None)
     r.locate = lambda png, ask: (0.0, 0.0, 1.0, 1.0)
     found = iter([[(0.1, 0.1, 0.2, 0.2), (0.5, 0.5, 0.6, 0.6)], [(0.1, 0.1, 0.2, 0.2), (0.8, 0.8, 0.9, 0.9)],
@@ -625,65 +629,10 @@ def test_drag_watches_the_thing_while_dragging_and_corrects_until_it_lines_up():
     assert events[-1][0] == "up" and abs(state["x"] - 400) <= 2                     # 拼图块到了缺口
 
 
-def test_pressing_pushes_back_once_when_the_way_to_the_target_is_blocked():
-    """朝目标那边推不动（顶到头了）：先别松手，反过来推一下，动了就照它实际怎么动的来。"""
-    from types import SimpleNamespace as NS
-
-    import numpy as np
-
-    import cyber_worker.flow.agent.tools.look as look_tools
-    from cyber_worker.flow.live import PROBE, LiveRunner
-    frame = np.zeros((400, 600, 3), np.uint8)
-    pushes, ups = [], []
-    driver = NS(changed_boxes=lambda: [(10.0, 100.0, 120.0, 60.0)] if len(pushes) > 1 else [],   # 第二下（反推）才动
-                capture=lambda: frame, next_change=lambda t: True, mouse_event=lambda kind, x, y: ups.append(kind))
-    r = LiveRunner(None, sleep=lambda s: None)
-    r._moved_block = lambda *a: ((PROBE, 0.0), (10, 100, 70, 160))
-    old = look_tools.human_drag
-    look_tools.human_drag = lambda d, sleep, x, y, ddx, ddy, **k: pushes.append((round(ddx), round(ddy))) or (x + ddx, y + ddy)
-    try:
-        got = r._probe_mover(driver, frame, NS(x=0.0, y=0.0, scale=1.0), 30.0, 380.0, -300.0, 0.0, (0, 360, 60, 400))
-    finally:
-        look_tools.human_drag = old
-    assert pushes == [(-round(PROBE), 0), (2 * round(PROBE), 0)] and "up" not in ups   # 往左推不动，往回推，没松手
-    (wx, wy), _, (tx, _ty), _box, _, free = got
-    assert (round(wx), round(wy)) == (round(PROBE), 0) and tx == PROBE and free == (True, False)
 
 
-def test_when_only_the_handle_itself_moves_its_own_motion_tells_which_way_it_can_go():
-    """被把手带着动的东西没认出来：看把手自己怎么动。手斜着推、它只横着走，就知道只能水平拖。"""
-    from types import SimpleNamespace as NS
 
-    import cv2
-    import numpy as np
 
-    import cyber_worker.flow.agent.tools.look as look_tools
-    from cyber_worker.flow.live import LiveRunner
-    rng = np.random.default_rng(2)
-    ground = cv2.GaussianBlur(rng.integers(0, 255, (400, 600, 3), dtype=np.uint8), (0, 0), 6)
-
-    def draw(x):
-        img = ground.copy()
-        cv2.rectangle(img, (round(x), 340), (round(x) + 60, 380), (220, 110, 30), -1)    # 把手
-        cv2.rectangle(img, (round(x) + 20, 355), (round(x) + 40, 365), (255, 255, 255), -1)
-        return img
-    pos = {"x": 30.0}
-    before = draw(30)
-
-    def push(d, sleep, x, y, ddx, ddy, **k):
-        pos["x"] += ddx                                                          # 只跟着横着走
-        return x + ddx, y + ddy
-    driver = NS(changed_boxes=lambda: [(30.0, 340.0, 90.0, 40.0)], capture=lambda: draw(pos["x"]),
-                next_change=lambda t: True)
-    old = look_tools.human_drag
-    look_tools.human_drag = push
-    try:
-        got = LiveRunner(None, sleep=lambda s: None)._probe_mover(
-            driver, before, NS(x=0.0, y=0.0, scale=1.0), 60.0, 360.0, 300.0, -200.0, (30, 340, 90, 380))
-    finally:
-        look_tools.human_drag = old
-    (wx, wy), _, (tx, ty), _box, _, free = got
-    assert wy < -5 and abs(ty) <= 1 and abs(tx - wx) <= 1 and free == (True, False)   # 手往上推了，它没往上走
 
 
 def test_a_piece_back_where_it_started_after_the_drag_bounced():
@@ -886,6 +835,18 @@ def test_stroke_that_leaves_no_ink_says_so():
     assert any("没画上" in x for x in asked[3]["done"])
 
 
+def test_stroke_counts_ink_seen_while_the_pen_is_down_even_if_the_page_clears_it_on_release():
+    """一松手就判、清掉笔迹的页面：按着时就看出画上了，不说「没画上」。"""
+    driver = _Canvas(clears=True)
+    r, _, _, asked = agent_runner([D("create_flow", name="画", inputs={}), D("open", target="y"),
+                                   D("stroke", shape="line", points=[[100, 500], [900, 500]]),
+                                   D("finish", result="画好了")], driver)
+    r.start("画条线")
+    wait_end(r)
+    said = next(x for x in asked[3]["done"] if x.startswith("画"))
+    assert "画上了" in said and "没画上" not in said, said
+
+
 def test_stroke_follow_traces_the_line_on_screen_from_two_points():
     """沿线描：只给起点终点，一路照画面上的线拐过去（V 字的底），不是直线连过去。"""
     import cv2
@@ -989,3 +950,12 @@ def test_click_look_double_clicks_when_asked():
                   (0.0, 0.0, 1920.0, 1080.0))
     assert clicks == [2]
     assert any(s.name.startswith("双击「樱花图标」") for s in run.steps)
+
+
+@pytest.fixture(autouse=True)
+def _steady_hand(monkeypatch):
+    """这些测试看的是点没点对地方：落点不散开。"""
+    from helpers import Steady
+
+    from cyber_worker.flow.agent.tools import screen
+    monkeypatch.setattr(screen.ScreenTools, "_hand_rng", Steady(0))

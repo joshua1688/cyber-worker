@@ -49,6 +49,7 @@ ALONG = 0.5  # 说找得准不准时：路的方向和线的方向差到这么�
 COLOUR_BINS = 16  # 数颜色时 B、G、R 各分这么多档（12–24 档结果一样）
 GAP = 0.02  # 闭运算接虚线空隙：核多大（缩小后长边的比例）
 BRIDGE = 0.6  # 接上的空隙算多像线（1 = 和线上一样）
+SAME_SPOT = 2.5  # 描一圈时各个路标都在起点这么近以内（按点的半径）：等于只给了起点，程序自己找圈上最远的一点当中途
 POLARITY = False  # 按起点那段线分亮线 / 暗线（实验中：真截图的 W 更准，合成图变差，先关）
 # 离线的正中（一阶导数过零处）多远还算在线上，按 sigma 的倍数（实验中：0.5 时真截图的 W 更准、合成图变差，先放宽到等于不用）
 CENTRE = 100.0
@@ -177,6 +178,21 @@ def shortest_path(cost: np.ndarray, start: tuple[int, int], end: tuple[int, int]
     return path[::-1]
 
 
+def _farthest_on_line(line: np.ndarray, start: tuple[int, int]) -> tuple[int, int] | None:
+    """和起点连着的那条线上离起点最远的一点（描一圈时当中途：去那里再从另一边回来）。没有连着的线回 None。"""
+    import cv2
+    mask = (line >= SNAP_AT).astype(np.uint8)
+    n, labels = cv2.connectedComponents(mask, connectivity=8)
+    x, y = start
+    if n < 2 or not labels[y, x]:
+        return None
+    ys, xs = np.nonzero(labels == labels[y, x])
+    i = int(np.argmax((xs - x) ** 2 + (ys - y) ** 2))
+    if math.hypot(xs[i] - x, ys[i] - y) < 3:
+        return None
+    return int(xs[i]), int(ys[i])
+
+
 def _roi(img: np.ndarray, waypoints: list[Point]) -> tuple[int, int, int, int]:
     """路标围起来的那一块往外扩：(x0, y0, x1, y1)。"""
     h, w = img.shape[:2]
@@ -276,7 +292,13 @@ def follow(img: np.ndarray, waypoints: list[Point], close: bool = False,
 
     if len(waypoints) < 2 and not (close and waypoints):
         return list(waypoints), 0.0
-    x0, y0, x1, y1 = _roi(img, waypoints)
+    near = SAME_SPOT * (max(radii) if radii else DOT * max(img.shape[:2]))
+    ring = close and all(math.dist(p, waypoints[0]) <= near for p in waypoints)
+    if ring:  # 描一圈只给了起点（起点终点是同一个点）：整张图里找这一圈，路上的中途程序自己找
+        waypoints, radii = waypoints[:1], radii[:1] if radii else radii
+        x0, y0, x1, y1 = 0, 0, img.shape[1], img.shape[0]
+    else:
+        x0, y0, x1, y1 = _roi(img, waypoints)
     img = img[y0:y1, x0:x1]
     waypoints = [(x - x0, y - y0) for x, y in waypoints]
     h, w = img.shape[:2]
@@ -292,6 +314,8 @@ def follow(img: np.ndarray, waypoints: list[Point], close: bool = False,
     ridge, seen = line_map(small, pts, sizes)
     base = 1.0 + OFF_LINE * (1.0 - ridge) ** 2
     pts = [_snap(ridge, p, radius) for p in pts]
+    if ring and (far := _farthest_on_line(ridge, pts[0])) is not None:
+        pts.append(far)
     if close:
         pts.append(pts[0])
     walked = np.zeros((sh, sw), np.uint8)

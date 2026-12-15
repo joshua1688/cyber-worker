@@ -95,23 +95,31 @@ def find_tiles(img: np.ndarray) -> list[Box] | None:
                 best = cells
             if abs(ratio - 1) <= SQUARE and (best_square is None or len(cells) > len(best_square)):
                 best_square = cells
-    return best_square or best or _line_grid(img)
+    by_gaps = best_square or best
+    by_lines = line_grid(img)  # 一张大图上画的细线：缝看着像底色（发白的天）时按缝切会切错，两种都算，取格子多的
+    if by_lines and (by_gaps is None or len(by_lines) > len(by_gaps)):
+        return by_lines
+    return by_gaps
 
 
 LINE_DIFF = 18     # 细线比两边（隔 LINE_SIDE 像素）亮或暗这么多，这一点算线上
 LINE_SIDE = 3
 LINE_FILL = 0.5    # 一行（一列）里这么多点在线上（线压在很亮的天上时看不出来，只算一半），就是一条贯穿的分隔线
+LINE_PEAK = 3.0    # 一行要比所有行的中位数高这么多倍才算线
+LINE_WEAK = 0.2    # 线大半压在发白的地方时只看得见这么多：单看不算，和别的线等距排成一排才算（等距本身就是证据）
 LINE_MERGE = 4     # 挨得这么近的几条线算一条（线有一两像素宽）
 
 
-def _line_rows(gray: np.ndarray) -> list[float]:
+def _line_rows(gray: np.ndarray, fill: float = LINE_FILL) -> list[float]:
     """贯穿整块的横向细线（一张大图上画出的格子线）的位置：比上下两边都亮（或都暗）的一行。"""
     g = gray.astype(np.float32)
     d = LINE_SIDE
     mid, up, down = g[d:-d], g[:-2 * d], g[2 * d:]
     bright = (mid - up > LINE_DIFF) & (mid - down > LINE_DIFF)
     dark = (up - mid > LINE_DIFF) & (down - mid > LINE_DIFF)
-    rows = [i + d for i, v in enumerate(np.maximum(bright.mean(axis=1), dark.mean(axis=1))) if v >= LINE_FILL]
+    score = np.maximum(bright.mean(axis=1), dark.mean(axis=1))
+    floor = LINE_PEAK * float(np.median(score))  # 线是突出的那几行；满是噪点的图每行都差不多高，不算线
+    rows = [i + d for i, v in enumerate(score) if v >= fill and v >= floor]
     merged: list[list[int]] = []
     for r in rows:
         if merged and r - merged[-1][-1] <= LINE_MERGE:
@@ -121,38 +129,52 @@ def _line_rows(gray: np.ndarray) -> list[float]:
     return [sum(m) / len(m) for m in merged]
 
 
-def _even(lines: list[float], size: int) -> list[tuple[int, int]] | None:
-    """等距的几条线切出的一排格子 [(开始, 结束)]：里面的线等距，外边一格的宽也一样（最外面那条边可以没有线）。"""
+def _even(lines: list[float], size: int, given: float | None = None) -> list[tuple[int, int]] | None:
+    """等距的几条线切出的一排格子 [(开始, 结束)]：里面的线等距，外边一格的宽也一样（最外面那条边可以没有线）。
+    given：间距已经知道（另一个方向量出来的，格子是正方形）时，一条看得见的线就够了。"""
     best = None
-    for i in range(len(lines)):
-        for j in range(i + 1, len(lines)):
-            step = lines[j] - lines[i]
-            if step < MIN_CELL * size:
-                continue
-            seq = [lines[i]]
-            for x in lines[j:]:
-                if abs(x - (seq[-1] + step)) <= SAME * step:
-                    seq.append(x)
-            first, last = seq[0] - step, seq[-1] + step  # 两头各补一格
-            if first < -SAME * step or last > size + SAME * step:
-                continue
-            edges = [first, *seq, last]
-            if MIN_SIDE <= len(edges) - 1 <= MAX_SIDE and (best is None or len(edges) > len(best)):
-                best = edges
+    pairs = [(i, i, given) for i in range(len(lines))] if given else \
+        [(i, j, lines[j] - lines[i]) for i in range(len(lines)) for j in range(i + 1, len(lines))]
+    for i, j, step in pairs:
+        if step < MIN_CELL * size:
+            continue
+        seq = [lines[i]]
+        for x in lines[j + (1 if given else 0):]:
+            if abs(x - (seq[-1] + step)) <= SAME * step:
+                seq.append(x)
+        first, last = seq[0] - step, seq[-1] + step  # 两头各补一格
+        if first < -SAME * step or last > size + SAME * step:
+            continue
+        before, after = [], []
+        while first - step >= -SAME * step:  # 线压在发白处看不见的那几条：按同样的间距一直补到边
+            before.insert(0, first)
+            first -= step
+        while last + step <= size + SAME * step:
+            after.append(last)
+            last += step
+        edges = [first, *before, *seq, *after, last]
+        if MIN_SIDE <= len(edges) - 1 <= MAX_SIDE and (best is None or len(edges) > len(best)):
+            best = edges
     if best is None:
         return None
     return [(max(0, round(a)), min(size, round(b))) for a, b in pairwise(best)]
 
 
-def _line_grid(img: np.ndarray) -> list[Box] | None:
+def line_grid(img: np.ndarray) -> list[Box] | None:
     """一整张图上用细线画出的格子（只画了线、线下面还是图，没有露底色的缝）：按等距、贯穿整块的细线切。"""
     import cv2
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
-    rows, cols = _even(_line_rows(gray), h), _even(_line_rows(gray.T), w)
-    if not rows or not cols or len(rows) != len(cols):
-        return None
-    return [(c0, r0, c1, r1) for r0, r1 in rows for c0, c1 in cols]
+    for fill in (LINE_FILL, LINE_WEAK):  # 先要清楚的线；不够再放宽，靠等距、横竖一样多把关
+        lr, lc = _line_rows(gray, fill), _line_rows(gray.T, fill)
+        rows, cols = _even(lr, h), _even(lc, w)
+        if cols and not rows and lr:  # 横线大多看不见：格子是正方形，按竖向量出的间距切
+            rows = _even(lr, h, cols[0][1] - cols[0][0])
+        if rows and not cols and lc:
+            cols = _even(lc, w, rows[0][1] - rows[0][0])
+        if rows and cols and len(rows) == len(cols):
+            return [(c0, r0, c1, r1) for r0, r1 in rows for c0, c1 in cols]
+    return None
 
 
 def numbered(img: np.ndarray, cells: list[Box]) -> np.ndarray:
@@ -167,6 +189,41 @@ def numbered(img: np.ndarray, cells: list[Box]) -> np.ndarray:
         cv2.rectangle(out, (x0 + 3, y0 + 3), (x0 + 9 + tw, y0 + 9 + th), (255, 255, 255), -1)
         cv2.putText(out, text, (x0 + 6, y0 + 6 + th), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 2, cv2.LINE_AA)
     return out
+
+
+SPLIT_SHARE = 0.5  # 这么多格子里面还有一整条贯穿的底色缝：格子认粗了（一格里其实是好几块），不算宫格
+EDGE_IN = 3       # 看格子里面时四边各让这么多像素（格子边上常留着一两像素缝）
+LIKE_CELL = 1.3   # 格子外面的东西宽高都在一格的这么多倍以内，算「和一格一样的东西」
+OUTSIDE_MAX = 1   # 格子外面这样的东西超过这么多个：格子只是一大片同样东西里的一部分（上面还有几排砖）
+
+
+def whole_grid(img: np.ndarray, cells: list[Box] | None) -> bool:
+    """认出来的格子是不是这一块的宫格（选图题、相册），而不是一排排砖块里认出的一部分：
+    格子外面没有好几个和一格一样大的东西；格子里面也没有再被底色缝隔开（认粗了，一格里看得到砖缝）。
+    题目那一条、按钮大小和格子差得远，不影响。"""
+    if not cells or img.ndim != 3:
+        return False
+    import cv2
+    ground = _ground(img)
+    split = 0
+    for x0, y0, x1, y1 in cells:
+        inner = img[int(y0) + EDGE_IN:int(y1) - EDGE_IN, int(x0) + EDGE_IN:int(x1) - EDGE_IN]
+        if min(inner.shape[:2]) < 2 * EDGE_IN:
+            continue
+        if (~_content(inner, ground, 1)).any() or (~_content(inner, ground, 0)).any():
+            split += 1
+    if split > len(cells) * SPLIT_SHARE:
+        return False
+    stuff = (np.abs(img.astype(np.float32) - ground).max(axis=2) > GROUND_DIFF).astype(np.uint8)
+    x0, y0 = int(min(c[0] for c in cells)), int(min(c[1] for c in cells))
+    x1, y1 = int(max(c[2] for c in cells)), int(max(c[3] for c in cells))
+    stuff[y0:y1, x0:x1] = 0
+    cw = float(np.median([c[2] - c[0] for c in cells]))
+    ch = float(np.median([c[3] - c[1] for c in cells]))
+    _n, _labels, stats, _centres = cv2.connectedComponentsWithStats(stuff, connectivity=4)
+    like = sum(1 for _x, _y, w, h, _a in stats[1:]
+               if cw / LIKE_CELL <= w <= cw * LIKE_CELL and ch / LIKE_CELL <= h <= ch * LIKE_CELL)
+    return like <= OUTSIDE_MAX
 
 
 def grid_words(cells: list[Box]) -> str:

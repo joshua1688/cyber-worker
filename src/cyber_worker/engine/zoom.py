@@ -153,6 +153,34 @@ def pick_cells(llm: LLM, png: bytes, what: str, n: int, only: list[int] | None =
     return sorted({int(c) for c in cells if isinstance(c, int | float) and int(c) in allowed} - set(skip or ()))
 
 
+PICK_MAIN = ("这是屏幕上一块放大后的样子：一格一格的图，每格左上角标了编号（1–{n}，按行从左到右）。要找的是「{what}」。\n"
+             "一格一格看，每格写一个：「主角」= 这格的图主要画的就是它（一眼看到的那个东西）；"
+             "「背景」= 它只在背景里、角落里露出一点，这格主要画的是别的；「没有」= 看不到它。{skip}\n"
+             "只回 JSON：{{\"each\": {{\"1\": \"主角|背景|没有\", …, \"{n}\": \"…\"}}}}")
+
+
+def pick_main(llm: LLM, png: bytes, what: str, n: int, skip: list[int] | None = None) -> tuple[list[int], list[int]] | None:
+    """按一样东西挑格子（不是整道题）：只挑它是主角的格子；它只在背景里露一点的另列出来，不选。
+    回（主角的格子, 只在背景里有的格子），从小到大；问不到是 None。skip：已经选上的，不再列。"""
+    ask = PICK_MAIN.format(n=n, what=what, skip=f"第 {'、'.join(map(str, skip))} 格已经选上了，不用写。" if skip else "")
+    each = None
+    for _ in range(PICK_TRIES):
+        try:
+            raw = ask_json(llm, [Message("user", ask, images=(png,))], temperature=0.1, think=False, max_seconds=WAIT)
+        except LLMUnavailable:
+            return None
+        except LLMTooLong:
+            continue
+        each = raw.get("each") if isinstance(raw, dict) else None
+        if isinstance(each, dict):
+            break
+    if not isinstance(each, dict):
+        return None
+    done = set(skip or ())
+    kind = {int(k): str(v) for k, v in each.items() if str(k).isdigit() and 1 <= int(k) <= n and int(k) not in done}
+    return (sorted(c for c, v in kind.items() if "主角" in v), sorted(c for c, v in kind.items() if "背景" in v))
+
+
 SAME_CELL = ("两张图是屏幕上同一个格子：第一张是点之前，第二张是点之后。点之后是同一张图被选上了（缩小一圈、打勾、"
              "加了边框或颜色变了），还是换成了另一张不一样的图？只回 JSON：{\"answer\": \"选上\"} 或 {\"answer\": \"换了\"}；"
              "看不出来回 {\"answer\": null}。")
@@ -242,3 +270,39 @@ def check_frame(llm: LLM, png: bytes, want: str) -> bool | None:
         return None
     ok = raw.get("ok") if isinstance(raw, dict) else None
     return ok if isinstance(ok, bool) else None
+
+
+RANK_MARKED = ("这是一个窗口的截图，上面用彩色框和号码标出了 {n} 个候选，都像「{what}」。要找的是：{want}。\n"
+               "给每个号码打一个 0–1 的把握：它就是要找的那个的可能有多大。题目、说明文字里画的示意小图只是提示，"
+               "不是能操作的东西，给低分。只回 JSON：{{\"scores\": {{\"1\": 0.9, \"2\": 0.1}}}}（每个号码都写）。")
+
+
+def rank_marked(llm: LLM, png: bytes, what: str, want: str, n: int) -> dict[int, float]:
+    """标号提示（Set-of-Mark）：图上已经标好 1…n 号候选，让看图模型给每个打把握。问不到回空。"""
+    try:
+        raw = ask_json(llm, [Message("user", RANK_MARKED.format(n=n, what=what, want=want), images=(png,))],
+                       temperature=0.1, think=False, max_seconds=WAIT)
+    except (LLMTooLong, LLMUnavailable):
+        return {}
+    got = raw.get("scores") if isinstance(raw, dict) else None
+    out: dict[int, float] = {}
+    for k, v in (got or {}).items() if isinstance(got, dict) else []:
+        if str(k).strip().isdigit() and isinstance(v, int | float) and 1 <= int(k) <= n:
+            out[int(k)] = min(1.0, max(0.0, float(v)))
+    return out
+
+
+PICTURE = ("这是用户发来的一张图（截图、照片、表情包、文件的照片都有可能）。回答：{ask}\n"
+           "只说图里真有的：上面写着的字照原样写，是什么东西就说是什么；看不清、图里没有的就直说，不要猜。")
+PICTURE_ASK = "先一句话说这是什么图，再把上面要紧的内容（字、数字、人、东西）说清楚"
+PICTURE_MAX = 1500
+
+
+def see(llm: LLM, data: bytes, ask: str = "") -> str:
+    """用户发来的一张图：照问的回答（没问就说清是什么图、上面有什么）；看不了给空。"""
+    try:
+        text = llm.chat([Message("user", PICTURE.format(ask=ask.strip() or PICTURE_ASK), images=(data,))],
+                        temperature=0.1, think=False, max_seconds=WAIT * 2)
+    except (LLMError, LLMTooLong, LLMUnavailable):
+        return ""
+    return str(text or "").strip()[:PICTURE_MAX]
