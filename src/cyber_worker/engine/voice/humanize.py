@@ -4,8 +4,9 @@
 - 拆成几条消息：在句读、逗号、空格处按概率断开，同一段话每次拆法不同；话多 / 活泼拆得碎，话少一两条；
 - 标点是固定的习惯（不随机），看话量和勤奋：话少或不勤奋的逗号打空格、句尾不加句号，中间的句尾不加句号，
   话多又勤奋的标点规整；
-- 偶尔一个同音错字（勤奋的发前看一眼，不留；越不勤奋留得越多一点）：不影响理解的（在 / 再、的 / 得）就留着；
-  会让意思反过来的（买 / 卖）极少放，放了紧跟一条只发对的那个字。
+- 时不时打错一处，像拼音输入法选错同音词（应该 → 因该、联系 → 练习）或单字（在 / 再、买 / 卖）；
+  改不改有概率：会误会的多半紧跟一条改过来（「买」「*买」「打错了 买」），不要紧的多半懒得改；
+  越勤奋错得越少、改得越多。
 
 绝不动的：数字、时间、金额、链接、引号书名号括号里的原话、引用行（「> 」开头）。
 清单、步骤、带换行的结构、长文原样返回。结果里空一行 = 下一条消息（和 chat.say 的约定一样）。
@@ -18,6 +19,7 @@ import re
 from dataclasses import dataclass
 
 from cyber_worker.engine.links import find_links
+from cyber_worker.engine.voice.occasions import CHAT, Occasion
 
 LONG = 160  # 超过这么多字算长文（解释、讲道理、写东西）：不拆不改
 MAX_BY_TALK = (2, 2, 3, 3, 4, 4, 5, 5, 6, 6)  # 话量 1–10 → 最多几条
@@ -26,15 +28,30 @@ MIN_PIECE = 2  # 一条至少几个字（只发一个字的只有改错字那条
 SENTENCE_END = "。！？!?…～~"
 COMMA = "，,；;"
 SPACE = " "
-# 不影响理解的同音错字：留着不改（他 / 她 会改掉说的是谁，不算）
-HARMLESS = {"在": "再", "再": "在", "的": "得", "做": "作"}
-# 输入法错是整个词选错，不会把常用词里的一个字换掉：这些词里不放错字
+# 拼音输入法的错：大多是整个词选成了同音的另一个词，少数是单字（的 / 得、在 / 再）选错。
+# 不影响理解的：看的人一眼明白，多半懒得改
+HARMLESS = {"在": "再", "再": "在", "的": "得", "地": "的", "得": "的", "做": "作", "像": "象", "吗": "嘛"}
+HARMLESS_WORDS = {"应该": "因该", "再见": "在见", "那里": "哪里", "好像": "好象", "既然": "即然", "必须": "必需",
+                  "厉害": "利害", "一起": "一齐", "反应": "反映", "截止": "截至", "账号": "帐号", "戴着": "带着",
+                  "座位": "坐位", "做饭": "作饭", "做事": "作事", "已经": "已近", "知道": "知到", "这么": "这摸",
+                  "怎么": "怎摸", "时候": "时侯", "一下": "一吓", "其实": "其时"}
+# 输入法错是整个词选错，不会把常用词里的一个字换掉：这些词里不放单字的错
 WORDS = ("现在", "正在", "存在", "实在", "所在", "好在", "自在", "在乎", "在意", "在于", "不在", "在线", "再见", "再次",
-         "不再", "一再", "再说", "再也", "的确", "目的", "的话", "做法", "做梦", "叫做", "看做", "当做")
-# 会让意思不一样的：放了马上补发对的字
-MISLEADING = {"买": "卖", "卖": "买"}
-HARMLESS_P = 0.06  # 一次回答里放一个不影响理解的错字的概率（活泼档再加减）
-MISLEADING_P = 0.015
+         "不再", "一再", "再说", "再也", "的确", "目的", "的话", "做法", "做梦", "叫做", "看做", "当做",
+         "地方", "地址", "地铁", "地图", "土地", "地点", "得到", "觉得", "记得", "值得", "懂得", "获得", "得了", "舍得",
+         "好像", "图像", "想像", "像素", "偶像", "干嘛", "其他", "吗啡")
+# 词表里的词是更长的词的一部分时不换（「到时候」里的「时候」、「有事情」里的「有事」）
+LONGER = ("到时候", "有事情", "时间段", "事情况", "其中间")
+# 会让人误会的：多半紧跟一条改过来的
+MISLEADING = {"买": "卖", "卖": "买", "他": "她", "她": "他"}
+MISLEADING_WORDS = {"联系": "练习", "出发": "处罚", "时间": "事件", "会议": "回忆", "其中": "期中", "地址": "地质",
+                    "有事": "有时", "结束": "借书", "回去": "会去", "回来": "会来", "公式": "公事",
+                    "发型": "发行", "事情": "实情", "收到": "受到", "订票": "定票"}
+TYPO_P = 0.2       # 一次回答里打错一处的概率（中间的勤奋档；越不勤奋越高，越勤奋越低）
+FIX_HARMLESS = 0.15     # 不影响理解的错：改过来的概率（中间档；越勤奋越爱改）
+FIX_MISLEADING = 0.85   # 会误会的错：改过来的概率（偶尔没注意 / 懒得改）
+# 补发的那条怎么写：只发对的、前后加星号、「是…」、说一句打错了
+FIXES = (("{}", 5), ("*{}", 3), ("{}*", 1), ("是{}", 1), ("打错了 {}", 1))
 
 _LIST = re.compile(r"(?:^|\n|\s)(?:[1-9]\d?[.、)）]|[-*•·]\s|[①-⑳])")
 _DIGIT = re.compile(r"[0-9０-９]+(?:[.:：,，][0-9０-９]+)*")
@@ -98,11 +115,16 @@ _MD = (
     (re.compile(r"(?<![\w*])__(.+?)__(?![\w*])"), r"\1"),  # __加粗__
     (re.compile(r"`([^`\n]+)`"), r"\1"),                # `代码`
     (re.compile(r"(?m)^#{1,6}\s+"), ""),                 # 行首的 # 标题号
+    (re.compile(r"(?m)^\s*```.*\n?"), ""),               # 代码块的围栏
+    (re.compile(r"(?mi)^>\s*\[!(?:WARNING|IMPORTANT|注意|警告|重要)\]\s*"), "注意："),  # 提示框
+    (re.compile(r"(?mi)^>\s*\[!(?:CAUTION|小心)\]\s*"), "小心："),
+    (re.compile(r"(?mi)^>\s*\[!(?:TIP|提示|小贴士)\]\s*"), "小贴士："),
+    (re.compile(r"(?mi)^>\s*\[!(?:NOTE|说明)\]\s*"), "说明："),
 )
 
 
 def plain(text: str) -> str:
-    """聊天气泡只显示纯文字：去掉模型顺手写的加粗、代码、标题标记，只留里面的字。清单的「1.」「-」照留。"""
+    """纯文字（聊天气泡、发到聊天软件的通知）：去掉加粗、代码、标题、提示框这些排版标记，只留里面的字。清单的「1.」「-」照留。"""
     for pattern, keep in _MD:
         text = pattern.sub(keep, text)
     return text
@@ -223,38 +245,59 @@ def casual(piece: str, voice: Voice) -> str:
     return text
 
 
-def typo(pieces: list[str], voice: Voice, rng: random.Random) -> list[str]:
-    """最多放一个同音错字。会误会的那种，紧跟一条只发对的那个字。勤奋的（7 档起）发前看一眼，不留。"""
-    if voice.grit >= 7:
-        return pieces
-    lean = 1 + (5 - voice.grit) * 0.25
-    misleading = rng.random() < MISLEADING_P * lean
-    if not misleading and rng.random() >= HARMLESS_P * lean:
-        return pieces
-    table = MISLEADING if misleading else HARMLESS
-    spots = [(k, i) for k, p in enumerate(pieces) for i, ch in enumerate(p)
-             if ch in table and not _protected(p)[i]
-             and 0 < i < len(p) - 1 and _CJK.match(p[i - 1]) and _CJK.match(p[i + 1])
-             and p[i - 1:i + 1] not in WORDS and p[i:i + 2] not in WORDS]
-    if not spots:
-        return pieces
-    k, i = rng.choice(spots)
-    p = pieces[k]
-    out = [*pieces[:k], p[:i] + table[p[i]] + p[i + 1:], *pieces[k + 1:]]
-    if misleading:
-        out.insert(k + 1, p[i])
+def _spots(pieces: list[str]) -> list[tuple[int, int, str, str, bool]]:
+    """能打错的地方：（第几条, 从第几个字, 原来的, 打成的, 会不会误会）。"""
+    out = []
+    for k, p in enumerate(pieces):
+        keep = _protected(p)
+        for table, bad in ((HARMLESS_WORDS, False), (MISLEADING_WORDS, True)):
+            for word, wrong in table.items():
+                for m in re.finditer(re.escape(word), p):
+                    if not any(keep[m.start():m.end()]) and not any(
+                            word in w and p.find(w, max(0, m.start() - len(w))) in range(m.start() - len(w) + 1, m.start() + 1)
+                            for w in LONGER):
+                        out += [(k, m.start(), word, wrong, bad)] * 2  # 整个词选错最常见
+        for i, ch in enumerate(p):
+            chars = MISLEADING if ch in MISLEADING else HARMLESS if ch in HARMLESS else None
+            if chars is None or keep[i] or not (0 < i < len(p) - 1 and _CJK.match(p[i - 1]) and _CJK.match(p[i + 1])):
+                continue
+            if any(w in p[max(0, i - 1):i + 2] for w in WORDS if ch in w) or any(
+                    p[j:j + len(w)] in HARMLESS_WORDS or p[j:j + len(w)] in MISLEADING_WORDS
+                    for w in (*HARMLESS_WORDS, *MISLEADING_WORDS) for j in range(max(0, i - len(w) + 1), i + 1)):
+                continue
+            out.append((k, i, ch, chars[ch], chars is MISLEADING))
     return out
 
 
-PLAIN = Voice()
+def typo(pieces: list[str], voice: Voice, rng: random.Random) -> list[str]:
+    """最多打错一处（像拼音输入法选错同音词）。改不改看错得要不要紧和这个人勤不勤奋：
+    会误会的多半补一条改过来，不要紧的多半懒得改；越勤奋错得越少、改得越多。"""
+    care = (voice.grit - 5) / 5  # -0.8 … 1.0
+    if rng.random() >= TYPO_P * (1 - 0.75 * care if care > 0 else 1 - 1.5 * care):
+        return pieces
+    spots = _spots(pieces)
+    if not spots:
+        return pieces
+    k, i, right, wrong, bad = rng.choice(spots)
+    p = pieces[k]
+    out = [*pieces[:k], p[:i] + wrong + p[i + len(right):], *pieces[k + 1:]]
+    fix = (FIX_MISLEADING + 0.1 * care) if bad else (FIX_HARMLESS + 0.35 * max(care, 0) - 0.1 * max(-care, 0))
+    if rng.random() < fix:
+        form = rng.choices([f for f, _ in FIXES], weights=[w for _, w in FIXES])[0]
+        out.insert(k + 1, form.format(right))
+    return out
 
 
-def humanize(text: str, voice: Voice = PLAIN, rng: random.Random | None = None) -> str:
+DEFAULT_VOICE = Voice()
+
+
+def humanize(text: str, voice: Voice = DEFAULT_VOICE, rng: random.Random | None = None, typos: bool = True,
+             occasion: Occasion = CHAT) -> str:
     """加工一段闲聊回答，空一行分开每条消息。结构化的内容、长文原样返回。"""
     rng = rng or random.Random()
     text = text.strip()
     if STICKER_MARK in text:  # 表情包前后各自加工，位置不动
-        parts = [humanize(p, voice, rng) for p in text.split(STICKER_MARK)]
+        parts = [humanize(p, voice, rng, typos, occasion) for p in text.split(STICKER_MARK)]
         return f"\n\n{STICKER_MARK}\n\n".join(parts).strip()
     if not text or structured(text):
         return text
@@ -264,6 +307,8 @@ def humanize(text: str, voice: Voice = PLAIN, rng: random.Random | None = None) 
         quotes.append(m.group(0))
         return f"\x00{len(quotes) - 1}\x00"
     text = "\n\n".join(_QUOTE.sub(hold, part) if part.startswith(">") else part for part in text.split("\n\n"))
-    pieces = [casual(p, voice) for p in split(text, voice, rng)]
-    pieces = typo([p for p in pieces if p], voice, rng)
+    pieces = [casual(p, voice) for p in (split(text, voice, rng) if occasion.split else [text])]
+    pieces = [p for p in pieces if p]
+    if typos and occasion.typos:
+        pieces = typo(pieces, voice, rng)
     return re.sub("\x00(\\d+)\x00", lambda m: quotes[int(m.group(1))], "\n\n".join(pieces))

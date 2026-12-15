@@ -3,8 +3,8 @@ import re
 
 import pytest
 
-from cyber_worker.engine import humanize as hz
-from cyber_worker.engine.humanize import MAX_BY_TALK, Voice, humanize
+from cyber_worker.engine.voice import humanize as hz
+from cyber_worker.engine.voice.humanize import MAX_BY_TALK, Voice, humanize
 
 CHAT = "可以，我记得那边周末人超多。我们早点出发吧，七点前到就行！你带水了吗？"
 
@@ -15,8 +15,7 @@ def bare(text: str) -> str:
 
 @pytest.fixture
 def no_typos(monkeypatch):
-    monkeypatch.setattr(hz, "HARMLESS_P", 0)
-    monkeypatch.setattr(hz, "MISLEADING_P", 0)
+    monkeypatch.setattr(hz, "TYPO_P", 0)
 
 
 @pytest.mark.parametrize("text", [
@@ -54,19 +53,40 @@ def test_numbers_links_and_quotes_untouched(no_typos):
             assert must in got
 
 
-def test_misleading_typo_is_corrected_with_just_that_char(monkeypatch):
-    monkeypatch.setattr(hz, "MISLEADING_P", 1)
-    got = humanize("我打算明天去买菜做饭", Voice(5, 5), random.Random(0)).split("\n\n")
-    k = next(i for i, p in enumerate(got) if "卖" in p)
-    assert got[k + 1] == "买"
+def test_misleading_typo_is_usually_corrected_right_after(monkeypatch):
+    monkeypatch.setattr(hz, "TYPO_P", 1)
+    fixed = left = 0
+    for seed in range(200):
+        got = humanize("我打算明天去买菜做饭", Voice(5, 5), random.Random(seed)).split("\n\n")
+        k = next((i for i, p in enumerate(got) if "卖" in p), None)
+        if k is None:
+            continue
+        if k + 1 < len(got) and "买" in got[k + 1] and len(bare(got[k + 1])) <= 4:
+            fixed += 1
+        else:
+            left += 1
+    assert fixed > left * 3 and left > 0  # 多半改，偶尔没改
 
 
-def test_harmless_typo_is_left_alone(monkeypatch):
-    monkeypatch.setattr(hz, "HARMLESS_P", 1)
-    monkeypatch.setattr(hz, "MISLEADING_P", 0)
-    got = humanize("我们明天在公园见面", Voice(1, 5), random.Random(0)).split("\n\n")
-    assert "".join(got).count("再") == 1
-    assert all(len(bare(p)) > 1 for p in got)  # 没有补发
+def test_harmless_typo_is_usually_left_alone(monkeypatch):
+    monkeypatch.setattr(hz, "TYPO_P", 1)
+    fixed = left = 0
+    for seed in range(200):
+        got = humanize("我们明天在公园见面", Voice(1, 5), random.Random(seed)).split("\n\n")
+        if "".join(got).count("再") != 1:
+            continue
+        if any(len(bare(p)) <= 3 and "在" in p for p in got):
+            fixed += 1
+        else:
+            left += 1
+    assert left > fixed * 2
+
+
+def test_typos_are_common_enough_to_notice():
+    n = sum(humanize("我觉得应该没问题，到时候联系你，我们一起出发", Voice(5, 5, 5), random.Random(seed))
+            != humanize("我觉得应该没问题，到时候联系你，我们一起出发", Voice(5, 5, 5), random.Random(seed), typos=False)
+            for seed in range(400))
+    assert 0.12 < n / 400 < 0.3
 
 
 def test_a_quote_stays_on_top_of_the_reply_it_belongs_to(no_typos):
@@ -77,8 +97,7 @@ def test_a_quote_stays_on_top_of_the_reply_it_belongs_to(no_typos):
 
 
 def test_no_typo_inside_common_words(monkeypatch):
-    monkeypatch.setattr(hz, "HARMLESS_P", 1)
-    monkeypatch.setattr(hz, "MISLEADING_P", 0)
+    monkeypatch.setattr(hz, "TYPO_P", 1)
     for seed in range(100):
         got = humanize("现在可以正在弄", Voice(1, 5), random.Random(seed))
         assert "现再" not in got and "正再" not in got
@@ -95,12 +114,20 @@ def test_punctuation_is_a_fixed_habit(voice, want):
     assert hz.casual("真的吗？太好了！", voice) == "真的吗？太好了！"  # 问号、感叹号照留
 
 
-def test_diligent_people_leave_no_typos(monkeypatch):
-    monkeypatch.setattr(hz, "HARMLESS_P", 1)
-    monkeypatch.setattr(hz, "MISLEADING_P", 1)
-    for seed in range(50):
-        got = humanize("我们明天在公园见面然后去买菜", Voice(talk=5, grit=8), random.Random(seed))
-        assert "再" not in got and "卖" not in got
+def test_diligent_people_slip_less_and_fix_more():
+    text = "我们明天在公园见面然后去买菜，到时候联系你"
+
+    def rate(grit):
+        slips = fixes = 0
+        for seed in range(600):
+            got = humanize(text, Voice(talk=5, grit=grit), random.Random(seed)).split("\n\n")
+            plain = humanize(text, Voice(talk=5, grit=grit), random.Random(seed), typos=False).split("\n\n")
+            if got != plain:
+                slips += 1
+                fixes += len(got) > len(plain)
+        return slips, fixes / max(slips, 1)
+    (lazy_slips, lazy_fix), (neat_slips, neat_fix) = rate(2), rate(9)
+    assert lazy_slips > neat_slips * 2 and neat_fix > lazy_fix
 
 
 def test_sticker_mark_stays_where_the_model_put_it(no_typos):
@@ -153,3 +180,15 @@ def test_list_items_keep_their_own_lines():
     got = say("最近下的这几个：\n- 健身房练臀的日常\n- 用强化学习训练AI玩游戏\n1. 第一个\n2、第二个\n\n挺杂的。")
     assert got == "最近下的这几个：\n- 健身房练臀的日常\n- 用强化学习训练AI玩游戏\n1. 第一个\n2、第二个\n\n挺杂的。"
     assert say("一句话写到一半\n接着写完") == "一句话写到一半 接着写完"   # 不是清单的折行照旧接起来
+
+
+def test_a_word_inside_a_longer_word_is_not_swapped(monkeypatch):
+    monkeypatch.setattr(hz, "TYPO_P", 1)
+    for seed in range(200):
+        assert "时侯" not in humanize("到时候再说", Voice(5, 5, 5), random.Random(seed))
+
+
+def test_plain_drops_layout_marks_for_chat_apps():
+    from cyber_worker.engine.voice.humanize import plain
+    text = "## 分析\n**重点**在这\n> [!WARNING] 别太急\n```\nls\n```"
+    assert plain(text) == "分析\n重点在这\n注意：别太急\nls\n"

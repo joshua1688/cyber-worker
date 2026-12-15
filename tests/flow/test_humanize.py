@@ -31,13 +31,28 @@ def test_move_lands_on_target_even_with_overshoot():
     assert io.pos == (800, 600)
 
 
-def test_click_jitter_is_small():
+def test_click_lands_near_but_not_always_on_the_same_point():
     rng = random.Random(1)
-    for _ in range(20):
+    spots = set()
+    for _ in range(50):
         io = FakeIO()
-        mouse.click(io, (300, 200), "left", rng, no_sleep, jitter=1.0)
+        mouse.click(io, (300, 200), "left", rng, no_sleep)
         (_, (x, y), _), = io.calls
-        assert abs(x - 300) <= 1 and abs(y - 200) <= 1
+        assert abs(x - 300) <= mouse.NEAR_MAX and abs(y - 200) <= mouse.NEAR_MAX
+        spots.add((round(x), round(y)))
+    assert len(spots) > 10
+
+
+def test_click_on_a_known_target_spreads_inside_it():
+    rng = random.Random(2)
+    xs = []
+    for _ in range(300):
+        io = FakeIO()
+        mouse.click(io, (300, 200), "left", rng, no_sleep, size=(80, 30))
+        (_, (x, y), _), = io.calls
+        assert abs(x - 300) <= 80 * mouse.OFF_MAX and abs(y - 200) <= 30 * mouse.OFF_MAX
+        xs.append(x)
+    assert 4 < statistics.pstdev(xs) < 16  # 散开，但大多在中间
 
 
 def test_typing_intervals_are_lognormal_around_median():

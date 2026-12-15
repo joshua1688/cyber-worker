@@ -11,6 +11,8 @@ from pathlib import Path
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
+from cyber_worker.engine.voice import occasions
+from cyber_worker.engine.voice.rewrite import polish
 
 PROMPT = Path(__file__).parent.parent / "prompts" / "reply.md"
 CLAIMS_HUMAN = ("真人", "不是AI", "不是机器人", "是人", "活人")  # 被问是不是 AI：可以打岔，不能明说假话
@@ -36,6 +38,8 @@ class Item:
     who: str
     said: str
     before: tuple[str, ...] = ()  # 前面几句，只给理解这句话要用的
+    occasion: str = "chat"  # 在哪种场合回（engine/voice/occasions：chat 私聊、group 群聊、comment 评论……）
+    aim: str = ""  # 代聊定好的这一条要做什么（engine/wingman.aim）：有它就一定要写
 
 
 @dataclass(frozen=True)
@@ -63,7 +67,13 @@ def describe(p: Persona, item: Item, edits: tuple[Edit, ...] = ()) -> str:
         lines += [f"- 原来写「{e.draft}」，用户改成「{e.final}」" for e in edits]
     if item.before:
         lines.append("前面的话：" + " / ".join(item.before))
-    lines += [f"内容：{item.platform} · {item.where}，{item.who} 说「{item.said}」", "值不值得回？只回 JSON。"]
+    place = occasions.of(item.occasion)
+    lines += [f"内容：{item.platform} · {item.where}，{item.who} 说「{item.said}」",
+              f"这是{place.name}，写法：{place.rules}"]
+    if item.aim:  # 代聊：要不要回已经定了，照这一步的意思用自己的话写，不照抄
+        lines += [item.aim, "这一条要写（reply 写 true），照上面的意思、用用户的说话方式自己写。只回 JSON。"]
+    else:
+        lines.append("值不值得回？只回 JSON。")
     return "\n".join(lines)
 
 
@@ -86,7 +96,8 @@ def problem(raw: dict, p: Persona) -> str:
     return ""
 
 
-def draft(llm: LLM, p: Persona, item: Item, edits: tuple[Edit, ...] = (), *, retries: int = 1) -> Draft | None:
+def draft(llm: LLM, p: Persona, item: Item, edits: tuple[Edit, ...] = (), *, retries: int = 1,
+          deai: bool = True) -> Draft | None:
     """None = 没有结论，就当不回。"""
     if item.who in p.never_people:  # 名单上的人：内容不发给模型
         return NEVER
@@ -99,8 +110,11 @@ def draft(llm: LLM, p: Persona, item: Item, edits: tuple[Edit, ...] = (), *, ret
         why = problem(raw, p)
         if not why:
             yes = raw["reply"]
-            return Draft(yes, str(raw.get("why", "")), str(raw.get("text", "")).strip() if yes else "",
-                         str(raw.get("check", "")).strip() if yes else "")
+            text = str(raw.get("text", "")).strip() if yes else ""
+            if text and deai:  # 去 AI 腔；改完不合规矩（太长、提到 AI）就用原来的
+                better = polish(llm, text, occasions.of(item.occasion), said=item.said)
+                text = better if not problem({**raw, "text": better}, p) else text
+            return Draft(yes, str(raw.get("why", "")), text, str(raw.get("check", "")).strip() if yes else "")
         if attempt < retries:
             messages = [*messages, Message("user", f"这个回答不能用：{why}。重新回答，只回 JSON。")]
     return None

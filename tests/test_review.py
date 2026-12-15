@@ -12,10 +12,11 @@ class Assistant:
         self.said, self.run = [], None
         self.busy = False
 
-    def start(self, text):
+    def start(self, text, one_off=False):
         if self.busy:
             raise RuntimeError("忙")
         self.said.append(text)
+        self.one_off = one_off
         self.run = {"id": f"r{len(self.said)}", "status": "running"}
         return self.run["id"]
 
@@ -123,3 +124,16 @@ def test_sends_in_the_same_app_are_spaced_out():
     t[0] = 100.0
     gaps = [r.gap("练习地图") for _ in range(4)]  # 半小时里发得越多，隔得越久
     assert gaps[0] >= 8 and gaps[3] >= 8 + 3 * 4
+
+
+def test_posts_are_handed_over_as_one_off_tasks():
+    r, a = review()
+    post = r.add(app="微信", to="朋友圈", draft="今天去爬山了", meta={"occasion": "moments"})
+    r.approve(post, "今天去爬山了")
+    r.tick()
+    assert a.said and a.one_off  # 朋友圈每次内容不同：助手不存、不复用流程
+    r, a = review()
+    chat = r.add(app="微信", to="张三", draft="好的")
+    r.approve(chat, "好的")
+    r.tick()
+    assert a.said and not a.one_off

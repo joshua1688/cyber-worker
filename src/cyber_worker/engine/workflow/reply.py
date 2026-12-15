@@ -20,6 +20,7 @@ from cyber_worker.engine.tone.generator import Edit, Item, Persona
 log = logging.getLogger(__name__)
 MAX_PER_READ = 3
 BEFORE = 3  # 每条带前面几句，模型才看得懂在聊什么
+COACH_BEFORE = 8  # 代聊的人：多带几句，写的话才接得上
 SEEN_MAX = 500
 ME = ("我",)  # 读到的「我」说的：是用户自己
 NO_TEXT = ("[图片]", "[表情]")
@@ -36,8 +37,10 @@ class ReplyDrafter:
 
     def __init__(self, llm: Callable, persona: Callable[[], Persona], add: Callable[..., int],
                  edits: Callable[[], tuple[Edit, ...]] = tuple, program: Callable[[MonitorSpec], str] | None = None,
-                 draft: Callable = generator.draft) -> None:
+                 draft: Callable = generator.draft, coach: Callable | None = None) -> None:
+        """coach(llm, spec, piece, before) → (这一条要做什么, 给审核页的判断) 或 None：代聊的人来消息时先判断局面。"""
         self._llm, self._persona, self._add, self._edits = llm, persona, add, edits
+        self._coach = coach
         self._program = program or (lambda spec: spec.app)
         self._draft = draft
         self._seen: deque[tuple[str, str, str]] = deque(maxlen=SEEN_MAX)
@@ -54,14 +57,26 @@ class ReplyDrafter:
             persona, edits, added = self._persona(), self._edits(), []
             new = list(run.new)
             picked = [i for i, p in enumerate(new) if worth_a_look(p)][-MAX_PER_READ:]
+            # 这块画面里说话的不止一个人（我除外）：是群，按群聊的写法回
+            group = len({p.who for p in new if p.who and p.who not in ME}) > 1
             for i in picked:
                 p = new[i]
                 key = (spec.key, p.who or "", p.text.strip())
                 if key in self._seen:
                     continue
                 self._seen.append(key)
-                before = tuple(x.line() for x in new[max(0, i - BEFORE):i])
-                item = Item(platform=spec.app, where=spec.name, who=p.who or "", said=p.text.strip(), before=before)
+                coached = None
+                if self._coach and not group:
+                    try:
+                        coached = self._coach(llm, spec, p, tuple(x.line() for x in new[:i]))
+                    except LLMUnavailable as e:
+                        log.warning("代聊判断：%s", e)
+                        continue
+                    except Exception:  # 判断出错：这条照普通回复处理
+                        log.exception("代聊判断出错")
+                before = tuple(x.line() for x in new[max(0, i - (COACH_BEFORE if coached else BEFORE)):i])
+                item = Item(platform=spec.app, where=spec.name, who=p.who or "", said=p.text.strip(), before=before,
+                            occasion="group" if group else "chat", aim=coached[0] if coached else "")
                 try:
                     d = self._draft(llm, persona, item, edits)
                 except LLMUnavailable as e:  # 连不上：一句话，不打调用栈
@@ -73,6 +88,7 @@ class ReplyDrafter:
                 if d is None or not d.reply or not d.text:
                     continue
                 why = d.why + (f"（发之前核对：{d.check}）" if d.check else "")
+                extra = {"meta": coached[1]} if coached else {}
                 added.append(self._add(app=self._program(spec), to=f"{spec.name} · {p.who}", draft=d.text,
-                                       said=p.text.strip(), why=why, source="automation"))
+                                       said=p.text.strip(), why=why, source="automation", **extra))
             return added

@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-# 状态：pending 待审 → approved 通过（等着发）/ rejected 不发 → sending 正在发 → sent 已发 / failed 没发成
-STATUSES = ("pending", "approved", "rejected", "sending", "sent", "failed")
+# 状态：pending 待审 → approved 通过（等着发）/ rejected 不发 → sending 正在发 → sent 已发 / failed 没发成；
+# held = 代聊「先不回」想好的开头：先不给用户看，到点（meta.show_at）对方还没来找才变成待审
+STATUSES = ("held", "pending", "approved", "rejected", "sending", "sent", "failed")
 
 
 @dataclass
@@ -26,6 +27,8 @@ class ReviewItem:
     result: str = ""  # 发送结果说明
     decided_at: str = ""
     run_id: str = ""  # 去发的那次助手任务
+    meta: str = ""  # 代聊的判断（JSON：阶段、对方的信号、这一步打算干什么、先不回、等几分钟再发）
+    send_after: str = ""  # 用户点了确认后最早什么时候发（不秒回）；空 = 马上
 
     @property
     def edited(self) -> bool:
