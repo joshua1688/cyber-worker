@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <title>卡片 · 赛博打工人</title>
+  <script>
+    // 主题跟着工作室设置走（地址里带过来：后台网页不带浏览器存的东西）
+    const t = new URLSearchParams(location.search).get("theme");
+    if (t === "light" || t === "dark") {
+      document.documentElement.dataset.theme = t;
+      try { localStorage.setItem("cw.theme", t); } catch (e) { /* 存不了就只管这一页 */ }  // common.js 的 Theme 按它来
+    }
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="snap">
+  <!-- 卡片截图（推送机器人用）：一张助手卡片照助手窗口的样子画（同一个 showCard、同样宽），画好把位置报给后台网页外壳截图 -->
+  <div class="assist-body snap-body"></div>
+  <script src="/static/common.js"></script>
+  <script src="/static/quips.js"></script>
+  <script src="/static/growth.js"></script>
+  <script src="/static/move-sound.js"></script>
+  <script src="/static/greet.js"></script>
+  <script type="module" src="/static/snap.js"></script>
+</body>
+</html>

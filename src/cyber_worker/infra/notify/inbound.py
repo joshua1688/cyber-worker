@@ -21,15 +21,30 @@ def feishu(app_id: str, secret: str) -> None:
 
     def on_message(data) -> None:
         msg = data.event.message
-        if msg.message_type != "text":
-            return
         try:
-            text = json.loads(msg.content).get("text", "")
+            content = json.loads(msg.content)
         except ValueError:
             return
-        _say(text=text, target=msg.chat_id)
+        parent = {"parent": msg.parent_id, "root": getattr(msg, "root_id", "") or ""} if getattr(msg, "parent_id", "") else {}
+        parent["msg_id"] = msg.message_id  # 引用回复：父进程按编号取那条（root = 整串最开头那条）
+        if msg.message_type == "text":
+            _say(text=content.get("text", ""), target=msg.chat_id, **parent)
+        elif msg.message_type == "image" and content.get("image_key"):  # 图片：父进程拿 token 去下
+            _say(text="", target=msg.chat_id, images=[{"message_id": msg.message_id, "image_key": content["image_key"]}],
+                 **parent)
 
-    handler = lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(on_message).build()
+    def on_card(data):
+        """卡片上的按钮（回传交互）：按钮里存着的那句话当用户回的。"""
+        from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
+        ev = data.event
+        reply = str(((ev.action.value if ev and ev.action else None) or {}).get("reply", ""))
+        chat = ev.context.open_chat_id if ev and ev.context else ""
+        if reply:
+            _say(text=reply, target=chat or "")
+        return P2CardActionTriggerResponse({"toast": {"type": "success", "content": f"收到：{reply}" if reply else "收到"}})
+
+    handler = (lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(on_message)
+               .register_p2_card_action_trigger(on_card).build())
     client = lark.ws.Client(app_id, secret, event_handler=handler, log_level=lark.LogLevel.ERROR)
     _say(state="connected")
     client.start()
@@ -42,13 +57,27 @@ def dingtalk(client_id: str, secret: str) -> None:
         async def process(self, callback):
             msg = dingtalk_stream.ChatbotMessage.from_dict(callback.data)
             text = (msg.text.content if msg.text else "") or ""
-            _say(text=text.strip(), target=msg.sender_staff_id or "")
+            images = []
+            if callback.data.get("msgtype") == "picture":  # 图片：父进程用 downloadCode 换地址再下
+                code = (callback.data.get("content") or {}).get("downloadCode", "")
+                images = [{"download_code": code}] if code else []
+            _say(text=text.strip(), target=msg.sender_staff_id or "", images=images, **ding_quote(callback.data))
             return dingtalk_stream.AckMessage.STATUS_OK, "OK"
 
     client = dingtalk_stream.DingTalkStreamClient(dingtalk_stream.Credential(client_id, secret))
     client.register_callback_handler(dingtalk_stream.ChatbotMessage.TOPIC, Handler())
     _say(state="connected")
     client.start_forever()
+
+
+def ding_quote(data: dict) -> dict:
+    """钉钉引用回复：text.repliedMsg 里是被引用的那条（字在 content.text）；没有就空。"""
+    replied = ((data.get("text") or {}) if isinstance(data.get("text"), dict) else {}).get("repliedMsg") or {}
+    content = replied.get("content")
+    text = str(content.get("text") or "") if isinstance(content, dict) else str(content or "")
+    if not text and replied.get("msgType") == "picture":
+        text = "[图片]"
+    return {"quote": text} if text else {}
 
 
 def plain_error(kind: str, err: Exception) -> str:

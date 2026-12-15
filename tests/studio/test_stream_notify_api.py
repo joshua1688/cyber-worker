@@ -121,6 +121,12 @@ def test_add_manage_delete_webhook_bot(env, sink):
     r = c.patch(f"/api/notify/{bot['id']}", json={"events": ["done"]}).json()
     assert r["events"] == ["done"]
     assert c.post(f"/api/notify/{bot['id']}/test").status_code == 200
+    r = c.post("/api/commands/run", json={"id": "push.delete", "args": {"bot": bot["id"]}}).json()
+    assert r["data"]["bots"] == [] and "notify.n1" not in (tmp / "config.toml").read_text()
+    c.post("/api/commands/run", json={"id": "action.undo", "args": {"id": r["undo"]}})  # 删错了：撤销
+    back = c.get("/api/notify").json()["bots"]
+    assert [b["id"] for b in back] == [bot["id"]] and back[0]["events"] == ["done"]
+    assert "NOTIFY_N1_URL" in (tmp / ".env").read_text()
     r = c.delete(f"/api/notify/{bot['id']}").json()
     assert r["bots"] == [] and "notify.n1" not in (tmp / "config.toml").read_text()
     assert c.post("/api/notify", json={"platform": "webhook", "values": {"url": ""}}).status_code == 400
@@ -135,8 +141,8 @@ class _Chan:
     def send(self, notice):
         self.sent.append(notice)
 
-    def reply(self, target, text):
-        self.replies.append((target, text))
+    def reply(self, target, notice):
+        self.replies.append((target, notice.whole))
 
     def start(self, on_message):
         pass
@@ -161,7 +167,9 @@ def test_notifier_routes_inbound_and_replies_to_origin():
     ch = _Chan()
     n.put(Bot("b", "飞书", ch, {"done", "review"}))
     n.heard("b", Inbound("帮我查天气", "chat1"))
-    assert said == ["帮我查天气"] and _wait(lambda: ch.replies and ch.replies[-1][0] == "chat1")
+    assert said == ["帮我查天气"]
+    n.event("working", {"run_id": "r1", "title": "查天气"})  # 真要动手：才回「开始做」
+    assert _wait(lambda: ("chat1", "开始做：查天气") in ch.replies)
     n.event("end", {"run_id": "r1", "task": True, "status": "done", "title": "查天气", "text": "晴"})
     assert _wait(lambda: ("chat1", "晴") in ch.replies)
     assert not ch.sent  # 派活的会话已经回了结果，不再重复推一条「做完了」

@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from cyber_worker.studio.commands import Done, command, route
 
-FEATURE = {"type": "string", "enum": ["video", "see", "look", "stickers"],
-           "enumNames": ["视频分析", "以图搜图", "文字搜图", "聊天发表情包"]}  # routes/models.FEATURES
+FEATURE = {"type": "string", "enum": ["video", "speech", "whole", "see", "look", "stickers", "mobile"],
+           "enumNames": ["视频分析", "语音识别", "认整体", "以图搜图", "文字搜图", "发表情包", "移动设备"]}
+# 和 routes/models.FEATURES 一一对应
 
 
 def _feature(a: dict):
@@ -25,8 +26,8 @@ def model_stop(ctx, a: dict) -> Done:
     return Done([], "停下了", data=route(models.cancel, fid, ctx.request) or {})
 
 
-@command("model.delete", "删掉下载好的功能组件（随时能再下回来）", params={"properties": {"feature": FEATURE},
-                                                                    "required": ["feature"]})
+@command("model.delete", "删掉下载好的功能组件（随时能再下回来）",
+         params={"properties": {"feature": FEATURE}, "required": ["feature"]})
 def model_delete(ctx, a: dict) -> Done:
     models, fid = _feature(a)
     return Done([], "删掉了", data=route(models.remove, fid, ctx.request) or {})
@@ -41,8 +42,8 @@ def parse_save(ctx, a: dict) -> Done:
 
 
 @command("llm.set", "改模型服务：服务商、地址、模型（设置 › 模型服务）", risk="change", params={"properties": {
-    "provider": {"type": "string",
-                 "description": "ollama / llamacpp / vllm / deepseek / qwen / kimi / openai / claude / gemini / custom"},
+    "provider": {"type": "string", "description": "claude_sub / chatgpt_sub（订阅）/ ollama / llamacpp / vllm / "
+                                                   "deepseek / qwen / kimi / openai / claude / gemini / custom"},
     "base_url": {"type": "string", "description": "API 地址"},
     "model": {"type": "string", "description": "用哪个模型"}}})
 def llm_set(ctx, a: dict) -> Done:
@@ -52,6 +53,19 @@ def llm_set(ctx, a: dict) -> Done:
         raise ValueError("provider、base_url、model 至少写一个")
     got = route(llm.update, llm.LLMPatch(**body), ctx.request)
     return Done([], "模型服务改好了", data=got)
+
+
+@command("llm.login", "登录选中的那家订阅（设置 › 模型服务；会打开浏览器，用户在浏览器里登）")
+def llm_login(ctx, a: dict) -> Done:
+    from cyber_worker.studio.routes import llm
+    route(llm.login, ctx.request)
+    return Done([], "浏览器里登好就能用了")
+
+
+@command("llm.logout", "退出选中的那家订阅（这台电脑上它的官方程序也一起退出）", risk="change")
+def llm_logout(ctx, a: dict) -> Done:
+    from cyber_worker.studio.routes import llm
+    return Done([], "退出登录了", data=route(llm.logout, ctx.request))
 
 
 @command("stream.set", "改直播设置：平台、推流地址、清晰度（设置 › 录像与直播 › 直播）", params={"properties": {
@@ -96,4 +110,32 @@ def push_set(ctx, a: dict) -> Done:
 @command("push.delete", "删掉一个推送", risk="delete", params={"properties": {"bot": BOT}, "required": ["bot"]})
 def push_delete(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import notify
-    return Done([], "删掉了", data=route(notify.delete, a["bot"], ctx.request) or {})
+    sec, secrets = route(notify.kept, ctx.st, a["bot"])
+    got = route(notify.delete, a["bot"], ctx.request) or {}
+    return Done([{"label": "删掉推送", "before": str(sec.get("name", "")), "after": ""}], "删掉了",
+                lambda: notify.put_back(ctx.st, a["bot"], sec, secrets), data=got)
+
+
+@command("update.check", "检查有没有新版本（设置 › 关于；看 GitHub 上最新的发布）")
+def update_check(ctx, a: dict) -> Done:
+    from cyber_worker.studio import updates
+    from cyber_worker.studio.routes import settings
+    try:
+        found = updates.latest(settings.version_now())
+    except updates.UpdateUnavailable as e:
+        return Done([], str(e))
+    ctx.st.update = found.as_dict() if found else None
+    data = settings.publish(ctx.st)
+    return Done([], f"有新版本 {found.version}" if found else "已是最新版本", data=data)
+
+
+@command("update.install", "下载新版本的安装包并打开（设置 › 关于）", risk="change")
+def update_install(ctx, a: dict) -> Done:
+    from cyber_worker.flow.media.captures import downloads_dir
+    from cyber_worker.studio import updates
+    release = getattr(ctx.st, "update", None)
+    if not release:
+        return Done([], "已是最新版本")
+    hub = ctx.st.hub
+    updates.install(release, downloads_dir(), lambda say: hub.publish({"type": "update_note", "text": say}))
+    return Done([], "开始下载新版本，下好会自己打开")
