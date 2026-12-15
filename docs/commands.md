@@ -65,7 +65,7 @@
 ## 现状（2026-12-03 做完）
 
 - 命令都在 `studio/commands/<领域>.py`：assistant、editor、flow（含审计）、live、memory、monitor、nav、persona、
-  recording、review、schedule、services（功能组件、解析服务、模型服务、直播设置、推送）、setting、video。
+  recording、review、schedule、screen（黑屏 / 亮回来）、services（功能组件、解析服务、模型服务、直播设置、推送）、setting、video。
   `studio/actions.py` 只剩注册表外壳（`Registry`：查清单、执行、合并卡片、撤销）。
 - `@command(id, title, risk=, params=, scope=, when=, instant=, page=, agent=)`；页面命令用
   `page_command(id, title, page=…)`，做法写在页面的 `Commands.on(id, …)` 里，后台经 `bridge.PageBridge` 发给页面、
