@@ -31,3 +31,10 @@ packaging/slim/dist/
 # 应用宝安卓安装包（52 MB、腾讯的安装包）：不进 git，跟发布的安装包一起发；没有时程序去「下载」文件夹按 MD5 找
 src/cyber_worker/infra/android/bundled/*.apk
 packaging/resources/dist/
+
+# 安卓 App 的打包产物（签名钥匙在仓库外面）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/

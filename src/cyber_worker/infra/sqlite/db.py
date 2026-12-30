@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -10,7 +11,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id        TEXT NOT NULL,
     at            TEXT NOT NULL,
-    flow          TEXT NOT NULL,
+    workflow          TEXT NOT NULL,
     step_id       TEXT NOT NULL,
     action        TEXT NOT NULL,
     status        TEXT NOT NULL,
@@ -21,7 +22,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     suspicious    INTEGER NOT NULL,
     detail        TEXT NOT NULL DEFAULT '',
     reviewed      INTEGER NOT NULL DEFAULT 0,
-    platform      TEXT
+    platform      TEXT,
+    label         TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS audit_log_run ON audit_log (run_id);
 CREATE TABLE IF NOT EXISTS monitor_runs (
@@ -47,7 +49,7 @@ CREATE TABLE IF NOT EXISTS review_queue (
     draft       TEXT NOT NULL,
     said        TEXT NOT NULL DEFAULT '',
     why         TEXT NOT NULL DEFAULT '',
-    flow        TEXT NOT NULL DEFAULT '',
+    workflow        TEXT NOT NULL DEFAULT '',
     status      TEXT NOT NULL DEFAULT 'pending',
     final       TEXT NOT NULL DEFAULT '',
     reason      TEXT NOT NULL DEFAULT '',
@@ -103,6 +105,22 @@ CREATE TABLE IF NOT EXISTS chat_messages (  -- 消息账：聊天软件里收发
     at       REAL NOT NULL,
     PRIMARY KEY (bot, chat, msg_id)
 );
+CREATE TABLE IF NOT EXISTS transcript (  -- 聊天记录：助手窗里的每一条
+    id      TEXT PRIMARY KEY,
+    at      REAL NOT NULL,             -- 什么时候说的（epoch 秒）
+    data    TEXT NOT NULL,             -- JSON
+    cleared INTEGER NOT NULL DEFAULT 0 -- 清空了、还能撤销
+);
+CREATE INDEX IF NOT EXISTS transcript_at ON transcript (cleared, at, id);
+CREATE TABLE IF NOT EXISTS transcript_state (  -- 模型记得的最近几轮、正在做的事
+    key  TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS checkpoints (  -- 正在做的事做到哪了：重启后接着做，做完就删
+    run_id TEXT PRIMARY KEY,
+    at     REAL NOT NULL,              -- 什么时候存的（epoch 秒）
+    data   TEXT NOT NULL               -- JSON
+);
 CREATE TABLE IF NOT EXISTS monitor_state (
     key   TEXT PRIMARY KEY,
     tail  TEXT                       -- 读到哪了（最后几段，JSON）；NULL = 下次只记下现在的
@@ -122,18 +140,38 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _rename_saved_keys(conn: sqlite3.Connection) -> None:
+    """改名以前存下的 JSON：聊天记录里的 flow_id，人格里「建过工作流」的一次性加分（不改名会再发一次）。"""
+    with conn:
+        conn.execute("""UPDATE transcript SET data = replace(data, '"flow_id": "', '"workflow_id": "')
+                        WHERE data LIKE '%"flow_id": "%'""")
+        for table in ("records", "records_history"):  # 历史版本也换：恢复旧版本时不会再发一次
+            for rowid, raw in conn.execute(f"SELECT rowid, data FROM {table} WHERE kind = 'persona'").fetchall():
+                data = json.loads(raw)
+                people = data if isinstance(data, list) else [data]  # 可以有好几个人格
+                old = [p["tasks"] for p in people if isinstance(p, dict) and "flow" in (p.get("tasks") or {})]
+                for tasks in old:
+                    tasks["workflow"] = tasks.pop("flow")
+                if old:
+                    conn.execute(f"UPDATE {table} SET data = ? WHERE rowid = ?", (json.dumps(data, ensure_ascii=False), rowid))
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """旧库补上后来加的列（CREATE TABLE IF NOT EXISTS 不会改已有的表）。"""
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(audit_log)")}
-    if "script" in cols and "flow" not in cols:  # 「宏 / 脚本」改叫「流程」以前的库：列名跟着改
+    old = next((c for c in ("flow", "script") if c in cols), "")
+    if old and "workflow" not in cols:  # 改名以前的库：叫「流程」时列名是 flow，更早叫「宏」时是 script
         with conn:
-            conn.execute("ALTER TABLE audit_log RENAME COLUMN script TO flow")
+            conn.execute(f"ALTER TABLE audit_log RENAME COLUMN {old} TO workflow")
     if "app" in cols and "platform" not in cols:  # 这一列起初叫 app，和 Window.app（程序名）撞名
         with conn:
             conn.execute("ALTER TABLE audit_log RENAME COLUMN app TO platform")
-    elif "platform" not in cols:  # 以前只记流程名，不知道是哪个平台的：旧记录留空，显示时按流程名去找
+    elif "platform" not in cols:  # 以前只记工作流名，不知道是哪个平台的：旧记录留空，显示时按工作流名去找
         with conn:
             conn.execute("ALTER TABLE audit_log ADD COLUMN platform TEXT")
+    if "label" not in cols:  # 每一步做什么：以前没记，显示时按动作说个大概
+        with conn:
+            conn.execute("ALTER TABLE audit_log ADD COLUMN label TEXT NOT NULL DEFAULT ''")
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(schedules)")}
     for col, ddl in (("days", "TEXT NOT NULL DEFAULT ''"), ("monthday", "INTEGER NOT NULL DEFAULT 0"),
                      ("once", "TEXT NOT NULL DEFAULT ''"), ("between", "TEXT NOT NULL DEFAULT ''")):
@@ -141,6 +179,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
             with conn:
                 conn.execute(f'ALTER TABLE schedules ADD COLUMN "{col}" {ddl}')
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(review_queue)")}
+    if "flow" in cols:  # 改名以前叫 flow
+        with conn:
+            conn.execute("ALTER TABLE review_queue RENAME COLUMN flow TO workflow")
+    _rename_saved_keys(conn)
     for col in ("meta", "send_after"):
         if col not in cols:  # 代聊加的：判断（阶段、信号、这一步）和最早什么时候发
             with conn:

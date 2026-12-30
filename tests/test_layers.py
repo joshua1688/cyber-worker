@@ -1,6 +1,6 @@
 """分层守门（import-linter 那类契约）：内层不依赖外层。
 
-engine 只依赖 engine（外部能力都走 engine/ports）；flow 不依赖 studio / adapters / infra / game；
+engine 只依赖 engine（外部能力都走 engine/ports）；automation 不依赖 studio / adapters / infra / game；
 infra、adapters 不依赖 studio。子进程的启动入口自己接线（composition root），可以用 infra。
 """
 
@@ -10,17 +10,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "src" / "cyber_worker"
 
 FORBIDDEN = {
-    "engine": {"flow", "studio", "adapters", "infra", "game", "bootstrap", "cli", "config"},
-    "flow": {"studio", "adapters", "infra", "game", "bootstrap", "cli"},
+    "engine": {"automation", "studio", "adapters", "infra", "game", "bootstrap", "cli", "config"},
+    "automation": {"studio", "adapters", "infra", "game", "bootstrap", "cli"},
     "infra": {"studio", "adapters", "game", "bootstrap", "cli"},
     "adapters": {"studio", "game", "bootstrap", "cli"},
 }
 
 ENTRY_POINTS = {  # 子进程入口（python -m …）：这个进程自己的接线点
-    "flow/media/video_brief.py",
-    "flow/media/auto_edit/__main__.py",
-    "flow/media/split_video.py",
-    "flow/media/video_fetch.py",
+    "automation/media/video_brief.py",
+    "automation/media/auto_edit/__main__.py",
+    "automation/media/split_video.py",
+    "automation/media/video_fetch.py",
 }
 
 

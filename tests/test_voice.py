@@ -150,3 +150,32 @@ def test_posts_flag_stacked_hype_and_talking_to_readers_but_not_one_casual_word(
     assert "广告腔" not in kinds("走完腿酸，但风景绝了", post)
     assert "喊话读者" in kinds("如果你最近剧荒，真的可以冲", post)
     assert "喊话读者" in kinds("适合喜欢安静、想放空的人", post)
+
+
+def test_a_serious_tone_is_reported_and_carries_no_sticker():
+    from cyber_worker.engine.chat import quick_chat, style_block
+    assert "闺蜜" in style_block("话不多") and "认真" in style_block("话不多")
+
+    class LLM:
+        model = "m"
+
+        def chat(self, messages, **kw):
+            return json.dumps({"route": "chat", "tone": "认真", "act": "关心", "answer": "先打 96110，把转账冻住。",
+                               "sticker": {"face": "哭", "text": "", "where": "结尾"}}, ensure_ascii=False)
+    tones: list[str] = []
+    looked = []
+    got = quick_chat(LLM(), "被人骗了三千", tones=tones, stickers=lambda t: looked.append(t) or [])
+    assert tones == ["认真"] and str(got).startswith("先打 96110") and not looked
+
+
+def test_a_lone_dash_in_a_table_cell_is_not_a_tell():
+    from cyber_worker.engine.voice.tells import find
+    assert not any(t.kind == "破折号" for t in find("| 苏宁 | — |\n| 京东 | —— |"))
+    assert any(t.kind == "破折号" for t in find("这件事——说白了——就是贵"))
+
+
+def test_a_law_article_from_memory_counts_as_an_unread_source():
+    from cyber_worker.engine.voice.deliverable import unread_sources
+    said = "依据是《消费者权益保护法》第二十四条，质量问题能退。"
+    assert unread_sources(said, ["羽绒服掉毛"]) and not unread_sources(said, ["《消费者权益保护法》第二十四条：……"])
+    assert not unread_sources("合同第三条对你不利，按《民法典》可以谈。", [])

@@ -30,8 +30,8 @@ def test_answers_keep_plain_words_and_lose_only_what_is_clearly_internal():
 
 
 def test_a_run_snapshot_shows_cleaned_steps():
-    from cyber_worker.flow.agent.state import Step
-    from cyber_worker.flow.live import Run
+    from cyber_worker.automation.agent.state import Step
+    from cyber_worker.automation.live import Run
     run = Run("r1", "拖苹果")
     run.steps.append(Step("拖动「[图片，没写名字：要知道是什么得放大看]」", "从苹果(e290)拖过去"))
     st = run.snapshot()["steps"][0]
@@ -63,3 +63,16 @@ def test_capture_file_names_never_reach_the_user():
     assert for_user("和上次那张（1344188afc5a0d27.jpg）内容基本一样", strict=False) == "和上次那张内容基本一样"
     assert for_user("截图编号 2026-12-11/9aedaf8c426493e7.jpg", strict=False) == ""
     assert for_user("文件 report.jpg 在桌面", strict=False) == "文件 report.jpg 在桌面"
+
+
+def test_advice_for_the_model_never_reaches_the_user():
+    """失败原因里写给模型的半句（换个叫法再试、去问用户）：模型照看，页面、通知上去掉，事实那半句留着。"""
+    from cyber_worker.engine import fuzzy
+    from cyber_worker.engine.shown import for_user, to_model
+    for fact, advice in (("这台电脑上没找到「记事簿」这个程序。", "换它的英文名再试一次，还没有再告诉用户"),
+                         ("记事本开着，但没有看得见的窗口（可能最小化了）", "告诉用户先把它打开"),
+                         ("还不能自己操作选文件的窗口", "用 ask_user 请用户选好")):
+        for strict in (True, False):
+            assert for_user(fact + to_model(advice), strict=strict) == fact
+    near = fuzzy.hint("记事簿", fuzzy.rank("记事簿", ["记事本", "日历"]))
+    assert "记事本" in for_user(near) and "ask_user" not in for_user(near) and "告诉用户" not in for_user(near)

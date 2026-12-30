@@ -20,12 +20,12 @@ MAX_TOKENS = 256
 BATCH = 32
 
 
-def _cjk(cp: int) -> bool:
+def is_cjk(cp: int) -> bool:
     return (0x4E00 <= cp <= 0x9FFF or 0x3400 <= cp <= 0x4DBF or 0x20000 <= cp <= 0x2A6DF or 0x2A700 <= cp <= 0x2B73F
             or 0x2B740 <= cp <= 0x2B81F or 0x2B820 <= cp <= 0x2CEAF or 0xF900 <= cp <= 0xFAFF or 0x2F800 <= cp <= 0x2FA1F)
 
 
-def _punct(ch: str) -> bool:
+def is_punct(ch: str) -> bool:
     cp = ord(ch)
     if 33 <= cp <= 47 or 58 <= cp <= 64 or 91 <= cp <= 96 or 123 <= cp <= 126:
         return True
@@ -54,7 +54,7 @@ class WordPiece:
                 if word:
                     out.append(word)
                 word = ""
-            elif _cjk(cp) or _punct(ch):
+            elif is_cjk(cp) or is_punct(ch):
                 if word:
                     out.append(word)
                 out.append(ch)
@@ -105,6 +105,7 @@ class Bge:
                     import onnxruntime as ort
                 except ImportError as e:
                     raise EmbedUnavailable("缺少 onnxruntime，运行 uv sync") from e
+                ort.disable_telemetry_events()  # 不往外传使用统计
                 self._tok = WordPiece(json.loads((self.dir / "tokenizer.json").read_text(encoding="utf-8")))
                 self._sess = ort.InferenceSession(str(self.dir / FILES[1]), providers=["CPUExecutionProvider"])
                 self._inputs = {i.name for i in self._sess.get_inputs()}

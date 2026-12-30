@@ -3,13 +3,13 @@ import time
 
 import pytest
 
+from cyber_worker.automation.agent.notice_cards import body_of
+from cyber_worker.automation.agent.tools import attach
 from cyber_worker.engine import planner
 from cyber_worker.engine.notify import Bot, Notifier
 from cyber_worker.engine.planner.prompt import describe
 from cyber_worker.engine.planner.situation import Rejected
 from cyber_worker.engine.ports.notify import Inbound, Notice
-from cyber_worker.flow.agent.notice_cards import body_of
-from cyber_worker.flow.agent.tools import attach
 from cyber_worker.infra.notify import telegram
 from cyber_worker.infra.notify.render import TELEGRAM, sequence
 

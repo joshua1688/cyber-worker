@@ -91,7 +91,7 @@ def test_telegram_reply_reports_message_ids(monkeypatch):
 
 
 def test_recall_describes_a_task():
-    from cyber_worker.flow.agent.recall import describe
+    from cyber_worker.automation.agent.recall import describe
     got = describe({"objective": "下载第 3 集", "status": "failed", "error": "网页打不开",
                     "steps": [{"name": "打开网页", "failed": True}]})
     assert got == "目标「下载第 3 集」，没做成，原因：网页打不开，最后几步：打开网页（没成）"
@@ -106,3 +106,10 @@ def test_discord_fetches_earlier_layers(monkeypatch):
     monkeypatch.setattr(bot, "_api", lambda method, path, body=None: msgs[path.rsplit("/", 1)[-1]])
     ref = {"id": "3", "content": "再试", "author": {"id": "u"}, "message_reference": {"message_id": "2"}}
     assert bot._earlier(ref) == (("user", "做事情"), ("bot", "没做成"))
+
+
+def test_a_quoted_line_is_left_out_of_the_goal_and_the_recording_title():
+    from cyber_worker.automation.agent.capture import record_title
+    from cyber_worker.automation.agent.state import fallback_objective
+    said = "（引用助手说的：「周六晴，18 到 25 度」）那改成周六去"
+    assert fallback_objective(said) == "那改成周六去" == record_title(said)

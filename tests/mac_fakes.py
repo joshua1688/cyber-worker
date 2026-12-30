@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-from cyber_worker.flow.io import mac_live as m
-from cyber_worker.flow.io.mac import ax as mac_ax
+from cyber_worker.automation.io import mac_live as m
+from cyber_worker.automation.io.mac import ax as mac_ax
 
 
 class E:

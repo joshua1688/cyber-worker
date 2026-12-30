@@ -8,13 +8,13 @@ from fakes import FakeActivity, FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
 from helpers import pattern, screen_with
 
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io import hotkeys
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.runner import Runner
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, ExecutorConfig, PathsConfig
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io import hotkeys
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.runner import Runner
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
@@ -77,8 +77,8 @@ def client(tmp_path):
     executor.shutdown()
 
 
-def new_flow(client, name="comment"):
-    r = client.post("/api/flows", json={"platform": "demo", "name": name, "app": "Demo",
+def new_workflow(client, name="comment"):
+    r = client.post("/api/workflows", json={"platform": "demo", "name": name, "app": "Demo",
                                           "width": 400, "height": 300})
     assert r.status_code == 200, r.text
     return r.json()
@@ -100,15 +100,15 @@ class FakeOcr:
 
 
 def saved_with_anchor(client, name="comment"):
-    sid = new_flow(client, name)["id"]
-    client.post(f"/api/flows/{sid}/capture")
-    client.post(f"/api/flows/{sid}/anchors", json={"page": "页面1", "x": 50, "y": 40, "w": 40, "h": 30})
-    return client.post(f"/api/flows/{sid}/commit").json()
+    sid = new_workflow(client, name)["id"]
+    client.post(f"/api/workflows/{sid}/capture")
+    client.post(f"/api/workflows/{sid}/anchors", json={"page": "页面1", "x": 50, "y": 40, "w": 40, "h": 30})
+    return client.post(f"/api/workflows/{sid}/commit").json()
 
 
 def _record_two_windows(client):
     """主窗口点一下，弹出的聊天窗口里打字、点发送。返回录完的结果。"""
-    from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
+    from cyber_worker.automation.io.base import WindowGeometry, WindowInfo
 
     chat = (WindowInfo("Demo", "My Sky", 300, 200), WindowGeometry(150, 80, 300, 200, 1.0))
 
@@ -120,8 +120,8 @@ def _record_two_windows(client):
         stop.wait()
 
     client.app.state.studio.app.listen = listen
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     return client.post("/api/record/stop").json()
 
 
@@ -135,30 +135,30 @@ def _record_with(client, listen):
         stop.wait()
 
     client.app.state.studio.app.listen = run
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     assert done.wait(15)
     return client.post("/api/record/stop").json()
 
 
 def _clear_pages(client, sid):
     """把输入 / 发送步骤上的页面去掉，回到「还没设在哪个画面执行」。"""
-    flow = client.get(f"/api/flows/{sid}/detail").json()["flow"]
-    for s in flow["steps"]:
+    workflow = client.get(f"/api/workflows/{sid}/detail").json()["workflow"]
+    for s in workflow["steps"]:
         s.pop("expected_page", None)
-    return client.put(f"/api/flows/{sid}/detail", json=flow).json()
+    return client.put(f"/api/workflows/{sid}/detail", json=workflow).json()
 
 
-def _flow_with_targets(client):
-    """一个草稿流程：一次点击、一次悬停，都按图找（目标是画面上 (50, 40) 那块纹理）。"""
-    d = new_flow(client)
+def _workflow_with_targets(client):
+    """一个草稿工作流：一次点击、一次悬停，都按图找（目标是画面上 (50, 40) 那块纹理）。"""
+    d = new_workflow(client)
     sid = d["id"]
-    flow = d["flow"]
-    flow["steps"] = [{"id": "s01", "action": "click", "x": 70, "y": 55},
+    workflow = d["workflow"]
+    workflow["steps"] = [{"id": "s01", "action": "click", "x": 70, "y": 55},
                        {"id": "s02", "action": "hover", "x": 70, "y": 55, "seconds": 1}]
-    client.put(f"/api/flows/{sid}/detail", json=flow)
-    client.post(f"/api/flows/{sid}/capture")
+    client.put(f"/api/workflows/{sid}/detail", json=workflow)
+    client.post(f"/api/workflows/{sid}/capture")
     for step in ("s01", "s02"):
-        r = client.post(f"/api/flows/{sid}/targets", json={"step_id": step, "x": 50, "y": 40, "w": 40, "h": 30})
+        r = client.post(f"/api/workflows/{sid}/targets", json={"step_id": step, "x": 50, "y": 40, "w": 40, "h": 30})
         assert r.status_code == 200, r.text
     return sid

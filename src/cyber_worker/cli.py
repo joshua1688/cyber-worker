@@ -2,8 +2,8 @@
 
     cyber-worker studio                      # 可视化编辑器（推荐）
     cyber-worker record OUT.yaml --app WeChat --size 1200x900
-    cyber-worker anchor FLOW.yaml PAGE --region x,y,w,h
-    cyber-worker run FLOW.yaml [--dry-run] [--var name=value ...]
+    cyber-worker anchor WORKFLOW.yaml PAGE --region x,y,w,h
+    cyber-worker run WORKFLOW.yaml [--dry-run] [--var name=value ...]
     cyber-worker ocr IMAGE [--find 文字] [--contains]
     cyber-worker do 应用 [操作 --var 变量=值 ...] [--dry-run]   # 不写操作：列出它能做什么
 """
@@ -35,7 +35,7 @@ FILTERS_CHECK = 6 * 3600  # 秒：多久看一次拦广告的规则过没过期
 
 def _keep_filters(netcap) -> None:
     """拦广告的过滤规则：已有的马上用上，缺的、过期的下好再换上；工作室开着就隔一阵看一次。"""
-    from cyber_worker.flow.netcap.block import BlockInterceptor
+    from cyber_worker.automation.netcap.block import BlockInterceptor
     from cyber_worker.infra import filter_lists
     blocker = next((i for i in netcap.interceptors if isinstance(i, BlockInterceptor)), None)
     if blocker is None:
@@ -50,24 +50,27 @@ def _keep_filters(netcap) -> None:
 
 
 def _install_cover(user_data: Path) -> None:
-    from cyber_worker.studio.cover import BROWSER, app_path, install_all, ready
+    from cyber_worker.studio.cover import BROWSER, app_path, install_all, ready, update_desktop
 
     install_all(user_data)  # 全屏窗口、直播场景窗口、后台网页、助手的浏览器
     if sys.platform == "darwin" and ready(user_data, BROWSER):  # 打开网页用助手自己的浏览器；没编好就还用 Safari
-        from cyber_worker.flow.io import mac_live
+        from cyber_worker.automation.io import mac_live
         mac_live.use_browser(app_path(user_data, BROWSER))
+    update_desktop(user_data)
 
 
 def cmd_studio(args) -> int:
     import uvicorn
 
     from cyber_worker.bootstrap import build
+    from cyber_worker.infra.resources import install_bundled
     from cyber_worker.studio.server import create_app
 
     app = build(args.config)
+    install_bundled(app.user_data)  # 安装包里带着的表情包：第一次打开时放好
     api = create_app(app)  # 里面注册全局快捷键（录制开关、急停），被占用时自动换备选
     api.state.studio.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景窗口打开 /scene 用
-    api.state.studio.install_defaults()  # 项目自带的流程（给本项目点个赞）：没有就装上，删了补回来
+    api.state.studio.install_defaults()  # 项目自带的工作流（给本项目点个赞）：没有就装上，删了补回来
     if app.netcap is not None:
         app.netcap.start()  # 抓包代理先起来（写好 proxy.json），网页窗口打开时才接得上
         threading.Thread(target=_keep_filters, args=(app.netcap,), daemon=True).start()  # 拦广告的规则：先用旧的，过期再下
@@ -77,10 +80,9 @@ def cmd_studio(args) -> int:
     st = api.state.studio
     st.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景页、助手浏览器的「交还给助手」都按它访问工作室
     st.live.handback_url = f"{st.base_url}/api/assistant/handback"
-    if app.config.studio.update_check:  # 后台看一眼 GitHub 上有没有新版本，有就在设置 › 关于里提醒
-        from cyber_worker.studio import updates
-        from cyber_worker.studio.routes import settings as settings_route
-        updates.check_later(st, settings_route.version_now(), settings_route.publish)
+    from cyber_worker.studio.routes import settings as settings_route
+    from cyber_worker.studio.wiring.update_watch import UpdateWatch
+    UpdateWatch(st, settings_route.version_now, settings_route.publish, app.update_store).start()  # 自动检查更新
     hk = app.hotkeys
     print(banner(f"http://localhost:{args.port}", sys.stdout.isatty()))  # 显示给人看的地址；程序内部仍用 base_url
     for note in hk.notes.values():
@@ -91,6 +93,26 @@ def cmd_studio(args) -> int:
     # 优雅关闭最多等 GRACEFUL 秒：页面上的长连接（WebSocket、直播画面）不会自己断，不设时限就一直等着，端口关了进程却不退
     uvicorn.run(api, host="127.0.0.1", port=args.port, log_level="warning", timeout_graceful_shutdown=GRACEFUL)
     _exit_watchdog(app.user_data)
+    return 0
+
+
+def cmd_desktop(args) -> int:
+    """装好（源码变了就重编）并打开桌面应用。"""
+    import subprocess
+
+    from cyber_worker.config import Config
+    from cyber_worker.studio.cover import DESKTOP, app_path, install
+    if sys.platform != "darwin":
+        print("桌面应用现在只有 macOS 版，先用：uv run cyber-worker studio", file=sys.stderr)
+        return 1
+    user_data = Config.load(args.config).paths.user_data.resolve()
+    if not install(user_data, DESKTOP):
+        print("没编出来：先装好命令行开发工具（xcode-select --install）再试", file=sys.stderr)
+        return 1
+    app = app_path(user_data, DESKTOP)
+    print(f"装在 {app}")
+    if not args.no_open:
+        subprocess.run(["open", str(app)], check=False)
     return 0
 
 
@@ -123,7 +145,8 @@ EXIT_WAIT = 5.0   # 服务停了以后还没退出（线程卡在模型请求、
 
 
 def _dump_on_signal() -> None:
-    """kill -USR1 <pid>：把所有线程现在卡在哪打到终端（查卡住时用，不影响运行）。"""
+    """kill -USR1 <pid>：把所有线程现在卡在哪打到终端。只在已经卡死时用：
+    正在运行时抓，撞上线程退出会让进程崩掉（faulthandler 读别的线程不加锁）。平时查慢看 user_data/runs 里每步的用时。"""
     import faulthandler
     import signal
     if hasattr(signal, "SIGUSR1"):
@@ -152,10 +175,10 @@ def _exit_watchdog(user_data: Path) -> None:
 
 
 def cmd_record(args) -> int:
+    from cyber_worker.automation.recorder import RecordingBuilder
+    from cyber_worker.automation.schema import Window
+    from cyber_worker.automation.screenshot.storage import write_image
     from cyber_worker.bootstrap import build
-    from cyber_worker.flow.recorder import RecordingBuilder
-    from cyber_worker.flow.schema import Window
-    from cyber_worker.flow.screenshot.storage import write_image
 
     app = build(args.config)
     w, h = args.size
@@ -177,40 +200,40 @@ def cmd_record(args) -> int:
         stop.set()
         t.join()
 
-    flow = builder.build(out.stem, window)
-    flow.reference = out.with_suffix(".png").name
-    flow.dump(out)
-    typed = [s.id for s in flow.steps if s.action == "type"]
-    print(f"已保存 {len(flow.steps)} 步到 {out}")
+    workflow = builder.build(out.stem, window)
+    workflow.reference = out.with_suffix(".png").name
+    workflow.dump(out)
+    typed = [s.id for s in workflow.steps if s.action == "type"]
+    print(f"已保存 {len(workflow.steps)} 步到 {out}")
     if typed:
         print(f"注意：输入步骤 {', '.join(typed)} 需要补上 expected_page，否则执行时会被拒绝。")
     return 0
 
 
 def cmd_anchor(args) -> int:
+    from cyber_worker.automation.anchors import add_anchor
+    from cyber_worker.automation.schema import Workflow
     from cyber_worker.bootstrap import build
-    from cyber_worker.flow.anchors import add_anchor
-    from cyber_worker.flow.schema import Flow
 
-    flow = Flow.load(args.flow)
+    workflow = Workflow.load(args.workflow)
     app = build(args.config)
-    geo = app.io.calibrate(flow.window, avoid=flow.other_titles(None))
-    anchor = add_anchor(Path(args.flow), args.page, args.region, app.io.capture(geo), geo.scale)
+    geo = app.io.calibrate(workflow.window, avoid=workflow.other_titles(None))
+    anchor = add_anchor(Path(args.workflow), args.page, args.region, app.io.capture(geo), geo.scale)
     print(f"已为页面 {args.page} 添加锚点 {anchor.image}")
     return 0
 
 
 def cmd_run(args) -> int:
+    from cyber_worker.automation.runner import Cancelled, RunStatus
+    from cyber_worker.automation.schema import Workflow
+    from cyber_worker.automation.vision.fingerprint import PageBook
     from cyber_worker.bootstrap import build
-    from cyber_worker.flow.runner import Cancelled, RunStatus
-    from cyber_worker.flow.schema import Flow
-    from cyber_worker.flow.vision.fingerprint import PageBook
 
-    flow = Flow.load(args.flow)
-    pages = PageBook.load(flow.pages_path) if flow.pages_path else None
+    workflow = Workflow.load(args.workflow)
+    pages = PageBook.load(workflow.pages_path) if workflow.pages_path else None
     variables = dict(v.split("=", 1) for v in args.var)
-    path = Path(args.flow).resolve()
-    platform = path.parent.parent.name if path.parent.name == "flows" else None  # 流程库里的流程：<应用>/flows/
+    path = Path(args.workflow).resolve()
+    platform = path.parent.parent.name if path.parent.name == "workflows" else None  # 工作流库里的工作流：<应用>/workflows/
 
     app = build(args.config)
     dry_run = args.dry_run or app.config.executor.dry_run
@@ -221,9 +244,9 @@ def cmd_run(args) -> int:
     for note in app.hotkeys.notes.values():
         print(f"注意：{note}")
 
-    print(f"执行 {flow.name}{'（空跑）' if dry_run else ''}，急停：{hotkey}")
+    print(f"执行 {workflow.name}{'（空跑）' if dry_run else ''}，急停：{hotkey}")
     fut = app.executor.submit(
-        lambda gate: app.runner.run(flow, pages=pages, variables=variables,
+        lambda gate: app.runner.run(workflow, pages=pages, variables=variables,
                                     dry_run=dry_run, gate=gate, platform=platform)
     )
     try:
@@ -231,15 +254,15 @@ def cmd_run(args) -> int:
     except Cancelled:
         print("已急停")
         return 130
-    print(f"[{result.status.value}] 完成 {result.steps_done}/{len(flow.steps)} 步，run_id={result.run_id}"
+    print(f"[{result.status.value}] 完成 {result.steps_done}/{len(workflow.steps)} 步，run_id={result.run_id}"
           + (f"：{result.reason}" if result.reason else ""))
     return 0 if result.status in (RunStatus.OK, RunStatus.DRY_RUN_STOPPED) else 1
 
 
 def cmd_ocr(args) -> int:
-    from cyber_worker.flow.locator.text import normalize
-    from cyber_worker.flow.screenshot.storage import read_image
-    from cyber_worker.flow.vision.ocr import Ocr, OcrUnavailable
+    from cyber_worker.automation.locator.text import normalize
+    from cyber_worker.automation.screenshot.storage import read_image
+    from cyber_worker.automation.vision.ocr import Ocr, OcrUnavailable
 
     try:
         img = read_image(Path(args.image))
@@ -391,7 +414,8 @@ def cmd_plan_eval(args) -> int:
             cases = [c for c in cases if c["id"].startswith(args.only)]
             print(f"「{args.only}」开头：{len(cases)} 道")
         from cyber_worker.adapters.skill_store import SkillStore
-        results = evaluate(llm, cases, on_case=show, skills=SkillStore())
+        from cyber_worker.studio.commands import agent_actions
+        results = evaluate(llm, cases, on_case=show, skills=SkillStore(), actions=agent_actions())
     except LLMUnavailable as e:
         print(f"连不上模型：{e}\n打开模型服务，或到 ⚙ 设置 › 模型服务 里选好，再运行一次", file=sys.stderr)
         return 2
@@ -478,7 +502,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=9999)
     p.set_defaults(func=cmd_studio)
 
-    p = sub.add_parser("record", help="录制流程")
+    p = sub.add_parser("desktop", help="装好并打开桌面应用（小窗口 + 菜单栏图标，macOS）")
+    p.add_argument("--no-open", action="store_true", help="只装，不打开")
+    p.set_defaults(func=cmd_desktop)
+
+    p = sub.add_parser("record", help="录制工作流")
     p.add_argument("out")
     p.add_argument("--app", required=True, help="进程名，如 WeChat")
     p.add_argument("--title", help="可选：窗口标题包含这段文字（同一程序有多个窗口时用）")
@@ -486,20 +514,20 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_record)
 
     p = sub.add_parser("anchor", help="截取当前窗口的一块区域，作为页面指纹锚点")
-    p.add_argument("flow")
+    p.add_argument("workflow")
     p.add_argument("page")
     p.add_argument("--region", type=_region, required=True, help="窗口内区域 x,y,w,h（点）")
     p.set_defaults(func=cmd_anchor)
 
-    p = sub.add_parser("run", help="执行流程")
-    p.add_argument("flow")
+    p = sub.add_parser("run", help="执行工作流")
+    p.add_argument("workflow")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--var", action="append", default=[], help="变量 name=value，可重复")
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("do", help="让一个应用做一件事（它的流程）；不写操作就列出它能做什么")
+    p = sub.add_parser("do", help="让一个应用做一件事（它的工作流）；不写操作就列出它能做什么")
     p.add_argument("platform", help="应用目录名，如 wechat、qq")
-    p.add_argument("operation", nargs="?", help="操作名（流程名），如 刷视频、群里发消息")
+    p.add_argument("operation", nargs="?", help="操作名（工作流名），如 刷视频、群里发消息")
     p.add_argument("--var", action="append", default=[], help="变量 name=value，可重复")
     p.add_argument("--dry-run", action="store_true", help="空跑：走到「发送」前停下")
     p.set_defaults(func=cmd_do)

@@ -9,7 +9,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from cyber_worker.flow.netcap.filters import FilterSet
+from cyber_worker.automation.netcap.filters import FilterSet
 
 # 名字 → 下载地址（前面的不通就用后面的镜像）
 LISTS: dict[str, tuple[str, ...]] = {

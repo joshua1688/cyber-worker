@@ -152,3 +152,11 @@ def test_a_lesson_that_never_helped_goes_after_a_few_tries_one_that_helped_stays
     for _ in range(UNUSED):
         book.idle("QQ", ["群名截断", "发送没提示"])
     assert [x["situation"] for x in book.items("QQ")] == ["发送没提示"]
+
+
+def test_going_round_a_login_is_never_learned():
+    from cyber_worker.engine.lessons import skips_login
+    assert skips_login("网页版弹出登录框，商品一直加载中 → 判断为不登录看不了，尽快转向比价网站或搜索引擎等替代途径")
+    assert skips_login("页面要登录 → 直接放弃这个网站")
+    assert not skips_login("点了登录没反应 → 先勾选同意协议再点登录")
+    assert not skips_login("登录框默认是密码 → 点右上角的二维码图标换成扫码")

@@ -1,4 +1,4 @@
-"""Shared fakes for the assistant tests (tests/flow/test_live_*.py)."""
+"""Shared fakes for the assistant tests (tests/automation/test_live_*.py)."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ import time
 
 import numpy as np
 
-from cyber_worker.flow import live as live_module
-from cyber_worker.flow.io.base import WindowGeometry
-from cyber_worker.flow.live import (
+from cyber_worker.automation import live as live_module
+from cyber_worker.automation.io.base import WindowGeometry
+from cyber_worker.automation.live import (
     LiveError,
     LiveRunner,
 )
@@ -88,29 +88,29 @@ class FakeLibrary:
     def save_built(self, name, app, geo, reference, anchor, steps, variables=("算式",), description=""):
         self.saved = (name, app, anchor, [(s.label, s.text, s.crop is not None) for s in steps])
         self.saved_variables, self.saved_key = variables, [s.key for s in steps]
-        return "calculator/flows/x.yaml"
+        return "calculator/workflows/x.yaml"
 
-    def operations(self):
+    def operations(self, said=""):
         return list(self.ops)
 
     def backstage(self, name):
         return self.back.get(name)
 
-    def discard(self, flow_id):
-        self.discarded = flow_id
+    def discard(self, workflow_id):
+        self.discarded = workflow_id
 
-    def note_replay(self, flow_id, ok):
+    def note_replay(self, workflow_id, ok):
         self.replays.append(ok)
 
-    def run_flow(self, name, inputs, cancelled):
+    def run_workflow(self, name, inputs, cancelled):
         self.ran = (name, inputs)
         return self.run_result
 
-    def labels(self, flow_id):
+    def labels(self, workflow_id):
         return ["按 AC", "输入 {算式}", "按 ="]
 
-    def replay(self, flow_id, variables, io, gate):
-        self.replayed = (flow_id, variables)
+    def replay(self, workflow_id, variables, io, gate):
+        self.replayed = (workflow_id, variables)
         io.move_mouse(2030.0, 220.0)
         io.click("left")
         for ch in variables["算式"]:
@@ -125,8 +125,8 @@ def runner(target, library, display=None):
     return LiveRunner(lambda: (display, target), library, sleep=lambda s: None), display
 
 
-def wait_end(r):
-    end = time.time() + 3
+def wait_end(r, seconds: float = 3):
+    end = time.time() + seconds
     while time.time() < end:
         st = r.state()
         if st and st["status"] != "running":  # 问了用户（waiting）也算走到头了：这一步在等人
@@ -156,6 +156,9 @@ class FakeDriver:
 
     def reopen(self, target):
         self.calls.append(("reopen", target))
+
+    def open_copy(self, target):
+        self.calls.append(("open_copy", target))
 
     def borrow(self, target, window=""):
         self.calls.append(("borrow", target, window))
@@ -244,6 +247,7 @@ class FakeDriver:
 class D:
     def __init__(self, tool, reply="", **args):
         self.tool, self.args, self.think, self.reply = tool, args, "想了一下", reply
+        self.refine = None
 
 
 def agent_runner(answers, driver=None, library=None):
@@ -254,10 +258,11 @@ def agent_runner(answers, driver=None, library=None):
 
     def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
              viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), goal="", parts=(),
-             tried=(), zooms=None):
+             parts_quiet=0,
+             tried=(), zooms=None, draft=""):
         asked.append({"building": building, "done": done, "screen": screen, "operations": operations, "history": history,
                       "steers": steers, "persona": persona, "note": note, "thoughts": thoughts, "new_words": new_words,
-                      "jobs": jobs, "notices": notices, "tried": tried, "zooms": zooms})
+                      "jobs": jobs, "notices": notices, "tried": tried, "zooms": zooms, "draft": draft})
         item = queue.pop(0) if queue else D("finish", result="完")
         if isinstance(item, BaseException):  # 这一问模型出了状况（连不上、正忙）
             raise item
@@ -275,7 +280,7 @@ def _scripted(answers):
 
 def tidied_runner(lib, keep, driver=None):
     driver = driver or FakeDriver()
-    answers = [D("create_flow", name="写", app="记事本", inputs={}), D("click", target="e1"), D("click", target="e2"),
+    answers = [D("create_workflow", name="写", app="记事本", inputs={}), D("click", target="e1"), D("click", target="e2"),
                D("finish", result="好")]
     r, _, _, _ = agent_runner(answers, driver, lib)
     r._tidy = keep
@@ -284,7 +289,7 @@ def tidied_runner(lib, keep, driver=None):
 
 # ---------- 动手前核对、不重复 ----------
 def _built(*steps):
-    return [D("create_flow", name="试试"), D("open", target="程序"), *steps]
+    return [D("create_workflow", name="试试"), D("open", target="程序"), *steps]
 
 
 def slow_game(tmp_path, monkeypatch, pause):
@@ -309,7 +314,8 @@ def _parallel_runner(route):
 
     def plan(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="",
              viewed=(), groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), goal="", parts=(),
-             zooms=None):
+             parts_quiet=0,
+             zooms=None, draft=""):
         asked.setdefault(task, []).append({"done": done, "new_words": new_words})
         if task.startswith("一直玩"):
             gate.wait(3)
@@ -378,9 +384,10 @@ class _Settings:
 class G(D):
     """带卡片字段的决定：goal / parts / part_done。"""
 
-    def __init__(self, tool, goal="", parts=(), part_done=None, strategy="", **args):
+    def __init__(self, tool, goal="", parts=(), parts_quiet=0, part_done=(), strategy="", **args):
         super().__init__(tool, **args)
-        self.goal, self.parts, self.part_done, self.strategy = goal, tuple(parts), part_done, strategy
+        self.goal, self.parts, self.strategy = goal, tuple(parts), strategy
+        self.part_done = (part_done,) if isinstance(part_done, int) else tuple(part_done)
 
 
 def _slider_world():

@@ -1,7 +1,7 @@
 """勤奋：每两格一档，定出错后试几次才问用户。"""
+from cyber_worker.automation.live import Stuck
 from cyber_worker.engine import grit
 from cyber_worker.engine.planner import Situation, system_prompt
-from cyber_worker.flow.live import Stuck
 
 
 def test_two_cells_make_one_tier():

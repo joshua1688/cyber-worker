@@ -1,6 +1,6 @@
 """下载一个文件（多连接、断了接着下、校验）和解压（资源包、Node.js）。
 
-和功能组件的模型同一套下载（flow/media/segmented）：下到 .part，下完按 SHA-1 / SHA-256 校验，对不上就删了重下。
+和功能组件的模型同一套下载（automation/media/segmented）：下到 .part，下完按 SHA-1 / SHA-256 校验，对不上就删了重下。
 压缩包里是一个顶层文件夹，解压到对应的位置；保留可执行权限和符号链接，先解到旁边的临时文件夹，整个好了才换上去。
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ def digest(path: Path, algo: str) -> str:
 def download(url: str, dst: Path, progress: Callable[[int], None] = lambda got: None,
              stop: Callable[[], bool] = lambda: False, sha1: str = "", sha256: str = "", md5: str = "") -> Path:
     """下到 dst（已经有、校验也对就不下）。progress(已下字节)。校验对不上抛 OSError。"""
-    from cyber_worker.flow.media import segmented
+    from cyber_worker.automation.media import segmented
     if dst.is_file() and _checks(dst, sha1, sha256, md5):
         progress(dst.stat().st_size)
         return dst

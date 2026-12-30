@@ -1,8 +1,12 @@
 """上网查：搜索结果解析、网页正文、直接读不到时换后台网页窗口、人机验证页不算内容。"""
+from contextlib import suppress
+from urllib.parse import quote
+
 import pytest
 
-from cyber_worker.engine.ports.web import WebUnavailable
-from cyber_worker.infra.web.lookup import HttpWebLookup, page_text, parse_ddg
+from cyber_worker.engine.ports.web import SearchResult, WebUnavailable
+from cyber_worker.infra.web.lookup import HttpWebLookup, page_text, parse_ddg, parse_toutiao
+from cyber_worker.infra.web.relevance import is_decoy, on_topic
 
 DDG_PAGE = """<html><body>
 <div class="result results_links result--ad"><a class="result__a" href="https://ads.example.com">广告</a></div>
@@ -52,7 +56,7 @@ def test_search_filters_sites_and_says_when_the_engine_is_down():
 def test_a_page_that_refuses_programs_is_read_in_the_hidden_browser():
     url = "https://zhuanlan.example.com/p/1"
     blocked = HttpWebLookup(get=fake_get({url: WebUnavailable("这个网页不让程序看（403），可能要登录")}),
-                            render=lambda u: (u, "强化学习的历史", "强化学习起源于试错学习。" * 20))
+                            render=lambda u: (u, "强化学习的历史", "强化学习起源于试错学习。" * 20, ""))
     page = blocked.fetch(url)
     assert page.title == "强化学习的历史" and "试错学习" in page.text
     direct = HttpWebLookup(get=fake_get({url: ARTICLE}), render=lambda u: pytest.fail("直接读得到就不开后台网页窗口"))
@@ -65,7 +69,8 @@ def test_a_page_that_refuses_programs_is_read_in_the_hidden_browser():
 def test_a_verification_page_is_not_content():
     url = "https://blog.example.com/1"
     web = HttpWebLookup(get=fake_get({url: WebUnavailable("网站报错（521）")}),
-                        render=lambda u: (u, "请进行安全验证(Security Verification)", "很抱歉，您访问的网站已开启安全防御" * 8))
+                        render=lambda u: (u, "请进行安全验证(Security Verification)", "很抱歉，您访问的网站已开启安全防御" * 8,
+                                          ""))
     with pytest.raises(WebUnavailable, match="人机验证"):
         web.fetch(url)
 
@@ -94,9 +99,10 @@ def test_engines_are_asked_together_and_a_blocked_one_rests():
     web = HttpWebLookup(get=get)
     got = web.search("西安地铁")
     assert [r.url for r in got] == ["https://www.xianrail.com/"] and got[0].title == "西安地铁官网"
-    assert sorted(asked) == ["cn.bing.com", "html.duckduckgo.com", "search.brave.com", "www.so.com", "zh.wikipedia.org"]
+    working = ["cn.bing.com", "so.toutiao.com", "www.so.com", "zh.wikipedia.org"]
+    assert sorted(asked) == sorted([*working, "html.duckduckgo.com", "search.brave.com"])
     web.search("西安地铁")
-    assert sorted(asked[5:]) == ["cn.bing.com", "www.so.com", "zh.wikipedia.org"]  # 拦过我们的先歇着，不再每次去碰
+    assert sorted(asked[6:]) == working  # 拦过我们的先歇着，不再每次去碰
     assert lookup.parse_brave(BRAVE_PAGE)[0].title == "西安地铁_百度百科"
     assert "12 条" in lookup.parse_brave(BRAVE_PAGE)[0].snippet
 
@@ -104,7 +110,7 @@ def test_engines_are_asked_together_and_a_blocked_one_rests():
 def test_an_engine_that_answers_with_no_results_is_believed():
     asked = []
     web = HttpWebLookup(get=lambda url: asked.append(url) or (url, "text/html", b"<html>No results</html>"))
-    assert web.search("没人搜过的词") == [] and len(asked) == 5  # 都说没有：信它，不当成用不了
+    assert web.search("没人搜过的词") == [] and len(asked) == 6  # 都说没有：信它，不当成用不了
 
 
 def test_results_from_several_engines_are_fused_by_rank():
@@ -131,6 +137,8 @@ def test_list_page_turns_the_scripts_rows_into_groups_and_reports_walls():
         HttpWebLookup(lister=lambda url: login).list_page("https://ex.com/c")
     with pytest.raises(WebUnavailable, match="人机验证"):
         HttpWebLookup(lister=lambda url: {**row, "title": "安全限制"}).list_page("https://ex.com/c")
+    with pytest.raises(WebUnavailable, match="open"):  # 网站拒绝了：菜单不当正文交回，说清改走哪条路
+        HttpWebLookup(lister=lambda url: {**row, "refused": True}).list_page("https://ex.com/c")
     with pytest.raises(WebUnavailable, match="后台"):
         HttpWebLookup().list_page("https://ex.com/c")
 
@@ -151,3 +159,202 @@ def test_bing_and_wikipedia_results_are_read():
     assert lookup.parse_wiki("不是 JSON") == []
     own = SO_PAGE.replace("https://www.xianrail.com/", "https://ai.so.com/search?q=x")
     assert lookup.parse_so(own) == []  # 360 自己的 AI 摘要页不算结果
+
+
+def test_addresses_with_chinese_in_them_can_be_read(monkeypatch):
+    """网址里带中文（中文百科、标签页）：发请求前按 UTF-8 百分号编码，已经编码过的不动。"""
+    asked = []
+
+    def opened(req, **kw):
+        asked.append(req.full_url)
+        raise OSError("到这里就够了")
+    monkeypatch.setattr("urllib.request.urlopen", opened)
+    from cyber_worker.infra.web import lookup
+    for url in ("https://a.example/wiki/航天员", "https://a.example/wiki/%E8%88%AA"):
+        with suppress(Exception):  # 只看发出去的网址
+            lookup.get(url)
+    assert asked == ["https://a.example/wiki/%E8%88%AA%E5%A4%A9%E5%91%98", "https://a.example/wiki/%E8%88%AA"]
+
+
+def _toutiao_card(kind, title, url, snippet):
+    inner = f"https://sou.toutiao.com/search/jump?url={quote(url, safe='')}&amp;aid=4916&amp;jtoken="
+    return (f'<div data-druid-card-template-key="{kind}"><div class="cs-view cs-header"><a href="{inner}" '
+            f'target="_blank">{title}</a></div><span class="text-underline-hover">{snippet}</span></div>')
+
+
+def test_toutiao_results_carry_the_real_address():
+    twice = "https://sou.toutiao.com/search/jump?url=" + quote("https://www.example.com/a", safe="") + "&aid=1"
+    page = ('<div data-druid-card-template-key="SearchBar"><a href="/?dvpf=pc">首页</a></div>'
+            + _toutiao_card("67-toutiao_web", "<em>电动牙刷</em>怎么选", "https://post.example.com/p/1/", "几个<em>价位</em>")
+            + _toutiao_card("undefined-default", "电动牙刷开售", twice, "首发 899 元"))
+    got = parse_toutiao(page)
+    assert [(r.title, r.url, r.snippet) for r in got] == [
+        ("电动牙刷怎么选", "https://post.example.com/p/1/", "几个价位"),
+        ("电动牙刷开售", "https://www.example.com/a", "首发 899 元")]
+
+
+def _bing_page(*titles):
+    return "".join(f'<li class="b_algo"><h2><a href="https://e{i}.example.com/">{t}</a></h2><p></p></li>'
+                   for i, t in enumerate(titles))
+
+
+def test_a_page_of_decoys_is_not_a_result():
+    query = "电动牙刷 899元 价格"
+    decoys = _bing_page("稻壳阅读器官网", "ChatGPT", "深圳火锅排行", "汽车之家")
+    real = _toutiao_card("67-toutiao_web", "电动牙刷价格对比", "https://post.example.com/1", "899 元这一档")
+
+    def get(url):
+        if "bing" in url:
+            return url, "text/html", decoys.encode()
+        if "toutiao" in url:
+            return url, "text/html", real.encode()
+        raise WebUnavailable("连不上")
+    assert [r.url for r in HttpWebLookup(get=get).search(query)] == ["https://post.example.com/1"]
+
+    def only_decoys(url):
+        if "bing" in url:
+            return url, "text/html", decoys.encode()
+        raise WebUnavailable("连不上")
+    with pytest.raises(WebUnavailable, match="不相干"):
+        HttpWebLookup(get=only_decoys).search(query)
+
+
+@pytest.mark.parametrize("query,titles,decoy", [
+    ("李白 出生地", ["李白究竟何许人也", "李白籍贯与故里", "李白（唐代诗人）"], False),
+    ("萧申克的救赎 影评", ["肖申克的救赎", "肖申克的救赎 豆瓣", "电影推荐"], False),  # 写错一个字的也搜得到
+    ("Python asyncio timeout 用法", ["asyncio timeouts", "python 协程", "配置 timeout"], False),
+    ("牧神记 最新一集 更新到第几集", ["牧（汉语文字）", "牧 mù - 汉典", "牧的意思"], True),
+])
+def test_decoys_are_told_by_how_many_query_terms_appear(query, titles, decoy):
+    assert is_decoy(query, [SearchResult(t, f"https://e{i}.example.com/", "") for i, t in enumerate(titles)]) is decoy
+
+
+def test_many_words_at_once_are_spread_over_the_engines():
+    """六个词各问遍六家就是三十六个请求，很快被拦：词多时每个只问几家。"""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    from cyber_worker.infra.web.lookup import ENGINES, FEW, WIDE
+    asked, gate = [], threading.Event()
+
+    def slow(url):
+        asked.append(url)
+        gate.wait(3)
+        return url, "text/html", f"{DDG_PAGE}No results".encode()
+    web = HttpWebLookup(get=slow)
+    with ThreadPoolExecutor(6) as pool:
+        jobs = [pool.submit(web.search, "土豆姐") for _ in range(6)]
+        threading.Timer(0.3, gate.set).start()
+        wait(jobs)
+    assert len(asked) == WIDE * len(ENGINES) + (6 - WIDE) * FEW
+
+
+def test_an_engine_that_keeps_giving_unrelated_pages_rests():
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        return url, "text/html", DDG_PAGE.encode()
+    web = HttpWebLookup(get=get)
+    for _ in range(3):
+        with suppress(WebUnavailable):
+            web.search("杭州种植牙价格")
+    ddg = [u for u in seen if "duckduckgo" in u]
+    assert len(ddg) == 2  # 连着两次不相干，第三次先不问它
+
+
+SO_ROW = '<li class="res-list"><h3 class="res-title"><a data-mdurl="https://ex.com/1" href="#">天气预报</a></h3><p>天气</p></li>'
+
+
+def test_when_the_engines_in_turn_all_refuse_the_rest_are_asked():
+    from cyber_worker.infra.web import lookup as mod
+    asked = []
+
+    def fake(url):
+        asked.append(url)
+        if "so.com/s?" in url:
+            return url, "text/html; charset=utf-8", SO_ROW.encode()
+        raise WebUnavailable("网站报错（429）")
+
+    web = HttpWebLookup(get=fake)
+    web._running, web._turn = mod.WIDE, 3  # 词多，轮到的三家里没有 360
+    assert [r.url for r in web.search("天气")] == ["https://ex.com/1"]
+    assert len(asked) == len(mod.ENGINES)
+
+
+def test_an_engine_that_keeps_refusing_rests_longer_each_time(monkeypatch):
+    from cyber_worker.infra.web import lookup as mod
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: now[0])
+    web, rests = HttpWebLookup(get=lambda url: None), []
+    for _ in range(6):
+        web._rest(mod.DDG)
+        web._rest(mod.DDG)  # 同时发出去的另一个词也被拦：不重复算
+        rests.append(web._blocked[mod.DDG] - now[0])
+        now[0] = web._blocked[mod.DDG]
+    assert rests[:3] == [600, 1200, 2400] and rests[-1] == mod.BLOCK_MAX
+
+
+def test_wikipedia_is_not_asked_about_long_queries():
+    asked = []
+
+    def fake(url):
+        asked.append(url)
+        return url, "text/html; charset=utf-8", b"<html></html>"
+
+    web = HttpWebLookup(get=fake)
+    with suppress(WebUnavailable):
+        web.search("长安大学 2024 河南 录取位次")
+    assert asked and not any("wikipedia" in u for u in asked)
+    with suppress(WebUnavailable):
+        web.search("长安大学")
+    assert any("wikipedia" in u for u in asked)
+
+
+def test_years_do_not_count_and_one_good_row_is_kept_without_the_padding():
+    query = "杭州 新白鹿 外婆家 人均消费 2025 2026"
+    good = SearchResult("外婆家人均消费", "https://e1.example.com/", "")
+    rows = [good, SearchResult("安庆市公共资源交易网", "https://e2.example.com/", ""),
+            SearchResult("香溢大厦", "https://e3.example.com/", "")]
+    assert on_topic(query, rows) == [good]
+    assert on_topic(query, rows[1:]) == [] and is_decoy(query, rows[1:]) and not is_decoy(query, [])
+
+
+def test_the_last_engine_standing_does_not_rest_for_unrelated_pages():
+    from cyber_worker.infra.web import lookup as mod
+    web = HttpWebLookup(get=lambda url: (url, "text/html", DDG_PAGE.encode()))
+    for e in mod.ENGINES:
+        if e[0] != mod.DDG:
+            web._blocked[e[0]] = mod.time.monotonic() + 500
+    for _ in range(3):
+        with pytest.raises(WebUnavailable, match="不相干"):
+            web.search("杭州种植牙价格")
+
+
+def test_when_all_rest_the_browser_is_offered_instead_of_a_long_wait():
+    from cyber_worker.infra.web import lookup as mod
+    web = HttpWebLookup(get=lambda url: None)
+    for sec, told in ((400, "baidu.com"), (12, "再搜")):
+        web._blocked = {e[0]: mod.time.monotonic() + sec for e in mod.ENGINES}
+        with pytest.raises(WebUnavailable, match=told):
+            web.search("天气")
+
+
+SHELL = b"<html><title>\xe6\x90\x9c\xe7\xb4\xa2</title><script>var a=1</script></html>"
+
+
+def test_an_empty_shell_is_a_silent_block_not_no_results():
+    """整页没有结果、也没说「没有找到」：是在拦我们，不能当成网上没有。"""
+    web = HttpWebLookup(get=lambda url: (url, "text/html", b"{}" if "wikipedia" in url else SHELL))
+    with pytest.raises(WebUnavailable, match=r"空页.*baidu\.com"):
+        web.search("瑜伽裤 平替")
+
+
+def test_an_empty_shell_is_made_up_for_by_the_others():
+    from cyber_worker.infra.web import lookup as mod
+
+    def fake(url):
+        return url, "text/html; charset=utf-8", SO_ROW.encode() if "so.com/s?" in url else SHELL
+    web = HttpWebLookup(get=fake)
+    web._running, web._turn = mod.WIDE, 3
+    assert [r.url for r in web.search("天气")] == ["https://ex.com/1"]

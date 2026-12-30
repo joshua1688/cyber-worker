@@ -28,5 +28,5 @@ def test_the_dino_model_comes_from_modelscope_first_and_is_not_used_before_it_is
 
 def test_file_size_unit_follows_the_size():
     from cyber_worker.engine.units import file_size
-    assert [file_size(n) for n in (500, 2048, 404 << 20, 3_444_996_474, 1023.7 * (1 << 20), 12 << 30)] == \
-        ["500 B", "2 KB", "404 MB", "3.2 GB", "1 GB", "12 GB"]
+    assert [file_size(n) for n in (500, 2048, 404 << 20, 3_444_996_474, 1023.7 * (1 << 20), 1016 << 20, 999 << 20, 12 << 30)] == \
+        ["500 B", "2 KB", "404 MB", "3.2 GB", "1 GB", "1016 MB", "999 MB", "12 GB"]

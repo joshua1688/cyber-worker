@@ -55,8 +55,8 @@ def _png(path: Path, color) -> Path:
 
 
 def test_local_files_go_into_the_image_store_and_repeats_share_one_picture(tmp_path):
-    from cyber_worker.flow.agent.tools import show_blocks
-    from cyber_worker.flow.media import captures
+    from cyber_worker.automation.agent.tools import show_blocks
+    from cyber_worker.automation.media import captures
     f = _png(tmp_path / "海边.png", 120)
     rt = NS(capture_dir=tmp_path / "captures", video_dir=tmp_path / "videos", _brief_folder=lambda n: None,
             _analysed=lambda: [])
@@ -70,7 +70,7 @@ def test_local_files_go_into_the_image_store_and_repeats_share_one_picture(tmp_p
 
 
 def test_a_missing_picture_fails_with_the_reason(tmp_path):
-    from cyber_worker.flow.agent.tools import show_blocks
+    from cyber_worker.automation.agent.tools import show_blocks
     rt = NS(capture_dir=tmp_path / "c", video_dir=tmp_path, _brief_folder=lambda n: None, _analysed=lambda: [])
     tree = blocks.check([{"type": "images", "images": [{"file": str(tmp_path / "没有.png")}]}])
     card, why = show_blocks.build(rt, {"blocks": tree})
@@ -81,7 +81,7 @@ def test_a_missing_picture_fails_with_the_reason(tmp_path):
 
 
 def test_the_store_keeps_out_paths_outside_it(tmp_path):
-    from cyber_worker.flow.media import captures
+    from cyber_worker.automation.media import captures
     _png(tmp_path / "外面.png", 9)
     with pytest.raises(captures.CaptureError):
         captures.resolve(tmp_path / "captures", "../外面.png")
@@ -90,9 +90,9 @@ def test_the_store_keeps_out_paths_outside_it(tmp_path):
 def test_a_screenshot_crops_the_element_by_its_own_frame(tmp_path):
     import cv2
 
-    from cyber_worker.flow.agent.tools import screenshot
-    from cyber_worker.flow.live import LiveRunner, Run
-    from cyber_worker.flow.media import captures
+    from cyber_worker.automation.agent.tools import screenshot
+    from cyber_worker.automation.live import LiveRunner, Run
+    from cyber_worker.automation.media import captures
     screen = np.zeros((600, 800, 3), np.uint8)
     screen[100:200, 300:500] = (0, 0, 255)  # 那张图：窗口里 (300, 100) 起 200×100
     driver = NS(geometry=lambda: NS(x=1000.0, y=50.0, width=800.0, height=600.0, scale=1.0), capture=lambda: screen,
@@ -102,18 +102,18 @@ def test_a_screenshot_crops_the_element_by_its_own_frame(tmp_path):
     r.capture_dir = tmp_path
     r._seen_label = lambda d, ref: "图片"
     said = r._screenshot(Run("r1", "截图"), NS(tool="screenshot", args={"target": "e5"}, think=""), driver)
-    assert screenshot.CAPTURED in said and "200×100" in said, said
+    assert screenshot.CAPTURED in said and "216×116" in said, said  # 四边各留 8
     rel = said.split("截图编号 ")[1].split("（")[0]
     got = cv2.imread(str(captures.resolve(tmp_path, rel)))
-    assert got.shape == (100, 200, 3) and (got == (0, 0, 255)).all()
+    assert got.shape == (116, 216, 3) and (got[8:-8, 8:-8] == (0, 0, 255)).all() and (got[:8] == 0).all()
     info = captures.meta(tmp_path, rel)
-    assert info["source"] == "capture" and info["box"] == [0.375, 0.1667, 0.625, 0.3333] and "微信" in info["where"]
+    assert info["source"] == "capture" and info["box"] == [0.365, 0.1533, 0.27, 0.1933] and "微信" in info["where"]
     assert captures.resolve(tmp_path, info["from"]).is_file()  # 整张画面也存了：看是在哪截的
 
 
 def test_a_screenshot_of_the_browser_tab_strip_says_it_is_not_page_content(tmp_path):
-    from cyber_worker.flow.agent.tools import screenshot
-    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.automation.agent.tools import screenshot
+    from cyber_worker.automation.live import LiveRunner, Run
     screen = np.zeros((600, 800, 3), np.uint8)
     screen[10:30, 100:200] = (0, 0, 255)  # 标签页上的字
     screen[200:260, 300:500] = (0, 255, 0)  # 网页里的大字
@@ -131,7 +131,7 @@ def test_a_screenshot_of_the_browser_tab_strip_says_it_is_not_page_content(tmp_p
 
 
 def test_a_loose_box_from_looking_snaps_to_the_picture_edges():
-    from cyber_worker.flow.agent.tools.screenshot import snap
+    from cyber_worker.automation.agent.tools.screenshot import snap
     img = np.full((400, 600, 3), 246, np.uint8)
     img[100:210, 200:310] = (40, 120, 200)  # 图：(200, 100) 起 110×110
     loose = (196 / 600, 97 / 400, 313 / 600, 212 / 400)  # 看图框的：四边各多出几像素白边
@@ -147,9 +147,9 @@ def _jpg(w, h) -> bytes:
 
 
 def test_a_web_image_is_downloaded_as_the_original(tmp_path, monkeypatch):
-    from cyber_worker.flow.agent.tools import screenshot
-    from cyber_worker.flow.live import LiveRunner, Run
-    from cyber_worker.flow.media import captures, web_image
+    from cyber_worker.automation.agent.tools import screenshot
+    from cyber_worker.automation.live import LiveRunner, Run
+    from cyber_worker.automation.media import captures, web_image
     screen = np.zeros((600, 800, 3), np.uint8)
     screen[100:200, 300:500] = (0, 0, 255)
     asked = []
@@ -171,8 +171,8 @@ def test_a_web_image_is_downloaded_as_the_original(tmp_path, monkeypatch):
 
 
 def test_a_placeholder_smaller_than_the_picture_falls_back_to_a_screenshot(tmp_path, monkeypatch):
-    from cyber_worker.flow.live import LiveRunner, Run
-    from cyber_worker.flow.media import web_image
+    from cyber_worker.automation.live import LiveRunner, Run
+    from cyber_worker.automation.media import web_image
     screen = np.zeros((600, 800, 3), np.uint8)
     screen[100:200, 300:500] = (0, 0, 255)
     monkeypatch.setattr(web_image, "fetch", lambda url, ref: (_jpg(20, 10), ".jpg", (20, 10)))
@@ -183,13 +183,13 @@ def test_a_placeholder_smaller_than_the_picture_falls_back_to_a_screenshot(tmp_p
     r.capture_dir = tmp_path
     r._seen_label = lambda d, ref: "海边"
     said = r._screenshot(Run("r1", "存图"), NS(tool="screenshot", args={"target": "e5"}, think=""), driver)
-    assert "原图" not in said and "200×100" in said, said
+    assert "原图" not in said and "216×116" in said, said
 
 
 def test_fetch_reads_data_urls_and_refuses_what_is_not_an_image():
     import base64
 
-    from cyber_worker.flow.media import web_image
+    from cyber_worker.automation.media import web_image
     got = web_image.fetch("data:image/jpeg;base64," + base64.b64encode(_jpg(30, 20)).decode())
     assert got is not None and got[1] == ".jpg" and got[2] == (30, 20)
     assert web_image.fetch("data:image/png;base64," + base64.b64encode(b"not an image").decode()) is None
@@ -255,7 +255,7 @@ def test_a_post_without_a_readable_name_is_kept_and_an_empty_one_dropped():
 
 
 def test_a_read_block_is_filled_with_what_was_read_with_its_photos():
-    from cyber_worker.flow.agent.tools.feed_pics import expand_read, feed_items
+    from cyber_worker.automation.agent.tools.feed_pics import expand_read, feed_items
     lines = ["张三：周六爬山", "（2小时前）", "李四：好", "王五：去年的"]
     items = [{"who": "张三", "text": "周六爬山", "time": "2小时前", "rows": (0, 2)},
              {"who": "李四", "text": "好", "time": "", "rows": (2, 3)},
@@ -275,7 +275,7 @@ def test_one_block_without_content_is_dropped_not_the_whole_card():
 
 
 def test_everything_read_goes_on_the_card_not_cut_at_what_the_model_may_write():
-    from cyber_worker.flow.agent.tools.feed_pics import expand_read, read_count
+    from cyber_worker.automation.agent.tools.feed_pics import expand_read, read_count
     feed = [{"who": f"人{i}", "text": "周末爬山\n[图片]", "time": "1天前", "pics": [f"d/{i}.png"]} for i in range(46)]
     tree = expand_read([{"type": "heading", "text": "最近三天"}, {"type": "read"}], feed)
     out = blocks.check(tree, extra=read_count(tree))
@@ -290,7 +290,7 @@ def test_a_post_whose_time_is_past_the_boundary_is_left_out_whole():
     """时间写在一条的最后一行：范围截在那一行时，这条的名字、正文还在范围里，也不能算进来。"""
     import re
 
-    from cyber_worker.flow.agent.tools.feed_pics import feed_items
+    from cyber_worker.automation.agent.tools.feed_pics import feed_items
     lines = ["张三：周六爬山", "（2小时前）", "李四：旧的", "（4天前）"]
     items = [{"who": "张三", "text": "周六爬山", "time": "2小时前", "rows": (0, 2)},
              {"who": "李四", "text": "旧的", "time": "4天前", "rows": (2, 4)}]
@@ -299,8 +299,8 @@ def test_a_post_whose_time_is_past_the_boundary_is_left_out_whole():
 
 
 def test_read_comments_keep_replies_likes_and_avatars():
+    from cyber_worker.automation.agent.tools.feed_pics import expand_read
     from cyber_worker.engine.planner import blocks
-    from cyber_worker.flow.agent.tools.feed_pics import expand_read
     feed = [{"who": "张三", "text": "早点出发", "time": "2小时前", "pics": [], "likes": 326, "replies": 2,
              "avatar": "https://img.example/a.jpg"},
             {"who": "李四", "text": "同感", "time": "1小时前", "pics": [], "parent": 0, "likes": "41"},
@@ -311,3 +311,17 @@ def test_read_comments_keep_replies_likes_and_avatars():
     assert out[2]["reply"] is True and out[2]["to"] == "李四"     # 回的是楼里另一条：写明回谁
     checked = blocks.check(out)
     assert checked[1]["reply"] is True and checked[2]["to"] == "李四" and checked[0]["avatar"].startswith("https://")
+
+
+def test_a_slot_that_was_not_read_stays_empty():
+    """没读到赞数：时间栏不拿「高赞」顶上；赞数写错了栏就挪回去；真的时间照样留。"""
+    from cyber_worker.engine.planner import blocks
+
+    def one(**b):
+        return blocks.check([{"type": "message", "who": "甲", "text": "说得好", **b}])[0]
+    assert "time" not in one(time="高赞") and "time" not in one(time="置顶")
+    moved = one(time="1.2万赞")
+    assert moved["likes"] == "1.2万" and "time" not in moved
+    for t in ("昨天 21:30", "3 天前", "刚刚", "2026-12-18", "2 hours ago"):
+        assert one(time=t)["time"] == t
+    assert "likes" not in one(likes="很多") and one(likes="327", replies="12")["replies"] == "12"

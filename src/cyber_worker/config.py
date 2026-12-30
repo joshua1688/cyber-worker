@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ExecutorConfig(BaseModel):
@@ -21,10 +21,13 @@ class ExecutorConfig(BaseModel):
     play_sounds: bool = True  # 执行时给操作配上音效：鼠标点击声、青轴打字声、回车（目前只有 Windows）
 
 
+CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"  # HH:MM
+
+
 class StudioConfig(BaseModel):
-    # 全局快捷键：开始 / 停止录制（同一个键切换）。在任何窗口里都能按，按键本身不会被录进流程
+    # 全局快捷键：开始 / 停止录制（同一个键切换）。在任何窗口里都能按，按键本身不会被录进工作流
     record_hotkey: str = "alt+r"
-    # 全局快捷键：空跑当前流程（跳过「发送」，误按也不会发出去）。真正执行没有全局快捷键，只能在 studio 里确认
+    # 全局快捷键：空跑当前工作流（跳过「发送」，误按也不会发出去）。真正执行没有全局快捷键，只能在 studio 里确认
     dry_run_hotkey: str = "alt+t"
     theme: Literal["dark", "light", "system"] = "dark"
     record_delays: bool = True  # 录制时把操作之间的间隔录成延迟行
@@ -33,11 +36,25 @@ class StudioConfig(BaseModel):
     pack_screenshots: bool = True  # 导出平台包时带上录制时的窗口截图（参考图、每一步的画面）
     record_chime: bool = True  # 开始 / 停止录制时响一声提示音
     assistant_sounds: bool = True  # 助手放招、飞进聊天窗时的声音
+    voice_broadcast: bool = False  # 语音播报：把助手每一步的想法念出来（要先下载「语音播报」组件）
+    voice_name: str = ""  # 用哪个声音（engine/voice_cast.VOICES）；空 = 跟着人格的性别
+    voice_speed: Literal["slow", "normal", "fast"] = "normal"
     run_chime: bool = True  # 点空跑 / 执行时响一声提示音
+    # 夜间免打扰：这段时间软件和助手弄出来的声音都不从喇叭放（engine/quiet_hours.py）；录像和直播照样有声音
+    quiet_hours: bool = False
+    quiet_from: str = Field(default="23:00", pattern=CLOCK)
+    quiet_to: str = Field(default="08:00", pattern=CLOCK)
     update_check: bool = True  # 自动检查更新：有新版本时在设置 › 关于里提醒
     open_browser: bool = True  # 启动时用浏览器打开工作室（环境变量 CW_NO_BROWSER=1 时不打开，重启脚本用）
     # 调试模式（开发者）：调试用的界面都开，比如玩游戏时的调试窗口（画面 + 控制器认出了什么 + 日志）；平时关着
     debug_mode: bool = False
+
+
+class DesktopConfig(BaseModel):
+    """桌面应用（studio/cover/desktop.swift）的开关：外壳照着做，助手也能改。"""
+    login: bool = False    # 开机自动启动
+    notify: bool = False   # 做完、要你拿主意时弹系统通知；打开时外壳才去要通知权限
+    menubar: bool = True   # 在菜单栏显示图标
 
 
 class AssistantConfig(BaseModel):
@@ -47,12 +64,15 @@ class AssistantConfig(BaseModel):
 
 
 class RecordingConfig(BaseModel):
-    enabled: bool = True  # 玩游戏时每局自动录像
+    enabled: bool = True  # 助手做任务时自动录像（玩游戏一局一个，别的一件事一个）
     max_gb: float = 10  # 录像总大小上限，超出先删最旧的
+    # 录像里要哪些声音：和喇叭那边的开关（语音播报、操作音效、夜间免打扰）各管各的
+    voice: bool = True     # 语音播报（下载了那个组件才有）
+    effects: bool = True   # 点击、打字、滚轮的音效
 
 
 class StreamConfig(BaseModel):
-    platform: str = "bilibili"  # ingest 预设 id（flow/broadcast/stream.PLATFORMS）
+    platform: str = "bilibili"  # ingest 预设 id（automation/broadcast/stream.PLATFORMS）
     url: str = ""  # ingest 服务器地址，仅自定义平台用；stream key 只存 .env 的 STREAM_KEY
     quality: str = "hd"  # 输出预设 id（stream.QUALITIES）
 
@@ -103,6 +123,7 @@ class Config(BaseModel, extra="allow"):
     recording: RecordingConfig = RecordingConfig()
     stream: StreamConfig = StreamConfig()
     assistant: AssistantConfig = AssistantConfig()
+    desktop: DesktopConfig = DesktopConfig()
     login: LoginConfig = LoginConfig()
     netcap: NetcapConfig = NetcapConfig()
     monitor: MonitorSettings = MonitorSettings()

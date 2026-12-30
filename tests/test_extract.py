@@ -84,3 +84,37 @@ def test_pick_credited_to_the_next_person_is_dropped():
     raw = {"picks": [{"who": "dingaling911", "quote": "I honestly don't see the value there.", "note": "x"},
                      {"who": "segfaultex", "quote": "I honestly don't see the value there.", "note": "y"}]}
     assert [p["note"] for p in ex.picks_of(raw, part)] == ["y"]
+
+
+class ByName:
+    """只在有「免签」的那段里挑得到。"""
+
+    def __init__(self):
+        self.asked = []
+
+    def chat(self, messages, **kw):
+        said = messages[-1].content
+        self.asked.append(said.split("页面文字")[1])
+        hit = "免签" in self.asked[-1]
+        return json.dumps({"found": hit, "answer": "免签" if hit else ""}, ensure_ascii=False)
+
+
+def test_when_names_are_given_only_the_parts_that_mention_them_are_read(monkeypatch):
+    monkeypatch.setattr(ex, "CHUNK", 20)
+    page = "Albania 要签证的国家\nJapan 免签\nBrazil 要签证的国家\nThailand 免签"
+    llm = ByName()
+    assert ex.extract(llm, page, "Japan、Thailand 的签证") == ("免签\n免签", True)
+    assert len(llm.asked) == 2 and not any("Albania" in x or "Brazil" in x for x in llm.asked)
+
+
+def test_the_rest_is_read_when_the_named_parts_have_nothing(monkeypatch):
+    monkeypatch.setattr(ex, "CHUNK", 20)
+    llm = ByName()
+    got, _ = ex.extract(llm, "Japan 见下面第三段\nThailand 见下面第三段\n这两个国家都免签", "Japan、Thailand 的签证")
+    assert got == "免签" and len(llm.asked) == 3
+
+
+def test_one_name_or_a_name_not_on_the_page_reads_everything():
+    parts = ["Japan 免签", "别的"]
+    assert ex.named_first(parts, "Japan 的签证") == ([0, 1], [])
+    assert ex.named_first(parts, "Japan、Thailand 的签证") == ([0, 1], [])

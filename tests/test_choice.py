@@ -106,7 +106,7 @@ def test_chat_apps_get_numbered_text_and_a_number_reply_picks_it():
 
 def test_a_known_situation_is_keyed_by_the_program_not_the_models_words():
     """模型每次给的情况名都不一样（「只发了一个视频链接」「视频链接」……）：只发链接这种用程序的固定名字记，习惯才攒得起来。"""
-    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.automation.live import LiveRunner, Run
     learned = []
     r = LiveRunner(None)
     habits = choice.Habits(Store())
@@ -146,7 +146,7 @@ def test_a_habit_the_user_overrules_is_dropped_and_asked_again():
 
 
 def test_words_while_a_habit_runs_reach_the_overrule_hook():
-    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.automation.live import LiveRunner, Run
 
     r, got = LiveRunner(None), []
     r.overruled = lambda about, said: got.append((about, said))

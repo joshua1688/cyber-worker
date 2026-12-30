@@ -1,12 +1,12 @@
 """卡住时换个思路：快要提醒去问用户时先问一次新对话，照着再试一次，下一次失败才提醒问；一件事只问一次、最懒的一档不问。"""
 import json
 
+from cyber_worker.automation.agent.guards.chain import Guards
+from cyber_worker.automation.agent.guards.progress import Stuck
+from cyber_worker.automation.agent.rethink import second_opinion as ask_once
+from cyber_worker.automation.agent.state import Run, Step
 from cyber_worker.engine import second_opinion
 from cyber_worker.engine.ports.llm import LLMUnavailable
-from cyber_worker.flow.agent.guards.chain import Guards
-from cyber_worker.flow.agent.guards.progress import Stuck
-from cyber_worker.flow.agent.rethink import second_opinion as ask_once
-from cyber_worker.flow.agent.state import Run, Step
 
 
 def fail(guards: Guards, n: int) -> list[str]:

@@ -1,4 +1,4 @@
-"""choose_file：工具这一层（驱动怎么选在 tests/flow/test_file_panel.py）。"""
+"""choose_file：工具这一层（驱动怎么选在 tests/automation/test_file_panel.py）。"""
 
 from pathlib import Path
 
@@ -18,7 +18,7 @@ class Driver:
 
 
 def _runner(tmp_path):
-    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.automation.live import LiveRunner, Run
     r = LiveRunner(None)
     r.capture_dir = tmp_path / "user_data" / "captures"
     return r, Run("r1", "发朋友圈")

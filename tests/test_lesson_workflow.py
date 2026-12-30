@@ -3,10 +3,10 @@
 import json
 from types import SimpleNamespace as NS
 
+from cyber_worker.automation.live import LiveRunner
 from cyber_worker.engine.lesson_review import review, run_lines
 from cyber_worker.engine.lessons import LessonBook
 from cyber_worker.engine.memory import InMemoryStore
-from cyber_worker.flow.live import LiveRunner
 
 
 class Script:
