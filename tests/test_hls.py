@@ -1,6 +1,8 @@
 import functools
 import io
 import threading
+import time
+import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -8,7 +10,7 @@ import av
 import numpy as np
 import pytest
 
-from cyber_worker.flow.media import hls
+from cyber_worker.automation.media import adaptive, hls, sniff
 
 
 def _make_hls(folder):
@@ -121,7 +123,7 @@ def test_live_playlist_is_refused(served, tmp_path):
 
 
 def test_fetch_takes_an_m3u8_link_and_saves_an_mp4(served, tmp_path):
-    from cyber_worker.flow.media.video_fetch import Fetcher, verify
+    from cyber_worker.automation.media.video_fetch import Fetcher, verify
     path = Fetcher(tmp_path, say=lambda **kw: None).fetch(f"{served}/master.m3u8")
     assert path.suffix == ".mp4" and path.parent.name.startswith("127.0.0.1 20")   # master 是通用名：网站名 + 下载时间
     assert verify(path)["height"] == 48
@@ -136,7 +138,7 @@ def test_discontinuities_are_joined_end_to_end(served, tmp_path):
 
 
 def test_concurrency_steps_through_tiers_while_it_helps_and_backs_off_when_busy():
-    from cyber_worker.flow.media.adaptive import Limiter
+    from cyber_worker.automation.media.adaptive import Limiter
     now = [0.0]
     lim = Limiter(clock=lambda: now[0])
     got = [0]
@@ -161,7 +163,7 @@ def test_concurrency_steps_through_tiers_while_it_helps_and_backs_off_when_busy(
 
 
 def test_concurrency_reaches_top_tier_when_bandwidth_allows():
-    from cyber_worker.flow.media.adaptive import Limiter
+    from cyber_worker.automation.media.adaptive import Limiter
     now = [0.0]
     lim = Limiter(clock=lambda: now[0])
     got = [0]
@@ -175,10 +177,77 @@ def test_concurrency_reaches_top_tier_when_bandwidth_allows():
 
 
 def test_concurrency_waits_for_data_before_measuring():
-    from cyber_worker.flow.media.adaptive import Limiter
+    from cyber_worker.automation.media.adaptive import Limiter
     now = [0.0]
     lim = Limiter(clock=lambda: now[0])
     for _ in range(4):                               # 还在建连接：一个字节都没到
         now[0] += 2.0
         lim.tick(0)
     assert lim.limit == 8
+
+
+def _lasting(*seconds):
+    """load：按名字里的序号给一路那么长的播放列表。"""
+    def load(url):
+        n = float(seconds[int(url.rsplit("/", 1)[-1].split(".")[0])])
+        if not n:
+            raise OSError("404")
+        return hls.Playlist(segments=[hls.Segment("a.ts", 0, n)], ended=True)
+    return load
+
+
+@pytest.mark.parametrize(("seconds", "picked", "noted"), [
+    ((1225, 1225, 1225, 6740, 6740), 2, True),   # 高清那几路是另一部片子
+    ((1225, 1226, 1225, 1224, 1235), 4, False),  # 差几秒是正常的
+    ((6740, 1225, 1225, 1225, 1225), 4, False),  # 不清楚的那路才是别的：照样用最清楚的
+    ((1225, 1225, 1225, 1225, 0), 3, False),     # 最清楚的那路读不到：用读得到的里面最清楚的
+])
+def test_variants_holding_another_video_are_not_picked(seconds, picked, noted):
+    top = hls.Playlist(variants=[hls.Variant(f"https://x.com/{i}.m3u8", height=h, width=h * 2)
+                                 for i, h in enumerate((240, 360, 720, 1080, 2160))])
+    v, note = hls.choose_variant(top, _lasting(*seconds))
+    assert (v.uri, bool(note)) == (f"https://x.com/{picked}.m3u8", noted)
+
+
+def test_segments_of_another_variant_are_not_resumed(served, tmp_path):
+    work = tmp_path / "v.mp4.hls"
+    work.mkdir()
+    (work / "0-000000.seg").write_bytes(b"another movie")
+    _check(hls.Hls({}, _opener).download(f"{served}/v.m3u8", tmp_path / "v.mp4"))
+
+
+def test_waits_as_long_as_the_server_asks(served, tmp_path, monkeypatch):
+    """服务器限速（429 + Retry-After）：所有线程停到它说的时间，再接着下完，不算失败。"""
+    real, start, refused = adaptive.KeepAlive.open, time.monotonic(), []
+
+    def limited(self, url, headers):
+        if time.monotonic() - start < 1.5:
+            refused.append(url)
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {"Retry-After": "2"}, None)
+        return real(self, url, headers)
+
+    monkeypatch.setattr(adaptive.KeepAlive, "open", limited)
+    _check(hls.Hls({}, _opener).download(f"{served}/v.m3u8", tmp_path / "v.mp4"))
+    assert time.monotonic() - start >= 2 and len(refused) <= adaptive.TIERS[0]
+
+
+@pytest.mark.parametrize("name", ["master.m3u8", "enc.m3u8"])
+def test_a_playlist_is_described_from_one_segment(served, tmp_path, name):
+    """时长、清晰度读播放列表，只取一片截图（加密的也行）。"""
+    got = sniff.describe(sniff.Found(f"{served}/{name}", served, "net"), tmp_path)
+    assert (got.width, got.height, got.hls) == (64, 48, True) and 2.5 <= got.seconds <= 3.6
+    assert (tmp_path / got.thumb).is_file()
+
+
+def test_playlist_requests_wait_when_limited(served):
+    """读播放列表被限速：等服务器说的时间再要一次。"""
+    tries = []
+
+    def opener(req):
+        tries.append(time.monotonic())
+        if len(tries) == 1:
+            raise ValueError("太忙") from urllib.error.HTTPError(req.full_url, 429, "busy", {"Retry-After": "1"}, None)
+        return _opener(req)
+
+    assert hls.Hls({}, opener).playlist(f"{served}/v.m3u8").ended
+    assert tries[1] - tries[0] >= 1

@@ -1,5 +1,5 @@
 """视频页「下载的视频」接口：下载队列（一次贴好几个链接，一个接一个下）、列表、播放、缩略图、删除、在文件夹中显示。
-文件在 user_data/videos/：每个视频一个文件夹（flow/media/library.py）：视频 + info.json + cover.jpg，
+文件在 user_data/videos/：每个视频一个文件夹（automation/media/library.py）：视频 + info.json + cover.jpg，
 助手分析过的还有 shots/、grid.jpg、transcript.md、brief.json。视频的编号是「文件夹/文件名」。"""
 from __future__ import annotations
 
@@ -10,11 +10,12 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cyber_worker.flow.agent.tools.media import video_card
-from cyber_worker.flow.media import disk, library, parse_service
-from cyber_worker.flow.media.cover import shot_cover
-from cyber_worker.flow.media.download_queue import DownloadQueue
-from cyber_worker.flow.media.library import MEDIA_EXT
+from cyber_worker.automation.agent.tools.media import video_card
+from cyber_worker.automation.media import disk, library, parse_service, watch_stats
+from cyber_worker.automation.media.cover import shot_cover
+from cyber_worker.automation.media.download_queue import DownloadQueue
+from cyber_worker.automation.media.episodes import numbers_of
+from cyber_worker.automation.media.library import MEDIA_EXT
 from cyber_worker.studio.routes.edit import studio
 from cyber_worker.studio.routes.recordings import downloads_dir, open_default, reveal
 
@@ -67,7 +68,8 @@ def _item(video: Path) -> dict:
             "series": series.name if series else "", "series_title": library.series_title(series) if series else "",
             "seconds": meta.get("seconds"), "height": meta.get("height"), "width": meta.get("width"),
             "at": meta.get("at") or "", "bytes": video.stat().st_size, "thumb": library.cover_of(video).exists() or shots > 0,
-            "shots": shots, "path": str(video),
+            "shots": shots, "path": str(video), "origin": meta.get("origin") or {},
+            "watch": watch_stats.summary(watch_stats.file_of(video), meta.get("seconds")),
             "cover_at": int(library.cover_of(video).stat().st_mtime) if library.picked_cover(video) else 0}
 
 
@@ -82,6 +84,13 @@ def list_videos(request: Request):
         except FileNotFoundError:  # 列的同时正被删掉 / 挪走（删除、改名、撤销）：这一条跳过
             continue
     items.sort(key=lambda x: x["at"], reverse=True)
+    series: dict[str, list[dict]] = {}
+    for it in items:
+        if it["series"]:
+            series.setdefault(it["series"], []).append(it)
+    for eps in series.values():  # 第几集：电脑和手机的选集、下一集都照这个排
+        for it, n in zip(eps, numbers_of([(x["title"], x["at"]) for x in eps]), strict=True):
+            it["ep"] = n
     return {"items": items, "queue": queue_of(request).snapshot()}
 
 
@@ -126,7 +135,7 @@ def pick(request: Request, body: PickBody):
 @router.get("/sniff/{name}")
 def sniff_thumb(request: Request, name: str):
     """挑视频时的缩略图（在视频目录的 .sniff 里）。"""
-    from cyber_worker.flow.media.video_fetch import SNIFF_DIR
+    from cyber_worker.automation.media.video_fetch import SNIFF_DIR
     if "/" in name or "\\" in name or not name.endswith(".jpg"):
         raise HTTPException(404, "没有这张图")
     path = root_of(request) / SNIFF_DIR / name
@@ -203,15 +212,27 @@ def rename(request: Request, name: str, body: RenameBody):
     title = " ".join(body.title.split())[:200]
     try:
         new = rename_video(root_of(request), video, title)
+        tell_moved(studio(request), video, new)
     except ValueError as e:
         raise HTTPException(409 if "下载" in str(e) else 400, str(e)) from e
     studio(request).hub.publish({"type": "video_queue"})  # 别的页面跟着刷新
     return {"id": library.video_id(new), "title": title}
 
 
+def tell_moved(st, old: Path, new: Path) -> None:
+    """视频改了名、换了文件夹：聊天记录里的卡片和开着的页面跟着换成新位置。"""
+    old, new = old.resolve(), new.resolve()
+    if old == new:
+        return
+    st.live.video_moved(old, new)
+    root = (st.user_data / "videos").resolve()
+    st.hub.publish({"type": "video_moved", "from": old.parent.relative_to(root).as_posix(),
+                    "to": new.parent.relative_to(root).as_posix(), "name": new.stem})
+
+
 def rename_video(root: Path, video: Path, title: str) -> Path:
     """改一个下载的视频的名字（页面的重命名、助手的 video.rename 都走这里）。"""
-    from cyber_worker.flow.media.video_fetch import safe_name
+    from cyber_worker.automation.media.video_fetch import safe_name
     title = " ".join(title.split())[:200]
     if not title:
         raise ValueError("名字不能是空的")
@@ -314,7 +335,7 @@ def save_copy(request: Request, body: SaveBody):
     """把几张图另存一份到「下载」文件夹；重名的加 -2、-3。返回存下的文件名。"""
     import shutil
 
-    from cyber_worker.flow.media.video_fetch import safe_name
+    from cyber_worker.automation.media.video_fetch import safe_name
     out = downloads_dir()
     sources = [_image(request, it.file) for it in body.items]
     saved = []

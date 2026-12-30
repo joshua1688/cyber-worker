@@ -130,16 +130,26 @@
 .ae-btns button.pri:hover { background: var(--accent-hover); }
 .ae-btns .icon { width: 14px; height: 14px; }
 /* 自动剪辑的核对视图：和分镜查看器同一个深色底；左边一个大画面 + 剪后 / 原片切换 + 时间条，右边剪辑点列表 */
+dialog.er-lb { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; outline: none; }
 .er-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 0 20px 18px; }
 .er-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .er-seg { align-self: center; }
 .er-seg button:disabled { opacity: .4; cursor: default; }
-.er-stage video { flex: 1; min-height: 0; width: 100%; border-radius: 10px; background: #000; object-fit: contain; }
-.er-tl { position: relative; flex: none; height: 26px; border-radius: 6px; background: rgba(255, 255, 255, .08); cursor: pointer; overflow: hidden; }
-.er-tl span { position: absolute; top: 5px; bottom: 5px; width: 2px; margin-left: -1px; border-radius: 1px; }
-.er-done { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(76, 195, 138, .16); }
-.er-ph { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: #fff; }
-.er-tlx { display: flex; justify-content: space-between; font-size: 11.5px; color: #9aa4ad; font-variant-numeric: tabular-nums; }
+/* 画面和控制条是播放器那一套（videos.css 的 .vid-*）：这里一直是深底，颜色和它全屏时一样 */
+.er-stage .vid-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 10px; }
+.er-stage .vid-stage { flex: 1; min-height: 0; max-height: none; width: 100%; aspect-ratio: auto; border-radius: 10px; }
+.er-stage .vid-bar { padding: 12px 4px 4px; }
+.er-stage .vid-bar :is(.icon-btn, .vid-rate, .vid-time) { color: #e9edf1; }
+.er-stage .vid-bar :is(.icon-btn, .vid-rate):hover { background: rgba(255, 255, 255, .16); }
+.er-stage .vid-track { background: rgba(255, 255, 255, .16); }
+.er-marks { position: absolute; inset: 0; pointer-events: none; }
+.er-segs { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; }
+.er-mark { position: absolute; top: -4px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; }
+.er-mark.wide { top: 0; height: 100%; margin-left: 0; opacity: .4; }
+/* 标记叠两层：下面一层是暗的，上面一层是亮的、只露出放过的那部分；圆点在最上面，是现在的位置 */
+.er-marks.past { clip-path: inset(-6px calc(100% - var(--p, 0%)) -6px -2px); }
+.er-marks.past .er-mark.wide { opacity: 1; }
+.er-head { position: absolute; top: 50%; left: var(--p, 0%); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .6); pointer-events: none; }
 .er-hint { margin: 0; text-align: center; font-size: 12px; color: #9aa4ad; }
 .er-side { min-height: 0; display: flex; flex-direction: column; border-radius: 10px; background: rgba(255, 255, 255, .05); overflow: hidden; }
 .er-filters { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
@@ -216,6 +226,7 @@
 .va-lb-strip .va-pic.on { opacity: 1; outline-color: var(--accent); }
 .va-lb-grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; width: min(1180px, 100%); margin: auto 0; }
 .va-lb-grid .va-pic { aspect-ratio: 16 / 9; }
+.va-lb-grid.whole .va-pic { aspect-ratio: var(--ar, 16 / 9); }  /* 叠了台词的分镜：整张都放出来，不裁掉字 */
 .va-lb-grid .va-pic:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
 .va-pic.no-pic { background: none; cursor: default; }
 /* 视频分析：一个镜头里几个人说的话，换人另起一行 */

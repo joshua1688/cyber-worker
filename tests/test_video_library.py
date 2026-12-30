@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from cyber_worker.flow.media import library
+from cyber_worker.automation.media import library
 
 
 def test_old_flat_videos_move_into_their_own_folders(tmp_path, monkeypatch):
@@ -84,7 +84,7 @@ def test_a_transcript_of_noise_is_spotted():
 def test_a_second_video_with_the_same_name_gets_a_file_named_like_its_folder(tmp_path):
     import json
 
-    from cyber_worker.flow.media import library
+    from cyber_worker.automation.media import library
     for name, file in (("徒步 (2)", "徒步 (2).mp4"), ("徒步 (2)-2", "徒步 (2).mp4")):   # 以前：第二个文件还叫原名
         d = tmp_path / name
         d.mkdir()
@@ -99,7 +99,7 @@ def test_a_second_video_with_the_same_name_gets_a_file_named_like_its_folder(tmp
 
 
 def test_resolution_label_follows_the_short_side_like_video_sites():
-    from cyber_worker.flow.media.library import res_label
+    from cyber_worker.automation.media.library import res_label
     assert res_label(402, 720) == "360p"      # 竖屏：看短边，不是高
     assert res_label(1920, 1080) == "1080p" and res_label(1080, 1920) == "1080p"
     assert res_label(1280, 590) == "720p"     # 太扁的宽屏按长边 16:9 折算
@@ -176,7 +176,7 @@ def test_an_old_series_title_is_tidied_with_its_episodes(tmp_path, monkeypatch):
 
 def test_a_video_is_found_by_a_name_copied_with_different_quotes(tmp_path):
     """模型抄名字时把 ’ 写成 '、没抄后面的 #话题：照样认回视频库里那一个；对上好几个就不猜。"""
-    from cyber_worker.flow.media import library
+    from cyber_worker.automation.media import library
     folder = tmp_path / "日常vlog 叫我去喝酒就Let’s go#已喝不欠"
     folder.mkdir()
     video = folder / f"{folder.name}.mp4"

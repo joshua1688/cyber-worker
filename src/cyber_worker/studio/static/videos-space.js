@@ -5,20 +5,29 @@ const DISK_LATER = "cw.diskLater";  // 点过「先不管」：磁盘回到不�
 
 const bytesOf = (list) => list.reduce((n, it) => n + (it.bytes || 0), 0);
 
-// 标签那一行右边：这一栏几个、占多少（录像写上限）；磁盘紧张时后面接上「磁盘剩 N」，字变黄 / 变红
+// 几个、多大：各一个浅底小块；tip = 鼠标悬停时写的规则
+function metaChips(parts, tip) {
+  return `<span class="vid-chips"${tip ? ` data-tip="${tip}"` : ""}>${parts.map((x) => `<span>${x}</span>`).join("")}</span>`;
+}
+
+// 标签那一行右边：这一栏几个、占多少（录像写上限）
 function tabMeta(tab, shelf) {
   let own;
   if (tab === "rec") {
     const used = bytesOf(R.items), max = R.maxBytes || 0;
-    own = `<span class="vid-tip" data-tip="满了自动删最旧的">${R.items.length} 个 · ${size(used)}${max ? ` / ${fileSize(max)}` : ""}</span>`;
+    own = metaChips([`${R.items.length} 个`, size(used) + (max ? ` / ${fileSize(max)}` : "")], "满了自动删最旧的");
   } else {
     const list = tab === "dl" ? R.videos : R.edits;
-    own = `<span class="vid-tip" data-tip="不会自动删">${tab === "dl" ? shelf.length : list.length} 个 · ${size(bytesOf(list))}</span>`;
+    own = metaChips([`${tab === "dl" ? shelf.length : list.length} 个`, size(bytesOf(list))], "不会自动删");
   }
-  const d = R.disk;
-  if (!d || d.level === "ok" || !d.total) return own;
+  return metaLine(own, { dl: R.videos, rec: R.items, cut: R.edits }[tab].length > 0);
+}
+// 几个、多大，后面接「管理」（some：有东西可管）；磁盘紧张时中间写「磁盘剩 N」，字变黄 / 变红。标签那一行和点开的剧共用
+function metaLine(own, some) {
+  const d = R.disk, manage = some ? `<span class="vid-bar-sep"></span>${Manage.button()}` : "";
+  if (!d || d.level === "ok" || !d.total) return own + manage;
   const tone = d.level === "full" ? "bad" : "warn";
-  return `${own}<span class="vid-sep"></span><span class="vid-disk ${tone}"><em>磁盘剩 ${size(d.free)}</em></span>`;
+  return `${own}<span class="vid-sep"></span><span class="vid-disk ${tone}"><em>磁盘剩 ${size(d.free)}</em></span>${manage}`;
 }
 
 // 磁盘快没了：标签下面一条提示（点过「先不管」就收起，直到磁盘不紧张了再重新算）
@@ -84,7 +93,6 @@ function pickToDelete() {
     const go = dlg.querySelector("[data-command='video.trash']");
     go.disabled = !picked.length;
     go.dataset.args = JSON.stringify({ ids: picked.map((it) => `${it.cut ? "cut" : "dl"}:${it.id}`) });
-    go.dataset.done = `${picked.length} 个视频放进了废纸篓，腾出 ${size(bytesOf(picked))}`;
   };
   dlg.addEventListener("click", (e) => {
     if (backdropClick(e, dlg)) return dlg.close();

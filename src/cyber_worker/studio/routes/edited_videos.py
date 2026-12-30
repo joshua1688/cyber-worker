@@ -1,5 +1,5 @@
 """视频页「剪好的视频」接口：列表、播放、封面、剪辑计划（核对视图用）、原片（核对时切到原片）、删除、在文件夹中显示。
-文件在 user_data/edits/：每个剪好的视频一个文件夹（flow/media/auto_edit）：<名字>.mp4 + cover.jpg + edit.json + info.json。
+文件在 user_data/edits/：每个剪好的视频一个文件夹（automation/media/auto_edit）：<名字>.mp4 + cover.jpg + edit.json + info.json。
 编号是文件夹名（相对 edits/）。"""
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cyber_worker.flow.media import library
-from cyber_worker.flow.media.library import MEDIA_EXT
+from cyber_worker.automation.media import library, watch_stats
+from cyber_worker.automation.media.auto_edit import covers, removals
+from cyber_worker.automation.media.library import MEDIA_EXT
 from cyber_worker.studio.routes.edit import studio
 from cyber_worker.studio.routes.recordings import reveal
 
@@ -32,7 +33,7 @@ def folder_of(request: Request, rid: str) -> Path:
     return path
 
 
-def _video(folder: Path) -> Path:
+def video_in(folder: Path) -> Path:
     found = library.video_in(folder)
     if found is None:
         raise HTTPException(404, "这个剪好的视频不在了，可能已经删掉")
@@ -41,7 +42,8 @@ def _video(folder: Path) -> Path:
 
 def _plan(folder: Path) -> dict:
     try:
-        return json.loads((folder / PLAN).read_text(encoding="utf-8"))
+        plan = json.loads((folder / PLAN).read_text(encoding="utf-8"))
+        return {**plan, "removed": removals.of_plan(plan)}
     except (OSError, ValueError):
         return {}
 
@@ -73,7 +75,11 @@ def _item(request: Request, folder: Path) -> dict | None:
         counts[r.get("kind", "")] = counts.get(r.get("kind", ""), 0) + 1
     return {"id": folder.name, "title": meta.get("title") or folder.name, "at": meta.get("at", ""),
             "seconds": plan.get("kept", 0), "source_seconds": plan.get("duration", 0), "counts": counts,
-            "bytes": video.stat().st_size, "thumb": (folder / COVER).is_file(), "source": _source(request, plan) is not None}
+            "bytes": video.stat().st_size, "thumb": (folder / COVER).is_file(),
+            "cover_at": int(cover.stat().st_mtime) if (cover := folder / library.WIDE_COVER).is_file() else 0,
+            "source": _source(request, plan) is not None,
+            "cover_title": " ".join(covers.current(made).lines) if (made := covers.load(folder)) else "",
+            "watch": watch_stats.summary(watch_stats.file_of(video), plan.get("kept"))}
 
 
 @router.get("")
@@ -86,12 +92,13 @@ def list_edits(request: Request):
 
 @router.get("/file/{rid:path}")
 def file(request: Request, rid: str):
-    return FileResponse(_video(folder_of(request, rid)))
+    return FileResponse(video_in(folder_of(request, rid)))
 
 
 @router.get("/thumb/{rid:path}")
 def thumb(request: Request, rid: str):
-    cover = folder_of(request, rid) / COVER
+    folder = folder_of(request, rid)
+    cover = next((p for p in (folder / library.WIDE_COVER, folder / COVER) if p.is_file()), folder / COVER)
     if not cover.is_file():
         raise HTTPException(404, "没有封面")
     return FileResponse(cover, media_type="image/jpeg")
@@ -128,7 +135,7 @@ class RevealBody(BaseModel):
 @router.post("/reveal")
 def reveal_route(request: Request, body: RevealBody):
     if body.id:
-        reveal(_video(folder_of(request, body.id)))
+        reveal(video_in(folder_of(request, body.id)))
     else:
         root = root_of(request)
         root.mkdir(parents=True, exist_ok=True)

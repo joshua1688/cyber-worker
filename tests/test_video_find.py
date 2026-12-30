@@ -1,9 +1,10 @@
 """在分析过的视频里找片段：先找台词，台词对上的连同分镜图核对；台词找不到才看网格图。"""
 import json
+import re
 
+from cyber_worker.automation.vision.grid_image import compose
 from cyber_worker.engine import video_find
 from cyber_worker.engine.ports.llm import Message
-from cyber_worker.flow.vision.grid_image import compose
 
 SHOTS = [{"index": n, "start": n * 10.0, "end": n * 10.0 + 10, "image": f"shots/shot{n:02d}.jpg",
           "text": "我们到山顶了" if n == 5 else ("" if n % 2 else "随便聊聊")} for n in range(1, 21)]
@@ -66,6 +67,10 @@ class CueLLM(FakeLLM):
 
     def chat(self, messages, **kw):
         ask = messages[-1]
+        if "一个镜头一张" in ask.content:
+            shown = [int(n) for n in re.findall(r"张是镜头 (\d+)", ask.content)]
+            self.asked += [("verify", n) for n in shown]
+            return json.dumps({"shots": [{"shot": n, "match": self.match(n), "score": 0.9, "what": f"镜头{n}"} for n in shown]})
         if "用户想知道" in ask.content:
             self.asked.append(("ask", len(ask.images)))
             return json.dumps({"answer": "黑色"})
@@ -116,6 +121,24 @@ def test_vague_scene_with_after_and_span_only_searches_that_part():
     assert q.describe().startswith("要找的：她在雨里") and "大概说了：你根本不懂我" in q.describe()
 
 
+def test_clock_times_limit_the_search_to_the_shots_in_that_stretch():
+    from cyber_worker.engine.planner import Situation, check
+    s = Situation(task="开头那段 0:00 到 0:10 再剪细一点", allowed_tools=("video_find",))
+    for given in ({"after": "0:00", "before": "0:10"}, {"span": [0, 10]}, {"before": "10秒"}):
+        args = check({"tool": "video_find", "args": {"what": "打戏", "count": -1, **given}}, s).args
+        assert args["time"] == [0.0, 10.0] and not {"after", "before", "span"} & set(args)
+    kept = check({"tool": "video_find", "args": {"what": "打戏", "after": "他摔倒", "span": [0.5, 1]}}, s).args
+    assert kept["after"] == "他摔倒" and kept["span"] == [0.5, 1] and "time" not in kept      # 事件、比例照旧
+    rows = [{"index": i, "start": a, "end": b, "text": "打"} for i, a, b in ((1, 0, 4), (2, 4, 10.3), (3, 10.3, 12))]
+    seen: list[set] = []
+    old, video_find._locate = video_find._locate, lambda llm, system, q, rows, valid, *a: seen.append(valid) or []
+    try:
+        video_find.find(FakeLLM(), video_find.Query.of({"what": "打戏", "time": [0, 10]}), rows, [], lambda p: None)
+    finally:
+        video_find._locate = old
+    assert seen == [{1, 2}]
+
+
 def test_query_args_are_cleaned():
     q = video_find.Query.of({"query": "克比", "count": "all", "span": [0.9, 0.2], "order": "随便"})
     assert (q.what, q.count, q.span, q.order) == ("克比", -1, (0.2, 0.9), "match")
@@ -149,6 +172,9 @@ class FakeEmbed:
 
 class GridLLM(CueLLM):
     """候选网格里只认 3、9、15；记下每张候选网格里有哪些镜头。"""
+
+    def __init__(self):
+        super().__init__(match=lambda n: n in (3, 9, 15))
 
     def chat(self, messages, **kw):
         ask = messages[-1]
@@ -281,5 +307,65 @@ def test_a_hit_card_carries_only_the_words_of_its_own_stretch():
              {"index": 1, "start": 9.0, "end": 20.0, "text": "切回来以后说的很长很长的话", "image": "a.jpg", "repeat": True}]
     rows = video_find.merge_cutbacks(shots)
     assert "切回来以后" in rows[1]["text"]  # 检索时合在一起
-    assert video_find._seen(1, rows[1], 0.9).said == "开头这段"  # 卡片只放命中的那一段
+    assert video_find._said_at(rows[1], 0.0) == "开头这段"  # 卡片只放命中的那一段
     assert video_find._said_at(rows[1], 9.0) == "切回来以后说的很长很长的话"
+
+
+def test_pieces_for_a_cut_leave_out_what_was_not_found():
+    """看的时候隔得近算同一次出场；剪成一条时中间没找到的镜头不能带上。"""
+    shots = ((1, 10, 12), (2, 12.2, 15), (5, 22, 24))
+    r = video_find.Result(hits=[video_find.Hit(n, a, b, "", "", "", 0.9) for n, a, b in shots])
+    assert len(r.spans()) == 1
+    assert r.pieces() == [(10, 15), (22, 24)]
+
+
+class EveryLLM(GridLLM):
+    """网格图里还看到了镜头 6（长相对不上，但事情对得上）；逐个核对时镜头 9 认错了。"""
+
+    def chat(self, messages, **kw):
+        ask = messages[-1].content
+        if "一张网格图" in ask:
+            self.asked.append(("grid", True))
+            return json.dumps({"hits": [{"shot": 6, "score": 0.8}]})
+        if "一个镜头一张" in ask:
+            self.asked.append(("verify", True))
+            return json.dumps({"shots": [{"shot": n, "match": n != 9, "score": 0.9, "what": f"镜头{n}"}
+                                         for n in (3, 6, 9, 15)]})
+        return super().chat(messages, **kw)
+
+
+def test_every_place_in_a_short_video_is_found_whatever_the_description_says():
+    """镜头不多：每个都按画面核对，不看台词和网格图；有没有写英文描述，结果一样。"""
+    fe = FakeEmbed()
+    vectors = {r["index"]: fe.vec(r["index"]) for r in SHOTS if not r.get("repeat")}
+    for en in ("", "people fighting"):
+        llm = GridLLM()
+        q = video_find.Query.of({"what": "两个人在打", "en": en, "count": -1, "look_in": "picture"})
+        got = video_find.find(llm, q, SHOTS, ["grid.jpg"], lambda p: _JPG, vectors=vectors, embed=fe, compose=compose)
+        assert [h.shot for h in got.hits] == [3, 9, 15]
+        assert {k for k, _ in llm.asked} == {"verify"} and len({n for _, n in llm.asked}) == 20
+
+
+def test_finding_all_looks_at_every_grid_too_and_checks_each_shot(monkeypatch):
+    """按长相挑（向量）会漏掉「在发生什么」的：网格图也看；挑出来的一个个核对，认错的去掉。"""
+    monkeypatch.setattr(video_find, "EVERY_SHOT", 0)  # 镜头很多的视频
+    fe, llm = FakeEmbed(), EveryLLM()
+    vectors = {r["index"]: fe.vec(r["index"]) for r in SHOTS if not r.get("repeat")}
+    q = video_find.Query.of({"what": "两个人在打", "en": "people fighting", "count": -1, "look_in": "picture"})
+    got = video_find.find(llm, q, SHOTS, ["grid.jpg"], lambda p: _JPG, vectors=vectors, embed=fe, compose=compose)
+    assert [h.shot for h in got.hits] == [3, 6, 15]
+    assert [k for k, _ in llm.asked].count("verify") == 1  # 四个一次问完
+
+
+def test_shots_checked_by_picture_go_six_at_a_time_and_are_answered_one_by_one():
+    asked = []
+
+    class Six:
+        def chat(self, messages, **kw):
+            ask = messages[-1]
+            asked.append(len(ask.images))
+            return json.dumps({"shots": [{"shot": 2, "match": True, "score": 0.9, "what": "在打"}, {"shot": 3, "match": False},
+                                         {"shot": 4, "match": True, "score": 0.3}, {"shot": 99, "match": True, "score": 1}]})
+    shots = [(n, SHOTS[n - 1]) for n in range(1, 7)]
+    got = video_find._verify_seen(Six(), Message("system", ""), "打戏", shots, lambda p: b"jpg" if p else None)
+    assert asked == [6] and [(h.shot, h.what) for h in got] == [(2, "在打")]

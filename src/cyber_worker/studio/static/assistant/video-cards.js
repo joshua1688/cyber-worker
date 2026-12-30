@@ -1,10 +1,12 @@
 // 视频卡片：分镜和文字稿、分段总结、剪好的视频
-import { el, esc } from "./core.js";
+import { el, esc, S } from "./core.js";
 import { head } from "./dom.js";
 import { viewImages } from "./viewer.js";
 
 // ---------------- 视频分析的结果卡片 ----------------
 // 网格图 + 每个分镜的开始时间和说的话（原样）；总结是卡片后面单独的气泡；点网格图看大图（单个分镜 + 底下一排小图，顶上切「整体」）
+// 图片还没到时占位的地方轻轻闪（load），到了、坏了就停
+export const LOADED = `onload="this.parentNode.classList.remove('load')" onerror="this.parentNode.classList.remove('load')"`;
 export const briefUrl = (rel) => `/api/videos/brief/${rel.split("/").map(encodeURIComponent).join("/")}`;
 export const clockOf = clockText;
 // 几个人说的：换人就另起一行，前面标「声音N」，情绪、语种跟在后面；没人说话的标出听到的声音（背景音乐、笑声……）
@@ -50,6 +52,7 @@ export function editCard(c) {
   n.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ae]");
     if (!b) return;
+    if (S.playHere) return S.playHere({ edit: c.id, title: c.title });
     if (location.pathname === "/videos") dispatchEvent(new CustomEvent("cw:play-edit", { detail: { id: c.id } }));
     else location.href = `/videos?edit=${encodeURIComponent(c.id)}`;
   });
@@ -60,7 +63,7 @@ export function videoCard(c) {
   const n = el(`<div class="assist-result va"></div>`);
   const shots = c.shots || [];
   const count = shots.filter((r) => !r.repeat).length;
-  const pic = c.grids?.length ? `<button type="button" class="va-grid" data-ui="view" data-va="grid" title="看网格图"><img src="${briefUrl(c.grids[0])}" alt="网格图"></button>` : "";
+  const pic = c.grids?.length ? `<button type="button" class="va-grid load" data-ui="view" data-va="grid" title="看网格图"><img ${LOADED} src="${briefUrl(c.grids[0])}" alt="网格图"></button>` : "";
   n.innerHTML = `<div class="va-h">分镜和文字稿<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span><span class="va-num">· ${count} 个分镜 · ${clockOf(c.seconds || 0)}</span></small></div>
     ${pic}${c.speech_ok === false ? `<p class="va-note">语音识别用不了，只有分镜画面</p>` : ""}
     <ol class="va-list" style="--nd:${String(Math.max(1, ...shots.map((r) => r.n || 0))).length}">${shots.map((r) => r.repeat  // 画面切回之前的镜头：不占序号，写明回到第几个，再接这段说的话

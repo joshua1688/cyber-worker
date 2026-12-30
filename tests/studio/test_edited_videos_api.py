@@ -4,18 +4,25 @@ from __future__ import annotations
 import json
 import random
 
+import numpy as np
 from fakes import FakeActivity, FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
 from studio_fakes import fake_clicks, fake_listen, win_config
 
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.media.auto_edit import covers
+from cyber_worker.automation.runner import Runner
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.runner import Runner
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
+
+
+def _frame(seed):
+    blocks = np.random.default_rng(seed).integers(60, 200, (18, 32, 3), np.uint8)
+    return np.kron(blocks, np.ones((40, 40, 1), np.uint8))
 
 
 def test_edited_videos_api(tmp_path):
@@ -46,6 +53,17 @@ def test_edited_videos_api(tmp_path):
             assert c.get("/api/edits/source/徒步").content == b"src"
             assert c.get("/api/edits/plan/徒步").json()["source_ok"] is True
             assert c.get("/api/edits/file/..%2F..%2Fstate.db").status_code == 404
+            assert c.get("/api/edits").json()["items"][0]["cover_title"] == ""
+            covers.make(folder, [_frame(1), _frame(2)], "徒步 迷路了", "")
+            meta = covers.load(folder)
+            run = lambda **a: c.post("/api/commands/run", json={"id": "edit.cover", "args": {"id": "徒步", **a}})  # noqa: E731
+            title = lambda: c.get("/api/edits").json()["items"][0]["cover_title"]  # noqa: E731
+            assert title() == "徒步 迷路了"
+            assert run(lines=["山里走丢", "三小时"], key="走丢").status_code == 200 and title() == "山里走丢 三小时"
+            assert run(next="title").status_code == 200 and title() == "徒步 迷路了"
+            assert run(next="frame").status_code == 200 and covers.load(folder)["frame"] == 1
+            assert run(lines=["这一行实在是写得太长太长了"]).status_code != 200
+            assert len(meta["frames"]) == 2
             source.unlink()  # 原片删了：核对时不能切到原片
             assert c.get("/api/edits/plan/徒步").json()["source_ok"] is False
             assert c.get("/api/edits/source/徒步").status_code == 404

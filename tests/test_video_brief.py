@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from cyber_worker.automation.vision import grid_image
+from cyber_worker.automation.vision.shots import AdaptiveCuts, Shot, detect
 from cyber_worker.engine.ports.speech import Segment
-from cyber_worker.flow.vision import grid_image
-from cyber_worker.flow.vision.shots import AdaptiveCuts, Shot, detect
 
 
 def frames(colors, seconds_each=2.0, fps=10):
@@ -42,7 +42,7 @@ def test_a_video_without_cuts_is_one_shot():
 
 
 def _stat(t, value, colors=None):
-    from cyber_worker.flow.vision.shots import FrameStats
+    from cyber_worker.automation.vision.shots import FrameStats
     thumb = np.full((18, 32, 3), value, np.float32)
     hist = np.zeros(48, np.float32)
     hist[colors if colors is not None else int(value) // 16] = 1.0
@@ -50,7 +50,7 @@ def _stat(t, value, colors=None):
 
 
 def test_the_same_picture_is_merged_next_door_and_marked_when_it_comes_back():
-    from cyber_worker.flow.vision.shots import dedupe
+    from cyber_worker.automation.vision.shots import dedupe
     pics = {0: 10, 1: 12, 2: 200, 3: 11}                    # 第 1、2 个一样，第 4 个又回到第 1 个的画面
     frames_ = [_stat(t / 10, pics[t // 10]) for t in range(40)]
     shots = [Shot(i + 1, i, i + 1, i + 0.5) for i in range(4)]
@@ -59,7 +59,7 @@ def test_the_same_picture_is_merged_next_door_and_marked_when_it_comes_back():
 
 
 def test_a_one_take_is_split_when_the_camera_reaches_new_things():
-    from cyber_worker.flow.vision.shots import subshots
+    from cyber_worker.automation.vision.shots import subshots
     frames_ = [_stat(t / 10, 50, colors=0 if t < 50 else 20) for t in range(100)]  # 5 秒后拍到的颜色全变了
     assert subshots(frames_, 0.0, 10.0) == [(0.0, 5.0), (5.0, 10.0)]
     assert subshots([_stat(t / 10, 50) for t in range(100)], 0.0, 10.0) == [(0.0, 10.0)]   # 一直不动：不分
@@ -83,7 +83,7 @@ def test_grid_grows_by_squares_up_to_six_by_six_then_splits_pages_evenly():
 
 
 def test_each_sentence_goes_to_the_shot_it_starts_in():
-    from cyber_worker.flow.media.video_brief import assign
+    from cyber_worker.automation.media.video_brief import assign
     shots = [Shot(1, 0, 3), Shot(2, 3, 7), Shot(3, 7, 9)]
     segs = [Segment(0.1, 1, "大家好，"), Segment(2.9, 4, "今天做红烧肉，"), Segment(3.2, 6, "先切肉。"), Segment(8, 9, "好了。")]
     assert [[x.text for x in g] for g in assign(shots, segs)] == [["大家好，", "今天做红烧肉，"], ["先切肉。"], ["好了。"]]
@@ -91,7 +91,7 @@ def test_each_sentence_goes_to_the_shot_it_starts_in():
 
 def _video(path, colors, seconds_each=1.5, fps=20):
     av = pytest.importorskip("av")
-    from cyber_worker.flow.broadcast.encoder import pick_encoder
+    from cyber_worker.automation.broadcast.encoder import pick_encoder
     with av.open(str(path), "w") as o:
         v = o.add_stream(pick_encoder(), rate=fps)
         v.width, v.height, v.pix_fmt = 160, 90, "yuv420p"
@@ -113,7 +113,7 @@ class FakeSpeech:
 
 
 def test_pipeline_writes_shots_grid_and_a_transcript_per_shot(tmp_path, monkeypatch):
-    from cyber_worker.flow.media import video_brief
+    from cyber_worker.automation.media import video_brief
     _video(tmp_path / "菜.mp4", [(200, 40, 40), (40, 160, 60), (40, 60, 200)])
     monkeypatch.setattr(video_brief, "audio_of", lambda path, rate: np.zeros(rate * 4, np.float32))
     brief = video_brief.make(tmp_path / "菜.mp4", tmp_path / "out", FakeSpeech())
@@ -129,13 +129,13 @@ def test_pipeline_writes_shots_grid_and_a_transcript_per_shot(tmp_path, monkeypa
 
 
 def test_a_shot_inside_a_long_sentence_says_it_continues():
-    from cyber_worker.flow.media.video_brief import spoken
+    from cyber_worker.automation.media.video_brief import spoken
     seg = [Segment(1.0, 6.0, "一句很长的话。")]
     assert spoken(Shot(2, 3, 4), seg) and not spoken(Shot(3, 6, 8), seg)
 
 
 def test_brief_text_for_the_model_lists_each_shot():
-    from cyber_worker.flow.live import brief_text
+    from cyber_worker.automation.live import brief_text
     done = {"seconds": 9, "speech_ok": True, "speech": True, "grids": ["g.jpg"],
             "shots": [{"index": 1, "start": 0, "end": 3, "text": "大家好"}, {"index": 2, "start": 3, "end": 9, "text": ""}]}
     text = brief_text(done, __import__("pathlib").Path("/x/菜-分镜"))
@@ -162,7 +162,7 @@ def test_label_font_is_the_default_size_not_a_tiny_fallback():
 def test_transnet_finds_the_cuts_when_the_model_is_here():
     from pathlib import Path
 
-    from cyber_worker.flow.vision.shots import TransNet
+    from cyber_worker.automation.vision.shots import TransNet
     model = Path("user_data/models/shots/transnetv2.onnx")
     if not model.exists():
         pytest.skip("本机还没有下载 TransNetV2")
@@ -180,7 +180,7 @@ def test_time_labels_read_like_video_sites():
 
 
 def test_video_card_keeps_shots_text_and_paths_inside_the_videos_folder(tmp_path):
-    from cyber_worker.flow.live import video_card
+    from cyber_worker.automation.live import video_card
     out = tmp_path / "徒步-分镜"
     done = {"video": str(tmp_path / "徒步.mp4"), "seconds": 84, "speech": True, "speech_ok": True,
             "grids": [str(out / "网格图.jpg")],
@@ -249,14 +249,14 @@ def test_video_summary_handles_cut_backs_even_at_the_end():
 
 
 def test_job_progress_lines_for_download_and_analysis():
-    from cyber_worker.flow.live import job_progress
+    from cyber_worker.automation.live import job_progress
     assert job_progress({"got": 24 << 20, "total": 53 << 20, "eta": 12}) == {"pct": 45, "text": "24 MB / 53 MB · 还要 12 秒"}
     assert job_progress({"got": 5 << 20, "total": 0, "eta": None}) == {"pct": None, "text": "5 MB"}
     assert job_progress({"pct": 62, "stage": "转文字", "eta": 61}) == {"pct": 62, "text": "正在转文字 · 还要 2 分钟"}
 
 
 def test_analysis_meter_weights_shots_speech_and_finish():
-    from cyber_worker.flow.media.video_brief import Meter
+    from cyber_worker.automation.media.video_brief import Meter
     said, now = [], [0.0]
     m = Meter(lambda **kw: said.append(kw["progress"]), speech=True, clock=lambda: now[0])
     now[0] = 10
@@ -274,7 +274,7 @@ def test_analysis_meter_weights_shots_speech_and_finish():
 
 def test_a_shot_is_split_by_speaker_and_marked_with_language_only():
     """只写人说的话：不标情绪、不标背景音乐这类声音；不是主语种的句子标语种。"""
-    from cyber_worker.flow.media.video_brief import said_text, turns_of
+    from cyber_worker.automation.media.video_brief import said_text, turns_of
     said = [Segment(0.5, 2, "你好，", speaker=1, lang="中文"), Segment(2, 3, "吃了吗？", speaker=1, lang="中文"),
             Segment(4, 5, "Yes.", speaker=2, lang="英文")]
     turns = turns_of(said, "中文")
@@ -288,3 +288,24 @@ def test_model_tags_become_plain_words_and_music_junk_is_not_speech():
     from cyber_worker.infra.speech.sense_voice import LANGS, junk, tag
     assert tag("<|en|>", LANGS) == "英文" and tag("<|nospeech|>", LANGS) == "" and tag("", LANGS) == ""
     assert junk("The.") and junk("。") and not junk("好的。")
+
+
+def test_a_silent_video_is_summarised_from_its_shot_pictures(tmp_path):
+    from cyber_worker.automation.media import library
+    from cyber_worker.engine import video_summary as vs
+
+    class Sees:
+        def chat(self, messages, **kw):
+            self.last = messages[-1]
+            return '{"overall": "在网页上选图", "parts": [{"from": 1, "to": 1, "text": "选图"}]}'
+
+    grids = [tmp_path / f"g{n}.jpg" for n in range(5)]
+    for g in grids:
+        g.write_bytes(g.name.encode())
+    brief = {"shots": [{"index": 1, "start": 0, "text": ""}], "grids": [str(g) for g in grids]}
+    pics = library.silent_grids(brief)
+    assert pics == (b"g0.jpg", b"g2.jpg", b"g4.jpg")
+    llm = Sees()
+    assert vs.summarize(llm, "过关", brief["shots"], 9, pics)["overall"] == "在网页上选图"
+    assert llm.last.images == pics and "照图写" in llm.last.content
+    assert library.silent_grids({**brief, "shots": [{"index": 1, "start": 0, "text": "大家好"}]}) == ()

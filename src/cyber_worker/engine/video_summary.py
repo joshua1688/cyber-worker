@@ -16,6 +16,7 @@ PROMPT = Path(__file__).parent / "prompts" / "video_summary.md"
 LINE_MAX = 300      # 一行说的话最多给这么多字
 OVERALL_MAX = 400
 PART_MAX = 120
+GRIDS_MAX = 3       # 没人说话的视频：给模型看几张分镜网格图
 
 
 def _clock(seconds: float) -> str:
@@ -25,12 +26,24 @@ def _clock(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def silent(shots: list[dict]) -> bool:
+    """整个视频没有一句话：总结只能照画面写。"""
+    return not any((r.get("text") or "").strip() for r in shots)
+
+
+def spread(grids: list[str]) -> list[str]:
+    """均匀挑几张网格图，头尾都有。"""
+    if len(grids) <= GRIDS_MAX:
+        return list(grids)
+    return [grids[round(i * (len(grids) - 1) / (GRIDS_MAX - 1))] for i in range(GRIDS_MAX)]
+
+
 def shot_lines(shots: list[dict]) -> str:
     """行号　开始时间　（回到镜头 N）说的话：行号按时间顺序从 1 编。"""
     out = []
     for i, r in enumerate(shots, 1):
         said = (r.get("text") or "").strip()[:LINE_MAX] or ("（接上一段）" if r.get("continued") else "没有说话")
-        back = f"（回到镜头 {r.get('index')}）" if r.get("repeat") else ""
+        back = f"（回到镜头 {r.get('index')}）" if r.get("repeat") and not r.get("talk") else ""
         out.append(f"{i}　{_clock(r.get('start') or 0)}　{back}{said}")
     return "\n".join(out)
 
@@ -75,12 +88,16 @@ def check(raw: dict | None, shots: list[dict], seconds: float = 0) -> dict | Non
     return {"overall": str(raw["overall"]).strip()[:OVERALL_MAX], "parts": parts}
 
 
-def summarize(llm: LLM | None, title: str, shots: list[dict], seconds: float = 0) -> dict | None:
-    """{overall, parts: [{from, to, text, start, end}]}；模型不在或问两次都不合格 → None。"""
+def summarize(llm: LLM | None, title: str, shots: list[dict], seconds: float = 0,
+              grids: tuple[bytes, ...] = ()) -> dict | None:
+    """grids：分镜网格图（没人说话的视频才给，照画面写）。
+    {overall, parts: [{from, to, text, start, end}]}；模型不在或问两次都不合格 → None。"""
     if llm is None or not shots:
         return None
+    seen = ("\n\n附的图是这个视频的分镜：一格一个画面，左上角是镜头号，右下角是开始时间；"
+            "按时间和上面的行对上，照图写看得到的。") if grids else ""
     messages = [Message("system", PROMPT.read_text(encoding="utf-8").strip()),
-                Message("user", f"视频：{title}\n\n{shot_lines(shots)}")]
+                Message("user", f"视频：{title}\n\n{shot_lines(shots)}{seen}", images=grids)]
     try:
         # 要想：只写一次、在后台写，值得想清楚（不想时会凭印象把外语名字套成别的角色、别的地方）
         raw = ask_json(llm, messages, temperature=0.3, think=True)

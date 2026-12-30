@@ -28,9 +28,54 @@ Commands.on("video.play", (args) => {
   return `在放「${fullTitle(it)}」`;
 });
 Commands.on("video.tab", ({ tab }) => { tabTo(tab); return ""; });
+Commands.on("video.open_series", ({ name }) => {
+  const key = String(name || "").trim();
+  if (R.tab !== "dl") tabTo("dl");
+  const s = key && shelves().find((x) => x.eps && (x.title === key || x.name === key || x.title.includes(key)));
+  if (key && !s) throw new Error(`视频页上没有叫「${key}」的剧`);
+  closeDialogs();
+  R.series = s ? s.name : "";
+  render();
+  return s ? `打开了「${s.title}」，一共 ${s.eps.length} 集` : "";
+});
+Commands.on("recording.filter", ({ tag }) => {
+  const key = String(tag || "").trim(), hit = key && R.tags.find((t) => t.name === key || t.name.includes(key));
+  if (key && !hit) throw new Error(`录像里没有「${key}」这一类，有：${R.tags.map((t) => t.name).join("、") || "还没归类"}`);
+  tabTo("rec");
+  R.tag = hit ? hit.name : "";
+  render();
+  return "";
+});
+// 正在放的那个标签页先接，再是开着播放器的；都没有时最后才由没播放器的页面回一句
+Commands.urgency["video.control"] = () => (!VideoPlayer.now.player ? 600 : VideoPlayer.now.player.v.paused ? 150 : 0) + Commands.turn() / 10;
+Commands.on("video.control", async ({ do: act, value }) => {
+  const p = VideoPlayer.now.player;
+  if (!p) throw new Error("现在没有在放的视频：先用 video.play 打开一个");
+  const { v } = p, need = () => { if (value == null) throw new Error("value 要写一个数"); return Number(value); };
+  const acts = {
+    play: () => v.play(), pause: () => v.pause(), skip: () => p.skip(need()),
+    seek: () => { v.currentTime = Math.min(v.duration || Infinity, Math.max(0, need())); },
+    rate: () => {
+      const want = need(), r = p.rates.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+      p.setRate(r); p.say(`${r}×`);
+      return `现在是 ${r} 倍速${r === want ? "" : `（能选的：${p.rates.join("、")}）`}`;
+    },
+    volume: () => { p.setVolume(need() / 100); p.say(`音量 ${Math.round(v.volume * 100)}%`); },
+    louder: () => p.nudge(1, .2), quieter: () => p.nudge(-1, .2),
+    mute: () => { if (!v.muted) p.toggleMute(); }, unmute: () => { if (v.muted || !v.volume) p.toggleMute(); },
+    next: () => { if (!p.hasNext()) throw new Error("没有下一集了"); p.goNext(); },
+    restart: p.restart, close: () => p.dlg.close(),
+    full: async () => {
+      if (!document.fullscreenElement) await p.full();
+      if (!document.fullscreenElement) throw new Error("浏览器只让你自己点才能全屏：双击画面，或者按 F");
+    },
+    exit_full: () => document.fullscreenElement && document.exitFullscreen(),
+  };
+  return (await acts[act]()) || "";
+});
 Commands.on("video.clean", () => { pickToDelete(); return "打开了「挑几个删」"; });
 Commands.on("recording.share", (args) => {
-  const it = mustFind({ ...args, kind: "rec" });
+  const it = mustFind({ ...args, kind: args.kind || "rec" });
   closeDialogs();
   openShare(it);
   return "打开了分享窗口";
@@ -70,9 +115,10 @@ dropped("video.delete", "已删除这个视频");
 dropped("recording.delete", "已删除这段录像");
 dropped("edit.delete", "已删除剪好的视频（原片没动）");
 Commands.on("video.trash", async (args, el) => {
-  const say = await Commands.server("video.trash", args);
+  const n = args.ids?.length, got = await Commands.call("video.trash", args);
   el?.closest("dialog")?.close();
-  toast(el?.dataset.done || say);
+  Manage.end();
+  undoToast(got, n && !/没删成/.test(got.say) ? `已删除 ${n} 个视频` : got.say);
   await load();
   return "";
 });
