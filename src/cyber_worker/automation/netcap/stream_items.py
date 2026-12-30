@@ -10,8 +10,8 @@ import re
 from collections import OrderedDict, deque
 from datetime import datetime
 
-from cyber_worker.flow.netcap import irc, klink, msgpack_frames, protobuf, records, shapes, webcast
-from cyber_worker.flow.netcap.model import WsMessage
+from cyber_worker.automation.netcap import irc, klink, msgpack_frames, protobuf, records, shapes, webcast
+from cyber_worker.automation.netcap.model import WsMessage
 
 WINDOW = 120        # 每组留最近这么多条结构一起判断
 CONNECTIONS = 64    # 同时跟着这么多个连接，多了丢最久没动的

@@ -10,8 +10,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import AuthorityInformationAccessOID, NameOID
 
-from cyber_worker.flow.netcap import upstream
-from cyber_worker.flow.netcap.upstream import Upstream
+from cyber_worker.automation.netcap import upstream
+from cyber_worker.automation.netcap.upstream import Upstream
 
 ISSUER_AT = "http://ca.example.test/inter.der"
 

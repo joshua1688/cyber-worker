@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 from live_fakes import D, FakeDriver, agent_runner, wait_end
 
-from cyber_worker.flow.agent.guards import scene
-from cyber_worker.flow.io.base import WindowGeometry
+from cyber_worker.automation.agent.guards import scene
+from cyber_worker.automation.io.base import WindowGeometry
 
 
 def _question(n: int) -> np.ndarray:

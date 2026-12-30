@@ -64,6 +64,6 @@ def export(src: Path, dst: Path, clip: str = "all", height: int | None = None) -
     return dst
 
 
-if __name__ == "__main__":       # 子进程入口：python -m cyber_worker.flow.broadcast.export 源 目标 片段 高度
+if __name__ == "__main__":       # 子进程入口：python -m cyber_worker.automation.broadcast.export 源 目标 片段 高度
     import sys
     export(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]) if len(sys.argv) > 4 else None)

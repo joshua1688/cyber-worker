@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
-SIDECARS = (".json", ".jpg", ".trace.json", ".prompts.json.gz")  # 元数据、封面、过程记录（run_trace）
+SIDECARS = (".json", ".jpg", ".trace.json", ".prompts.json.gz", ".watch.json")  # 元数据、封面、过程记录（run_trace）、观看数据
 STALE = 30 * 60  # 没有元数据、这么久没再写的录像：中途断掉的残片（录到一半工作室退出），清理时删掉
 
 

@@ -14,16 +14,16 @@ import pytest
 from fakes import FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
 
+from cyber_worker.automation.broadcast.stream import push_url
+from cyber_worker.automation.broadcast.stream_worker import canvas_size
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.runner import Runner
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, PathsConfig
 from cyber_worker.engine.notify import Bot, Notifier
 from cyber_worker.engine.ports.notify import Inbound, Notice
-from cyber_worker.flow.broadcast.stream import push_url
-from cyber_worker.flow.broadcast.stream_worker import canvas_size
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.runner import Runner
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.notify.webhook import CustomWebhook
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
@@ -223,7 +223,7 @@ def test_your_keys_reach_the_worker_and_unreported_last_chars_sound_before_enter
 def test_storage_says_how_full_the_disk_is(env):
     from unittest import mock
     client, _app, _tmp = env
-    with mock.patch("cyber_worker.flow.media.disk.usage", return_value=(4 << 30, 500 << 30)):
+    with mock.patch("cyber_worker.automation.media.disk.usage", return_value=(4 << 30, 500 << 30)):
         got = client.get("/api/videos/storage").json()
     assert got == {"free": 4 << 30, "total": 500 << 30, "level": "full"}
 
@@ -242,7 +242,7 @@ def test_videos_lists_finished_downloads_with_shots_and_deletes_them(env):
     got = client.get("/api/videos").json()
     assert [(i["id"], i["shots"], i["height"], i["bytes"]) for i in got["items"]] == [("徒步/徒步.mp4", 2, 1080, 2048)]
     assert client.get("/api/videos/file/徒步/徒步.mp4").status_code == 200
-    with mock.patch("cyber_worker.flow.media.library.trash", side_effect=lambda p: __import__("shutil").rmtree(p)) as bin_:
+    with mock.patch("cyber_worker.automation.media.library.trash", side_effect=lambda p: __import__("shutil").rmtree(p)) as bin_:
         assert client.delete("/api/videos/徒步/徒步.mp4").status_code == 200
     assert bin_.call_args.args[0].name == "徒步" and not (root / "徒步").exists()   # 整个文件夹一起（挪进废纸篓）
     assert client.get("/api/videos/file/徒步/徒步.mp4").status_code == 404

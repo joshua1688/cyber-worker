@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-mac_scene = pytest.importorskip("cyber_worker.flow.io.mac_scene")
+mac_scene = pytest.importorskip("cyber_worker.automation.io.mac_scene")
 
 
 def _jpeg(img):

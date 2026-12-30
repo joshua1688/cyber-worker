@@ -3,11 +3,11 @@
 两种通用格式：
 - Server-Sent Events（text/event-stream，WHATWG HTML 标准）：空行隔开一个事件，`data:` 行拼起来是内容。
 - 每行一个 JSON（application/x-ndjson、application/jsonl、application/stream+json，JSON Lines）。
-响应带 gzip / deflate 压缩的，先流式解压。"""
+响应带压缩的（gzip / deflate / br），先流式解压。"""
 
 from __future__ import annotations
 
-import zlib
+from cyber_worker.automation.netcap.decode import DecodeError, Decompressor
 
 STREAM_MIMES = {"text/event-stream": "sse", "application/x-ndjson": "lines", "application/ndjson": "lines",
                 "application/jsonl": "lines", "application/x-jsonlines": "lines", "application/stream+json": "lines",
@@ -25,22 +25,22 @@ class EventSplitter:
 
     def __init__(self, mode: str, encoding: str = ""):
         self.mode = mode
-        enc = encoding.strip().lower()
-        self._inflate = (zlib.decompressobj(16 + zlib.MAX_WBITS) if enc in ("gzip", "x-gzip")
-                         else zlib.decompressobj() if enc == "deflate" else None)
-        self.broken = enc not in ("", "identity", "gzip", "x-gzip", "deflate")  # 解不开的压缩：不拆，照样转发
+        self.broken = False  # 解不开的压缩：不拆，照样转发
+        try:
+            self._inflate = Decompressor(encoding)
+        except DecodeError:
+            self.broken = True
         self._buf = b""
         self._data: list[bytes] = []
 
     def feed(self, chunk: bytes) -> list[bytes]:
         if self.broken:
             return []
-        if self._inflate is not None:
-            try:
-                chunk = self._inflate.decompress(chunk)
-            except zlib.error:
-                self.broken = True
-                return []
+        try:
+            chunk = self._inflate.feed(chunk)
+        except DecodeError:
+            self.broken = True
+            return []
         return self._split(chunk)
 
     def _split(self, chunk: bytes) -> list[bytes]:

@@ -12,13 +12,13 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cyber_worker.flow import run_trace
-from cyber_worker.flow.media import captures
+from cyber_worker.automation import run_trace
+from cyber_worker.automation.media import captures, watch_stats
 from cyber_worker.studio import recording_topics
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/recordings")
-SIDECARS = (".json", ".jpg", *run_trace.SIDECARS)  # 元数据、封面、过程记录
+SIDECARS = (".json", ".jpg", *run_trace.SIDECARS, watch_stats.SUFFIX)  # 元数据、封面、过程记录、观看数据
 
 
 def root_of(request: Request) -> Path:
@@ -47,6 +47,7 @@ def _item(root: Path, video: Path) -> dict:
             "partial": bool(meta.get("partial")), "height": meta.get("height"), "width": meta.get("width"),
             "thumb": video.with_suffix(".jpg").exists(), "bytes": video.stat().st_size,
             "trace": video.with_suffix(run_trace.TRACE).exists(),
+            "watch": watch_stats.summary(watch_stats.file_of(video, recording=True), meta.get("seconds")),
             "path": str(video)}  # 本机文件位置：「自动剪辑」把它交给助手，标题可能本身像一句命令
 
 
@@ -143,7 +144,7 @@ def open_default(path: Path) -> None:
 
 
 def downloads_dir() -> Path:
-    """用户的「下载」文件夹（同 flow/media/captures.downloads_dir）。"""
+    """用户的「下载」文件夹（同 automation/media/captures.downloads_dir）。"""
     return captures.downloads_dir()
 
 
@@ -200,7 +201,7 @@ def export_route(request: Request, body: ExportBody):
         dst = out / f"{src.stem}{tag}-{n}.mp4"
         n += 1
     # 在子进程里编码：studio 进程里有 OpenCV，不和 PyAV 同进程加载
-    cmd = [sys.executable, "-m", "cyber_worker.flow.broadcast.export", str(src), str(dst), body.clip, str(body.height)]
+    cmd = [sys.executable, "-m", "cyber_worker.automation.broadcast.export", str(src), str(dst), body.clip, str(body.height)]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if done.returncode != 0 or not dst.exists():
         raise HTTPException(500, "导出没成功，再试一次；还不行就换个清晰度")

@@ -52,7 +52,7 @@ class EpisodeCapture:
             self._proc = None
 
     def _spawn(self) -> None:
-        self._proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.flow.broadcast.worker"], stdin=subprocess.PIPE,
+        self._proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.automation.broadcast.worker"], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         threading.Thread(target=self._read, args=(self._proc,), daemon=True, name="episode-out").start()
         threading.Thread(target=self._loop, daemon=True, name="episode-capture").start()

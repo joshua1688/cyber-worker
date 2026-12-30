@@ -10,6 +10,8 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+from cyber_worker.engine.ports.llm import LLMCancelled
+
 BATCH = 20          # 一次问几条
 SETTLE = 15.0       # 录像信息这么多秒内还写过：可能还在收尾（改名、写结尾），先不动
 TICK = 30.0         # 没活干 / 助手在忙时隔多久再看
@@ -72,6 +74,8 @@ def run(root: Path, categorize, idle: Callable[[], bool], stop: threading.Event,
         if idle() and root.is_dir():
             try:
                 got = label_once(root, categorize, skip)
+            except LLMCancelled:
+                pass  # 给你的事让路：过一会儿再归
             except Exception:  # noqa: BLE001 —— 归不上不影响录像，下一轮再试
                 traceback.print_exc()
         if got and on_done is not None:

@@ -1,5 +1,5 @@
 """直播场景源的共享与引用计数（scene feed）：录像和推流谁要用谁 acquire，没人用了就关掉虚拟屏和场景窗口。
-场景源由平台实现（macOS：flow/io/mac_scene.MacSceneSource），这里只依赖 start() / frame() / frame_at() / stop()。
+场景源由平台实现（macOS：automation/io/mac_scene.MacSceneSource），这里只依赖 start() / frame() / frame_at() / stop()。
 场景源起不来（不是 macOS、场景窗口还没编好、没有录屏权限）时 ready 为 False，调用方退回各自原来的帧源。"""
 from __future__ import annotations
 

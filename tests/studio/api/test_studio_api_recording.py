@@ -7,30 +7,30 @@ from helpers import pattern, screen_with
 from studio_fakes import (
     WS,
     _clear_pages,
-    _flow_with_targets,
     _record_two_windows,
     _record_with,
-    new_flow,
+    _workflow_with_targets,
+    new_workflow,
 )
 
 from cyber_worker.config import Config
 
 
 def test_save_moves_draft_with_reference_and_anchors(client, tmp_path):
-    d = new_flow(client)
+    d = new_workflow(client)
     sid = d["id"]
-    client.post(f"/api/flows/{sid}/capture")
-    client.post(f"/api/flows/{sid}/anchors", json={"page": "页面1", "x": 50, "y": 40, "w": 40, "h": 30})
-    saved = client.post(f"/api/flows/{sid}/commit").json()
-    assert saved["id"] == "demo/flows/comment.yaml" and saved["draft"] is False
-    lib = tmp_path / "user_data/platforms/demo/flows"
+    client.post(f"/api/workflows/{sid}/capture")
+    client.post(f"/api/workflows/{sid}/anchors", json={"page": "页面1", "x": 50, "y": 40, "w": 40, "h": 30})
+    saved = client.post(f"/api/workflows/{sid}/commit").json()
+    assert saved["id"] == "demo/workflows/comment.yaml" and saved["draft"] is False
+    lib = tmp_path / "user_data/platforms/demo/workflows"
     assert sorted(p.name for p in lib.iterdir()) == [
         "comment.anchors", "comment.pages.yaml", "comment.png", "comment.yaml"]
     assert not list((tmp_path / "user_data/drafts").rglob("*.*"))  # 草稿清空了
     assert client.get(saved["frames"]["reference"]["main"]["url"]).status_code == 200
     assert client.get(saved["pages"]["页面1"][0]["url"]).status_code == 200  # 锚点图跟着搬过来了
     assert saved["frames"]["latest"]["main"]["url"]  # 最新截图也还在
-    assert client.post(f"/api/flows/{saved['id']}/commit").status_code == 400  # 已经保存过了
+    assert client.post(f"/api/workflows/{saved['id']}/commit").status_code == 400  # 已经保存过了
 
 
 def test_windows_list_hides_studio_and_flags_shared_apps(client):
@@ -41,42 +41,42 @@ def test_windows_list_hides_studio_and_flags_shared_apps(client):
 
 
 def test_capture_then_anchor(client):
-    d = new_flow(client)
+    d = new_workflow(client)
     sid = d["id"]
-    assert client.post(f"/api/flows/{sid}/anchors", json={
+    assert client.post(f"/api/workflows/{sid}/anchors", json={
         "page": "compose", "x": 50, "y": 40, "w": 40, "h": 30}).status_code == 400  # 还没截图
 
-    d = client.post(f"/api/flows/{sid}/capture").json()
+    d = client.post(f"/api/workflows/{sid}/capture").json()
     assert d["frames"]["latest"]["main"]["url"]
-    d = client.post(f"/api/flows/{sid}/anchors", json={
+    d = client.post(f"/api/workflows/{sid}/anchors", json={
         "page": "compose", "x": 50, "y": 40, "w": 40, "h": 30}).json()
-    assert d["flow"]["pages"] == "comment.pages.yaml"  # 每个流程自己一份
+    assert d["workflow"]["pages"] == "comment.pages.yaml"  # 每个工作流自己一份
     assert len(d["pages"]["compose"]) == 1 and d["pages"]["compose"][0]["url"]
 
-    # 流程自己的页面文件不能出现在流程列表里
-    assert [x["id"] for x in client.get("/api/flows").json()] == [sid]
+    # 工作流自己的页面文件不能出现在工作流列表里
+    assert [x["id"] for x in client.get("/api/workflows").json()] == [sid]
 
-    d = client.delete(f"/api/flows/{sid}/anchors/compose/0").json()
+    d = client.delete(f"/api/workflows/{sid}/anchors/compose/0").json()
     assert d["pages"] == {}
 
 
 def test_record_appends_steps(client):
-    d = new_flow(client)
+    d = new_workflow(client)
     with client.websocket_connect(WS) as ws:
-        assert client.post("/api/record/start", json={"flow_id": d["id"]}).status_code == 200
+        assert client.post("/api/record/start", json={"workflow_id": d["id"]}).status_code == 200
         assert ws.receive_json()["type"] in ("record", "record_state")
         r = client.post("/api/record/stop").json()
     assert r["added"] >= 3
-    actions = [s["action"] for s in r["flow"]["steps"]]
+    actions = [s["action"] for s in r["workflow"]["steps"]]
     assert actions[0] == "click" and "type" in actions
 
 
 def test_record_automates_send_and_page(client):
     """录完自动：标记发送步骤、选锚点、把页面填给输入和发送步骤；用户什么都不用填。"""
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     r = client.post("/api/record/stop").json()
-    steps = r["flow"]["steps"]
+    steps = r["workflow"]["steps"]
     send = next(s for s in steps if s.get("sends"))
     assert send["id"] == r["auto_send"] and send["action"] == "click"
     assert r["auto_anchor"]["page"] == "页面1"
@@ -100,7 +100,7 @@ def test_pick_window_skips_studio_and_cleans_title(client):
 
 def test_record_across_windows_saves_window_and_its_anchor(client):
     """QQ 那种场景：主窗口双击会话，弹出的聊天窗口里打字、点发送。"""
-    from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
+    from cyber_worker.automation.io.base import WindowGeometry, WindowInfo
 
     # 同一个程序弹出的聊天窗口（别的程序的窗口不录）
     chat = (WindowInfo("Demo", "My Sky等2个会话", 300, 200), WindowGeometry(150, 80, 300, 200, 1.0))
@@ -115,12 +115,12 @@ def test_record_across_windows_saves_window_and_its_anchor(client):
         stop.wait()
 
     client.app.state.studio.app.listen = listen_two_windows
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     r = client.post("/api/record/stop").json()
-    s = r["flow"]
+    s = r["workflow"]
     assert s["windows"] == {"w2": {"app": "Demo", "title": "My Sky", "width": 300, "height": 200, "scale": 1.0,
-                                   "reference": "comment.refs/w2.png", "popup": False}}
+                                   "reference": "comment.refs/w2.png", "popup": False, "device": "", "package": ""}}
     assert [(x["action"], x.get("win")) for x in s["steps"]] == [("click", None), ("type", "w2"), ("click", "w2")]
     assert s["steps"][0]["count"] == 2
     typed, send = s["steps"][1], s["steps"][2]
@@ -134,21 +134,21 @@ def test_record_across_windows_saves_window_and_its_anchor(client):
     assert r["problems"] == []
 
 
-def test_record_hotkey_toggles_current_flow(client):
-    """全局快捷键：没有选中的流程时提示；选中后按一下开始、再按一下停止，结果通过事件推给界面。"""
+def test_record_hotkey_toggles_current_workflow(client):
+    """全局快捷键：没有选中的工作流时提示；选中后按一下开始、再按一下停止，结果通过事件推给界面。"""
     from cyber_worker.studio.routes.record import toggle_recording
 
     st = client.app.state.studio
     assert client.get("/api/status").json()["record_hotkey"] == "alt+r"
     with client.websocket_connect(WS) as ws:
-        toggle_recording(st)  # 还没选流程
+        toggle_recording(st)  # 还没选工作流
         ev = ws.receive_json()
         assert ev["type"] == "toast" and ev["error"]
 
-        d = new_flow(client)
-        client.post("/api/current", json={"flow_id": d["id"]})
+        d = new_workflow(client)
+        client.post("/api/current", json={"workflow_id": d["id"]})
         toggle_recording(st)  # 开始
-        assert st.recording is not None and st.recording.flow_id == d["id"]
+        assert st.recording is not None and st.recording.workflow_id == d["id"]
         toggle_recording(st)  # 停止
         assert st.recording is None
         events = []
@@ -163,8 +163,8 @@ def test_record_hotkey_double_press_does_not_restart(client):
     from cyber_worker.studio.routes.record import toggle_recording
 
     st = client.app.state.studio
-    d = new_flow(client)
-    client.post("/api/current", json={"flow_id": d["id"]})
+    d = new_workflow(client)
+    client.post("/api/current", json={"workflow_id": d["id"]})
     with client.websocket_connect(WS) as ws:
         toggle_recording(st)  # 开始
         st.record_lock.acquire()  # 模拟「正在停止」：这时候按下的也不算
@@ -189,8 +189,8 @@ def test_record_hotkey_works_again_after_cooldown(client):
     from cyber_worker.studio.routes import record
 
     st = client.app.state.studio
-    d = new_flow(client)
-    client.post("/api/current", json={"flow_id": d["id"]})
+    d = new_workflow(client)
+    client.post("/api/current", json={"workflow_id": d["id"]})
     record.toggle_recording(st)
     record.toggle_recording(st)
     st.stopped_at -= record.RESTART_COOLDOWN  # 过了冷却时间
@@ -227,42 +227,42 @@ def test_recording_click_gets_target_image(client, tmp_path):
 
     st = client.app.state.studio
     st.app.listen = listen
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     r = client.post("/api/record/stop").json()
     assert r["auto_targets"] == 1
-    s1, s2 = r["flow"]["steps"]
+    s1, s2 = r["workflow"]["steps"]
     assert s1["target"]["image"] == "comment.targets/s01.png" and s2["target"] is None
     t = s1["target"]
     assert t["x"] <= 70 <= t["x"] + t["w"] and t["y"] <= 55 <= t["y"] + t["h"]
     assert client.get(r["targets"]["s01"]).status_code == 200
 
     # 在画面上重新框一块（用录制最后一帧）；保留调过的等待时间
-    sc = r["flow"]
+    sc = r["workflow"]
     sc["steps"][0]["target"]["timeout"] = 9
-    client.put(f"/api/flows/{d['id']}/detail", json=sc)
-    r = client.post(f"/api/flows/{d['id']}/targets",
+    client.put(f"/api/workflows/{d['id']}/detail", json=sc)
+    r = client.post(f"/api/workflows/{d['id']}/targets",
                     json={"step_id": "s01", "x": 50, "y": 40, "w": 40, "h": 30, "frame": "latest"}).json()
-    t = r["flow"]["steps"][0]["target"]
+    t = r["workflow"]["steps"][0]["target"]
     assert (t["x"], t["y"], t["w"], t["h"], t["timeout"]) == (50, 40, 40, 30, 9)
-    assert (r["flow"]["steps"][0]["x"], r["flow"]["steps"][0]["y"]) == (70, 55)  # 点击位置本来就在框里：不动
+    assert (r["workflow"]["steps"][0]["x"], r["workflow"]["steps"][0]["y"]) == (70, 55)  # 点击位置本来就在框里：不动
     # 框到别处：序号跟着定位走，移到新框的正中间
-    r = client.post(f"/api/flows/{d['id']}/targets",
+    r = client.post(f"/api/workflows/{d['id']}/targets",
                     json={"step_id": "s01", "x": 10, "y": 10, "w": 20, "h": 16, "frame": "latest"}).json()
-    assert (r["flow"]["steps"][0]["x"], r["flow"]["steps"][0]["y"]) == (20, 18)
-    r = client.post(f"/api/flows/{d['id']}/targets",
+    assert (r["workflow"]["steps"][0]["x"], r["workflow"]["steps"][0]["y"]) == (20, 18)
+    r = client.post(f"/api/workflows/{d['id']}/targets",
                     json={"step_id": "s01", "x": 50, "y": 40, "w": 40, "h": 30, "frame": "latest"}).json()
-    bad = client.post(f"/api/flows/{d['id']}/targets", json={"step_id": "s02", "x": 0, "y": 0, "w": 2, "h": 2})
+    bad = client.post(f"/api/workflows/{d['id']}/targets", json={"step_id": "s02", "x": 0, "y": 0, "w": 2, "h": 2})
     assert bad.status_code == 400
 
-    # 保存进流程库：目标图目录一起搬，引用跟着改
-    saved = client.post(f"/api/flows/{d['id']}/commit").json()
-    t = saved["flow"]["steps"][0]["target"]
+    # 保存进工作流库：目标图目录一起搬，引用跟着改
+    saved = client.post(f"/api/workflows/{d['id']}/commit").json()
+    t = saved["workflow"]["steps"][0]["target"]
     assert t["image"] == "comment.targets/s01.png"
-    lib = tmp_path / "user_data/platforms/demo/flows"
+    lib = tmp_path / "user_data/platforms/demo/workflows"
     assert (lib / "comment.targets/s01.png").exists()
-    assert not (tmp_path / "user_data/drafts/demo/flows/comment.targets").exists()
-    client.delete(f"/api/flows/{saved['id']}/detail")
+    assert not (tmp_path / "user_data/drafts/demo/workflows/comment.targets").exists()
+    client.delete(f"/api/workflows/{saved['id']}/detail")
     assert not (lib / "comment.targets").exists()
 
 
@@ -274,18 +274,18 @@ def test_rerecording_replaces_old_steps_by_default(client, tmp_path):
 
     st = client.app.state.studio
     st.app.listen = listen
-    sid = new_flow(client)["id"]
+    sid = new_workflow(client)["id"]
     first = None
     for _ in range(2):
-        client.post("/api/record/start", json={"flow_id": sid, "record_delays": False})
+        client.post("/api/record/start", json={"workflow_id": sid, "record_delays": False})
         r = client.post("/api/record/stop").json()
         first = first or r
-    assert [s["id"] for s in r["flow"]["steps"]] == ["s01"] and r["replaced"] == 1
+    assert [s["id"] for s in r["workflow"]["steps"]] == ["s01"] and r["replaced"] == 1
     assert r["rec_id"] != first["rec_id"]  # 每次都不一样：studio 重启后也不会和页面记着的撞上
     # 旧步骤的目标图留着（界面上撤销回去还能用），新的换了个名字
-    assert first["flow"]["steps"][0]["target"]["image"] == "comment.targets/s01.png"
-    assert r["flow"]["steps"][0]["target"]["image"] == "comment.targets/s01-2.png"
-    tpl = tmp_path / "user_data/drafts/demo/flows"
+    assert first["workflow"]["steps"][0]["target"]["image"] == "comment.targets/s01.png"
+    assert r["workflow"]["steps"][0]["target"]["image"] == "comment.targets/s01-2.png"
+    tpl = tmp_path / "user_data/drafts/demo/workflows"
     assert (tpl / "comment.targets/s01.png").exists() and (tpl / "comment.targets/s01-2.png").exists()
 
 
@@ -300,64 +300,64 @@ def test_record_counts_steps_without_delays(client):
         stop.wait()
 
     client.app.state.studio.app.listen = listen
-    sid = new_flow(client)["id"]
+    sid = new_workflow(client)["id"]
     for _ in range(2):
-        client.post("/api/record/start", json={"flow_id": sid, "record_delays": True})
+        client.post("/api/record/start", json={"workflow_id": sid, "record_delays": True})
         r = client.post("/api/record/stop").json()
-    assert [s["action"] for s in r["flow"]["steps"]] == ["click", "wait", "click", "wait", "click"]
+    assert [s["action"] for s in r["workflow"]["steps"]] == ["click", "wait", "click", "wait", "click"]
     assert r["added"] == 3 and r["replaced"] == 3
 
 
 def test_record_append_setting_keeps_old_steps(client, tmp_path):
-    sid = new_flow(client)["id"]
+    sid = new_workflow(client)["id"]
     assert client.patch("/api/settings", json={"record_append": True}).json()["record_append"] is True
     assert "record_append = true" in (tmp_path / "config.toml").read_text(encoding="utf-8")
     for _ in range(2):
-        client.post("/api/record/start", json={"flow_id": sid})
+        client.post("/api/record/start", json={"workflow_id": sid})
         r = client.post("/api/record/stop").json()
-    assert r["replaced"] == 0 and len(r["flow"]["steps"]) == 2 * r["added"]
-    ids = [s["id"] for s in r["flow"]["steps"]]
+    assert r["replaced"] == 0 and len(r["workflow"]["steps"]) == 2 * r["added"]
+    ids = [s["id"] for s in r["workflow"]["steps"]]
     assert len(set(ids)) == len(ids)  # 编号接着往后排
     # 这一次单独要替换：请求里明确说不追加
-    client.post("/api/record/start", json={"flow_id": sid, "record_append": False})
+    client.post("/api/record/start", json={"workflow_id": sid, "record_append": False})
     r = client.post("/api/record/stop").json()
-    assert len(r["flow"]["steps"]) == r["added"]
+    assert len(r["workflow"]["steps"]) == r["added"]
 
 
 def test_page_from_another_window_is_a_problem(client):
     """主窗口的锚点拿去核对聊天窗口，永远对不上：执行前就要指出来。"""
-    d = new_flow(client)
+    d = new_workflow(client)
     sid = d["id"]
-    client.post(f"/api/flows/{sid}/capture")
-    d = client.post(f"/api/flows/{sid}/anchors", json={
+    client.post(f"/api/workflows/{sid}/capture")
+    d = client.post(f"/api/workflows/{sid}/anchors", json={
         "page": "列表", "x": 50, "y": 40, "w": 40, "h": 30}).json()
-    sc = d["flow"]
+    sc = d["workflow"]
     sc["windows"] = {"w2": sc["window"]}
     sc["steps"] = [
         {"id": "s01", "action": "type", "text": "你好", "expected_page": "列表"},
         {"id": "s02", "win": "w2", "action": "type", "text": "你好", "expected_page": "列表"},
     ]
-    r = client.put(f"/api/flows/{sid}/detail", json=sc).json()
+    r = client.put(f"/api/workflows/{sid}/detail", json=sc).json()
     msgs = {p["step"]: p["message"] for p in r["problems"]}
     assert "s01" not in msgs
     assert "截自别的窗口" in msgs["s02"]
 
 
 def test_each_window_has_its_own_reference(client, tmp_path):
-    """主窗口点开的聊天窗口也有参考图：画布切到它就能看、能在上面框锚点；跟着流程一起保存、删除，不进平台包。"""
+    """主窗口点开的聊天窗口也有参考图：画布切到它就能看、能在上面框锚点；跟着工作流一起保存、删除，不进平台包。"""
     r = _record_two_windows(client)
     sid = r["id"]
     # 在聊天窗口的参考图上框锚点：锚点属于聊天窗口
-    d = client.post(f"/api/flows/{sid}/anchors", json={
+    d = client.post(f"/api/workflows/{sid}/anchors", json={
         "page": "聊天", "x": 10, "y": 10, "w": 40, "h": 30, "frame": "reference", "win": "w2"}).json()
     assert d["pages"]["聊天"][0]["win"] == "w2"
 
-    # 保存进流程库：参考图目录跟着搬，引用也改了
-    saved = client.post(f"/api/flows/{sid}/commit").json()
-    lib = tmp_path / "user_data/platforms/demo/flows"
-    assert saved["flow"]["windows"]["w2"]["reference"] == "comment.refs/w2.png"
+    # 保存进工作流库：参考图目录跟着搬，引用也改了
+    saved = client.post(f"/api/workflows/{sid}/commit").json()
+    lib = tmp_path / "user_data/platforms/demo/workflows"
+    assert saved["workflow"]["windows"]["w2"]["reference"] == "comment.refs/w2.png"
     assert (lib / "comment.refs/w2.png").exists()
-    assert not (tmp_path / "user_data/drafts/demo/flows/comment.refs").exists()
+    assert not (tmp_path / "user_data/drafts/demo/workflows/comment.refs").exists()
     assert client.get(saved["frames"]["reference"]["w2"]["url"]).status_code == 200
 
     # 平台包默认带上每个窗口的参考图和每一步的画面；设置里关掉就都不带
@@ -366,41 +366,41 @@ def test_each_window_has_its_own_reference(client, tmp_path):
     r = client.get("/api/packs/demo")
     assert r.headers["X-Pack-Screenshots"] == "1"
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
-    assert "flows/comment.refs/w2.png" in names and any(".shots/" in n for n in names)
+    assert "workflows/comment.refs/w2.png" in names and any(".shots/" in n for n in names)
     client.patch("/api/settings", json={"pack_screenshots": False})
     r = client.get("/api/packs/demo")
     assert r.headers["X-Pack-Screenshots"] == "0"
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
-    assert not any(".refs/" in n or ".shots/" in n or n == "flows/comment.png" for n in names)
+    assert not any(".refs/" in n or ".shots/" in n or n == "workflows/comment.png" for n in names)
 
-    client.delete(f"/api/flows/{saved['id']}/detail")
+    client.delete(f"/api/workflows/{saved['id']}/detail")
     assert not (lib / "comment.refs").exists() and not (lib / "comment.shots").exists()
 
 
 def test_capture_fills_missing_window_reference(client):
-    """以前录的流程，聊天窗口没有参考图：在它上面截一张就顺便存成参考图；最新截图每个窗口各一张。"""
+    """以前录的工作流，聊天窗口没有参考图：在它上面截一张就顺便存成参考图；最新截图每个窗口各一张。"""
     r = _record_two_windows(client)
     sid = r["id"]
-    sc = r["flow"]
+    sc = r["workflow"]
     sc["windows"]["w2"].pop("reference")
-    for step in sc["steps"]:  # 更早的流程：也没有步骤画面
+    for step in sc["steps"]:  # 更早的工作流：也没有步骤画面
         step.pop("shot", None)
-    client.put(f"/api/flows/{sid}/detail", json=sc)
-    assert "w2" not in client.get(f"/api/flows/{sid}/detail").json()["frames"]["reference"]
+    client.put(f"/api/workflows/{sid}/detail", json=sc)
+    assert "w2" not in client.get(f"/api/workflows/{sid}/detail").json()["frames"]["reference"]
 
-    d = client.post(f"/api/flows/{sid}/capture?win=w2").json()
-    assert d["flow"]["windows"]["w2"]["reference"] == "comment.refs/w2.png"
+    d = client.post(f"/api/workflows/{sid}/capture?win=w2").json()
+    assert d["workflow"]["windows"]["w2"]["reference"] == "comment.refs/w2.png"
     assert set(d["frames"]["reference"]) == {"main", "w2"}
-    d = client.post(f"/api/flows/{sid}/capture").json()  # 截主窗口不会把聊天窗口的最新截图冲掉
+    d = client.post(f"/api/workflows/{sid}/capture").json()  # 截主窗口不会把聊天窗口的最新截图冲掉
     assert set(d["frames"]["latest"]) == {"main", "w2"}
-    assert client.post(f"/api/flows/{sid}/anchors", json={
+    assert client.post(f"/api/workflows/{sid}/anchors", json={
         "page": "x", "x": 1, "y": 1, "w": 10, "h": 10, "frame": "reference", "win": "w9"}).status_code == 400
 
     # 没有步骤画面时在「录制画面」上截：换的是窗口参考图，存成新文件
-    d = client.post(f"/api/flows/{sid}/capture?replace=true").json()
-    assert d["replaced_steps"] == [] and d["flow"]["reference"] == "comment.refs/main-2.png"
-    d = client.post(f"/api/flows/{sid}/capture?win=w2&replace=true").json()
-    assert d["flow"]["windows"]["w2"]["reference"] == "comment.refs/w2-2.png"
+    d = client.post(f"/api/workflows/{sid}/capture?replace=true").json()
+    assert d["replaced_steps"] == [] and d["workflow"]["reference"] == "comment.refs/main-2.png"
+    d = client.post(f"/api/workflows/{sid}/capture?win=w2&replace=true").json()
+    assert d["workflow"]["windows"]["w2"]["reference"] == "comment.refs/w2-2.png"
 
 
 def test_each_step_keeps_the_frame_it_was_recorded_on(client):
@@ -432,44 +432,44 @@ def test_each_step_keeps_the_frame_it_was_recorded_on(client):
         stop.wait()
 
     client.app.state.studio.app.listen = listen
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     r = client.post("/api/record/stop").json()
-    shots = {s["id"]: s.get("shot") for s in r["flow"]["steps"]}
+    shots = {s["id"]: s.get("shot") for s in r["workflow"]["steps"]}
     assert shots == {"s01": "comment.shots/s01.png", "s02": "comment.shots/s01.png",
                      "s03": "comment.shots/s03.png", "s04": "comment.shots/s03.png"}
     assert set(r["shots"]) == {"s01", "s02", "s03", "s04"}
     assert client.get(r["shots"]["s03"]["url"]).status_code == 200
 
     # 在某一步的画面上直接框锚点、重框目标图
-    a = client.post(f"/api/flows/{d['id']}/anchors", json={
+    a = client.post(f"/api/workflows/{d['id']}/anchors", json={
         "page": "页面B", "x": 200, "y": 150, "w": 60, "h": 40, "frame": "step", "step_id": "s03"}).json()
     assert a["pages"]["页面B"][0]["win"] is None
-    t = client.post(f"/api/flows/{d['id']}/targets", json={
+    t = client.post(f"/api/workflows/{d['id']}/targets", json={
         "step_id": "s02", "x": 50, "y": 40, "w": 40, "h": 30, "frame": "step", "shot_of": "s02"})
     assert t.status_code == 200, t.text
 
-    # 保存进流程库：画面目录跟着搬
-    saved = client.post(f"/api/flows/{d['id']}/commit").json()
+    # 保存进工作流库：画面目录跟着搬
+    saved = client.post(f"/api/workflows/{d['id']}/commit").json()
     assert client.get(saved["shots"]["s01"]["url"]).status_code == 200
 
     # 录制画面录错了：停在这一步的录制画面上截，换掉它和共用它的那几步；旧图留着给撤销
     sid = saved["id"]
-    lib = client.app.state.studio.flow_path(sid).parent
-    r = client.post(f"/api/flows/{sid}/capture?replace=true&step_id=s02").json()
+    lib = client.app.state.studio.workflow_path(sid).parent
+    r = client.post(f"/api/workflows/{sid}/capture?replace=true&step_id=s02").json()
     assert r["replaced_steps"] == ["s01", "s02"]
-    shots = {s["id"]: s.get("shot") for s in r["flow"]["steps"]}
+    shots = {s["id"]: s.get("shot") for s in r["workflow"]["steps"]}
     assert shots["s01"] == shots["s02"] == "comment.shots/s01-2.png"
     assert shots["s03"] == "comment.shots/s03.png"
     assert (lib / "comment.shots/s01.png").exists()
-    assert client.post(f"/api/flows/{sid}/capture?replace=true&step_id=s09").status_code == 400
+    assert client.post(f"/api/workflows/{sid}/capture?replace=true&step_id=s09").status_code == 400
 
 
 def test_hover_recorded_only_when_something_pops_up(client):
     """停一下什么都没变：不记。停在头像上弹出了资料卡：记一步悬停（带目标图和画面），资料卡标成弹出窗口。"""
     import time as _time
 
-    from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
+    from cyber_worker.automation.io.base import WindowGeometry, WindowInfo
 
     io = client.io
     base = io.list_windows()
@@ -489,17 +489,17 @@ def test_hover_recorded_only_when_something_pops_up(client):
 
     done = threading.Event()
     client.app.state.studio.app.listen = listen
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     assert done.wait(10)  # 操作完了再停（盯悬停的线程在停止录制时就退出了）
     r = client.post("/api/record/stop").json()
     io.list_windows = lambda: base
-    steps = r["flow"]["steps"]
+    steps = r["workflow"]["steps"]
     assert [(s["action"], s.get("win")) for s in steps] == [("hover", None), ("click", "w2")]
     hover = steps[0]
     assert (hover["x"], hover["y"]) == (65, 55) and 0.5 <= hover["seconds"] <= 3
     assert hover["target"] and hover["shot"]  # 按图找头像；画面是悬停之前的主窗口
-    assert r["flow"]["windows"]["w2"]["popup"] is True
+    assert r["workflow"]["windows"]["w2"]["popup"] is True
     assert set(r["targets"]) >= {hover["id"]}
 
 
@@ -523,18 +523,18 @@ def test_short_pause_on_the_way_is_not_a_hover(client):
 
     done = threading.Event()
     client.app.state.studio.app.listen = listen
-    d = new_flow(client)
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": False})
+    d = new_workflow(client)
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": False})
     assert done.wait(10)
     r = client.post("/api/record/stop").json()
-    assert [s["action"] for s in r["flow"]["steps"]] == ["click"]
+    assert [s["action"] for s in r["workflow"]["steps"]] == ["click"]
 
 
 def test_hover_with_jitter_and_slow_popup_is_recorded(client):
     """停在头像上手一直在抖，资料卡 1.5 秒才弹出来：照样记成悬停，时长是等到它弹出的时间。"""
     import time as _time
 
-    from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
+    from cyber_worker.automation.io.base import WindowGeometry, WindowInfo
 
     io = client.io
     base = io.list_windows()
@@ -552,7 +552,7 @@ def test_hover_with_jitter_and_slow_popup_is_recorded(client):
 
     r = _record_with(client, listen)
     io.list_windows = lambda: base
-    steps = r["flow"]["steps"]
+    steps = r["workflow"]["steps"]
     assert [s["action"] for s in steps] == ["hover", "click"]
     assert 1.4 <= steps[0]["seconds"] <= 2.2
 
@@ -575,26 +575,26 @@ def test_hover_highlight_vanishing_on_leave_is_not_a_change(client):
         builder.on_click(300, 300, "left")
 
     r = _record_with(client, listen)
-    assert [s["action"] for s in r["flow"]["steps"]] == ["click"]
+    assert [s["action"] for s in r["workflow"]["steps"]] == ["click"]
 
 
 def test_rerecording_drops_unused_windows(client):
     """重新录一遍（替换）：以前录过、现在没有步骤用到的窗口去掉；还在用的按这次的尺寸记。"""
     r = _record_two_windows(client)
     sid = r["id"]
-    sc = r["flow"]
+    sc = r["workflow"]
     sc["windows"]["w3"] = {"app": "Demo", "title": "旧窗口", "width": 930, "height": 613}
     sc["windows"]["w2"]["width"] = 999
-    client.put(f"/api/flows/{sid}/detail", json=sc)
-    r = client.post("/api/record/start", json={"flow_id": sid, "record_delays": False})
+    client.put(f"/api/workflows/{sid}/detail", json=sc)
+    r = client.post("/api/record/start", json={"workflow_id": sid, "record_delays": False})
     r = client.post("/api/record/stop").json()
-    assert set(r["flow"]["windows"]) == {"w2"}
-    assert r["flow"]["windows"]["w2"]["width"] == 300
+    assert set(r["workflow"]["windows"]) == {"w2"}
+    assert r["workflow"]["windows"]["w2"]["width"] == 300
 
 
-def test_new_flow_remembers_fixed_window_titles():
+def test_new_workflow_remembers_fixed_window_titles():
     """标题固定（「QQ」）就记下来，以后再开聊天窗口也认得出主窗口；带文件名的标题只在开着好几个时才用。"""
-    from cyber_worker.flow.io.base import WindowInfo
+    from cyber_worker.automation.io.base import WindowInfo
     from cyber_worker.studio.state import window_json
 
     assert window_json(WindowInfo("QQ", "QQ", 320, 740), set())["match_title"] == "QQ"
@@ -610,8 +610,8 @@ def test_window_reference_uses_its_first_step_frame(client, tmp_path):
 
     import numpy as np
 
-    from cyber_worker.flow.io.base import WindowGeometry, WindowInfo
-    from cyber_worker.flow.screenshot.storage import read_image
+    from cyber_worker.automation.io.base import WindowGeometry, WindowInfo
+    from cyber_worker.automation.screenshot.storage import read_image
 
     io = client.io
     chat_img = screen_with(pattern(seed=7), size=(300, 200))
@@ -636,41 +636,41 @@ def test_window_reference_uses_its_first_step_frame(client, tmp_path):
 
 
 def test_window_shows_its_first_step_frame_over_a_stale_reference(client, tmp_path):
-    """旧版本录的流程，资料卡的参考图是它关掉后截到的乱图：画布上优先显示它第一步的画面。"""
+    """旧版本录的工作流，资料卡的参考图是它关掉后截到的乱图：画布上优先显示它第一步的画面。"""
     r = _record_two_windows(client)
-    sc = r["flow"]
-    lib = tmp_path / "user_data/drafts/demo/flows"
+    sc = r["workflow"]
+    lib = tmp_path / "user_data/drafts/demo/workflows"
     (lib / sc["windows"]["w2"]["reference"]).write_bytes(b"\x89PNG stale")  # 存下来的旧参考图（乱的）
-    d = client.get(f"/api/flows/{r['id']}/detail").json()
+    d = client.get(f"/api/workflows/{r['id']}/detail").json()
     first_w2 = next(s for s in sc["steps"] if s.get("win") == "w2")
     assert d["frames"]["reference"]["w2"]["url"].split("&v=")[0] == d["shots"][first_w2["id"]]["url"].split("&v=")[0]
     # 在这张画面上框锚点，截的也是它
-    a = client.post(f"/api/flows/{r['id']}/anchors", json={
+    a = client.post(f"/api/workflows/{r['id']}/anchors", json={
         "page": "聊天", "x": 5, "y": 5, "w": 40, "h": 30, "frame": "reference", "win": "w2"})
     assert a.status_code == 200, a.text
 
 
 def test_click_far_from_its_target_is_a_problem(client):
     """按图找的点击，点击位置被挪到目标框外面（以前点一下画面就会挪）：执行时会点空，执行前就提示。"""
-    d = new_flow(client)
-    sc = d["flow"]
+    d = new_workflow(client)
+    sc = d["workflow"]
     target = {"image": "t.png", "x": 686, "y": 609, "w": 48, "h": 40}
     sc["steps"] = [
         {"id": "s01", "action": "click", "x": 710, "y": 629, "target": target},    # 在目标上
         {"id": "s02", "action": "click", "x": 192.5, "y": 539, "target": target},  # 挪到输入框里了
         {"id": "s03", "action": "click", "x": 192.5, "y": 539, "target": target, "use_target": False},  # 固定坐标不管
     ]
-    r = client.put(f"/api/flows/{d['id']}/detail", json=sc).json()
+    r = client.put(f"/api/workflows/{d['id']}/detail", json=sc).json()
     bad = {p["step"] for p in r["problems"] if "不在目标图上" in p["message"]}
     assert bad == {"s02"}
 
 
 def test_delays_are_not_steps(client, tmp_path):
-    """延迟不算「步」：动作编号 s01、s02…，延迟单独 d01、d02…；保存、录制、打开旧流程都统一成这样。"""
-    from cyber_worker.flow.schema import Flow
+    """延迟不算「步」：动作编号 s01、s02…，延迟单独 d01、d02…；保存、录制、打开旧工作流都统一成这样。"""
+    from cyber_worker.automation.schema import Workflow
 
-    d = new_flow(client)
-    sc = d["flow"]
+    d = new_workflow(client)
+    sc = d["workflow"]
     sc["steps"] = [
         {"id": "s01", "action": "click", "x": 1, "y": 1},
         {"id": "s02", "action": "wait", "seconds": 1},
@@ -678,24 +678,24 @@ def test_delays_are_not_steps(client, tmp_path):
         {"id": "s09", "action": "wait", "seconds": 2},
         {"id": "s04", "action": "click", "x": 2, "y": 2},
     ]
-    r = client.put(f"/api/flows/{d['id']}/detail", json=sc).json()
-    assert [s["id"] for s in r["flow"]["steps"]] == ["s01", "d01", "s02", "d02", "s03"]
+    r = client.put(f"/api/workflows/{d['id']}/detail", json=sc).json()
+    assert [s["id"] for s in r["workflow"]["steps"]] == ["s01", "d01", "s02", "d02", "s03"]
 
-    # 以前的流程（延迟也占 s 号）：打开时统一改过来并存回去
-    path = tmp_path / "user_data/drafts/demo/flows/comment.yaml"
-    old = Flow.load(path)
+    # 以前的工作流（延迟也占 s 号）：打开时统一改过来并存回去
+    path = tmp_path / "user_data/drafts/demo/workflows/comment.yaml"
+    old = Workflow.load(path)
     for i, s in enumerate(old.steps, 1):
         s.id = f"s{i:02d}"
     old.dump(path)
-    got = client.get(f"/api/flows/{d['id']}/detail").json()
-    assert [s["id"] for s in got["flow"]["steps"]] == ["s01", "d01", "s02", "d02", "s03"]
-    assert [s.id for s in Flow.load(path).steps] == ["s01", "d01", "s02", "d02", "s03"]
+    got = client.get(f"/api/workflows/{d['id']}/detail").json()
+    assert [s["id"] for s in got["workflow"]["steps"]] == ["s01", "d01", "s02", "d02", "s03"]
+    assert [s.id for s in Workflow.load(path).steps] == ["s01", "d01", "s02", "d02", "s03"]
 
     # 录制（带延迟）：一样的编号
-    client.post("/api/record/start", json={"flow_id": d["id"], "record_delays": True})
+    client.post("/api/record/start", json={"workflow_id": d["id"], "record_delays": True})
     rec = client.post("/api/record/stop").json()
-    ids = [s["id"] for s in rec["flow"]["steps"]]
-    acts = [s["action"] for s in rec["flow"]["steps"]]
+    ids = [s["id"] for s in rec["workflow"]["steps"]]
+    acts = [s["action"] for s in rec["workflow"]["steps"]]
     assert [i for i, a in zip(ids, acts) if a == "wait"] == [f"d{k:02d}" for k in range(1, acts.count("wait") + 1)]
     assert [i for i, a in zip(ids, acts) if a != "wait"] == [f"s{k:02d}" for k in range(1, len(acts) - acts.count("wait") + 1)]
     if rec["auto_send"]:
@@ -708,47 +708,47 @@ def test_rerecording_reuses_matching_page_and_drops_unused_ones(client, tmp_path
     first = _record_two_windows(client)
     assert first["auto_anchor"]["pages"] == ["页面1"]
     sid = first["id"]
-    lib = tmp_path / "user_data/drafts/demo/flows"
+    lib = tmp_path / "user_data/drafts/demo/workflows"
     # 再加一个谁都不用的页面
-    client.post(f"/api/flows/{sid}/capture")
-    client.post(f"/api/flows/{sid}/anchors", json={"page": "旧页面", "x": 50, "y": 40, "w": 40, "h": 30})
+    client.post(f"/api/workflows/{sid}/capture")
+    client.post(f"/api/workflows/{sid}/anchors", json={"page": "旧页面", "x": 50, "y": 40, "w": 40, "h": 30})
     old_img = lib / "comment.anchors/旧页面_1.png"
     assert old_img.exists()
 
-    client.post("/api/record/start", json={"flow_id": sid, "record_delays": False})
+    client.post("/api/record/start", json={"workflow_id": sid, "record_delays": False})
     again = client.post("/api/record/stop").json()
     assert again["auto_anchor"]["reused"] == ["页面1"]
     assert set(again["pages"]) == {"页面1"}
     assert again["dropped_pages"] == ["旧页面"] and old_img.exists()
-    assert {s.get("expected_page") for s in again["flow"]["steps"] if s["action"] == "type"} == {"页面1"}
+    assert {s.get("expected_page") for s in again["workflow"]["steps"] if s["action"] == "type"} == {"页面1"}
 
     # Ctrl+Z：界面写回的旧步骤用到「旧页面」，它自动回到页面列表
-    old = again["flow"]
+    old = again["workflow"]
     next(s for s in old["steps"] if s["action"] == "type")["expected_page"] = "旧页面"
-    back = client.put(f"/api/flows/{sid}/detail", json=old).json()
+    back = client.put(f"/api/workflows/{sid}/detail", json=old).json()
     assert "旧页面" in back["pages"] and not any("还没有锚点" in p["message"] for p in back["problems"])
 
 
 def test_auto_page_button_fixes_a_step_without_page(client):
     """步骤上「自动选一个」：同一窗口里还对得上的页面就沿用；没有页面就从录制画面里挑一块新建，并填给这一步。"""
-    r = client.post("/api/record/start", json={"flow_id": new_flow(client)["id"], "record_delays": False})
+    r = client.post("/api/record/start", json={"workflow_id": new_workflow(client)["id"], "record_delays": False})
     assert r.status_code == 200
     sid = client.post("/api/record/stop").json()["id"]
     d = _clear_pages(client, sid)
-    typed = next(s for s in d["flow"]["steps"] if s["action"] == "type")
+    typed = next(s for s in d["workflow"]["steps"] if s["action"] == "type")
     assert d["problems"]
 
-    got = client.post(f"/api/flows/{sid}/auto-page", json={"step_id": typed["id"]}).json()
+    got = client.post(f"/api/workflows/{sid}/auto-page", json={"step_id": typed["id"]}).json()
     assert got["auto_page"]["reused"] and got["auto_page"]["page"] == "页面1"
     assert typed["id"] in got["auto_page"]["steps"] and got["problems"] == []
 
     # 页面删掉以后再点：新挑一块
-    client.delete(f"/api/flows/{sid}/anchors/页面1/0")
+    client.delete(f"/api/workflows/{sid}/anchors/页面1/0")
     _clear_pages(client, sid)
-    got = client.post(f"/api/flows/{sid}/auto-page", json={"step_id": typed["id"]}).json()
+    got = client.post(f"/api/workflows/{sid}/auto-page", json={"step_id": typed["id"]}).json()
     page = got["auto_page"]["page"]
     assert not got["auto_page"]["reused"] and got["pages"][page]
-    assert {s.get("expected_page") for s in got["flow"]["steps"] if s["action"] == "type"} == {page}
+    assert {s.get("expected_page") for s in got["workflow"]["steps"] if s["action"] == "type"} == {page}
     assert got["problems"] == []
 
 
@@ -757,24 +757,24 @@ def test_record_reports_steps_it_could_not_give_a_page(client):
     import numpy as np
 
     client.io.screen = lambda: np.full((300, 400, 3), 255, np.uint8)
-    client.post("/api/record/start", json={"flow_id": new_flow(client)["id"], "record_delays": False})
+    client.post("/api/record/start", json={"workflow_id": new_workflow(client)["id"], "record_delays": False})
     r = client.post("/api/record/stop").json()
-    typed = next(s for s in r["flow"]["steps"] if s["action"] == "type")
+    typed = next(s for s in r["workflow"]["steps"] if s["action"] == "type")
     assert typed["id"] in r["auto_anchor"]["missing"] and not typed.get("expected_page")
-    bad = client.post(f"/api/flows/{r['id']}/auto-page", json={"step_id": typed["id"]})
+    bad = client.post(f"/api/workflows/{r['id']}/auto-page", json={"step_id": typed["id"]})
     assert bad.status_code == 400 and "我自己框" in bad.json()["detail"]
 
 
 def test_startup_cleanup_drops_old_latest_frames_and_empty_platforms(client, tmp_path):
-    """启动时：上次留下的「最新截图」都删掉（只记在内存里，重启后没人读）；流程删光后剩下的空平台目录也删掉，有文件的不动。"""
+    """启动时：上次留下的「最新截图」都删掉（只记在内存里，重启后没人读）；工作流删光后剩下的空平台目录也删掉，有文件的不动。"""
     st = client.app.state.studio
     data = tmp_path / "user_data"
-    old = data / "frames" / "qq__flows__已删掉的流程__w7.png"
+    old = data / "frames" / "qq__workflows__已删掉的工作流__w7.png"
     old.parent.mkdir(parents=True, exist_ok=True)
     old.write_bytes(b"png")
-    empty = data / "platforms" / "chrome" / "flows"
+    empty = data / "platforms" / "chrome" / "workflows"
     empty.mkdir(parents=True)
-    kept = data / "platforms" / "qq" / "flows" / "readme.txt"
+    kept = data / "platforms" / "qq" / "workflows" / "readme.txt"
     kept.parent.mkdir(parents=True)
     kept.write_text("x", encoding="utf-8")
 
@@ -785,28 +785,28 @@ def test_startup_cleanup_drops_old_latest_frames_and_empty_platforms(client, tmp
     assert kept.exists()
 
     # 用着用着（内存里有最新截图）就不碰 frames 目录
-    d = new_flow(client)
-    client.post(f"/api/flows/{d['id']}/capture")
+    d = new_workflow(client)
+    client.post(f"/api/workflows/{d['id']}/capture")
     frame = next((data / "frames").glob("*.png"))
     st.collect_garbage()
     assert frame.exists()
 
 
-def test_moving_a_flow_keeps_hover_targets_and_second_looks(client, tmp_path):
-    """流程改了文件名搬进流程库（同名的已经有了 → comment-2）：点击、悬停的目标图和另一种样子，路径都跟着改。"""
-    first = new_flow(client)
-    client.post(f"/api/flows/{first['id']}/commit")
-    sid = _flow_with_targets(client)
+def test_moving_a_workflow_keeps_hover_targets_and_second_looks(client, tmp_path):
+    """工作流改了文件名搬进工作流库（同名的已经有了 → comment-2）：点击、悬停的目标图和另一种样子，路径都跟着改。"""
+    first = new_workflow(client)
+    client.post(f"/api/workflows/{first['id']}/commit")
+    sid = _workflow_with_targets(client)
     from helpers import pattern as tex
 
-    from cyber_worker.flow.anchors import learn_look
+    from cyber_worker.automation.anchors import learn_look
 
-    draft = client.app.state.studio.flow_path(sid)
+    draft = client.app.state.studio.workflow_path(sid)
     image = f"{draft.stem}.targets/s01.png"
     assert learn_look(draft, "s01", image, tex(40, 30, seed=5), 1.0)
-    saved = client.post(f"/api/flows/{sid}/commit").json()
-    lib = tmp_path / "user_data/platforms/demo/flows"
-    click, hover = saved["flow"]["steps"]
+    saved = client.post(f"/api/workflows/{sid}/commit").json()
+    lib = tmp_path / "user_data/platforms/demo/workflows"
+    click, hover = saved["workflow"]["steps"]
     for path in (click["target"]["image"], click["target"]["alt"], hover["target"]["image"]):
         assert path.startswith("comment-2.targets/") and (lib / path).exists(), path
     assert saved["targets"]["s02"]  # 悬停的目标图在界面上也看得到
@@ -818,7 +818,7 @@ def test_recording_keeps_the_normal_look_of_a_clicked_button():
 
     import numpy as np
 
-    from cyber_worker.flow.schema import Click, TypeText
+    from cyber_worker.automation.schema import Click, TypeText
     from cyber_worker.studio.routes.record import _normal_look
 
     normal = screen_with(pattern(40, 30, seed=7), at=(300, 200))
@@ -842,12 +842,12 @@ def test_window_you_typed_into_is_never_a_popup(client):
     小窗执行时不切前台、不改尺寸，聊天窗口要是被当成小窗，字可能打到挡在前面的窗口里。"""
     first = _record_two_windows(client)
     sid = first["id"]
-    flow = first["flow"]
-    flow["windows"]["w2"]["popup"] = True
-    client.put(f"/api/flows/{sid}/detail", json=flow)
-    client.post("/api/record/start", json={"flow_id": sid, "record_delays": False})
+    workflow = first["workflow"]
+    workflow["windows"]["w2"]["popup"] = True
+    client.put(f"/api/workflows/{sid}/detail", json=workflow)
+    client.post("/api/record/start", json={"workflow_id": sid, "record_delays": False})
     again = client.post("/api/record/stop").json()
-    assert again["flow"]["windows"]["w2"].get("popup", False) is False
+    assert again["workflow"]["windows"]["w2"].get("popup", False) is False
 
 
 def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
@@ -858,7 +858,7 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
     import cv2
     import numpy as np
 
-    from cyber_worker.flow.broadcast.encoder import VideoSpec, VideoWriter
+    from cyber_worker.automation.broadcast.encoder import VideoSpec, VideoWriter
     from cyber_worker.studio.routes import recordings as rec
     root = client.app.state.studio.user_data / "recordings" / "2026-11-15"
     root.mkdir(parents=True)
@@ -886,7 +886,7 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
     assert client.get(f"/api/recordings/thumb/{it['id']}").status_code == 200
     assert client.get("/api/recordings/video/../../config.toml").status_code == 404
     assert not it["trace"] and client.get(f"/api/recordings/trace/{it['id']}").status_code == 404  # 以前录的：没有过程记录
-    from cyber_worker.flow import run_trace
+    from cyber_worker.automation import run_trace
     run_trace.write(video, {"text": "多查一下", "steps": [{"t": 3.0, "did": "点击「帖子」"}], "talk": []},
                     [[{"messages": [{"role": "user", "content": "这件事：多查一下"}], "reply": "点进去看看"}]])
     it = client.get("/api/recordings").json()["items"][0]
@@ -910,3 +910,12 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
     assert client.delete(f"/api/recordings/{it['id']}").json()["ok"]
     assert client.get("/api/recordings").json()["items"] == [] and not video.with_suffix(".jpg").exists()
     assert not video.with_suffix(".trace.json").exists() and not video.with_suffix(".prompts.json.gz").exists()
+
+
+def test_quiet_hours_are_saved_checked_and_reported(client):
+    """夜间免打扰：时段两头一样是全天，马上生效；「8:00」也认，不是时间的不收。"""
+    assert client.get("/api/settings").json()["quiet_now"] is False
+    r = client.patch("/api/settings", json={"quiet_hours": True, "quiet_from": "8:00", "quiet_to": "08:00"}).json()
+    assert (r["quiet_from"], r["quiet_now"]) == ("08:00", True)
+    assert client.patch("/api/settings", json={"quiet_to": "25:00"}).status_code == 422
+    assert client.patch("/api/settings", json={"quiet_hours": False}).json()["quiet_now"] is False

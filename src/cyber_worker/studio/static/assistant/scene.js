@@ -1,6 +1,6 @@
 // 直播场景：把你看到的样子（全屏没有、聊天开没开、输入框里的字）报给后台，场景页照着显示
 import { syncSend } from "./composer.js";
-import { active, afterSync, COVER, S, SCENE, WORKER } from "./core.js";
+import { active, afterSync, COVER, PHONE, S, SCENE, WORKER } from "./core.js";
 import { body, fsInput, input } from "./dom.js";
 import { setChat, setFull } from "./fullscreen.js";
 import { goBtn } from "./stream.js";
@@ -22,7 +22,7 @@ export function youSaid(text) {
 export const saidHere = (text) => !!text && !!S.sceneSaid?.delete(text);
 function reportView() {
   // 后台标签页、没在用的另一个窗口、被全屏窗口盖住的这一页都不报：以你正在用的那一页为准（全屏窗口自己会报）
-  if (SCENE || S.covered || (!COVER && (document.hidden || !document.hasFocus()))) return;
+  if (SCENE || PHONE || S.covered || (!COVER && (document.hidden || !document.hasFocus()))) return;
   clearTimeout(view.timer);
   view.timer = setTimeout(() => {
     // 直播画面一律是全屏的样子：只有你在全屏里拉出了聊天窗，直播里才拉出来；不在全屏时打的字显示在底下的输入栏
@@ -38,6 +38,7 @@ function reportView() {
 }
 // 开始报你看到的样子（场景页自己：照报来的样子显示）
 export function startScene() {
+  if (PHONE) return;  // 录像、直播跟电脑上的页面，不跟手机
   if (!SCENE) {
     // 拼音还没选字时不报（有的输入法先把拼音放进框里）：选完字再报，录像里不出现拼音、不多响一串
     for (const box of [input, fsInput]) {

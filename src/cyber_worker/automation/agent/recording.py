@@ -1,37 +1,37 @@
-"""模型新建流程时边做边录：存下来就是应用页上的流程。"""
+"""模型新建工作流时边做边录：存下来就是应用页上的工作流。"""
 
 from __future__ import annotations
 
 import numpy as np
 
-from cyber_worker.flow.agent.base import (
+from cyber_worker.automation.agent.base import (
     Driver,
     LiveError,
     Recorded,
     Rect,
 )
-from cyber_worker.flow.io.base import CalibrationError, WindowGeometry
-from cyber_worker.flow.vision.auto_anchor import pick_stable_region
-from cyber_worker.flow.vision.template import find_all
+from cyber_worker.automation.io.base import CalibrationError, WindowGeometry
+from cyber_worker.automation.vision.auto_anchor import pick_stable_region
+from cyber_worker.automation.vision.template import find_all
 
 LOOKALIKE = 0.9  # 按钮和窗口里别处像到这个分数，就分不清是哪一个
 
 
 class Recording:
-    """模型新建流程时走过的每一步。"""
+    """模型新建工作流时走过的每一步。"""
 
     def __init__(self) -> None:
         self.steps: list[Recorded] = []
         self.geo: WindowGeometry | None = None
         self.reference = None
         self.app = ""
-        self.mixed = False  # 这次操作了不止一个程序：流程只记一个窗口，存下来回放会点错地方
-        # 这次有流程录不下来的动作（当场看画面才定得下来的点 / 拖、做题，描线）：
-        # 存下的流程缺了这几步，回放不了，就不存
+        self.mixed = False  # 这次操作了不止一个程序：工作流只记一个窗口，存下来回放会点错地方
+        # 这次有工作流录不下来的动作（当场看画面才定得下来的点 / 拖、做题，描线）：
+        # 存下的工作流缺了这几步，回放不了，就不存
         self.unreplayable = False
 
     def before(self, driver: Driver) -> np.ndarray | None:
-        """动作之前的画面。第一次顺便记下窗口：流程的参考图和尺寸。"""
+        """动作之前的画面。第一次顺便记下窗口：工作流的参考图和尺寸。"""
         try:
             shot = driver.capture()
             if self.geo is None:  # geometry 自己也要截一张，只在第一次要

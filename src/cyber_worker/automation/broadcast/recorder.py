@@ -25,12 +25,18 @@ def _safe(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("_") or "game"
 
 
+def _dated(folder: Path, name: str, at: dt.datetime) -> Path:
+    """「名字-12月26日10点47分.mp4」：拷到别处也看得出是哪天录的；同一分钟里已经有一段，才写到秒。"""
+    path = folder / f"{name}-{at.month}月{at.day}日{at.hour}点{at.minute:02d}分.mp4"
+    taken = any(path.with_suffix(s).exists() for s in (".mp4", ".json"))
+    return path.with_name(f"{path.stem}{at.second:02d}秒.mp4") if taken else path
+
 
 NAME_MAX = 40  # 录像文件名里的任务目标最多几个字
 
 
 def named_after(path: Path, title: str) -> Path:
-    """录像连同旁边的 .json / .jpg 改名成「任务目标-时分秒」（时分秒照旧，同一天按时间排）；重名加 -2。"""
+    """录像连同旁边的 .json / .jpg 改名成「任务目标-几月几日几点几分」（日期时间照旧）；重名加 -2。"""
     stamp = path.stem.rsplit("-", 1)[-1]
     base = _safe(title)[:NAME_MAX].strip("_") or path.stem.rsplit("-", 1)[0]
     new, n = path.with_name(f"{base}-{stamp}.mp4"), 2
@@ -73,7 +79,7 @@ class RoundRecorder:
         folder = self.root / at.date().isoformat()
         folder.mkdir(parents=True, exist_ok=True)
         part = f"-第{round_no}局" if round_no is not None else ""
-        self.path = folder / f"{_safe(game)}{part}-{at:%H%M%S}.mp4"
+        self.path = _dated(folder, f"{_safe(game)}{part}", at)
         self.writer = VideoWriter(str(self.path), self.spec, self.encoder, audio=self.with_audio)
         self.meta = {"game": game, "round": round_no, "started": at.isoformat(timespec="seconds"), "partial": True,
                      "width": self.spec.width, "height": self.spec.height}

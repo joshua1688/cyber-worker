@@ -18,8 +18,11 @@ import random
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
+
+from . import shot_frame, touch_points
 
 REF_WIDTH = 900           # 直播窗里看整块屏大概这么宽：拖动、转向这些判断按它换算
 DRAW_WIDTH = 1920         # 录像的场景页（1920 宽、一个点一个像素）画光标和特效的大小：这里照它画，接手前后一样大
@@ -73,6 +76,19 @@ def _dart_outline(samples: int = 8) -> np.ndarray:
 DART = _dart_outline()
 
 
+def _dot_outline(shape: np.ndarray) -> np.ndarray:
+    """和飞镖轮廓一一对应的圆（半径 1）：尖对着圆的最前面，按走过的轮廓长度均匀铺开，中间每一步都不打结。"""
+    nxt = np.roll(shape, -1, axis=0)
+    step = np.linalg.norm(nxt - shape, axis=1)
+    along = np.concatenate([[0.0], np.cumsum(step)[:-1]]) / step.sum()
+    way = np.sign(np.sum(shape[:, 0] * nxt[:, 1] - nxt[:, 0] * shape[:, 1]))
+    a = TIP_REST + way * along * 2 * math.pi
+    return np.stack([np.cos(a), np.sin(a)], axis=1)
+
+
+DOT = _dot_outline(DART)
+
+
 def _ease(p: float) -> float:
     return 4 * p * p * p if p < 0.5 else 1 - (-2 * p + 2) ** 3 / 2
 
@@ -87,8 +103,20 @@ def key_name(k: str) -> str:
     return " + ".join(p.upper() if len(p) == 1 else _KEY_NAMES.get(p.lower(), p) for p in k.split("+"))
 
 
+def by_caret(caret, touch, half: float, w: float, h: float, s: float) -> tuple[float, float]:
+    """打字标签的中心：紧挨在输入光标下面，下面放不下放上面；放得下就不出设备的画面。和页面的 byCaret 一样。"""
+    x, top, bottom = caret
+    gap = 6 * s
+    left, right = (touch[0] * w, (touch[0] + touch[2]) * w) if touch else (0.0, w)
+    if right - left < 2 * (half + gap):
+        left, right = 0.0, w
+    cx = min(max(x * w - 12 * s + half, left + half + gap), right - half - gap)
+    cy = bottom * h + 19 * s
+    return cx, cy if cy + 13 * s <= h else top * h - 19 * s
+
+
 def typed_text(t: str) -> str:
-    return ("输入  " + (t if len(t) <= TYPED_MAX else "…" + t[1 - TYPED_MAX:])).replace("\n", "⏎")
+    return ("输入  " + (t if len(t) <= TYPED_MAX else "..." + t[1 - TYPED_MAX:])).replace("\n", "⏎")
 
 
 def _fade(now: float, t: float, rise: float, base: float, end: float, fade: float) -> float:
@@ -100,7 +128,7 @@ class CursorTrack:
 
     def __init__(self, steps: Callable[[], list], motion: Callable[[], bool] = lambda: True,
                  sound: Callable[[], bool] = lambda: True, rng: random.Random | None = None,
-                 ops: Callable[[], list[dict]] | None = None):
+                 ops: Callable[[], list[dict]] | None = None, pics: Path | None = None):
         self.steps, self.motion, self.sound = steps, motion, sound
         self.ops = ops  # 做过的每一个真实操作（live.Run.ops）：声音只按它出，一下一声
         self._ops_seen: int | None = None
@@ -112,8 +140,13 @@ class CursorTrack:
         self.presses: list[dict] = []       # 松开了、正在淡出的
         self.hovers: list[tuple[float, float, float]] = []
         self.tags: list[dict] = []          # 鼠标旁的小标签：{text, x, y, t, until, color, row}
+        self.touch = touch_points.TouchPoints()
+        self.shot = shot_frame.ShotFrame(pics)  # 正在截图：框住的那块、快门
+        self.morph = touch_points.Morph()
+        self.idle = touch_points.AutoHide()
         self._wheel: dict | None = None
         self._kbd: dict | None = None
+        self._focus: dict | None = None     # 正在哪个输入光标处打字（最近一次的 typed）；用着鼠标、手指时是 None
         self._seen: list[tuple[int, bool, int]] = []
         self._step: tuple | None = None  # 现在跟的是哪一步（第几步、位置）
         self._hand: tuple | None = None  # 按着挪时光标跟着真实位置走：这一步的光标不再照步骤的位置摆
@@ -130,6 +163,9 @@ class CursorTrack:
         sounds: list[tuple[float, np.ndarray]] = []
         last = steps[-1] if steps else None
         self._step = (len(steps), tuple(last.at) if last is not None and last.at else None)
+        area = getattr(last, "touch", None)
+        if last is not None and (area or last.at):  # 在触屏上滚动的步骤没有 at，只有触屏的画面在哪
+            self.morph.aim(area, last.at)
         if last is not None and last.at and self._hand != self._step and not getattr(last, "drag", None):  # 拖动只跟真实的手
             if last.glide:
                 self._glide(last.glide, (len(steps), tuple(last.glide[0]), tuple(last.glide[-1])), now)
@@ -139,7 +175,9 @@ class CursorTrack:
             old = self._seen[i] if i < len(self._seen) and self._seen[i][0] == id(st) else (id(st), False, 0)
             if len(st.typed) > old[2]:
                 keep = self.typed is not None and self.typed["step"] == i
-                self.typed = {"text": st.typed, "t": self.typed["t"] if keep else now, "last": now, "step": i}
+                self.typed = {"text": st.typed, "t": self.typed["t"] if keep else now, "last": now, "step": i,
+                              "caret": st.caret, "touch": st.touch}
+                self._focus = self.typed
                 self.tags, self._kbd = [g for g in self.tags if g["row"] != 1], None  # 键盘那一行换成打的字
         self._seen = [(id(st), bool(st.hit), len(st.typed)) for st in steps]
         self._primed = True
@@ -162,7 +200,7 @@ class CursorTrack:
         for o in fresh:
             if not o.get("you"):  # 你在输入框里打的字：只出声，标签由场景页画在输入框的光标旁边
                 self._fx(o, now)
-        fresh = [o for o in fresh if o.get("kind") != "move"]  # 按着挪不出声
+        fresh = [o for o in fresh if o.get("kind") not in ("move", "frame")]  # 按着挪、框住要截的地方不出声
         for n, o in enumerate(fresh):
             gap = TYPE_GAP if o.get("kind") == "type" else KEY_GAP
             # 记着发生时刻的按那一刻放；你打的字排在接下来几秒里（照人打字的速度，和场景页上一个一个打出来对得上）
@@ -181,6 +219,24 @@ class CursorTrack:
 
     def _fx(self, o: dict, now: float) -> None:
         """一个真实操作的特效（页面 opFx）：画在光标此刻的位置。打字的标签跟着步骤里打出来的字走。"""
+        if o.get("kind") in ("frame", "shutter"):  # 截图：光标移过去、拉出框
+            begins = o.get("kind") == "frame" and bool(o.get("box")) and (self.shot.box is None or self.shot.shot is not None)
+            self.shot.add(o, now)
+            if begins:
+                self._pull(o["box"], now)
+            return
+        if o.get("kind") == "type":  # 活动区域：打字、按键时是输入光标，一用鼠标、手指就换成它们
+            self._focus = self.typed
+        elif o.get("kind") != "key":
+            self._focus = None
+        if o.get("kind") == "touch" or o.get("touch"):
+            end = self.touch.add(o, now)
+            if end is not None:
+                self._rest_at(*end, now)
+            if o.get("kind") not in ("key", "type"):
+                return
+        if o.get("kind") == "move":
+            self.touch.move(float(o.get("x", 0.0)), float(o.get("y", 0.0)), now)
         if o.get("kind") == "move":  # 按着挪：光标照真实位置走（按着的路线在 _state 里跟着光标记）
             to = (float(o.get("x", 0.0)), float(o.get("y", 0.0)))
             f = self._pos(now) if self.cur else {"x": to[0], "y": to[1]}
@@ -231,13 +287,21 @@ class CursorTrack:
             k = self._kbd if self._kbd and now < self._kbd["tag"]["until"] + 1.0 else \
                 {"items": [], "tag": self._tag("", x, y, now, now + KBD_SEC, (230, 230, 230), row=1)}
             k["items"] = [*k["items"], key_name(str(o.get("label") or ""))][-3:]
-            k["tag"].update(text="按键  " + " → ".join(k["items"]), x=x, y=y, until=now + KBD_SEC)
+            k["tag"].update(text="按键  " + " → ".join(k["items"]), x=x, y=y, until=now + KBD_SEC,
+                            **{key: (self._focus or {}).get(key) for key in ("caret", "touch")})
             if k["tag"] not in self.tags:
                 self.tags.append(k["tag"])
             self._kbd, self.typed = k, None
         elif kind == "hover":
             self.hovers.append((x, y, now))
             self._tag("悬停", x, y, now, now + HOVER_SEC, HOVER_COLOR)
+
+    def _rest_at(self, x: float, y: float, now: float) -> None:
+        """手指抬起后停在哪：这一步的光标不再照步骤的位置摆。"""
+        c = self.cur
+        self.cur = {"keys": [(x, y, 0.0), (x, y, 0.0)], "key": ("touch", now), "t": now,
+                    "born": c["born"] if c else now, "dir": None, "last": None}
+        self._hand = self._step
 
     @staticmethod
     def _dragged(pr: dict) -> bool:
@@ -257,6 +321,14 @@ class CursorTrack:
             return
         f = self._pos(now) if c else {"x": x - 0.04, "y": y + 0.05}
         self.cur = {"x": x, "y": y, "fx": f["x"], "fy": f["y"], "t": now, "born": c["born"] if c else now}
+
+    def _pull(self, box: list[float], now: float) -> None:
+        """截图：光标游到要截的那块的左上角，再拉到右下角（页面 pullCursor）。这一步的光标不再照步骤的位置摆。"""
+        at = self._pos(now) if self.cur else {"x": shot_frame.START[0], "y": shot_frame.START[1]}
+        born = self.cur["born"] if self.cur else now
+        self.cur = {"keys": shot_frame.pull_path((at["x"], at["y"]), box), "key": ("shot", now), "t": now, "born": born,
+                    "dir": self.cur.get("dir") if self.cur else None, "last": None, "arrow": not self.motion()}
+        self._hand = self._step
 
     def _pos(self, now: float) -> dict:
         """页面 cursorNow：照路线插值（still = 到了以后又过了几秒，没到是 -1）；没有路线就缓动加一点弧度滑过去。"""
@@ -285,14 +357,24 @@ class CursorTrack:
         self.ripples = [r for r in self.ripples if now - r[2] < life(r)]
         out: dict = {"ripples": [[round(r[0], 5), round(r[1], 5), round((now - r[2]) / life(r), 3), list(r[3]), r[4]]
                                  for r in self.ripples]}
-        pos = None
+        pos, alpha, idle = None, 1.0, None
         if self.cur is not None:
             pos = self._pos(now)
             alpha = round(min(1.0, (now - self.cur["born"]) / 0.2), 3)
-            if "keys" in self.cur and self.motion():
-                out["dart"] = self._dart(pos, now, alpha)
-            elif "keys" not in self.cur:
+            down = self.touch.down(now)
+            finger = self.morph.tick(now, (pos["x"], pos["y"]), down)
+            going = pos["still"] < 0 if "keys" in self.cur else now - self.cur["t"] < CURSOR_SEC
+            shown = self.idle.tick(now, down or going or finger < 1)
+            if finger >= 1:
+                if shown:
+                    idle = (pos["x"], pos["y"], round(alpha * shown, 3))
+            elif "keys" in self.cur and self.motion():
+                out["dart"] = {**self._dart(pos, now, alpha), "m": round(finger, 3)}
+            elif "keys" not in self.cur or self.cur.get("arrow"):  # 「显示操作效果」关着：系统箭头走同一条路
                 out["arrow"] = {"x": round(pos["x"], 5), "y": round(pos["y"], 5), "a": alpha}
+        fingers = self.touch.state(now, idle)
+        if fingers:
+            out["fingers"] = fingers
         if self.press is not None and pos is not None:  # 按着的时候路线跟着光标走
             last = self.press["path"][-1]
             if math.hypot(pos["x"] - last[0], pos["y"] - last[1]) > 0.0005:
@@ -308,16 +390,19 @@ class CursorTrack:
                          for x, y, t in self.hovers]
         self.tags = [g for g in self.tags if now < g["until"] + TAG_FADE]
         out["tags"] = [{"text": g["text"], "x": round(g["x"], 5), "y": round(g["y"], 5), "row": g["row"],
+                        "caret": g.get("caret"), "touch": g.get("touch"),
                         "color": list(g["color"]), "a": _fade(now, g["t"], 0.1, 0.2, g["until"] + TAG_FADE, TAG_FADE)}
                        for g in self.tags if g["text"]]
         typing = self.typed is not None and now - self.typed["last"] < TYPED_SEC + TYPED_FADE
         if typing:
             ty = self.typed
             out["typed"] = {"text": typed_text(ty["text"]), "x": round(pos["x"], 5) if pos else None,
-                            "y": round(pos["y"], 5) if pos else None,
+                            "y": round(pos["y"], 5) if pos else None, "caret": ty["caret"], "touch": ty["touch"],
                             "a": _fade(now, ty["t"], 0.1, 0.2, ty["last"] + TYPED_SEC + TYPED_FADE, TYPED_FADE)}
+        if (shot := self.shot.state(now)) is not None:
+            out["shot"] = shot
         busy = any(out[k] for k in ("ripples", "presses", "hovers", "tags"))
-        if not busy and not any(k in out for k in ("dart", "arrow", "typed")):
+        if not busy and not any(k in out for k in ("dart", "arrow", "typed", "fingers", "shot")):
             return None
         return out
 
@@ -342,6 +427,8 @@ class CursorTrack:
         if still > 0.3:
             fa, ang = min(1.0, (still - 0.3) / 0.6), (still - 0.3) / 4 * math.pi * 2
             ox, oy, tilt = math.sin(ang) * 2 * fa, -math.sin(ang * 2) * 1.5 * fa, math.sin(ang) * 0.03 * fa
+        calm = 1 - self.morph.at  # 变成触点时摆动、漂浮一起收住
+        ox, oy, tilt, w = ox * calm, oy * calm, tilt * calm, w * calm
         rot = d - TIP_REST + math.sin(now * 8) * 0.07 * w + tilt
         return {"x": round(pos["x"], 5), "y": round(pos["y"], 5), "ox": round(ox, 2), "oy": round(oy, 2),
                 "rot": round(rot, 4), "a": alpha}
@@ -349,7 +436,7 @@ class CursorTrack:
     def _sound(self, kind: str, at: float, **kw) -> list[tuple[float, np.ndarray]]:
         if not self.sound():
             return []
-        from cyber_worker.flow.io import sounds
+        from cyber_worker.automation.io import sounds
 
         from .audio import resample
         return [(at + delay, resample(sounds.pick(name, self.rng) * VOLUME, sounds.RATE))
@@ -382,6 +469,8 @@ def draw(rgb: np.ndarray, state: dict | None) -> np.ndarray:
         return rgb
     h, w = rgb.shape[:2]
     s = w / DRAW_WIDTH
+    if shot := state.get("shot"):
+        shot_frame.draw(rgb, shot, s, lambda text, cx, cy, a: _pill(rgb, text, cx, cy, a, s))
     for hx, hy, age, a in state.get("hovers") or []:
         cx, cy = hx * w, hy * h
         _patch(rgb, cx, cy, 30 * s, lambda put, ox, oy, cx=cx, cy=cy, age=age, a=a: _hover(put, cx - ox, cy - oy, age, a, s))
@@ -397,9 +486,11 @@ def draw(rgb: np.ndarray, state: dict | None) -> np.ndarray:
         mx, my = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         pad = max(max(xs) - min(xs), max(ys) - min(ys)) / 2 + 40 * s
         _patch(rgb, mx, my, pad, lambda put, ox, oy, pts=pts, pr=pr: _press(put, [(x - ox, y - oy) for x, y in pts], pr, s))
+    if f := state.get("fingers"):
+        touch_points.draw(lambda cx, cy, pad, paint: _patch(rgb, cx, cy, pad, paint), f, w, h, s)
     if d := state.get("dart"):
         cx, cy = d["x"] * w + d["ox"] * s, d["y"] * h + d["oy"] * s
-        _patch(rgb, cx, cy, 50 * s, lambda put, ox, oy: _dart(put, cx - ox, cy - oy, d["rot"], s, d["a"]))
+        _patch(rgb, cx, cy, 50 * s, lambda put, ox, oy: _dart(put, cx - ox, cy - oy, d["rot"], s, d["a"], d.get("m", 0.0)))
     if a := state.get("arrow"):
         ax, ay = a["x"] * w, a["y"] * h
         _patch(rgb, ax + 10 * s, ay + 12 * s, 30 * s, lambda put, ox, oy: _arrow(put, ax - ox, ay - oy, s, a["a"]))
@@ -409,12 +500,16 @@ def draw(rgb: np.ndarray, state: dict | None) -> np.ndarray:
         gap = 6 * s
         tx = min(max(g["x"] * w + 20 * s + half, half + gap), w - half - gap)
         tyy = min(g["y"] * h + (14 + g["row"] * 30) * s, h - 19 * s)
+        if g.get("caret"):
+            tx, tyy = by_caret(g["caret"], g.get("touch"), half, w, h, s)
         _pill(rgb, g["text"], tx, tyy, g["a"], s, tuple(g["color"]))
     if ty := state.get("typed"):
         half = (_font(max(8, round(13 * s))).getlength(ty["text"]) + 24 * s) / 2
         gap = 6 * s
         tx = min(max(ty["x"] * w + 20 * s + half, half + gap), w - half - gap) if ty.get("x") is not None else w / 2
         tyy = min(ty["y"] * h + 44 * s, h - 19 * s) if ty.get("y") is not None else h - 24 * s
+        if ty.get("caret"):
+            tx, tyy = by_caret(ty["caret"], ty.get("touch"), half, w, h, s)
         _pill(rgb, ty["text"], tx, tyy, ty["a"], s)
     return rgb
 
@@ -429,11 +524,15 @@ def _patch(rgb: np.ndarray, cx: float, cy: float, pad: float, paint) -> None:
         return
     holder = {"img": Image.fromarray(rgb[y0:y1, x0:x1]).convert("RGBA")}
 
-    def put(fn, blur: float = 0.0) -> None:
+    def put(fn, blur: float = 0.0, glow: tuple[int, int, int] | None = None) -> None:
         layer = Image.new("RGBA", holder["img"].size, (0, 0, 0, 0))
         fn(ImageDraw.Draw(layer))
         if blur:
             layer = layer.filter(ImageFilter.GaussianBlur(blur))
+        if glow:  # 模糊会混进透明处的黑色：只取模糊后的浓淡，颜色用光晕自己的
+            tinted = Image.new("RGBA", layer.size, glow)
+            tinted.putalpha(layer.getchannel("A"))
+            layer = tinted
         holder["img"] = Image.alpha_composite(holder["img"], layer)
 
     paint(put, x0, y0)
@@ -491,13 +590,18 @@ def _hover(put, x: float, y: float, age: float, a: float, s: float) -> None:
     put(_dot(x, y, 3.5 * s, (*HOVER_COLOR, int(255 * 0.8 * a))))
 
 
-def _dart(put, x: float, y: float, rot: float, s: float, alpha: float) -> None:
+def _dart(put, x: float, y: float, rot: float, s: float, alpha: float, m: float = 0.0) -> None:
+    """m：0 是飞镖，1 是没按着的触点，中间是变形的样子。"""
     k = 0.27 * s
+    shape = DART * 0.27 * (1 - m) + DOT * touch_points.IDLE_RADIUS * m
     c, sn = math.cos(rot), math.sin(rot)
-    pts = [(x + (px * c - py * sn) * k, y + (px * sn + py * c) * k) for px, py in DART]
+    pts = [(x + (px * c - py * sn) * s, y + (px * sn + py * c) * s) for px, py in shape]
     a = int(255 * alpha)
-    put(lambda g: g.polygon(pts, fill=(*DART_COLOR, int(a * 0.7))), blur=max(1.0, 26 * k / 2))   # 绿色光晕
-    put(lambda g: g.polygon(pts, fill=(*DART_COLOR, a), outline=(255, 255, 255, a), width=max(1, round(5 * k))))
+    put(lambda g: g.polygon(pts, fill=(*DART_COLOR, int(a * 0.7 * (1 - m)))), blur=max(1.0, 26 * k / 2))   # 绿色光晕
+    fill = int(a * (1 - (1 - touch_points.IDLE_ALPHA) * m))
+    line = max(1, round((5 * 0.27 * (1 - m) + 3 * m) * s))
+    put(lambda g: g.polygon(pts, fill=(*DART_COLOR, fill)))
+    put(lambda g: g.line([*pts, pts[0], pts[1]], fill=(255, 255, 255, a), width=line, joint="curve"))
 
 
 def _arrow(put, x: float, y: float, s: float, alpha: float) -> None:

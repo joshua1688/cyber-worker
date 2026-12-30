@@ -11,13 +11,13 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from cyber_worker.flow.netcap import protobuf, shapes
-from cyber_worker.flow.netcap.certs import Authority
-from cyber_worker.flow.netcap.model import Exchange, WsMessage
-from cyber_worker.flow.netcap.proxy import CaptureProxy
-from cyber_worker.flow.netcap.service import CaptureService
-from cyber_worker.flow.netcap.stream_items import StreamItems
-from cyber_worker.flow.netcap.streams import EventSplitter, mode_of
+from cyber_worker.automation.netcap import protobuf, shapes
+from cyber_worker.automation.netcap.certs import Authority
+from cyber_worker.automation.netcap.model import Exchange, WsMessage
+from cyber_worker.automation.netcap.proxy import CaptureProxy
+from cyber_worker.automation.netcap.service import CaptureService
+from cyber_worker.automation.netcap.stream_items import StreamItems
+from cyber_worker.automation.netcap.streams import EventSplitter, mode_of
 from cyber_worker.infra.sqlite.netcap_store import SqliteExchangeStore
 
 NOW = int(datetime.now().timestamp())

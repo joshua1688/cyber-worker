@@ -10,8 +10,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from cyber_worker.automation.broadcast import stream as streaming
 from cyber_worker.config import save_env, save_value
-from cyber_worker.flow.broadcast import stream as streaming
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/stream")
@@ -77,7 +77,7 @@ def output(st) -> streaming.LiveStream:
 
 def _hear(st, out: streaming.LiveStream) -> None:
     """开播：推流收声音总线上的声音（游戏声音），再按正在直播的帮手的步骤合成操作音效（和录像一样，不靠页面开着）。"""
-    from cyber_worker.flow.broadcast.cursor import FocusSounds
+    from cyber_worker.automation.broadcast.cursor import FocusSounds
     live = st.live
     if getattr(st, "stream_sounds", None) is not None:
         return

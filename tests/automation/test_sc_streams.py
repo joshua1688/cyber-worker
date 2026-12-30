@@ -1,4 +1,4 @@
-from cyber_worker.flow.io import sc_streams
+from cyber_worker.automation.io import sc_streams
 
 
 def test_open_capture_streams_are_stopped_before_the_interpreter_shuts_down(monkeypatch):

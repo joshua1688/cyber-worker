@@ -125,7 +125,7 @@ class LiveStream:
             if self.on:
                 return
             stop = self._stop = threading.Event()
-            proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.flow.broadcast.stream_worker"],
+            proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.automation.broadcast.stream_worker"],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             self._proc = proc
             self.status = {"state": "switching" if keep else "connecting", "quality": q.id, **(keep or {})}
