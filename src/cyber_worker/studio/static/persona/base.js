@@ -6,6 +6,7 @@ const EMOJI = { 摄影: "📷", 徒步: "🥾", 科技: "💻", 游戏: "🎮", 
 const ROLE = { 摄影: "摄影师", 徒步: "徒步者", 科技: "科技迷", 游戏: "玩家", 美食: "吃货", 音乐: "乐迷", 电影: "影迷", 读书: "读书人", 运动: "运动派", 旅行: "旅行家", 宠物: "铲屎官", 穿搭: "穿搭党", 美女: "颜值党", 帅哥: "颜值党" };
 const LIKE_CHOICES = Object.keys(ROLE);
 const GENDERS = ["男", "女", "不想说"];
+const KIDS = ["有", "没有", "不想说"];
 const AGES = ["18 岁以下", "18–24", "25–34", "35–44", "45 岁以上", "不想说"];
 // 只决定爱好的先后顺序，不替用户预选
 const LIKES_FIRST = { 男: ["科技", "游戏", "运动"], 女: ["穿搭", "美食", "旅行"], "18 岁以下": ["游戏", "音乐", "电影"], "18–24": ["游戏", "音乐", "穿搭"], "25–34": ["旅行", "美食", "科技"], "35–44": ["旅行", "运动", "读书"], "45 岁以上": ["读书", "运动", "美食"] };
@@ -77,7 +78,7 @@ const SAMPLE = {
   ],
 };
 
-const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasFlow: false, mem: null,
+const S = { adding: null, dialog: null, portraitTab: "推荐给你", wiz: null, hasWorkflow: false, mem: null,
   memFold: new Set(), memTreeFold: new Set(), memSort: { by: "n", dir: -1 }, thingOpen: new Set(), thingPick: null, thingView: null };  // 记忆弹窗里收起的组、收起的分类
 const esc = escapeHtml;
 const iconOf = (t) => EMOJI[t] || "✦";

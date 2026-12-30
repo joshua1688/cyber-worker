@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from cyber_worker.engine.links import find_links
 from cyber_worker.engine.llm import ask_json
@@ -23,6 +24,7 @@ PROMPT = """下面是一段要发出去的话（{name}），读起来像 AI 写�
 {layout}只回一个 JSON 对象：{{"text": "改好的话"}}"""
 LAYOUT = ("这段话带排版标记（# 小标题、**加粗**、- 和 1. 清单、> 引用、``` 代码块、| 表格）："
           "每个标记原样留在原来那一行，行数和顺序不变，代码块里的一个字不改，只改标记后面的字。\n")
+LONG = 500       # 比这长的回答只重写有毛病的那几行，不整份过一遍模型
 SHORTER = 0.4   # 改完不能比原来短这么多以上（删光了）
 LONGER = 1.3    # 也不能长这么多以上（加戏）
 _DIGITS = re.compile(r"\d+")
@@ -80,9 +82,25 @@ def polish(llm: LLM | None, text: str, occasion: Occasion = CHAT, said: str = ""
     return deai(llm, text, tells, occasion, said) if tells else text
 
 
+def on_lines(text: str, hits: list[str], rewrite: Callable[[str], str]) -> str:
+    """长回答只把有毛病的那几行交给 rewrite，改好放回原位；行数变了、找不到是哪几行就照原样。"""
+    if len(text) <= LONG:
+        return rewrite(text)
+    lines = text.split("\n")
+    at = [i for i, line in enumerate(lines) if any(h and h in x for h in hits for x in (line, plain(line)))]
+    if not at:
+        return text
+    fixed = rewrite("\n".join(lines[i] for i in at)).split("\n")
+    if len(fixed) != len(at):
+        return text
+    for i, line in zip(at, fixed, strict=True):
+        lines[i] = line
+    return "\n".join(lines)
+
+
 def polish_answer(llm: LLM | None, text: str, said: str = "") -> str:
     """干活做完给用户的回答去 AI 味：有排版的只查字（标记先去掉再找毛病），改的时候排版原样留着。"""
     if llm is None or not text.strip():
         return text
     tells = find(plain(text), CHAT)
-    return deai(llm, text, tells, CHAT, said) if tells else text
+    return on_lines(text, [t.hit for t in tells], lambda part: deai(llm, part, tells, CHAT, said)) if tells else text

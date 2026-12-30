@@ -81,13 +81,13 @@ def test_task_xp_queues_until_a_page_claims(tmp_path):
 
     events = []
     book = TaskXp(SqliteRecordStore(connect(tmp_path / "s.db"), "growth"), events.append)
-    xp = book.earn(Work(asks=[ask("click", "点")]), "点一下")
-    assert xp["points"] > 0 and events[0]["type"] == "xp"
+    xp = book.earn(Work(asks=[ask("click", "点")]), "点一下", "r7")
+    assert xp["points"] > 0 and [e["type"] for e in events] == ["task_done", "xp"]
     gains = book.claim()
-    assert [g["what"] for g in gains] == ["点一下"] and book.claim() == []
+    assert [g["what"] for g in gains] == ["点一下"] and gains[0]["run"] == "r7" and book.claim() == []
 
 
-def test_replayed_flow_counts_its_app_as_used():
-    work = Work(asks=[ask("reuse_flow", "回放", "按 =")], used={"计算器"})
+def test_replayed_workflow_counts_its_app_as_used():
+    work = Work(asks=[ask("reuse_workflow", "回放", "按 =")], used={"计算器"})
     got, led = award(work, "算", {}, DAY)
     assert got.first and led["programs"] == ["计算器"]

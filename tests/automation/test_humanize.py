@@ -4,7 +4,7 @@ import statistics
 
 from fakes import FakeIO
 
-from cyber_worker.flow.act import keyboard, mouse, scroll
+from cyber_worker.automation.act import keyboard, mouse, scroll
 
 
 def no_sleep(s):

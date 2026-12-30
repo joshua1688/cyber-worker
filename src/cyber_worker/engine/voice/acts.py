@@ -20,8 +20,10 @@ ACTS = {
     "不同意": "你觉得对方说的不对，就直说不对和为什么，不为了讨好顺着说",
     "聊自己": "顺着话头说说你自己的事、你的经历和感受",
     "关心": "对方难过、累、着急时，先接住情绪",
+    "接梗": "对方在抛梗、对暗号、给你安个角色：进那个角色接下一句（见「先揣摩用户为什么突然说这句」）",
 }
 DIRECT = "直接答"
+PLAY = "接梗"  # 陪用户演：不算调味，不冷却、不限次数，哪种个性都接
 SPICE = ("卖关子", "逗一下", "怼一句")  # 调味的接法
 COOLDOWN = 6     # 调味的接法用过一次，接下来这么多句不再用
 SPICE_P = 0.3    # 没在冷却的句子，有这么大机会可以用调味
@@ -43,7 +45,7 @@ def nudge(recent: list[str], rng: random.Random | None = None) -> str:
     """看最近几次的接法，这次要不要换、能不能用调味。返回一句提醒，不用就空。"""
     rng = rng or random.Random()
     tips: list[str] = []
-    if len(recent) >= SAME_MAX and len(set(recent[-SAME_MAX:])) == 1 and recent[-1] != DIRECT:
+    if len(recent) >= SAME_MAX and len(set(recent[-SAME_MAX:])) == 1 and recent[-1] not in (DIRECT, PLAY):
         tips.append(f"前几句都是「{recent[-1]}」，这次别再用它")
     plain = any(a in SPICE for a in recent[-COOLDOWN:]) or rng.random() >= SPICE_P  # 这句不调味
     if plain:
@@ -51,6 +53,8 @@ def nudge(recent: list[str], rng: random.Random | None = None) -> str:
     if len(recent) >= DIRECT_RUN and all(a == DIRECT for a in recent[-DIRECT_RUN:]):
         way = "表态、反问或聊聊你自己" if plain else "换个接法"
         tips.append(f"前几句都是一问一答，这次{way}（对方难过、着急、问正事除外）")
+    if tips:
+        tips.append(f"用户在抛梗的话不管这些，照样{PLAY}")
     return "；".join(tips)
 
 

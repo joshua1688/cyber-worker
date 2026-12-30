@@ -29,6 +29,25 @@ def offer_rate(emoji: int) -> float:
     return OFFER_MAX * (max(1, min(10, emoji)) - 1) / 9
 
 
+SOLO_MAX = 0.2      # 「表情」最高、话量居中时，一句能不能只发图的机会
+SOLO_REST = 3       # 只发过一张图以后，这么多句都带字
+QUICK_REPLY = 6     # 用户只回了这么几个字（哈哈、行吧）：更像随手一来一回，机会翻倍
+
+
+def solo_rate(emoji: int, talk: int, said: str) -> float:
+    """这句可以只发一张图、不带字的机会：「表情」越高越常，「话量」越低越爱用图打发。问句要用字答，不给。"""
+    said = said.strip()
+    if said.endswith(("?", "？")) and said.strip("?？"):
+        return 0.0
+    rate = SOLO_MAX * (max(1, min(10, emoji)) - 1) / 9 * (1.5 - (max(1, min(10, talk)) - 1) / 9)
+    return rate * 2 if len(said) <= QUICK_REPLY else rate
+
+
+def solo_turn(emoji: int, talk: int, said: str, recent: list[bool], roll: Callable[[], float] = random.random) -> bool:
+    """这句能不能只发图。recent：最近几句是不是只发了图（按先后）；刚只发过图的，接下来几句都带字。"""
+    return not any(recent[-SOLO_REST:]) and roll() < solo_rate(emoji, talk, said)
+
+
 def doc(it: dict) -> str:
     """一张图拿来比意思的那段话：类别、脸、能用的场景、表情、原字、梗。"""
     fits = it.get("fits")

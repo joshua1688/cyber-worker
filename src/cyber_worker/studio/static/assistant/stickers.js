@@ -17,22 +17,22 @@ export function stickerAfter(s, run, typed, alone = false) {
   // 先等字全部打完，再看图：好了马上发，没好最多再等 STICKER_WAIT（图先到也不插到字中间）
   Promise.resolve(typed).then(() => Promise.race([got, late])).then((blob) => {
     if ((S.spokeAt || 0) > asked) return;
-    if (blob) sticker(URL.createObjectURL(blob), run, s.alt);
+    if (blob) sticker(URL.createObjectURL(blob), run, s.alt, s.src);
     else if (alone && s.alt) note(s.alt, "", run);
   });
 }
-// 表情包：单独一条，不套气泡；点开整页黑底看大图，Esc / ✕ 关
-export function stickerEl(src, alt = "", runId = "") {
+// 表情包：单独一条，不套气泡；点开看大图：手机用手机的看图页，电脑整页黑底，Esc / ✕ 关。from：图在电脑上的地址（src 可能是取好的本地副本）
+export function stickerEl(src, alt = "", runId = "", from = src) {
   const n = el(`<button type="button" class="assist-sticker" data-ui="view" aria-label="表情包${alt ? `「${esc(alt)}」` : ""}，点开看大图"><img alt="" src="${esc(src)}"></button>`);
   if (runId) n.dataset.run = runId;
   n.querySelector("img").addEventListener("error", () => n.remove(), { once: true });  // 程序重启过，做好的图不在了
   n.querySelector("img").addEventListener("load", () => { if (body.scrollHeight - body.scrollTop - body.clientHeight < 200) body.scrollTop = body.scrollHeight; }, { once: true });
-  n.addEventListener("click", () => viewSticker(src, n));
+  n.addEventListener("click", () => viewSticker(src, n, from));
   return n;
 }
-export function sticker(src, run = null, alt = "") {
+export function sticker(src, run = null, alt = "", from = src) {
   body.querySelector(".assist-empty")?.remove();
-  const n = stickerEl(src, alt);
+  const n = stickerEl(src, alt, "", from);
   const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
   place(n, run);
   const bottom = () => { if (keep) body.scrollTop = body.scrollHeight; };
@@ -40,13 +40,18 @@ export function sticker(src, run = null, alt = "") {
   n.querySelector("img").addEventListener("load", bottom, { once: true });  // 图出来才知道多高
   return n;
 }
-function viewSticker(src, from) {
+function viewSticker(src, opener, from) {
+  if (S.viewHere) {
+    const pic = { url: src, saveAs: { url: from, id: from.split("/").pop().slice(0, 8), ext: "png" } };
+    fetch(src).then((r) => r.blob()).then((b) => { pic.saveAs.ext = b.type.split("/")[1] || "png"; }).catch(() => {});  // 动图存下来还是动图
+    return S.viewHere({ title: "表情包", pics: [pic] }, "one", 0);
+  }
   const box = el(`<div class="stk-view" role="dialog" aria-modal="true" aria-label="表情包"><img alt="" src="${esc(src)}"><button type="button" class="icon-btn" data-ui="close" data-close aria-label="关闭">${icon("x")}</button></div>`);
   document.body.append(box);
   const img = box.querySelector("img");  // 小图最多放大到 2 倍，再大就糊了
   const fit = () => { img.style.width = `${img.naturalWidth * 2}px`; };
   if (img.complete) fit(); else img.addEventListener("load", fit, { once: true });
-  const close = () => { removeEventListener("keydown", onKey, true); box.remove(); from?.focus(); };
+  const close = () => { removeEventListener("keydown", onKey, true); box.remove(); opener?.focus(); };
   const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
   addEventListener("keydown", onKey, true);
   box.querySelector("[data-close]").addEventListener("click", close);

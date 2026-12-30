@@ -14,7 +14,7 @@ const STEPS = [
   { kind: "limits", group: "雷区" },
 ];
 const GROUPS = ["你是谁", "长啥样", "怎么说话", "怎么做事", "爱看啥", "几点睡", "雷区"];
-function newWiz() { return { step: 0, name: "", gender: "", age: "", portrait: null, portraitSet: false, answers: {}, likes: [], noTopics: [], people: "", paste: null }; }
+function newWiz() { return { step: 0, name: "", gender: "", age: "", kids: "", portrait: null, portraitSet: false, answers: {}, likes: [], noTopics: [], people: "", paste: null }; }
 const wizPortrait = (w) => w.portrait || "🤖";
 // 重测时卡片还是当前境界，第一次创建是炼气
 const wizRealm = (w) => { const r = Growth.realm(w.xp || 0); return { cls: `pn-l${r.i}`, label: r.label }; };
@@ -52,7 +52,8 @@ function wizQuestion(w) {
   const step = STEPS[w.step];
   if (step.kind === "who") return `<h1>先认识一下你</h1><p class="pn-wiz-note">${esc(QUIPS.wizNote)}</p><input class="pn-name" id="wiz-name" maxlength="12" placeholder="给角色起个名字，比如：小张" value="${esc(w.name)}" autocomplete="off">
     <h4 class="pn-q-label">性别</h4>${picker(GENDERS, w.gender, "wiz-gender")}
-    <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}`;
+    <h4 class="pn-q-label">年龄段</h4>${picker(AGES, w.age, "wiz-age")}
+    <h4 class="pn-q-label">有没有孩子</h4>${picker(KIDS, w.kids, "wiz-kids")}`;
   if (step.kind === "look") return `<h1>给${esc(w.name.trim() || "它")}挑个形象</h1>${portraitChooser({ type: Object.keys(w.answers || {}).length ? typeOf(w).code : undefined, portrait: wizPortrait(w), gender: w.gender, age: w.age })}
     ${wizPortrait(w).startsWith("data:") ? `<button class="btn pn-upload" type="button" data-ui="pick" data-portrait-undo>取消上传</button>` : ""}`;
   if (step.kind === "likes") return `<h1>你平时爱看什么？</h1><div class="pn-slots wide">${likeOrder(w).map((t) => `<button class="pn-slot ${w.likes.includes(t) ? "picked" : ""}" type="button" data-ui="pick" data-wiz-like="${esc(t)}"><span>${iconOf(t)}</span><small>${esc(t)}</small></button>`).join("")}${addSlot(w, "likes")}</div>`;
@@ -135,6 +136,7 @@ function wizClick(t) {
   const step = STEPS[w.step];
   if (d.wizGender) { w.gender = d.wizGender; followProfile(w); w.quip = react(w, QUIPS.gender[d.wizGender], d.wizGender); }
   else if (d.wizAge) { w.age = d.wizAge; followProfile(w); w.quip = react(w, QUIPS.age[d.wizAge], d.wizAge); }
+  else if (d.wizKids) { w.kids = d.wizKids; w.quip = react(w, QUIPS.kids[d.wizKids], d.wizKids); }
   else if (d.wizAnswer) {
     w.answers = { ...w.answers, [step.id]: +d.wizAnswer };
     w.quip = react(w, questionOf(w, step.id).options[+d.wizAnswer].quip, step.id);

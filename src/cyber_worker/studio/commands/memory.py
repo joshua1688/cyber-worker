@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 
+from cyber_worker.engine.memory import WRITING
 from cyber_worker.studio.commands import Done, command, route, state
 
 
@@ -18,8 +19,11 @@ def show(ctx) -> str:
     return "\n".join(f"- {x['content']}" for x in store_of(ctx).load()) or "还没记住什么"
 
 
-@command("memory.add", "记住一件关于用户的事", params={
-    "properties": {"value": {"type": "string", "description": "一句话"}}, "required": ["value"]})
+@command("memory.add", "记住一件关于用户的事，或者学来的写作套路", params={
+    "properties": {"value": {"type": "string", "description": "一句话"},
+                   "kind": {"type": "string", "enum": ["fact", WRITING], "enumNames": ["用户的事", "写作套路"],
+                            "description": "学来的评论、文案写法写 writing，以后写评论、发帖会照着用；不写 = 用户的事"}},
+    "required": ["value"]})
 def remember(ctx, a: dict) -> Done:
     text = str(a.get("value") or "").strip()[:200]
     if not text:
@@ -28,7 +32,8 @@ def remember(ctx, a: dict) -> Done:
     items = store.load()
     if any(x.get("content") == text for x in items):
         return Done([], f"已经记着「{text}」了")
-    store.save([*items, {"kind": "fact", "content": text, "quote": text, "at": datetime.date.today().isoformat()}])
+    kind = WRITING if a.get("kind") == WRITING else "fact"
+    store.save([*items, {"kind": kind, "content": text, "quote": text, "at": datetime.date.today().isoformat()}])
     return Done([{"label": "记住", "before": "", "after": text}], f"记住了：{text}",
                 lambda: store.save([x for x in store.load() if x.get("content") != text]))
 
@@ -54,12 +59,12 @@ def _memory_call(fn, *args) -> Done:
     return Done([], "改好了", data=route(fn, *args) or {})
 
 
-def _kept(ctx, *pairs) -> list:
+def kept_of(ctx, *pairs) -> list:
     """删之前把这几份记录（store, key）原样存一份。"""
     return [(store, key, store.load(key)) for store, key in pairs if store is not None]
 
 
-def _put_back(ctx, kept: list) -> None:
+def put_back(ctx, kept: list) -> None:
     for store, key, items in kept:
         if items:
             store.save(items, key)
@@ -71,7 +76,7 @@ def _put_back(ctx, kept: list) -> None:
 def _deleted(ctx, fn, args: tuple, kept: list, say: str) -> Done:
     """删一处记忆，提示里能撤销。"""
     got = _memory_call(fn, *args)
-    return Done([{"label": say, "before": "", "after": ""}], say, lambda: _put_back(ctx, kept), data=got.data)
+    return Done([{"label": say, "before": "", "after": ""}], say, lambda: put_back(ctx, kept), data=got.data)
 
 
 INDEX = {"type": "integer", "description": "第几条（页面上用的）"}
@@ -84,14 +89,14 @@ THING = {"type": "string", "description": "画面上那样东西的编号"}
 def delete_fact(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
     store = ctx.st.app.memory_store
-    return _deleted(ctx, memory.forget, (a["i"], ctx.request), _kept(ctx, (store, "")), "删掉了这一条")
+    return _deleted(ctx, memory.forget, (a["i"], ctx.request), kept_of(ctx, (store, "")), "删掉了这一条")
 
 
 @command("lesson.delete", "删掉学会的一条本事（按位置，页面上用）", risk="delete", agent=False,
          params={"properties": {"program": PROGRAM, "i": INDEX}, "required": ["program", "i"]})
 def delete_lesson(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
-    kept = _kept(ctx, (ctx.st.app.lesson_store, a["program"]))
+    kept = kept_of(ctx, (ctx.st.app.lesson_store, a["program"]))
     return _deleted(ctx, memory.unlearn, (a["program"], a["i"], ctx.request), kept, "删掉了这一条")
 
 
@@ -99,7 +104,7 @@ def delete_lesson(ctx, a: dict) -> Done:
          params={"properties": {"program": PROGRAM, "id": THING}, "required": ["program", "id"]})
 def delete_thing(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
-    kept = _kept(ctx, (ctx.st.app.thing_store, a["program"]))
+    kept = kept_of(ctx, (ctx.st.app.thing_store, a["program"]))
     return _deleted(ctx, memory.drop_thing, (a["program"], a["id"], ctx.request), kept, "删掉了这一样")
 
 
@@ -125,7 +130,7 @@ def split_thing(ctx, a: dict) -> Done:
 def forget_app(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes import memory
     app, program = ctx.st.app, a["program"]
-    kept = _kept(ctx, (app.lesson_store, program), (app.thing_store, program), (app.rule_store, program),
+    kept = kept_of(ctx, (app.lesson_store, program), (app.thing_store, program), (app.rule_store, program),
                  (app.class_store, program))
     moved = memory.drop_app(program, ctx.request)
 
@@ -136,7 +141,7 @@ def forget_app(ctx, a: dict) -> Done:
             for f in trash.iterdir():
                 f.rename(know / f.name)
             trash.rmdir()
-        _put_back(ctx, kept)
+        put_back(ctx, kept)
     return Done([{"label": "删掉应用的记忆", "before": program, "after": ""}], f"删掉了「{program}」的记忆", undo,
                 data=memory.everything(ctx.request))
 

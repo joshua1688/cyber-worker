@@ -1,8 +1,11 @@
 """人格：个性七条、口头禅 / 兴趣 / 雷区 / 不理的人、名字。改了在人格页修炼记录里写一句，撤销只放回改的那几项。"""
 from __future__ import annotations
 
+import base64
 import copy
 import datetime
+import io
+import re
 from collections.abc import Callable
 
 from cyber_worker.studio.commands import Done, command, state
@@ -146,14 +149,16 @@ def rename(ctx, a: dict) -> Done:
     return Done([{"label": "名字", "before": old, "after": value}], f"名字改成了「{value}」", undo)
 
 
-WHO = {"gender": ("性别", ["男", "女", "不想说"]),  # 和人格页 GENDERS / AGES 一样
-       "age": ("年龄段", ["18 岁以下", "18–24", "25–34", "35–44", "45 岁以上", "不想说"])}
+WHO = {"gender": ("性别", ["男", "女", "不想说"]),  # 和人格页 GENDERS / AGES / KIDS 一样
+       "age": ("年龄段", ["18 岁以下", "18–24", "25–34", "35–44", "45 岁以上", "不想说"]),
+       "kids": ("有没有孩子", ["有", "没有", "不想说"])}
 
 
-@command("persona.who", "改角色的性别或年龄段", params={"properties": {
+@command("persona.who", "改角色的性别、年龄段或有没有孩子", params={"properties": {
     "field": {"type": "string", "enum": list(WHO), "enumNames": [v[0] for v in WHO.values()]},
     "value": {"type": "string",
-              "description": "性别：男 / 女 / 不想说；年龄段：18 岁以下 / 18–24 / 25–34 / 35–44 / 45 岁以上 / 不想说"}},
+              "description": "性别：男 / 女 / 不想说；年龄段：18 岁以下 / 18–24 / 25–34 / 35–44 / 45 岁以上 / 不想说；"
+                             "有没有孩子：有 / 没有 / 不想说"}},
     "required": ["field", "value"]})
 def who(ctx, a: dict) -> Done:
     name, allowed = WHO[a["field"]]
@@ -177,7 +182,7 @@ page_command("persona.dialog", "在人格页打开一个设定窗", page="person
     "dialog": {"type": "string", "enum": ["edit", "portrait", "memory", "moves"],
                "enumNames": ["改一块设定", "换形象", "记忆", "招式"]},
     "edit": {"type": "string", "enum": ["who", "voice", "like", "time", "line"],
-             "enumNames": ["名字性别年龄", "个性", "兴趣", "作息", "边界"]}},
+             "enumNames": ["名字性别年龄孩子", "个性", "兴趣", "作息", "边界"]}},
     "required": ["dialog"]})
 page_command("persona.share", "生成角色卡分享图（晒一下）", page="persona")
 page_command("persona.share_save", "把角色卡分享图存成图片（浏览器下载）", page="persona", done="存好了")
@@ -185,3 +190,75 @@ page_command("persona.share_copy", "把角色卡分享图复制到剪贴板", pa
 page_command("persona.retest", "重新做人格测试（现在的设定会换掉）", page="persona", risk="delete")
 page_command("persona.move", "换上一个已经解锁的招式（头像被按住时演的那一招）", page="persona", params={"properties": {
     "move": {"type": "integer", "description": "第几招（从 0 数，人格页招式窗里的顺序）"}}})
+
+
+def _hours(text: str) -> list[int]:
+    """「9-12, 14-24」「22-2」→ 那几个钟点（22-2 跨半夜）。"""
+    out: set[int] = set()
+    for part in re.split(r"[,，、;；\s]+", text.strip()):
+        m = re.fullmatch(r"(\d{1,2})(?::00)?[-–~到](\d{1,2})(?::00)?", part)
+        if not m or int(m[1]) > 23 or int(m[2]) > 24:
+            raise ValueError("hours 写成「9-12,14-24」这样的时段；整天不在线写 none")
+        a, b = int(m[1]), int(m[2])
+        out |= set(range(a, b)) if a < b else {*range(a, 24), *range(b)}
+    return sorted(out)
+
+
+def _span(hours: list[int]) -> str:
+    runs: list[list[int]] = []
+    for h in sorted(hours):
+        if runs and runs[-1][1] == h:
+            runs[-1][1] = h + 1
+        else:
+            runs.append([h, h + 1])
+    return "、".join(f"{a}–{b} 点" for a, b in runs) or "不在线"
+
+
+DAYS = {"work": "工作日", "rest": "周末"}
+
+
+@command("persona.hours", "改作息：哪几个钟点在线（在线时才会主动找用户说话；代聊的自动发也只在这些钟点，"
+         "别的时候是免打扰）", params={"properties": {
+    "day": {"type": "string", "enum": list(DAYS), "enumNames": list(DAYS.values())},
+    "hours": {"type": "string", "description": "如 9-12,14-24；整天不在线写 none"}}, "required": ["day", "hours"]})
+def hours(ctx, a: dict) -> Done:
+    p = persona_or_fail(ctx)
+    before = copy.deepcopy(p)
+    new = [] if a["hours"].strip() == "none" else _hours(a["hours"])
+    old = list(p.get(a["day"]) or [])
+    if old == new:
+        return Done([], f"{DAYS[a['day']]}的在线时段本来就是{_span(new)}")
+    p[a["day"]] = new
+    name = DAYS[a["day"]]
+    undo = save(ctx, p, before, f"你说改{name}的作息", f"{name}在线 {_span(new)}")
+    return Done([{"label": f"{name}在线", "before": _span(old), "after": _span(new)}], f"{name}在线时段改成{_span(new)}", undo)
+
+
+PORTRAIT_SIDE = 640  # 和人格页上传形象一样大
+
+
+@command("persona.portrait", "换形象（头像）：一个表情，或本机的一张图片", params={"properties": {
+    "emoji": {"type": "string", "description": "一个表情，如 🐱"},
+    "path": {"type": "string", "description": "图片的完整路径；和 emoji 写一个"}}})
+def portrait(ctx, a: dict) -> Done:
+    from cyber_worker.studio.commands.workflow import local_file
+    p = persona_or_fail(ctx)
+    before = copy.deepcopy(p)
+    if a.get("path"):
+        from PIL import Image
+        try:
+            img = Image.open(io.BytesIO(local_file(a["path"], "图片"))).convert("RGB")
+        except OSError as e:
+            raise ValueError("这个文件打不开：换一张 PNG 或 JPG 图片") from e
+        img.thumbnail((PORTRAIT_SIDE, PORTRAIT_SIDE))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=85)
+        p["portrait"] = "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+    else:
+        emoji = str(a.get("emoji") or "").strip()
+        if not emoji or len(emoji) > 8 or any(c.isalnum() or "\u4e00" <= c <= "\u9fff" for c in emoji):
+            raise ValueError("emoji 写一个表情，或者 path 写图片路径")
+        p["portrait"] = emoji
+    show = lambda v: "图片" if str(v).startswith("data:") else str(v or "🤖")  # noqa: E731
+    undo = save(ctx, p, before, "你说换个形象", f"形象换成{show(p['portrait'])}")
+    return Done([{"label": "形象", "before": show(before.get("portrait")), "after": show(p["portrait"])}], "形象换好了", undo)

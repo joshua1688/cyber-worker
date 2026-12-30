@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
 from cyber_worker.engine.voice import occasions
+from cyber_worker.engine.voice.deliverable import blank
 from cyber_worker.engine.voice.rewrite import polish
 
 PROMPT = Path(__file__).parent.parent / "prompts" / "reply.md"
@@ -68,13 +70,26 @@ def describe(p: Persona, item: Item, edits: tuple[Edit, ...] = ()) -> str:
     if item.before:
         lines.append("前面的话：" + " / ".join(item.before))
     place = occasions.of(item.occasion)
-    lines += [f"内容：{item.platform} · {item.where}，{item.who} 说「{item.said}」",
+    lines += [f"内容：{item.platform} · {item.where}，" + (f"{item.who} 说「{item.said}」" if item.said else
+                                                    f"{item.who} 这会儿没说话，是用户主动给 {item.who} 发一句"),
               f"这是{place.name}，写法：{place.rules}"]
     if item.aim:  # 代聊：要不要回已经定了，照这一步的意思用自己的话写，不照抄
         lines += [item.aim, "这一条要写（reply 写 true），照上面的意思、用用户的说话方式自己写。只回 JSON。"]
     else:
         lines.append("值不值得回？只回 JSON。")
     return "\n".join(lines)
+
+
+# 把号码、账号说成了定论：「微信就是手机号」「我手机号是 138…」
+_CONTACT = re.compile(r"(?:微信|QQ|手机|电话|账|帐)号?(?:号码)?(?:就)?(?:是|同)|"
+                      r"(?:微信|QQ)?(?:和|跟)?(?:手机|电话)号?(?:同号|一样的?号)|"
+                      r"(?<!\d)1[3-9]\d{9}(?!\d)", re.I)
+
+
+def made_up_contact(text: str, item: Item) -> str:
+    """替用户报了联系方式，而给模型的聊天里没有这句：返回那几个字，没有是空的。"""
+    known = "\n".join((item.said, *item.before))
+    return next((m[0] for m in _CONTACT.finditer(text) if m[0] not in known), "")
 
 
 def problem(raw: dict, p: Persona) -> str:
@@ -108,13 +123,18 @@ def draft(llm: LLM, p: Persona, item: Item, edits: tuple[Edit, ...] = (), *, ret
         if raw is None:
             return None
         why = problem(raw, p)
+        if not why and raw["reply"] and (made := made_up_contact(str(raw.get("text", "")), item)):
+            why = f"「{made}」是编的：你不知道用户的联系方式，先接住对方的话，说等下发，不说号码是什么"
         if not why:
             yes = raw["reply"]
             text = str(raw.get("text", "")).strip() if yes else ""
             if text and deai:  # 去 AI 腔；改完不合规矩（太长、提到 AI）就用原来的
                 better = polish(llm, text, occasions.of(item.occasion), said=item.said)
                 text = better if not problem({**raw, "text": better}, p) else text
-            return Draft(yes, str(raw.get("why", "")), text, str(raw.get("check", "")).strip() if yes else "")
+            check = str(raw.get("check", "")).strip() if yes else ""
+            if left := blank(text):  # 只有用户自己知道的事：标出来让他填，开了自动发也不会就这么发出去
+                check = check or f"「{left}」这里要你自己填"
+            return Draft(yes, str(raw.get("why", "")), text, check)
         if attempt < retries:
             messages = [*messages, Message("user", f"这个回答不能用：{why}。重新回答，只回 JSON。")]
     return None

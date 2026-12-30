@@ -30,7 +30,7 @@ function ruleCell(program, r, row) {
     return `<td class="a pn-rule-v" colspan="2"><div class="pn-rule-chips">${chips}</div></td>`;
   }
   if (r.type === "switch") {
-    return `<td class="a pn-rule-v" colspan="2"><span class="pn-rule-sw"><button class="sched-sw ${r.value ? "on" : ""}" type="button" role="switch" aria-checked="${!!r.value}" aria-label="${esc(r.label)}" data-command="rule.set" data-args="${args({ value: !r.value })}"></button>${memHit(ruleText(r))}</span></td>`;
+    return `<td class="a pn-rule-v" colspan="2"><span class="pn-rule-sw"><button class="switch" type="button" role="switch" aria-checked="${!!r.value}" aria-label="${esc(r.label)}" data-command="rule.set" data-args="${args({ value: !r.value })}"><span></span></button>${memHit(ruleText(r))}</span></td>`;
   }
   if (r.type === "number") {
     return `<td class="a pn-rule-v" colspan="2"><span class="pn-rule-num"><input type="number" min="1" max="99" value="${Number(r.value) || 1}" data-ui="input" data-rule-num="${esc(JSON.stringify({ program, key: r.key }))}" aria-label="${esc(r.label)}">${esc(r.unit || "")}</span></td>`;

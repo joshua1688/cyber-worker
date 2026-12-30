@@ -18,6 +18,9 @@ PROMPT = Path(__file__).parent / "prompts" / "memory_extract.md"
 MAX_ITEMS = 200
 SHOWN = 30  # 每次任务最多带几条
 KINDS = {"fact", "preference", "procedure"}
+WRITING = "writing"  # 学来的写作套路：写评论、发帖时带上（voice/compose）；不是用户说的，提取记忆时不会记成这一类
+WRITING_SHOWN = 8
+ABOUT_USER = "user"  # 这一条说的是用户本人才记；说助手的（人格另存）、说别人的、贴来的材料里的都不记
 _SECRET = re.compile(r"密码|验证码|卡号|身份证|password|\d{6,}", re.I)
 
 
@@ -86,6 +89,10 @@ class MemoryBook:
     def lines(self) -> tuple[str, ...]:
         return tuple(i["content"] for i in self.items()[-SHOWN:])
 
+    def writing(self) -> tuple[str, ...]:
+        """学来的写作套路，新的在前。"""
+        return tuple(i["content"] for i in reversed(self.items()) if i.get("kind") == WRITING)[:WRITING_SHOWN]
+
     def apply(self, ops: list, said: str) -> int:
         """按模型给的改动更新。代码再核一遍：原话得真是用户说的，密码这类一律不记。"""
         changed, changes = 0, []
@@ -103,6 +110,8 @@ class MemoryBook:
                     changes.append({"op": "forget", "content": before[index]["content"]})
                     continue
                 if not content or not quote or quote not in said or _SECRET.search(content + quote):
+                    continue
+                if str(op.get("about") or ABOUT_USER) != ABOUT_USER:
                     continue
                 if (op.get("kind") if kind == "add" else (before[index] if index is not None else {}).get("kind")) \
                         == "procedure" and not _FROM_NOW.search(quote):

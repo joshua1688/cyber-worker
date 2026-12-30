@@ -6,7 +6,11 @@ const Growth = (() => {
   const KEY = "cw.persona";
   const REALMS = [["炼气", 0], ["筑基", 200], ["金丹", 800], ["元婴", 2000], ["化神", 4000], ["飞升", 8000]];
   const ALMOST = 100;  // 离下一境界这么近：问候里说「快突破了」
-  const EAT_MS = 1400;  // 吃经验的动画多长：突破的全屏等它放完
+  // 吃经验的时间表（从经验珠打到头像那一刻算起）：先亮出这次要涨的一整段，等 wait 毫秒再用 ms 毫秒慢慢填实。
+  // 顶栏、头像外圈、人格主页、音效都照这一份走；人格主页要等角色运功落地，所以等得久一点
+  const FILL = { wait: 450, ms: 1100 }, STAGE_FILL = { wait: 1150, ms: 1100 };
+  const UP_WAIT = 900;  // 涨满以后隔这么久放全屏突破：先让头上的 LEVEL UP 看得见
+  const fillAt = (t, { wait, ms }) => 1 - (1 - Math.max(0, Math.min(1, (t - wait) / ms))) ** 0.75;
 
   const dayKey = () => new Date().toLocaleDateString("sv");
   // 人格存在工作室（state.db），这里是浏览器里的一份副本：页面同步读它，打开页面时和工作室对一遍，
@@ -14,18 +18,27 @@ const Growth = (() => {
   const TAB = Math.random().toString(36).slice(2);
   // 人格页的 ?preview= 是看样子用的示例角色：只放在这个浏览器里，不交给工作室，也不被工作室的覆盖
   const PREVIEW = new URLSearchParams(location.search).has("preview");
+  // 能领修为、弹突破的页面：手机改不了人格；录像和直播用的场景页、拍卡片的页面没有人在看，领走了你就看不到；测试页不打断
+  const WATCHED = !PREVIEW && !["/m", "/scene", "/snap", "/chat-shot", "/init"].includes(location.pathname);
   const load = () => {
     try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; }
   };
-  let pushTimer = 0;
+  let pushTimer = 0, unsent = null;
+  const flush = () => {
+    clearTimeout(pushTimer);
+    if (unsent === null) return;
+    const body = unsent;
+    unsent = null;
+    fetch("/api/persona", { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 20000 })  // 关页面也发得完；太大的浏览器不给 keepalive
+      .catch(() => {});
+  };
   const push = (p) => {
     if (PREVIEW) return;
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => {
-      fetch("/api/persona", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ persona: p, origin: TAB }) })
-        .catch(() => {});
-    }, 300);
+    unsent = JSON.stringify({ persona: p, origin: TAB });
+    pushTimer = setTimeout(flush, 300);
   };
+  addEventListener("pagehide", flush);  // 换页、关页时还没交上去的马上交，不然下一页会拿旧的那份盖掉
   // 存不下（多半是上传的图太大）时说清楚，不让页面没反应；返回有没有存上
   const save = (p) => {
     try {
@@ -47,36 +60,41 @@ const Growth = (() => {
     const here = localStorage.getItem(KEY);
     if (got.persona) {
       const there = JSON.stringify(got.persona);
-      if (there === here) return;
+      if (there === here) { renderPill(); return; }
       try { localStorage.setItem(KEY, there); } catch (e) { return; }
       renderPill();
+      if (got.persona.up == null) closeUp?.();  // 突破画面在别的标签页看过了
       window.dispatchEvent(new CustomEvent("cw:persona"));
     } else if (here) push(JSON.parse(here));
   }
-  // 做成的事给的修为在工作室排着：看得见的页面领走（只给一个页面），加进人格，告诉助手窗放吃经验的动画
-  let claiming = false;
+  // 做成的事给的修为在工作室排着：看得见的页面领走（只给一个页面，见 WATCHED），加进人格，告诉助手窗放吃经验的动画
+  let claiming = false, muteGain = false;
   async function claim() {
-    if (PREVIEW || claiming || document.visibilityState !== "visible" || !load()) return;
+    if (!WATCHED || claiming || document.visibilityState !== "visible" || !load()) return;
     claiming = true;
-    let gains = [];
-    try { gains = (await (await fetch("/api/growth/claim", { method: "POST" })).json()).gains || []; } catch (e) { /* 工作室没开 */ }
+    let gains = [], rang = false;
+    const sound = typeof MoveSound !== "undefined" && MoveSound.canSound();  // 放得出声就由动画来响，放不出工作室替它响
+    try { ({ gains = [], rang = false } = await (await fetch(`/api/growth/claim?sound=${sound}`, { method: "POST" })).json()); } catch (e) { /* 工作室没开 */ }
     claiming = false;
-    if (!gains.length) return;
+    if (!gains.length) { showBreakthrough(); return; }
     const p = load();
     const points = gains.reduce((sum, g) => sum + (g.points || 0), 0);
     const from = realm(p.xp);
     for (const g of gains) {
       p.log = [{ kind: "task", what: `做成：${g.what}`, note: g.first ? "第一次用这个程序做成事" : "", plus: g.points, at: Date.now() }, ...(p.log || [])].slice(0, 20);
     }
+    muteGain = rang || !sound;
     holdPill(p.xp);
-    earn(p, points, EAT_MS);
-    window.dispatchEvent(new CustomEvent("cw:xp", { detail: { points, first: gains.some((g) => g.first), from, to: realm(p.xp) } }));
+    earn(p, points);
+    flush();  // 工作室那边已经算领走了，马上存回去
+    window.dispatchEvent(new CustomEvent("cw:xp", { detail: { points, first: gains.some((g) => g.first), run: gains.at(-1).run, from, to: realm(p.xp) } }));
   }
   if (typeof connectEvents === "function") {
     connectEvents((ev) => {
       if (ev.type === "persona" && ev.origin !== TAB) sync();
+      if (ev.type === "task_done" && WATCHED && mediaPlaying()) fetch("/api/growth/quiet", { method: "POST" }).catch(() => {});
       if (ev.type === "xp") setTimeout(claim, 600);  // 等做完那一行（「+N 修为」）先画出来，经验珠从那儿飞
-    }, () => { sync(); claim(); });
+    }, () => sync().then(claim));  // 先对完再领：反过来，刚加上的修为会被旧的那份盖掉
   }
   document.addEventListener("visibilitychange", claim);
 
@@ -100,19 +118,21 @@ const Growth = (() => {
     return Number.isInteger(p.move) && p.move <= top ? p.move : top;
   };
 
-  // 加修为；跨过境界就庆祝
+  // 加修为；跨过境界就记下从哪一级升上来的（up），看过突破画面才清掉：动画中途换了页、关了窗，下次打开页面时补放
   // 示例阶段：待审核条数。审核页打开过就用它记下的，否则是示例总数
   const pendingReviews = () => Number(sessionStorage.getItem("cw.sample.review") ?? 0);
   const todayGain = (p) => (p.day === dayKey() ? p.today || 0 : 0);
-  function earn(p, points, wait = 0) {
+  function earn(p, points) {
     if (p.day !== dayKey()) { p.day = dayKey(); p.today = 0; }
     p.today = (p.today || 0) + points;
     const before = realm(p.xp).i;
     p.xp += points;
     const up = realm(p.xp).i > before;
-    if (up) delete p.move;  // 突破了就用新招式，想用旧的再换回去
+    if (up) {
+      delete p.move;  // 突破了就用新招式，想用旧的再换回去
+      p.up ??= before;
+    }
     save(p);
-    if (up) setTimeout(() => celebrate(p, before), wait);
   }
 
   // 改了多少：去掉头尾相同的部分，看中间变了几成
@@ -249,9 +269,9 @@ const Growth = (() => {
     return `<div class="pn-art ${cls}"><i></i><i></i><i></i><b class="pn-rays"></b><u></u><u></u>${img}<em></em></div>`;
   }
 
-  // 吃经验的动画放着时顶栏和人格主页的修为条先不动，等经验珠打到头像、环开始涨时一起涨（assistant/xp.js 调 releasePill，
+  // 经验珠还在飞时顶栏和人格主页的修为条先不动，打到头像时一起开始（assistant/xp.js 调 releasePill，
   // 发 cw:xp-landed 给人格主页）；动画没放成也不会一直卡着
-  let pillHeld = 0, pillTimer = 0, heldFrom = null;
+  let pillHeld = 0, pillTimer = 0, heldFrom = null, fillEnd = 0;
   function holdPill(fromXp, ms = 4000) {
     if (!pillHeld) heldFrom = fromXp;  // 连着领两次：从最早那次的修为涨起
     pillHeld = Date.now() + ms;
@@ -259,16 +279,47 @@ const Growth = (() => {
     pillTimer = setTimeout(releasePill, ms);
   }
   function releasePill() {
-    if (!pillHeld) return;
+    const fill = document.querySelector(".pn-stage") ? STAGE_FILL : FILL;
+    if (!pillHeld) return fill;
     pillHeld = 0;
     clearTimeout(pillTimer);
-    renderPill(true);
     const p = load();
-    if (p) window.dispatchEvent(new CustomEvent("cw:xp-landed", { detail: { from: heldFrom ?? p.xp, to: p.xp } }));
+    if (!p) return fill;
+    const from = heldFrom ?? p.xp, to = p.xp, end = fill.wait + fill.ms;
     heldFrom = null;
+    fillEnd = Date.now() + end;
+    fillPill(from, to, fill);
+    if (!muteGain) MoveSound.gain(to - from, fill);
+    window.dispatchEvent(new CustomEvent("cw:xp-landed", { detail: { from, to, fill } }));
+    if (p.up != null) setTimeout(showBreakthrough, end + UP_WAIT);
+    return fill;
+  }
+  // 顶栏那条：先亮出要涨的一段，再慢慢填实；突破时先填满旧境界，填完换成新境界
+  function fillPill(from, to, fill) {
+    const pill = document.getElementById("realm-pill"), bar = pill?.querySelector("b");
+    if (!bar) return;
+    const a = realm(from), b = realm(to), target = b.i > a.i ? 100 : b.levelPct;
+    const ghost = document.createElement("i");
+    ghost.style.width = `${target}%`;
+    bar.before(ghost);
+    ghost.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+    bar.style.transition = "none";
+    const began = performance.now();
+    const step = (now) => {
+      if (!bar.isConnected) return;
+      const t = now - began;
+      bar.style.width = `${a.levelPct + (target - a.levelPct) * fillAt(t, fill)}%`;
+      if (t < fill.wait + fill.ms) { requestAnimationFrame(step); return; }
+      ghost.remove();
+      bar.style.transition = "";
+      fillEnd = 0;
+      renderPill();
+    };
+    requestAnimationFrame(step);
+    pill.animate([{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 14px 2px var(--gold)", offset: 0.35 }, { boxShadow: "0 0 0 0 transparent" }], { duration: fill.ms, delay: fill.wait, easing: "ease-out" });
   }
 
-  function renderPill(glow = false) {
+  function renderPill() {
     const grow = document.querySelector(".topbar > .grow");
     if (!grow) return;
     let pill = document.getElementById("realm-pill");
@@ -280,13 +331,12 @@ const Growth = (() => {
       pill.className = "realm-pill";
       pill.href = "/persona";
       grow.after(pill);
-    } else if (pillHeld > Date.now()) return;
+    } else if (Math.max(pillHeld, fillEnd) > Date.now()) return;
     const r = realm(p.xp);
     pill.title = `${p.name} · ${r.label}`;
     const bar = pill.querySelector("b");
     if (bar && pill.querySelector("span")?.textContent === r.name) bar.style.width = `${r.levelPct}%`;  // 同一境界就地改宽度，好有过渡
     else pill.innerHTML = `<span>${r.name}</span><div><b style="width:${r.levelPct}%"></b></div>`;
-    if (glow) pill.animate([{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 14px 2px var(--gold)", offset: 0.35 }, { boxShadow: "0 0 0 0 transparent" }], { duration: 1000, easing: "ease-out" });
   }
 
   // 两段音乐，次数很少又是奖励，不受开关影响：突破是一串明亮的上行音，测完进新手村是一段暖和的小旋律
@@ -340,7 +390,7 @@ const Growth = (() => {
     } },
   };
   async function sound(name) {
-    if (mediaPlaying()) return;  // 在看视频：不插进来响
+    if (!assistantSoundOn()) return;
     try {
       const ctx = new AudioContext();
       const out = ctx.createDynamicsCompressor();
@@ -350,7 +400,22 @@ const Growth = (() => {
     } catch (e) { /* 浏览器不让出声就不出声 */ }
   }
 
-  function celebrate(p, from) {
+  // 还没看过的突破：动画放完时、打开页面时、切回前台时都来看一眼；点了「继续修炼」才算看过
+  let closeUp = null;
+  function showBreakthrough() {
+    const p = load();
+    if (!WATCHED || p?.up == null || document.visibilityState !== "visible" || Math.max(pillHeld, fillEnd) > Date.now() || document.querySelector(".pn-up")) return;
+    const seen = () => {
+      const now = load();
+      if (now?.up == null) return;
+      delete now.up;
+      save(now);
+    };
+    if (p.up >= realm(p.xp).i) seen();
+    else celebrate(p, p.up, seen);
+  }
+
+  function celebrate(p, from, seen = () => {}) {
     const to = realm(p.xp);
     const learned = (p.learned || []).slice(0, 3);
     const box = document.createElement("div");
@@ -367,7 +432,8 @@ const Growth = (() => {
     const ring = p.portrait?.startsWith("data:") ? `<img src="${escapeHtml(p.portrait)}" alt="">` : escapeHtml(p.portrait || "🤖");
     // 顺序：进化动画 → 聚光灯请你试新招式 → 试完才弹出「解锁新招式」卡片和「继续修炼」
     let shown = false;
-    const close = () => { box.remove(); document.removeEventListener("keydown", onKey); Greet.stop(); };
+    const had = document.activeElement;  // 打字打到一半的：关了以后光标回去
+    const close = () => { closeUp = null; box.remove(); had?.focus?.({ preventScroll: true }); document.removeEventListener("keydown", onKey); Greet.stop(true); seen(); };
     const onKey = (e) => { if (shown && (e.key === "Escape" || e.key === "Enter")) close(); };  // 卡片出来前按键不关掉突破画面
     const reveal = () => {
       if (shown || !box.isConnected) return;
@@ -378,6 +444,7 @@ const Growth = (() => {
     box.querySelector("[data-done]").addEventListener("click", close);
     document.addEventListener("keydown", onKey);
     document.body.append(box);
+    closeUp = close;
     // 声音真的响了动画才开始，两边同一时刻起步；声音迟迟不来也不让画面干等
     const go = () => {
       box.querySelector(".pn-evo").classList.add("go");
@@ -402,5 +469,5 @@ const Growth = (() => {
     const [k, v] = top[Math.floor(Math.random() * top.length)];
     return `${k}${v > 5 ? "+" : "-"}`;
   };
-  return { REALMS, voiceOf, moodOf, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, claim, EAT_MS, releasePill, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
+  return { REALMS, voiceOf, moodOf, load, save, realm, moveOf, earn, reviewed, portrait, celebrate, pendingReviews, releasePill, fillAt, sound, soundSec: (name) => SOUNDS[name].sec, todayGain, renderPill };
 })();

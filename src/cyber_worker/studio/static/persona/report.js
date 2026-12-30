@@ -84,7 +84,7 @@ function renderProfile(w) {
   MAIN.innerHTML = `<div class="pn-wiz pn-result"><div class="pn-wiz-side"><article class="pn-card ${wizRealm(w).cls} pn-wiz-card">${Growth.portrait(c)}<div class="pn-plate"><span class="pn-realm">${wizRealm(w).label}</span><h1>${esc(c.name)}</h1><span class="pn-title">${esc(titleOf(c))}</span></div></article></div>
     <section class="pn-q"><span class="pn-eyebrow">${esc(rep.head)}</span><h2 class="pn-type">${esc(rep.type)}</h2><p class="pn-summary">${esc(rep.summary)}</p><p class="pn-verdict">${esc(rep.verdict)}</p>
     <div class="pn-report-radar">${radar(c)}</div>
-    <div class="pn-foot"><button class="btn ghost" type="button" data-ui="nav" data-wiz-edit>${QUIPS.reportNo}</button><span class="grow"></span><button class="btn" type="button" data-command="persona.share">${icon("spark")}晒一下</button><button class="btn primary" type="button" data-ui="pick" data-wiz-yes>${QUIPS.reportYes}</button></div></section></div>${S.dialog === "share" ? shareDialog() : ""}`;
+    <div class="pn-foot"><button class="btn ghost" type="button" data-ui="nav" data-wiz-edit>${QUIPS.reportNo}</button><span class="grow"></span><button class="btn" type="button" data-command="persona.share">${icon("spark")}晒一下</button><button class="btn primary" type="button" data-ui="pick" data-wiz-yes>${QUIPS.reportYes}</button></div></section></div>`;
 }
 function renderReveal() {
   const p = Growth.load();

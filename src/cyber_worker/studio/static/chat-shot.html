@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <title>聊天截图 · 赛博打工人</title>
+  <script>
+    // 主题跟着工作室设置走（地址里带过来：后台网页不带浏览器存的东西）
+    const t = new URLSearchParams(location.search).get("theme");
+    if (t === "light" || t === "dark") {
+      document.documentElement.dataset.theme = t;
+      try { localStorage.setItem("cw.theme", t); } catch (e) { /* 存不了就只管这一页 */ }
+    }
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="chat-shot">
+  <!-- 导出聊天截图时后台网页打开的：照助手窗口的样子把选中的几段画成长图（studio/chat_shot.py） -->
+  <script src="/static/common.js"></script>
+  <script src="/static/quips.js"></script>
+  <script src="/static/growth.js"></script>
+  <script src="/static/move-sound.js"></script>
+  <script src="/static/greet.js"></script>
+  <script type="module" src="/static/chat-shot.js"></script>
+</body>
+</html>

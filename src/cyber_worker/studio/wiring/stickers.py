@@ -8,10 +8,10 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
+from cyber_worker.automation.vision import meme_caption
 from cyber_worker.bootstrap import App
 from cyber_worker.engine import react
-from cyber_worker.engine.stickers import StickerBook, offered
-from cyber_worker.flow.vision import meme_caption
+from cyber_worker.engine.stickers import SOLO_REST, StickerBook, offered, solo_turn
 from cyber_worker.infra import models
 from cyber_worker.infra.text.bge import Bge
 
@@ -24,6 +24,7 @@ class StickerKit:
     def __init__(self, app: App) -> None:
         self.app = app
         self._book: StickerBook | None = None
+        self._solos: list[bool] = []  # 最近几句闲聊是不是只发了图
         self._jobs: meme_caption.CaptionJobs | None = None
 
     @property
@@ -49,7 +50,7 @@ class StickerKit:
         return self._book
 
     def wait(self, key: str, timeout: float) -> Path | None:
-        return self.jobs.wait(key, timeout) if self._jobs is not None else None
+        return self.jobs.wait(key, timeout)
 
     ASKED = "models_asked.json"  # 问过要不要下模型的功能：每个只在聊天里问一次
 
@@ -76,6 +77,14 @@ class StickerKit:
             return None
         return book.pool
 
+    def solo(self, said: str) -> bool:
+        """这句可不可以只发一张图、不带字。"""
+        return solo_turn(_tier(self.app, "emoji"), _tier(self.app, "talk"), said, self._solos)
+
+    def answered(self, words: str, sticker: dict | None) -> None:
+        """回完一句闲聊：记下是不是只发了图。"""
+        self._solos = [*self._solos, bool(sticker) and not words][-SOLO_REST:]
+
     def react(self, line: str, said: str, persona: str) -> tuple[str, dict | None]:
         """助手要说的一句话（不是闲聊的那条路，比如干活时回你插的话）：按「表情」那一档轮到了才问要不要配图，
         配了就放好位置、后台换字。没轮到、没模型、没库都原样返回。"""
@@ -95,8 +104,13 @@ class StickerKit:
 
 
 def _emoji(app: App) -> int:
+    return _tier(app, "emoji")
+
+
+def _tier(app: App, row: str) -> int:
+    """个性里的一格（1–10），没设是 5。"""
     p = (app.persona_store.load() or [{}])[0] if app.persona_store is not None else {}
     try:
-        return max(1, min(10, int(p.get("emoji") or 5)))
+        return max(1, min(10, int(p.get(row) or 5)))
     except (TypeError, ValueError):
         return 5

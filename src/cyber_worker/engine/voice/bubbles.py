@@ -33,11 +33,15 @@ def is_rich(text: str) -> bool:
     return sum(1 for x in lines if _LIST.match(x)) >= 2
 
 
+PIECE_FROM = 800  # 闲聊里写出来的长文（计划、信）：和干活的结果一样排版（页面 run.js 同一个数）
+
+
 def split(text: str, task: bool = False) -> list[str]:
     """回答 → 一条一条的消息。task：干活的结果（不限条数，有排版整段一条）；否则是闲聊。"""
     text = str(text or "").strip()
     if not text:
         return []
+    task = task or len(text) > PIECE_FROM
     if task and is_rich(text):
         return [text]
     parts: list[str] = []

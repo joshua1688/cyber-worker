@@ -170,6 +170,11 @@ def _protected(text: str) -> list[bool]:
     return keep
 
 
+# 断在这里前一条就只剩个起头：序数、引出下文的词、冒号
+_LEAD_IN = re.compile(r"(?:第[一二三四五六七八九十\d]+[步个条点]?|[一二三四五]是|首先|其次|然后|另外|最后|比如|例如|譬如|"
+                      r"因为|所以|但是|不过|而且|如果|要是|[：:])\s*$")
+
+
 def _chars(text: str) -> int:
     return len(re.sub(r"\s", "", text))
 
@@ -198,6 +203,8 @@ def _cuts(part: str, keep: list[bool], voice: Voice, rng: random.Random) -> list
         if out and out[-1][1] > end:  # 已经断在后面了（连着的标点）
             continue
         if _chars(part[start:end]) < MIN_PIECE or _chars(part[nxt:]) < MIN_PIECE:
+            continue
+        if _LEAD_IN.search(part[start:end]):  # 只起了个头（「第一」「比如」）：话还没说出来，不断在这
             continue
         if _chars(part[start:end]) <= 8:
             p += 0.1  # 短的更像随手一发

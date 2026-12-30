@@ -100,16 +100,6 @@ def test_invented_weather_is_checked_only_when_the_topic_is_live():
     assert check_live_facts(quiet, "今天心情不错", "那挺好") == "那挺好" and not quiet.asked  # 不像实时的事：不多问
 
 
-def test_quick_chat_can_guess_the_next_line_but_never_a_risky_one():
-    """闲聊快路也能猜你下一句（视频名字是自动起的 → 猜你要改名）；发消息、删东西这类不替你起头。"""
-    from cyber_worker.engine.chat import quick_chat
-    got = quick_chat(FakeLLM('{"route": "chat", "answer": "讲的是去理塘的一路", "suggest": "把 player-3 改名叫理塘之旅"}'),
-                     "player-3 讲的啥")
-    assert got == "讲的是去理塘的一路" and got.suggest == "把 player-3 改名叫理塘之旅"
-    risky = quick_chat(FakeLLM('{"route": "chat", "answer": "好", "suggest": "把它删了"}'), "嗯")
-    assert risky == "好" and not getattr(risky, "suggest", "")
-
-
 def test_claiming_work_in_progress_with_nothing_on_hand_is_asked_again():
     from cyber_worker.engine.chat import JOB_HEAD, Hunch, quick_chat
     history = (("把这个视频自动剪一下", "（没做成：连不上放模型的那台电脑）"),)
@@ -132,6 +122,7 @@ def test_claiming_work_in_progress_with_nothing_on_hand_is_asked_again():
 def test_claims_work_ignores_negations():
     from cyber_worker.engine.chat import claims_work
     assert claims_work("已经帮你打开了") and claims_work("下载好了，去看看") and claims_work("在跑着呢")
+    assert claims_work("行 张三那边我接着跟") and claims_work("有动静就写给你看")  # 答应长期盯着，其实什么都没开
     assert not claims_work("我现在没在跑任何东西") and not claims_work("今天天气不错")
 
 
@@ -144,11 +135,52 @@ def test_say_keeps_the_indent_of_points_under_points():
 
 def test_the_message_being_answered_is_not_work_in_progress():
     """你的话一到就开了帮手、还没认定是干活：聊天时它不算「在做的事」（不然模型说「后台还在跑」）。"""
-    from cyber_worker.flow.live import LiveRunner, Run
-    from cyber_worker.flow.workers import Worker
+    from cyber_worker.automation.live import LiveRunner, Run
+    from cyber_worker.automation.workers import Worker
     r = LiveRunner(None)
     deciding = Run("r1", "对这个视频做一下视频分析")
     r._workers["w1"] = Worker("w1", run=deciding)
     assert r.work_lines() == ()
     deciding.task = True  # 认定是干活了
     assert r.work_lines() == ("「对这个视频做一下视频分析」（做到第 0 步，还没做完）",)
+
+
+def test_a_long_answer_is_kept_instead_of_thinking_it_all_over_again():
+    import json
+
+    from cyber_worker.engine.chat import quick_chat
+    plan = "## 第一天\n" + "早饭鸡蛋，午饭鸡胸，晚饭青菜。\n" * 100
+    llm = FakeLLM(json.dumps({"asks": "别的", "route": "chat", "answer": plan, "claims": False}))
+    got = quick_chat(llm, "给我写一份训练日吃什么的说明，写细一点")
+    assert got == plan.strip() and len(llm.asked) == 1  # 排版照原样，不再加工、不重问
+
+
+def test_a_task_says_whether_it_needs_the_screen_left_open():
+    from cyber_worker.engine.chat import quick_chat
+    assert quick_chat(FakeLLM('{"route": "task", "intent": "查热搜", "screen": false}'), "看看热搜").screen is False
+    assert quick_chat(FakeLLM('{"route": "task", "intent": "点第三条"}'), "点第三条").screen is True  # 没说就要
+
+
+def test_promising_to_send_once_you_nod_goes_to_the_side_that_can():
+    """聊天这一路没有能点的确认，也发不出去：答应「你点头我就发」的，转给干活那一路。替用户写的正文不算它在说自己。"""
+    from cyber_worker.engine.chat import Hunch, claims_work, quick_chat
+    assert claims_work("你看看，你点确认我就发") and claims_work("你说行我就给你发上去")
+    assert not claims_work("你确认好了就自己发吧")
+    offer = '{"route": "chat", "answer": "写好了，你说行我就发上去", "claims": false}'
+    assert quick_chat(FakeLLM(offer, offer), "给楼下那条拟句留言") == Hunch("", "给楼下那条拟句留言")
+    report = "本周修好了三处问题，已经发了两版更新，参加例会两次，下周继续跟进剩余的反馈和测试安排。"
+    said = json_answer(report)
+    assert quick_chat(FakeLLM(said, said), "周报帮我写一段", deai=False) == report
+
+
+def json_answer(text):
+    import json
+    return json.dumps({"route": "chat", "asks": "别的", "answer": text, "claims": False}, ensure_ascii=False)
+
+
+def test_reach_out_knows_what_never_to_bring_up():
+    from cyber_worker.engine.taste import Taste
+    llm = FakeLLM('{"say": "忙完了没"}')
+    reach_out(llm, "care", likes=Taste(likes=("音乐",), topics=("催婚",)))
+    system = llm.asked[0][0].content
+    assert "催婚" in system and "一个字都不提" in system

@@ -60,7 +60,7 @@ function characterOf(w) {
   // 打招呼的口气：话多话少 × 早睡晚睡（QD / QN / LD / LN）
   const voice = `${codeOf(stats)[0] === "H" ? "L" : "Q"}${rhythm === 1 ? "N" : "D"}`;
   return {
-    name: w.name.trim() || "小张", gender: w.gender, age: w.age, portrait: wizPortrait(w), xp: 0, ...stats, voice, quirks: a?.quirks || [], likes: [...w.likes].sort((x, y) => x.localeCompare(y, "zh")), skips: [], noTopics: w.noTopics,
+    name: w.name.trim() || "小张", gender: w.gender, age: w.age, kids: w.kids, portrait: wizPortrait(w), xp: 0, ...stats, voice, quirks: a?.quirks || [], likes: [...w.likes].sort((x, y) => x.localeCompare(y, "zh")), skips: [], noTopics: w.noTopics,
     noPeople: w.people.split(/[,，、\s]+/).filter(Boolean), rhythm, answers: w.answers, people: w.people, title: w.report?.title, type: w.report?.code, typeName: w.report?.type, summary: w.report?.summary, verdict: w.report?.verdict, reportMarks: w.report?.marks, work, rest, learned: [], tasks: {},
   };
 }

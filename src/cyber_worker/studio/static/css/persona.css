@@ -4,8 +4,8 @@
 :root { --gold: #a97b12; --gold-soft: rgba(201, 150, 30, .15); }
 [data-theme="dark"] { --gold: #e8b64c; --gold-soft: rgba(232, 182, 76, .15); }
 .realm-pill { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 11px; margin-right: 8px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border)); background: var(--gold-soft); color: var(--gold); font-size: 12.5px; font-weight: 600; text-decoration: none; }
-.realm-pill div { width: 54px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--gold) 28%, transparent); overflow: hidden; }
-.realm-pill b { display: block; height: 100%; background: var(--gold); transition: width .5s cubic-bezier(.33,1,.68,1); }
+.realm-pill div { width: 54px; height: 5px; border-radius: 99px; background: color-mix(in srgb, var(--gold) 28%, transparent); overflow: hidden; }
+.realm-pill b { display: block; height: 100%; border-radius: 99px; background: var(--gold); transition: width .5s cubic-bezier(.33,1,.68,1); }
 .pn-inner { width: 100%; max-width: 1160px; margin: 0 auto; padding-top: 8px; }
 .pn-card { position: relative; display: block; height: 480px; border-radius: 20px; overflow: hidden; border: 1px solid var(--border-strong); background: var(--surface); }
 .pn-card::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, .06) 45%, transparent 56%); pointer-events: none; }
@@ -38,7 +38,7 @@
 .pn-l1 .pn-realm { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .pn-l2 .pn-realm, .pn-l3 .pn-realm, .pn-l4 .pn-realm, .pn-l5 .pn-realm { background: var(--gold-soft); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 .pn-title { display: block; color: var(--accent); font-size: 12.5px; font-weight: 600; letter-spacing: .5px; }
-.pn-track { height: 7px; margin-top: 14px; border-radius: 4px; background: var(--surface-2); overflow: hidden; pointer-events: auto; }
+.pn-track { height: 7px; margin-top: 14px; border-radius: 4px; background: color-mix(in srgb, var(--text) 16%, transparent); overflow: hidden; pointer-events: auto; }
 .pn-track b { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--gold)); transition: width .5s cubic-bezier(.33,1,.68,1); }
 .pn-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .pn-plate .pn-tags { margin-top: 10px; }
@@ -136,16 +136,21 @@ button.pn-slot { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .pn-l4::before, .pn-l5::before, .pn-l5 .pn-rays { animation: none; } }
 /* 人格页：舞台 + 最近修炼 + 设定。形象不变，舞台跟着境界升级（.pn-s0 … .pn-s5） */
 .pn-page { padding-top: 16px; padding-bottom: 16px; }
-.pn-top { display: block; }
-.pn-stage { position: relative; height: clamp(490px, calc(100vh - 280px), 520px); border-radius: 20px; overflow: hidden; border: 1px solid var(--border-strong); background: linear-gradient(170deg, var(--surface-2), var(--surface)); }
-.pn-hero { position: absolute; z-index: 1; left: 50%; top: 150px; transform: translateX(-50%) translateY(-50%); display: grid; place-items: center; width: 190px; height: 190px; padding: 0; border: 0; background: none; font-size: 165px; line-height: 1; cursor: pointer; filter: drop-shadow(0 14px 30px color-mix(in srgb, var(--accent) 35%, transparent)); }
+/* 顶上和应用、定时、视频页一样留 44；舞台跟着窗口长高，底下也留 44（矮窗口留 24） */
+.pn-page:has(.pn-top) { display: grid; grid-template-rows: minmax(min-content, 1fr); padding-block: 44px; }
+@media (max-height: 760px) { .pn-page:has(.pn-top) { padding-bottom: 24px; } }
+.pn-page:has(.pn-top) .pn-inner { display: flex; flex-direction: column; padding-top: 0; }
+.pn-top { display: flex; flex: 1 1 auto; min-height: 470px; max-height: 760px; }
+.pn-stage { position: relative; flex: 1; min-width: 0; container-type: size; border-radius: 20px; overflow: hidden; border: 1px solid var(--border-strong); background: linear-gradient(170deg, var(--surface-2), var(--surface)); }
+.pn-stage > * { --drop: calc(max(0px, 100cqh - 520px) * .42); }  /* 舞台比 520 高出来的部分，分给形象上面、名字和进度条下面 */
+.pn-hero { position: absolute; z-index: 1; left: 50%; top: calc(150px + var(--drop)); transform: translateX(-50%) translateY(-50%); display: grid; place-items: center; width: 190px; height: 190px; padding: 0; border: 0; background: none; font-size: 165px; line-height: 1; cursor: pointer; filter: drop-shadow(0 14px 30px color-mix(in srgb, var(--accent) 35%, transparent)); }
 .pn-hero img { width: 180px; height: 180px; border-radius: 50%; object-fit: cover; }
-.pn-stage > u { position: absolute; display: none; left: 50%; top: 150px; border-radius: 50%; transform: translate(-50%, -50%) rotateX(72deg); border: 1.5px solid var(--gold); opacity: .65; }
+.pn-stage > u { position: absolute; display: none; left: 50%; top: calc(150px + var(--drop)); border-radius: 50%; transform: translate(-50%, -50%) rotateX(72deg); border: 1.5px solid var(--gold); opacity: .65; }
 .pn-stage > u:nth-of-type(1) { width: 300px; height: 300px; box-shadow: 0 0 14px var(--gold); }
 .pn-stage > u:nth-of-type(2) { width: 380px; height: 380px; opacity: .25; }
-.pn-floor { position: absolute; display: none; left: 50%; top: 250px; width: 240px; height: 30px; margin-left: -120px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 34%, transparent); filter: blur(13px); }
+.pn-floor { position: absolute; display: none; left: 50%; top: calc(250px + var(--drop)); width: 240px; height: 30px; margin-left: -120px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 34%, transparent); filter: blur(13px); }
 .pn-stars { position: absolute; display: none; left: 30px; top: 30px; width: 3px; height: 3px; border-radius: 50%; background: var(--text); opacity: .55; box-shadow: 150px 60px 0 var(--text), 260px 20px 0 var(--accent), 400px 150px 0 var(--text), 520px 40px 0 var(--violet), 640px 170px 0 var(--text), 720px 70px 0 var(--text), 90px 280px 0 var(--text), 240px 330px 0 var(--accent), 620px 320px 0 var(--text); }
-.pn-stage .pn-rays { display: none; top: 150px; width: 900px; height: 900px; margin: -450px 0 0 -450px; background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--gold) 30%, transparent) 0 8deg, transparent 8deg 20deg); -webkit-mask: radial-gradient(closest-side, #000 20%, transparent 75%); mask: radial-gradient(closest-side, #000 20%, transparent 75%); animation: pn-spin 40s linear infinite; }
+.pn-stage .pn-rays { display: none; top: calc(150px + var(--drop)); width: 900px; height: 900px; margin: -450px 0 0 -450px; background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--gold) 30%, transparent) 0 8deg, transparent 8deg 20deg); -webkit-mask: radial-gradient(closest-side, #000 20%, transparent 75%); mask: radial-gradient(closest-side, #000 20%, transparent 75%); animation: pn-spin 40s linear infinite; }
 .pn-s0 .pn-hero { filter: grayscale(.75); }
 .pn-s1 { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: radial-gradient(60% 50% at 50% 30%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 72%), linear-gradient(170deg, var(--surface-2), var(--surface) 72%); }
 .pn-s1 .pn-floor, .pn-s1 .pn-stars, .pn-s2 .pn-floor, .pn-s2 .pn-stars, .pn-s3 .pn-floor, .pn-s3 .pn-stars, .pn-s4 .pn-floor, .pn-s4 .pn-stars, .pn-s5 .pn-floor, .pn-s5 .pn-stars { display: block; }
@@ -177,14 +182,14 @@ button.pn-slot { cursor: pointer; }
 .pn-badge-arrow.open { transform: rotate(180deg); }
 .pn-badge b { color: var(--gold); font-weight: 600; }
 .pn-badge span { color: var(--text-2); }
-.pn-who { position: absolute; z-index: 2; left: 0; right: 0; bottom: 96px; text-align: center; }
+.pn-who { position: absolute; z-index: 2; left: 0; right: 0; bottom: calc(96px + var(--drop) * .7); text-align: center; }
 .pn-who h1 { margin: 7px 0 1px; font-size: 32px; font-weight: 600; letter-spacing: 1px; line-height: 1.25; }
 .pn-who h1 button { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .pn-s0 .pn-realm { background: var(--surface-2); color: var(--text-2); border-color: var(--border-strong); }
 .pn-s1 .pn-realm { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .pn-s2 .pn-realm, .pn-s3 .pn-realm, .pn-s4 .pn-realm { background: var(--gold-soft); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
 .pn-s5 .pn-realm { color: #1a1208; background: linear-gradient(90deg, #ffe08a, #fff3c4); border-color: transparent; }
-.pn-xp { position: absolute; z-index: 2; left: 90px; right: 90px; bottom: 24px; text-align: center; }
+.pn-xp { position: absolute; z-index: 2; left: 90px; right: 90px; bottom: calc(24px + var(--drop) * .3); text-align: center; }
 .pn-xp-top { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 12.5px; }
 .pn-xp-top b { color: var(--gold); font-weight: 600; }
 .pn-xp-top span { color: var(--text-3); }
@@ -211,17 +216,16 @@ button.pn-slot { cursor: pointer; }
 .pn-tile > b { display: block; margin-top: 8px; font-weight: 500; }
 .pn-tile > small { display: -webkit-box; overflow: hidden; margin-top: 2px; color: var(--text-3); font-size: 12.5px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .pn-tile .pn-strip.pn-mini { width: 100%; margin-top: 8px; }
-.pn-testbar { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding: 8px 12px; border-radius: 10px; border: 1px dashed var(--border-strong); color: var(--text-3); font-size: 12.5px; }
 .pn-edit { width: min(520px, 100%); }
 .pn-edit-body h4 { margin: 13px 0 8px; color: var(--text-3); font-size: 12.5px; font-weight: 400; }
 .pn-edit-body h4:first-child { margin-top: 0; }
 .pn-edit-body .pn-slots { grid-template-columns: repeat(auto-fill, 84px); }
 .pn-edit-body .pn-name.small { margin-top: 0; }
-@media (max-width: 980px) { .pn-xp { left: 24px; right: 24px; } .pn-tiles { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 980px) { .pn-top { max-height: 520px; } .pn-xp { left: 24px; right: 24px; } .pn-tiles { grid-template-columns: repeat(2, 1fr); } }
 /* 浅色舞台：像白天的云海仙境，金色更亮，光芒是暖金色 */
 [data-theme="light"] .pn-stage { --gold: #e09a12; --gold-soft: rgba(245, 180, 50, .2); }
 [data-theme="light"] .pn-track b { background: linear-gradient(90deg, #2fc98e, #f5b93a); }
-[data-theme="light"] .pn-stage .pn-track { background: rgba(120, 110, 160, .16); }
+[data-theme="light"] .pn-stage .pn-track { background: rgba(120, 110, 160, .28); }
 [data-theme="light"] .pn-s2, [data-theme="light"] .pn-s3, [data-theme="light"] .pn-s4 { background: radial-gradient(40% 40% at 50% 30%, rgba(255, 215, 120, .5), transparent 72%), radial-gradient(60% 50% at 88% 6%, rgba(170, 140, 255, .32), transparent 72%), linear-gradient(170deg, #f4efff, #ffffff 72%); }
 [data-theme="light"] .pn-s3 { background: radial-gradient(40% 40% at 50% 30%, rgba(255, 215, 120, .55), transparent 72%), radial-gradient(70% 55% at 12% 10%, rgba(170, 140, 255, .45), transparent 72%), radial-gradient(60% 50% at 90% 22%, rgba(120, 175, 255, .4), transparent 72%), linear-gradient(170deg, #efe9ff, #ffffff 76%); box-shadow: 0 0 0 3px #fff, 0 0 0 4px var(--gold), 0 0 26px var(--gold-soft); }
 [data-theme="light"] .pn-s4 { background: radial-gradient(38% 40% at 50% 30%, rgba(255, 205, 90, .7), transparent 74%), radial-gradient(70% 60% at 10% 8%, rgba(170, 140, 255, .5), transparent 72%), linear-gradient(170deg, #efe7ff, #ffffff 76%); }
@@ -251,7 +255,7 @@ button.pn-slot { cursor: pointer; }
 /* 化神：头后一轮金色佛光，放射纹收在圆环里，不转动；飞升才冲破圆环、金光四射 */
 .pn-stage.pn-s4 > u, .pn-card.pn-l4 .pn-art u { display: none; }
 .pn-stage.pn-s4 .pn-rays, .pn-card.pn-l4 .pn-rays { display: block; left: 50%; border-radius: 50%; transform: translate(-50%, -50%); margin: 0; animation: none; background: radial-gradient(circle, color-mix(in srgb, var(--gold) 52%, transparent) 0, color-mix(in srgb, var(--gold) 14%, transparent) 70%), repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--gold) 46%, transparent) 0 8.6deg, color-mix(in srgb, var(--surface) 35%, transparent) 9.4deg 21.6deg, color-mix(in srgb, var(--gold) 46%, transparent) 22deg); border: 3px solid var(--gold); box-shadow: 0 0 34px var(--gold), inset 0 0 26px color-mix(in srgb, var(--gold) 60%, transparent); }
-.pn-stage.pn-s4 .pn-rays { top: 146px; width: 252px; height: 252px; -webkit-mask: none; mask: none; }
+.pn-stage.pn-s4 .pn-rays { top: calc(146px + var(--drop)); width: 252px; height: 252px; -webkit-mask: none; mask: none; }
 .pn-card.pn-l4 .pn-rays { top: 36%; width: 180px; height: 180px; box-shadow: 0 0 24px var(--gold), inset 0 0 18px color-mix(in srgb, var(--gold) 60%, transparent); }
 /* 第一次创建角色 */
 /* /init：整个界面什么都没有，只有测试 */
@@ -327,9 +331,6 @@ button.pn-slot { cursor: pointer; }
 .pn-panel { width: min(560px, 100%); box-sizing: border-box; padding: 22px 24px; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--bg); box-shadow: var(--shadow); }
 .pn-panel h2 { margin: 0 0 14px; font-size: 20px; font-weight: 600; }
 .pn-panel.wide { width: min(880px, 100%); display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 34px; align-items: center; }
-.pn-share { width: min(420px, 100%); }
-.pn-share-pic { display: flex; justify-content: center; }
-.pn-share-pic img { display: block; height: min(62vh, 560px); border-radius: 12px; }
 .pn-card.small { height: 360px; }
 .pn-card.small .pn-bot { font-size: 104px; }
 .pn-card.small .pn-art img { width: 118px; height: 118px; }

@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import functools
 import re
+import shutil
 import sys
 import threading
-import time
 import uuid
 from pathlib import Path
 
@@ -360,9 +360,8 @@ def size(path: Path) -> tuple[int, int]:
 
 class CaptionJobs:
     """发表情包时在后台换字：先把字发出去，图做好了页面再来取（最多等 wait 秒）。
-    字不能换、新字和原字一样、换不了（动图字在变、字压在脸上）：原图照发。做好的放 out，留 KEEP_DAYS 天。"""
-
-    KEEP_DAYS = 3
+    字不能换、新字和原字一样、换不了（动图字在变、字压在脸上）：原图照发。
+    每张都在 out 里留一份，文件名就是编号：聊天记录一直在，重启以后、往上翻到时图也要在。"""
 
     def __init__(self, out: Path, ocr=None) -> None:
         self.out, self.ocr = Path(out), ocr
@@ -378,12 +377,8 @@ class CaptionJobs:
         def work() -> None:
             try:
                 self.out.mkdir(parents=True, exist_ok=True)
-                cutoff = time.time() - self.KEEP_DAYS * 86400
-                for old in self.out.iterdir():
-                    if old.stat().st_mtime < cutoff:
-                        old.unlink(missing_ok=True)
                 made = swap(src, text, self.out / f"{key}.png", boxes, self.ocr) if text and text != original else None
-                got.append(made or src)
+                got.append(made or shutil.copyfile(src, self.out / f"{key}{src.suffix}"))
             except Exception:  # noqa: BLE001 —— 换不了字就发原图，不让这张图拖住回答
                 got.append(src)
             finally:
@@ -395,6 +390,8 @@ class CaptionJobs:
         """做好的图；还没做好、不认识的 key 返回 None。"""
         with self._lock:
             job = self._jobs.get(key)
-        if job is None or not job[0].wait(timeout):
+        if job is None:  # 重启以前做的
+            return next(self.out.glob(f"{key}.*"), None) if re.fullmatch(r"[0-9a-f]{32}", key) else None
+        if not job[0].wait(timeout):
             return None
         return job[1][0] if job[1] else None

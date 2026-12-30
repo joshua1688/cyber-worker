@@ -51,6 +51,8 @@ def test_skills_are_given_only_for_programs_in_use():
 def test_skills_describe_the_desktop_programs():
     """这是电脑软件：说明书里不该有手机的说法，也不该教用接口读数据（只操作屏幕）。"""
     for e in SkillStore().entries:
+        if e.key in ("install-app", "connect-device"):  # 这两项讲的就是手机
+            continue
         for word in ("包名", "底部标签", "手机", "下拉刷新", "接口", "cookie"):
             assert word not in e.body, f"{e.display}: {word}"
 
@@ -95,3 +97,13 @@ def test_an_updated_fact_keeps_the_day_it_was_learned_and_notes_the_day_it_chang
     book.apply([{"op": "update", "target": "#1", "content": "用户住上海", "quote": "搬到上海"}], "搬到上海")
     row = book.items()[0]
     assert (row["at"], row["updated"]) == ("2026-11-20", "2026-11-25")
+
+
+def test_what_is_not_about_the_user_is_not_kept(tmp_path):
+    book = MemoryBook(tmp_path / "m.json")
+    said = "给你的兴趣里加上露营。帮我排一份减脂餐，女，160，60 公斤。我不吃香菜"
+    ops = [{**_add("用户喜欢露营", "给你的兴趣里加上露营"), "about": "assistant"},
+           {**_add("用户是女性，160cm", "女，160，60 公斤"), "about": "material"},
+           {**_add("用户不吃香菜", "我不吃香菜"), "about": "user"}]
+    assert book.apply(ops, said) == 1
+    assert book.lines() == ("用户不吃香菜",)

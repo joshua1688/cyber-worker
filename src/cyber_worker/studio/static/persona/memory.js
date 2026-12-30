@@ -23,7 +23,7 @@ const KIND_MARK = { "social-chat": "聊", "content-community": "帖", shopping: 
   "system-settings": "设", browser: "网", media: "影", games: "游", finance: "钱" };  // 大类的经验用一个字标出是哪一类
 // 记忆弹窗：两个标签「关于你 / 学会的本事」。本事：左边分类树（大类 › 小类 › 应用），右边是选中那一项的表格
 // （遇到什么 → 怎么做 · 踩过 · 学会；按「哪方面」分组，组内踩过多的在前）。点字就地改，行尾 🗑 点两次才删。
-const ABOUT_KINDS = [["fact", "你的情况"], ["preference", "喜好"], ["procedure", "做事习惯"]];
+const ABOUT_KINDS = [["fact", "你的情况"], ["preference", "喜好"], ["procedure", "做事习惯"], ["writing", "写作套路"]];
 const OTHER_FIELD = "其他";
 function memGroups(m) {
   const apps = {};
@@ -258,6 +258,8 @@ function memRefreshRows() {  // 搜索时只换表格内容，不碰输入框（
   if (!box || !S.mem) return;
   if (box.classList.contains("pn-ab")) box.innerHTML = aboutRows();
   else { const g = memGroups(S.mem), sel = memSelected(S.mem, g); if (sel) box.innerHTML = lessonRows(sel); }
+  const pick = box.querySelector(".pn-th-menu");
+  if (pick) fitDropdown(pick, pick.closest(".pn-mt-b"));  // 靠近表格底部就往上展开
   const clr = document.querySelector("[data-mem-clear]");
   if (clr) clr.hidden = !S.memQ;
 }

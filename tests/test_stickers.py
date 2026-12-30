@@ -2,13 +2,14 @@ import json
 import random
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from cyber_worker.automation.live import with_sticker
+from cyber_worker.automation.vision import meme_caption
+from cyber_worker.automation.vision.meme_caption import CaptionJobs
 from cyber_worker.engine.chat import Said, quick_chat
-from cyber_worker.engine.stickers import StickerBook, offer_rate, offered
-from cyber_worker.flow.live import with_sticker
-from cyber_worker.flow.vision import meme_caption
-from cyber_worker.flow.vision.meme_caption import CaptionJobs
+from cyber_worker.engine.stickers import StickerBook, offer_rate, offered, solo_rate, solo_turn
 
 WORDS = ["加班", "开心", "无语", "睡觉"]
 
@@ -135,8 +136,11 @@ def test_caption_job_gives_a_picture(tmp_path):
     made = jobs.wait(jobs.make(src, "想得美", []), 10)
     assert made and made.is_file() and made != src
     same = jobs.wait(jobs.make(src, "原字", [], original="原字"), 10)
-    assert same == src  # 字没变：原图照发
+    assert same and same.read_bytes() == src.read_bytes()  # 字没变：原图照发
     assert jobs.wait("nope", 0.1) is None
+    again = CaptionJobs(tmp_path / "out")  # 重启以后：聊天记录里的图都还在（换了字的、原图照发的）
+    assert again.wait(made.stem, 0.1) == made and again.wait(same.stem, 0.1) == same
+    assert again.wait("../s", 0.1) is None
 
 
 def test_erase_margins_follow_the_text_size_so_scaling_keeps_the_verdict():
@@ -246,3 +250,31 @@ def test_the_sticker_goes_where_the_model_says():
     for where, want in (("开头", "[表情包]\n\n那是，你才发现？"), ("结尾", "那是，你才发现？\n\n[表情包]")):
         llm = FakeLLM({"route": "chat", "answer": "那是，你才发现？", "sticker": {**WANT, "where": where}})
         assert quick_chat(llm, "你可真厉害啊", stickers=find()) == want
+
+
+def test_a_picture_alone_can_be_the_whole_reply():
+    raw = {"route": "chat", "feel": "斗嘴", "form": "图", "answer": "想得美你", "sticker": WANT}
+    alone = quick_chat(FakeLLM(raw), "周末你替我上班", stickers=find(), solo=True)
+    assert isinstance(alone, Said) and alone == "" and alone.sticker["text"] == WANT["text"]
+    assert quick_chat(FakeLLM(raw), "周末你替我上班", stickers=find()) != ""  # 没轮到：照样带字
+    assert quick_chat(FakeLLM({**raw, "feel": "难过"}), "周末你替我上班", stickers=find(), solo=True) != ""  # 难过时要有字
+    lost = quick_chat(FakeLLM(raw), "周末你替我上班", stickers=lambda want: [], solo=True)
+    assert lost == "想得美你" and not getattr(lost, "sticker", None)  # 找不到合适的图：改成说话
+
+
+@pytest.mark.parametrize("answer", ["第一，合同没写交付时间；第二，尾款比例太高；第三，违约责任只约束你这一边。签之前都要改。",
+                                    "早上：鸡蛋、燕麦\n中午：鸡胸肉、糙米", "被告迟到\n判：洗碗三天"])
+def test_a_written_piece_is_never_replaced_by_a_picture(answer):
+    """答案里写了内容（分析、清单、几行的东西）：模型选了只发图也照样带字。"""
+    raw = {"route": "chat", "feel": "斗嘴", "form": "图", "answer": answer, "sticker": WANT}
+    got = quick_chat(FakeLLM(raw), "帮我弄一份", stickers=find(), solo=True, deai=False)
+    assert answer.split("\n")[0][:6] in str(got)
+
+
+def test_how_often_a_picture_goes_alone():
+    assert solo_rate(10, 2, "今天老板又画大饼") > solo_rate(5, 2, "今天老板又画大饼") > solo_rate(1, 2, "今天老板又画大饼") == 0
+    assert solo_rate(10, 2, "今天老板又画大饼") > solo_rate(10, 9, "今天老板又画大饼")  # 话少的更爱用图打发
+    assert solo_rate(10, 5, "哈哈哈") > solo_rate(10, 5, "今天老板又画大饼")
+    assert solo_rate(10, 1, "明天几点开会？") == 0 and solo_rate(10, 1, "？？") > 0
+    assert solo_turn(10, 1, "哈哈", [], lambda: 0.0) and not solo_turn(10, 1, "哈哈", [True, False, False], lambda: 0.0)
+    assert solo_turn(10, 1, "哈哈", [True, False, False, False], lambda: 0.0)

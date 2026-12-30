@@ -1,4 +1,4 @@
-// 人格页：地址（/init 只有测试、/persona 要先有角色）、启动、新手引导
+// 人格页：地址（/init 只有测试、/persona 要先有角色；全新的用户先去学用助手）、启动、新手引导
 "use strict";
 
 function startTour() {
@@ -32,8 +32,13 @@ if (!Growth.load() && !preview) {
   } catch (e) { /* 问不到就当没有 */ }
 }
 const hasCharacter = !!Growth.load();
+// 全新的用户：先去应用页教会用助手（assistant/onboard.js），教完它再带回 /init 做测试
+const untaught = () => {
+  try { return localStorage.getItem("cw.onboard") !== "done" && !Object.keys(localStorage).some((k) => k.startsWith("cw.tour.")); } catch { return false; }
+};
 let goTo = null;
-if (onInit) {
+if (!hasCharacter && !preview && !retesting && untaught()) goTo = "/apps";
+else if (onInit) {
   if (hasCharacter && !retesting) goTo = "/persona";
   else if (retesting && !hasCharacter) goTo = "/init";
 } else if (!hasCharacter) {
@@ -61,15 +66,16 @@ if (goTo) {
     if (preview === "up") Growth.celebrate(Growth.load(), Math.max(0, Growth.realm(Growth.load().xp).i - 1));
     api("GET", "/api/apps").then((a) => {
       const apps = Array.isArray(a) ? a : a.apps || [];
-      S.hasFlow = apps.some((x) => x.flows?.length);
-      if (S.hasFlow && !S.dialog && !S.adding) render();
+      S.hasWorkflow = apps.some((x) => x.workflows?.length);
+      if (S.hasWorkflow && !S.dialog && !S.adding) render();
     }).catch(() => {});
     Commands.on("page.tour", () => { startTour(); return ""; });
+    window.addEventListener("cw:tour-end", () => render());  // 看过这一页的说明，加的修为马上算上
     const memTab = params.get("memory");  // 从助手的「记忆更新」点「管理记忆」过来：直接打开记忆
     if (memTab) {
       history.replaceState(null, "", "/persona");
       S.openMem = memTab === "skill" ? "skill" : "about";  // 记忆读回来再打开（loadMem）
-    } else if (!Tour.seen("cw.tour.persona")) startTour();
+    }
   }
 }
 loadMem();

@@ -44,7 +44,6 @@ MAIN.addEventListener("click", (e) => {
   if ("memClear" in d) { S.memQ = ""; const q = document.getElementById("mem-q"); if (q) { q.value = ""; q.focus(); } memRefreshRows(); return; }
   if (d.memMore !== undefined) { S.memMenu = S.memMenu === d.memMore ? null : d.memMore; render(); return; }
   if ("memAdding" in d) { S.memAdding = true; render(); document.getElementById("mem-input")?.focus(); return; }
-  if (d.test) { testLevel(d.test === "up" ? 1 : d.test === "down" ? -1 : "reset"); return; }
   if ("log" in d) { S.logOpen = !S.logOpen; render(); return; }
   if (d.ptab) { S.portraitTab = d.ptab; render(); return; }
   if ("portraitUndo" in d) { undoUpload(); return; }

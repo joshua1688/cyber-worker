@@ -14,27 +14,41 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from cyber_worker.engine import taste, today
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
 from cyber_worker.engine.stickers import fits_feel, gentle
+from cyber_worker.engine.taste import NO_TASTE, Taste
 from cyber_worker.engine.voice import acts as voice_acts
+from cyber_worker.engine.voice import budget, catchphrase, deliverable, figures, health_figures
+from cyber_worker.engine.voice import memes as meme_book
+from cyber_worker.engine.voice.condense import condense
 from cyber_worker.engine.voice.humanize import STICKER_MARK, place_sticker, plain
 from cyber_worker.engine.voice.occasions import CHAT
+from cyber_worker.engine.voice.paragraphs import spread
+from cyber_worker.engine.voice.repeat import freshen
 from cyber_worker.engine.voice.rewrite import polish
 
 PROMPT = Path(__file__).parent / "prompts" / "chat.md"
+PLAY_ALONG = Path(__file__).parent / "prompts" / "play_along.md"
 REACH = Path(__file__).parent / "prompts" / "reach.md"
 REACH_WHY = ("morning", "night", "care")  # 主动开口的理由：早上问候、深夜关心、随口关心
 REACH_MAX = 120
 IDENTITY = Path(__file__).parent / "prompts" / "identity.md"
-ANSWER_MAX = 800  # 闲聊的回答不该太长：太长多半不是闲聊（「多说几句」回到四五百字是常事，丢掉重想要多等 50 秒）
-LONG_MAX = 8000  # 用户点名要长文（1500 字、写篇文章）：最多这么长
+PIECE_FROM = 800  # 回答超过这么多字就是一篇写好的东西（分析、计划、信），照原样发，不当聊天加工
+LONG_MAX = 8000  # 一次最多写这么长
+WRITE_SECONDS = 120.0  # 没说字数时最多写多久：分析、计划常有一两千字，写到一半掐断要从头重想
 LONG_DEFAULT = 800  # 要文章、故事但没说多少字
 WRITE_CPS = 12  # 不写思考时大约每秒写几个字（偏保守）：按要的字数算最多等多久
 _WANT_N = re.compile(r"(\d{2,5})\s*个?字")
 _WANT_K = re.compile(r"([一二两三四五六七八九十]|\d)\s*千\s*字")
 _WANT_LONG = re.compile(r"文章|作文|小说|故事|稿子|长文|演讲稿|段子|一篇")
 _CN = dict(zip("一二两三四五六七八九十", (1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10)))
+
+
+def is_piece(text: str, answer: str) -> bool:
+    """这次的回答是一篇东西（点名要长文，或者写出来就很长），不是聊天的几句话。"""
+    return bool(wanted_length(text)) or len(answer) > PIECE_FROM
 
 
 def wanted_length(text: str) -> int:
@@ -45,6 +59,8 @@ def wanted_length(text: str) -> int:
     if m := _WANT_N.search(text):
         return min(LONG_MAX, int(m.group(1)))
     return LONG_DEFAULT if _WANT_LONG.search(text) else 0
+
+
 # 个性怎么用（规划和闲聊共用）。口头禅出现的次数由页面定（几次回答里才给一次），这里只管用得合不合语境
 STYLE_RULE = (
     "下面写了你叫什么、是什么人格的，那就是你：用户问你是谁、叫什么时用这个名字介绍自己，不说「电脑助手」「没有名字」。"
@@ -77,6 +93,9 @@ STYLE_RULE = (
 )
 
 MEMES = Path(__file__).parent / "prompts" / "memes.md"
+REGISTER = Path(__file__).parent / "prompts" / "register.md"  # 语域：按问的是什么事选闺蜜、兄弟、平时、认真的口气
+SERIOUS = "认真"
+NO_MEMES = "不玩梗"  # 幽默调到最低两档时个性里写着这几个字：自己不主动用梗，用户抛来的照样接（play_along.md）
 
 
 NOW_SEP = "\n这次："  # 页面送来的说话方式里，从这里起是这一次才抽到的开关（口头禅、追问、粗口），每次可能不一样
@@ -91,15 +110,15 @@ def persona_parts(persona: str) -> tuple[str, str]:
 def now_line(persona: str) -> str:
     """这一次的说话开关，放在这一步消息的最后；没有就是空的。"""
     now = persona_parts(persona)[1]
-    return f"这次说话：{now}" if now else ""
+    return f"这次说话：{now}。这句该认真回的话，这几样都不用" if now else ""
 
 
 def style_block(persona: str) -> str:
-    """个性那一节：规则 + 用户设定的个性（只放每次都一样的那截，这次的开关见 now_line）。
-    幽默高、写着爱玩流行梗的，再附上常用梗的意思，免得用错。"""
+    """个性那一节：规则 + 用户设定的个性（只放每次都一样的那截，这次的开关见 now_line）+ 按问题类型选口气（语域）。
+    没写着不玩梗的，再附上流行梗的意思和什么时候才用，免得用错。"""
     persona = persona_parts(persona)[0]
-    block = "## 个性（用户设定）\n" + STYLE_RULE + "\n" + persona
-    if "流行梗" in persona:
+    block = "## 个性（用户设定）\n" + STYLE_RULE + "\n" + persona + "\n\n" + REGISTER.read_text(encoding="utf-8").strip()
+    if NO_MEMES not in persona:
         block += "\n\n" + MEMES.read_text(encoding="utf-8").strip()
     return block
 
@@ -111,6 +130,8 @@ def model_block(model: str) -> str:
 
 _ITEM = re.compile(r"(?:[-•·*]\s|\d{1,2}[.、)）]\s?|[（(]\d{1,2}[)）])")  # 清单的一条：「- 」「• 」「1.」「2、」「(3)」
 
+_LABEL = re.compile(r"[^，。！？!?：:\s][^，。！？!?：:]{0,11}[：:]\s*\S")  # 「名目：内容」
+
 
 _ESCAPED_BREAK = re.compile(r"(?:\\r)?\\n")
 
@@ -120,6 +141,14 @@ def unescape_breaks(text: str) -> str:
     return _ESCAPED_BREAK.sub("\n", text)
 
 
+_FIELD_LINE = re.compile(r"(?m)^[ \t]*[\"'`]?sums[\"'`]?[ \t]*[:：][^\n]*(?:\n|\Z)")
+
+
+def without_fields(text: str) -> str:
+    """模型有时把该写在 `sums` 里的核算式也抄进回答：那是给程序看的，整行去掉。"""
+    return _FIELD_LINE.sub("", text)
+
+
 def say(text: str) -> str:
     """回答里空一行 = 分开发的下一条消息（页面一条一个气泡）：这个留着，其余的空白压成一个空格。
     一条开头的「> 原话」是引用，那几行原样留着（页面画成气泡里上方的引用）。"""
@@ -127,18 +156,22 @@ def say(text: str) -> str:
         raw = [ln.rstrip() for ln in part.strip("\n").split("\n")]
         lines = [ln.strip() for ln in raw]
         n = next((i for i, ln in enumerate(lines) if not ln.startswith(">")), len(lines))  # 开头连着的引用行
+        labeled = sum(bool(_LABEL.match(ln)) for ln in lines[n:]) > 1  # 几行都写成「名目：内容」：一行一项，不接
         kept: list[str] = []  # 清单的每一条（「- 」「1.」开头）另起一行，别的折行接成一句
         for ln, full in zip(lines[n:], raw[n:], strict=True):
             if not ln:
                 continue
-            if not kept or _ITEM.match(ln):
+            if not kept or _ITEM.match(ln) or labeled:
                 # 分点下面再分点：行首的缩进是层级，留着（第一行的缩进不算）
                 kept.append(full[:len(full) - len(full.lstrip())] * bool(kept and _ITEM.match(ln)) + ln)
             else:
                 kept[-1] += " " + ln
         rest = "\n".join(k[:len(k) - len(k.lstrip())] + " ".join(k.split()) for k in kept)
-        return "\n".join([*lines[:n], rest]) if n and rest else rest
-    return "\n\n".join(p for p in (one(part) for part in re.split(r"\n\s*\n", plain(unescape_breaks(text)))) if p)
+        return "\n".join(x for x in (*lines[:n], rest) if x)
+    parts = [p for p in (one(part) for part in re.split(r"\n\s*\n", plain(unescape_breaks(text)))) if p]
+    if len(parts) > 1 and all(ln.startswith(">") for ln in parts[0].split("\n")):  # 开头引用完空了一行：还是跟着下面那句走
+        parts[:2] = ["\n".join(parts[:2])]
+    return "\n\n".join(parts)
 
 
 class Said(str):
@@ -147,55 +180,31 @@ class Said(str):
 
     sticker: dict | None = None
 
-    suggest: str = ""  # 猜你接下来多半会说的一句（输入框里灰着显示，Tab 填上）
 
-    def __new__(cls, text: str, sticker: dict | None = None, suggest: str = "") -> Said:
+    def __new__(cls, text: str, sticker: dict | None = None) -> Said:
         made = super().__new__(cls, text)
-        made.sticker, made.suggest = sticker, suggest
+        made.sticker = sticker
         return made
 
     def __bool__(self) -> bool:
         return bool(self.sticker) or len(self) > 0
 
 
-SUGGEST_MAX = 40  # 猜的下一句最多几个字
-_SUGGEST_RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账|发送|发布|发表|发给|send", re.I)  # 这些事不替用户起头
-
-
-SUGGEST_ECHO = 0.5  # 跟用户最近说过的哪句像到这个程度（difflib 相似度）算把他的话又猜了一遍
-SUGGEST_BACK = 3  # 往前比几轮对话
-# 助手自己的口吻，不是用户会打的字
-_SUGGEST_OUR_VOICE = re.compile(r"^(确实|你说得对|说得对|好的|好嘞|收到|明白|没问题|行[，,。 ]|嗯)")
-
-
-def echoes(tip: str, said) -> bool:
-    """猜的下一句不像用户自己会打的字：助手口吻开头，或者跟用户这次 / 最近几句说过的话差不多（他已经说过了）。"""
-    words = re.sub(r"\s+", "", tip)
-    if not words or _SUGGEST_OUR_VOICE.match(words):
-        return True
-    return any(x and difflib.SequenceMatcher(None, words, re.sub(r"\s+", "", x)).ratio() >= SUGGEST_ECHO
-               for x in said)
-
-
-def safe_suggest(tip: object) -> str:
-    """猜的下一句只是顺带的：太长、会发消息 / 付钱 / 删东西的不提，返回空。"""
-    tip = " ".join(str(tip or "").split())
-    return tip if tip and len(tip) <= SUGGEST_MAX and not _SUGGEST_RISKY.search(tip) else ""
-
-
 STICKER_RULE = (
     "## 这句可以配一张表情包\n多常发程序已经按你的个性算过了，这次可以发；发不发只看气氛：聊嗨了、斗嘴开玩笑、"
     "对方情绪上来了才发；对方累了、要睡了、难过要安慰、在说正事就不发。"
     "表情包像真人聊天里的回应：是你自己这一刻的态度和反应，不是学对方说话、不复述对方的原话，也不套别人的句子。"
+    "先定怎么发（form）：「字」只发字；「图加字」；写着可以只发图时还有「图」。"
     "先想图，再写回答：sticker 里 face = 图上该是什么表情、动作（几个字，按这一句现想），"
     "text = 图上写的字（你的反应，表情包口吻，不超过 14 个字）；where = 图放哪：「开头」= 图就是你对这句的第一反应，"
     "先甩图再说话；「中间」= 先说一句，图接着你那句往下；「结尾」= 话说完补个态度。"
     "然后写 answer，要跟图按这个顺序读下来意思顺、不前后打架：图和挨着它的那句话是同一个立场"
     "（图上硬气，紧接着就别服软；图上认怂，紧接着就别嘴硬），图上说过的意思 answer 里不再说。"
     "图的态度要跟回答一致，也要合你的个性（温顺的不发骂人的）。不发就写 \"sticker\": null。"
-    "发了表情包，回答里就不再加 emoji。有时一张表情包就是回答，answer 可以空着。"
+    "发了表情包，回答里就不再加 emoji。"
     "feel 填用户这句的情绪，从「开心 平常 斗嘴 生气 累 难过 受挫 害怕」选一个。"
-    "回 {\"route\": \"chat\", \"feel\": …, \"sticker\": {\"face\": …, \"text\": …, \"where\": \"开头|中间|结尾\"} 或 null, "
+    "回 {\"route\": \"chat\", \"feel\": …, \"form\": \"字|图|图加字\", "
+    "\"sticker\": {\"face\": …, \"text\": …, \"where\": \"开头|中间|结尾\"} 或 null, "
     "\"answer\": …}。"
 )
 STICKER_TEXT_MAX = 14
@@ -211,7 +220,7 @@ JOB_HEAD = "还在跑的后台任务："
 # 后面几句顺着自己编的往下说「还在第 0 步磨」）
 BUSY_HINT = re.compile(r"在跑|跑着|在后台|后台(还)?在|没跑完|在磨|磨着|"
                        r"正在(做|弄|剪|压|处理|下载|分析|搞)|在(做|弄|剪|压|处理|下|分析|搞)着?呢|"
-                       r"还没(出)?(结果|进度|弄完|做完)|等它|弄完|做完(了)?(我)?(再)?(喊|叫|告诉)你|好了(我)?(喊|叫|告诉)你")
+                       r"还没(出)?(结果|进度|弄完|做完)|等它|(接着|继续|帮你|替你)(跟|盯|代聊)|盯(上了|着呢)|有(动静|消息|新的)(我)?(就|再)|弄完|做完(了)?(我)?(再)?(喊|叫|告诉)你|好了(我)?(喊|叫|告诉)你")
 NOT_BUSY = ("核对一下：你现在手上没有任何在做的事，也没有在跑的后台任务（「手头的东西」里没有）。"
             "之前对话里没做成的事就是没做成，不会自己接着做。别说在跑、在做、等它做完，"
             "也别说已经打开 / 弄好了：这一路你什么都没做。"
@@ -221,22 +230,37 @@ NOT_BUSY = ("核对一下：你现在手上没有任何在做的事，也没有�
 # 说自己已经动手 / 做完了（聊天这一路一个工具都不用，说了就是凭空说的）
 DONE_HINT = re.compile(r"已经(帮你)?(打开|下载|分析|剪|发|弄|做|搞|存|删|改|设|开始|安排|启动|关|调|换|切|停|清)|"
                        r"(打开|下载|分析|剪|发|弄|做|存|删|改|设|关|调|换|切|停|清)(好|掉|上)了|开始(跑|做|分析|下载|剪)了|"
+                       r"(^|[，。！？\s刚又])(翻|看|查|读|搜)了(翻|看|查|一遍|一圈|一下|[，。！\s])|刚(刚)?(翻|查|读)(出来|过|完)|"
                        r"已经?启动了|(屏幕|窗口|声音|音量|直播|录像)\S{0,2}(关|黑|亮|开|停)(了|掉了|好了)")
+# 答应「你点头我就发」：这一路没有能点的东西，也发不出去
+PROMISE_HINT = re.compile(r"你\S{0,3}(?:说行|说好|点头|点一?下|确认|同意|满意|看着?行|没问题)[^。！？\n]{0,6}"
+                          r"我(?:就|再|马上|直接)[^。！？\n]{0,5}(?:发|传|提交|报)")
 NEGATED = re.compile(r"[没不别未]\S{0,1}$")
 
 
 def claims_work(answer: str) -> bool:
     """回答里说自己在做 / 做好了某件事（「没在跑」「不用下载了」这类否定的不算）。"""
-    for pat in (BUSY_HINT, DONE_HINT):
+    for pat in (BUSY_HINT, DONE_HINT, PROMISE_HINT):
         for m in pat.finditer(answer):
             if not NEGATED.search(answer[max(0, m.start() - 2):m.start()]):
                 return True
     return False
 
 
+OWN_LINE = 30  # 没有「你」「我」、又比这长的一段：是写给用户拿去用的正文
+FOLLOW_ASK = "追问"  # 就着刚给的那份答案问里面的细节
+LIVE_ASK = "现况"  # 这句问的是外面某个地方现在的情况、答案会换的事实（谁在任）（chat.md 的 asks）：会变，每次都要重新去看
+
+
 def claimed(raw: dict) -> bool:
     """聊天这一路的回答说自己在做 / 做好了：模型自己标的 claims，或者字面上看得出来。"""
     return raw.get("claims") is True or claims_work(str(raw.get("answer") or ""))
+
+
+def _own_words(answer: str) -> str:
+    """它自己说的那几句，不算替用户写的那一份（引号、引用、代码块里的，和一整段的正文）：周报里的「修好了」不是它在说自己。"""
+    answer = re.sub(r"```.*?```|「[^」]*」|“[^”]*”|^\s*>.*$", "", answer, flags=re.S | re.M)
+    return "\n".join(p for p in answer.split("\n") if "我" in p or "你" in p or len(p) <= OWN_LINE)
 
 
 def busy(on_hand: tuple[str, ...]) -> bool:
@@ -249,34 +273,53 @@ class Hunch:
 
     text: str
     intent: str = ""  # 聊天时读懂的要做什么（对哪一样、做什么）：切去干活时一起交过去，那边不用再猜
+    screen: bool = True  # 要不要接着用上一件事留在屏上的画面；拿不准就要
+
+
+ABOUT_USER = "## 关于用户（用户自己说过的）\n"
+USE_MEMORY = ("这些只在这次的事真用得上时才用，直接照着安排，不特意点出来「你不是会…」；用不上就一个字不提。"
+              "他没问作息、身体、花钱这些习惯，就不顺手评价或者劝。\n")
 
 
 def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
-               model: str = "", videos: tuple[str, ...] = (),
+               model: str = "", videos: tuple[str, ...] = (), related: tuple[str, ...] = (),
                stickers: Callable[[str], list[dict]] | None = None, on_hand: tuple[str, ...] = (),
-               deai: bool = True, acts: list[str] | None = None, abilities: tuple[str, ...] = ()) -> str | Hunch | None:
+               deai: bool = True, acts: list[str] | None = None, abilities: tuple[str, ...] = (),
+               likes: Taste = NO_TASTE, memes: meme_book.MemeBook | None = None,
+               on_unknown: Callable[[str], None] | None = None, tones: list[str] | None = None,
+               solo: bool = False, quirks: tuple[str, ...] = ()) -> str | Hunch | None:
     """acts：最近几次用过的接法（按先后），这次的接法会加在末尾；给了才提醒换接法。
+    likes：用户爱看什么、不看什么（推荐时用）。tones：这次选的口气（register.md 里的一种）加在末尾。
+    quirks：人格里设的口头禅，发出去前按场合和最近用没用过收拾（voice/catchphrase）。
+    solo：这次可以只发一张表情包、不带字（多常可以由程序定）。
+    memes：梗库，对得上的附在这一问里；on_unknown(这句话)：像是在抛梗、库里又没有。
     abilities：这个软件能直接做的事（命令的短名）：这一路自己做不了，对得上就交给干活那边。
     返回给用户的回答；要动手时返回 Hunch（text = 先说的那句，可空；intent = 读懂的要做什么），答不上来返回 None。
+    videos：看过的视频的名字；related：和这句对得上的几个，带简介。
     on_hand：手头的东西（最近抓到的清单、刚给用户看的卡片、在跑的后台任务），和干活那一路是同一份。"""
     asked_persona = persona
     if stickers:
         persona = for_stickers(persona)
     identity = IDENTITY.read_text(encoding="utf-8").split("\n\n")[0]  # 只要第一段：它是谁
-    parts = [identity, PROMPT.read_text(encoding="utf-8").strip(), voice_acts.RULE]
+    parts = [identity, PROMPT.read_text(encoding="utf-8").strip(), voice_acts.RULE,
+             PLAY_ALONG.read_text(encoding="utf-8").strip()]
     if abilities:  # 固定不变的一份，放在人格前面：前缀缓存照样命中
         parts.append("## 这个软件能直接做的事（不用操作别的程序，干活那边一说就做）\n" + "、".join(abilities))
     if persona:
         parts.append(style_block(persona))
+    if likes:
+        parts.append(taste.block(likes, taste.CHAT))
     if model:
         parts.append(model_block(model))
     if memory:
-        parts.append("## 关于用户（用户自己说过的）\n" + "\n".join(f"- {m}" for m in memory))
-    if videos:
-        parts.append("## 用户下载、分析过的视频（问到里面的人和事、要列出或整理这些视频，都回 task，不凭记忆答）\n"
-                     + "\n".join(f"- {v}" for v in videos))
+        parts.append(ABOUT_USER + USE_MEMORY + "\n".join(f"- {m}" for m in memory))
     if stickers:  # 这句可以配表情包：模型说要什么表情、写什么字，程序去库里找
         parts.append(STICKER_RULE + (STICKER_EAGER if any(f in asked_persona for f in MANY_EMOJI) else ""))
+    said_before = [x for h in history for x in h]
+    history = tuple(h for h in history if not deliverable.asked_again(text, h[0]))  # 原样又要一遍的，当新的给全
+    if videos:  # 会越来越长的放最后：加了新的，前面的缓存照样接得上
+        parts.append("## 用户下载、分析过的视频（问到里面的人和事、要列出或整理这些视频，都回 task，不凭记忆答）\n"
+                     + "\n".join(f"- {v}" for v in videos))
     lines = []
     if history:
         lines.append("之前的对话：")
@@ -284,72 +327,149 @@ def quick_chat(llm: LLM, text: str, history: tuple = (), persona: str = "", memo
     if on_hand:
         lines.append("手头的东西：")
         lines += on_hand
+    if related:
+        lines.append("这句要是在说看过的视频，多半是这几个里的（没提到视频就不用管）：")
+        lines += [f"- {v}" for v in related]
     now = datetime.datetime.now()
-    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
+    lines.append(today.now_line(now))
     lines.append(f"用户这句：{text}")
+    hits, playing_on = memes.for_turn(text, history) if memes else ([], [])
+    lines += meme_book.block(hits, playing_on)
     if now_line(asked_persona):
         lines.append(now_line(asked_persona))
     if acts is not None and (hint := voice_acts.nudge(acts)):
         lines.append(f"接法：{hint}")
-    want = wanted_length(text)  # 要长文：照样不想直接写，只是放宽长度、多等一会儿
+    if stickers and solo:
+        lines.append(SOLO_HINT)
+    most = deliverable.most_chars(text)
+    if most:
+        lines.append(f"用户要 {most} 字以内，数过再交")
+    between = [x for x in (*figures.spans(text), health_figures.energy_line(text),
+                            health_figures.pace_line(text)) if x]
+    if between:
+        lines.append("程序算好的，写到时照抄：" + "；".join(between))
+    if cap := budget.hint(text):
+        lines.append(cap)
+    if figures.wants_sums(text):
+        lines.append(figures.SUMS_ASK)
+    if history and figures.stands_alone(text):
+        lines.append("这句自己说得很完整：和前面聊的不是一件事，就当新的，前面的内容一个字也别带进来")
+    want = 0 if most else wanted_length(text)  # 要长文：照样不想直接写，只是放宽长度、多等一会儿
     if want:
         lines.append(f"用户要的是长文，写够大约 {want} 字，不要拆成几条")
-    long = {"max_seconds": 40 + want / WRITE_CPS} if want else {}
+    if about := deliverable.about_chars(text):
+        lines.append(f"用户要 {about} 字左右：{round(about * 0.9)}–{round(about * 1.1)} 字，一口气写完，段落之间换行")
+    long = {"max_seconds": max(WRITE_SECONDS, 40 + want / WRITE_CPS)}
     asked = [Message("system", "\n\n".join(parts)), Message("user", "\n".join(lines))]
     raw = ask_json(llm, asked, temperature=0.3, think=False, **long)
-    if raw and raw.get("route") == "chat" and (same := repeated(str(raw.get("answer") or ""), history)):
+    playing = bool(raw) and voice_acts.of(raw.get("act")) == voice_acts.PLAY and raw.get("route") != "task"
+    if playing:
+        raw["route"] = "chat"  # 进了角色有时漏写 route
+    if on_unknown and raw and str(raw.get("bit") or "").strip() and not hits and not playing_on:
+        on_unknown(text)
+    if raw and not playing and raw.get("route") == "chat" and raw.get("asks") != FOLLOW_ASK and deliverable.wants_proof(text):
+        return Hunch("", text)  # 要有凭据的，凭记忆答不了：交给干活那一路去查
+    if raw and not playing and raw.get("route") == "chat" and (same := repeated(str(raw.get("answer") or ""), history)):
         again = ask_json(llm, [*asked, Message("assistant", json.dumps(raw, ensure_ascii=False)),
                                Message("user", f"这句跟你前面说过的「{same}」几乎一样。换个说法重新回，"
                                                "别重复自己，也别硬扯前面聊过的事。")],
                          temperature=0.7, think=False, **long)
         raw = again if again and again.get("route") == "chat" else raw
-    if raw and raw.get("route") == "chat" and not busy(on_hand) and claimed(raw):
+    low, high = deliverable.length_range(text)
+
+    def sized(got: dict | None) -> dict | None:
+        """超了字数的先整句删到够数，不为这个退回重写。"""
+        if not got or not high or playing or got.get("route") != "chat":
+            return got
+        return {**got, "answer": condense(llm, unescape_breaks(str(got.get("answer") or "")), low, high)}
+
+    raw = sized(raw)
+    for _ in range(FIX_TRIES):
+        if not raw or playing or raw.get("route") != "chat" or not (
+            bad := deliverable.flaws(text, str(raw.get("answer") or ""), raw.get("sums"),
+                                     said_before, persona)):
+            break
+        again = ask_json(llm, [*asked, Message("assistant", json.dumps(raw, ensure_ascii=False)),
+                               Message("user", f"这份还不能给用户：{bad}。别的照旧，重新回一个 JSON。")],
+                         temperature=0.3, think=False, **long)
+        raw = sized(again) if again and again.get("route") == "chat" else raw
+    if raw and not playing and raw.get("route") == "chat":  # 改了还不行：关系身体的、替他添的那几句宁可不说
+        raw = {**raw, "answer": deliverable.as_told(
+            text, health_figures.without(text, str(raw.get("answer") or "")), said_before)}
+    if raw and not playing and raw.get("route") == "chat" and not busy(on_hand) and claimed(raw):
         raw = ask_json(llm, [*asked, Message("assistant", json.dumps(raw, ensure_ascii=False)),
                              Message("user", NOT_BUSY)], temperature=0.3, think=False, **long) or raw
-        if raw.get("route") == "chat" and claimed(raw):
+        if raw.get("route") == "chat" and (raw.get("claims") is True
+                                           or claims_work(_own_words(str(raw.get("answer") or "")))):
             return Hunch("", text)  # 问过一次还说在做 / 做好了：不信这句，交给干活的那一路真去做
+    if raw and raw.get("route") == "chat" and raw.get("asks") == LIVE_ASK:
+        return Hunch("", text)  # 问的是现在的情况，却拿之前的答案回：交给干活那一路重新去看
     if raw and raw.get("route") == "task":
         intent = " ".join(str(raw.get("intent") or "").split())[:INTENT_MAX]
         guess = say(str(raw.get("say") or ""))
+        screen = raw.get("screen") is not False
         if guess and len(guess) <= REACH_MAX:
-            return Hunch(guess, intent)
-        return Hunch("", intent) if intent else None
+            return Hunch(guess, intent, screen)
+        return Hunch("", intent, screen) if intent else None
     if not raw or raw.get("route") != "chat":
         return None
     if acts is not None and (act := voice_acts.of(raw.get("act"))):
         acts.append(act)
-    sticker = sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
-    answer = no_lone_quote(say(str(raw.get("answer") or "")), text)
+    tone = str(raw.get("tone") or "").strip()
+    if tones is not None:
+        tones.append(tone)
+    sticker = None if tone == SERIOUS else sticker_of(raw, stickers, text, gentle_only=GENTLE in asked_persona)
+    if goes_alone(raw, sticker, solo) and not playing:
+        return Said("", sticker)  # 图就是这句话
+    written = str(raw.get("answer") or "")
+    written = without_fields(unescape_breaks(written)).strip()
+    written = written if playing else spread(written)
+    if is_piece(text, written) and len(written) <= LONG_MAX and not sticker:  # 写好的一篇：排版、换行照原样
+        return no_emoji(written, lines=True) if NO_EMOJI in asked_persona else written
+    answer = no_lone_quote(say(written), text)
     answer = place_sticker(put_mark(answer, raw.get("sticker")) if sticker else answer, bool(sticker))
     if sticker and sticker["text"]:
         answer = without_said(answer, sticker["text"])
     if only_sticker(answer):
         answer = ""  # 只发一张表情包
-    if not (answer or sticker) or len(answer) > max(ANSWER_MAX, min(LONG_MAX, want * 2)):
+    if not (answer or sticker) or len(answer) > LONG_MAX:
         return None
+    piece = is_piece(text, answer)
     if "顺口追问" not in persona and answer:  # 这次没轮到追问：结尾那句「要不要我帮你……」去掉，答完就停
         answer = drop_offer(answer) or answer
-    if "流行梗" in persona and answer:
+    if NO_MEMES not in persona and answer and not playing and not piece:
         answer = check_memes(llm, text, answer)
-    if answer:
+    if answer and not playing:  # 台词照原样：角色说的不是事实，改写、去重都会把下一句改坏
         answer = check_live_facts(llm, text, answer)
-    if answer and not want and deai:  # 点名要的长文照原样（那是在写东西，不是聊天）
-        answer = polish(llm, answer, CHAT, said=text)
-    tip = safe_suggest(raw.get("suggest")) if answer else ""
+    if answer and not piece and deai and not playing:  # 长文照原样（那是在写东西，不是聊天）
+        answer = freshen(llm, polish(llm, answer, CHAT, said=text), [a for _, a in history], said=text)
+    if answer and not piece and not playing:
+        answer = catchphrase.settle(answer, [a for _, a in history], quirks, turn="口头禅" in now_line(asked_persona),
+                                    serious=tone == SERIOUS)
+        answer = whole_ending(answer)
     if sticker:
-        return Said(no_emoji(answer), sticker, tip)
+        return Said(no_emoji(answer), sticker)
     if NO_EMOJI in asked_persona or (stickers and any(f in asked_persona for f in FEW_EMOJI)):
         # 「不用」档一律去掉（只写在提示词里模型照样带 😏，实测）；「很少用」档带了候选时模型看不到那段了，也照原来的档去掉
         answer = no_emoji(answer)
-    return Said(answer, None, tip) if tip else answer
+    return answer
 
 
 # emoji（含肤色、变体选择符、零宽连接的组合）：发了表情包，字里就不再带
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\U0001F3FB-\U0001F3FF]+")
 
 
-def no_emoji(text: str) -> str:
-    return "\n\n".join(p for p in (" ".join(_EMOJI.sub(" ", part).split()) for part in text.split("\n\n")) if p)
+def no_emoji(text: str, lines: bool = False) -> str:
+    """去掉 emoji。lines：换行、缩进照留（长文的排版）。"""
+    if lines:
+        return "\n".join(_EMOJI.sub("", ln).rstrip() for ln in text.split("\n"))
+    return "\n\n".join(p for p in ("\n".join(x for x in map(_tidy, part.split("\n")) if x) for part in text.split("\n\n")) if p)
+
+
+def _tidy(line: str) -> str:
+    """去掉这一行的 emoji 和多出来的空格；行首的缩进（清单的层级）照留。"""
+    words = " ".join(_EMOJI.sub(" ", line).split())
+    return line[:len(line) - len(line.lstrip())] + words if words else ""
 
 
 GENTLE = "性子温顺"  # 页面送来的说话方式里「脾气」最低档的说法（assistant.js personaLine）
@@ -357,6 +477,25 @@ NO_EMOJI = "不用表情符号"  # 页面送来的说话方式里「表情」档
 FEW_EMOJI = (NO_EMOJI, "很少用表情符号")
 MANY_EMOJI = ("常带表情符号", "几乎每句都带表情符号")  # 高档：带候选时提示词里那段被拿掉了，单独告诉模型多发
 STICKER_EAGER = "用户喜欢多发表情包：除了对方难过、在说正事，能接上这句的就发一张，别太省。"
+
+
+# 这次可以只发图（放在这一步消息的最后：每次不一样，不进前缀缓存）
+SOLO_HINT = (
+    "这次可以只发一张图：真人聊天常常甩一张图就算回了，图就是你说的那句话。用户这句是玩笑、吐槽、得意、斗嘴、"
+    "随口一句，用一张图接得住，form 就选「图」：text 必须写，单独看就听得懂、正好接用户这句；"
+    "answer 照样写一句，是图发不出去时才用的。用户在问事情、要办事、难过、说正事，或者你有话要讲清楚，别选「图」。")
+SOLO = "图"
+SOLO_MAX = 40  # 「图」的 answer 只是兜底的一句短话；写了这么长就是有内容要给，不能丢
+NOT_SOLO = ("难过", "受挫", "害怕", "累")  # 这时只回一张图像在敷衍
+
+
+def goes_alone(raw: dict, sticker: dict | None, solo: bool) -> bool:
+    """这次只发图、不带字：轮到了、模型也这么选，图上有字（单独看得懂），用户这会儿不难过，也没有写出一份内容。"""
+    written = str(raw.get("answer") or "").strip()
+    if len(written) > SOLO_MAX or "\n" in written:
+        return False
+    return (solo and sticker is not None and bool(sticker["text"]) and str(raw.get("form") or "").strip() == SOLO
+            and str(raw.get("feel") or "") not in NOT_SOLO)
 
 
 def for_stickers(persona: str) -> str:
@@ -442,6 +581,15 @@ def drop_offer(text: str) -> str:
     return "\n\n".join(parts)
 
 
+_HANGING = re.compile(r"(?:^|(?<=[。！!？?～~…\n]))[^。！!？?～~…\n]*[，,、：:]\s*$")
+
+
+def whole_ending(text: str) -> str:
+    """结尾只剩半句（前面几道去掉重复、去掉提议时删走了后半截）：这半句也去掉；整条就这半句的照留。"""
+    return _HANGING.sub("", text).rstrip() or text
+
+
+FIX_TRIES = 2  # 交出去之前核对出毛病，最多退回重写几次
 REPEAT = 0.5  # 跟最近几次回答像到这个程度（difflib 相似度）算在重复自己
 REPEAT_BACK = 3
 
@@ -463,7 +611,7 @@ def history_lines(history) -> list[str]:
 
 
 def reach_out(llm: LLM, why: str, history: tuple = (), persona: str = "", memory: tuple[str, ...] = (),
-              before: tuple[str, ...] = ()) -> str | None:
+              before: tuple[str, ...] = (), likes: Taste = NO_TASTE) -> str | None:
     """它主动找用户说一句（问候、关心）。不该打扰、模型答不上来都返回 None：不说比乱说好。"""
     if why not in REACH_WHY:
         return None
@@ -472,12 +620,14 @@ def reach_out(llm: LLM, why: str, history: tuple = (), persona: str = "", memory
     if persona:
         parts.append(style_block(persona))
     if memory:
-        parts.append("## 关于用户（用户自己说过的）\n" + "\n".join(f"- {m}" for m in memory))
+        parts.append(ABOUT_USER + "\n".join(f"- {m}" for m in memory))
+    if likes:
+        parts.append(taste.block(likes, taste.REACH))
     if before:
         parts.append("## 你之前主动说过的（同一件事只问一次：问过的不再问）\n" + "\n".join(f"- {b}" for b in before))
     lines = ["之前的对话：", *history_lines(history)] if history else []
     now = datetime.datetime.now()
-    lines.append(f"现在：{now:%Y-%m-%d} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M}")
+    lines.append(today.now_line(now))
     if now_line(persona):
         lines.append(now_line(persona))
     lines.append(f"这次：{why}")
@@ -488,7 +638,7 @@ def reach_out(llm: LLM, why: str, history: tuple = (), persona: str = "", memory
     text = say(str(raw.get("say") or ""))
     if not 0 < len(text) <= REACH_MAX:
         return None
-    text = check_memes(llm, "（没人说话，助手主动开口）", text) if "流行梗" in persona else text
+    text = check_memes(llm, "（没人说话，助手主动开口）", text) if NO_MEMES not in persona else text
     return polish(llm, text, CHAT)
 
 
@@ -531,7 +681,7 @@ def check_live_facts(llm: LLM, said: str, answer: str) -> str:
     raw = ask_json(llm, [Message("system", LIVE_CHECK), Message("user", f"用户说：{said}\n助手回：{answer}")],
                    temperature=0, think=False)
     fixed = say(str((raw or {}).get("answer") or ""))
-    return fixed if 0 < len(fixed) <= ANSWER_MAX else answer
+    return fixed if 0 < len(fixed) <= LONG_MAX else answer
 
 
 def check_memes(llm: LLM, said: str, answer: str) -> str:
@@ -550,4 +700,4 @@ def check_memes(llm: LLM, said: str, answer: str) -> str:
     if not raw or raw.get("ok") is not False:
         return answer
     fixed = say(str(raw.get("fixed") or ""))
-    return fixed if 0 < len(fixed) <= ANSWER_MAX else answer
+    return fixed if 0 < len(fixed) <= LONG_MAX else answer

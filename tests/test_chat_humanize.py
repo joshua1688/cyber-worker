@@ -192,3 +192,23 @@ def test_plain_drops_layout_marks_for_chat_apps():
     from cyber_worker.engine.voice.humanize import plain
     text = "## 分析\n**重点**在这\n> [!WARNING] 别太急\n```\nls\n```"
     assert plain(text) == "分析\n重点在这\n注意：别太急\nls\n"
+
+
+def test_asking_again_about_something_that_changes_goes_and_looks_again():
+    """又问一遍「那个群这周有什么消息」：不拿上一遍的答案回；追问细节、闲聊照常直接答。"""
+    import json
+
+    from cyber_worker.engine.chat import Hunch, claims_work, quick_chat
+
+    class Once:
+        def __init__(self, asks):
+            self.asks = asks
+
+        def chat(self, messages, **kw):
+            return json.dumps({"asks": self.asks, "route": "chat", "answer": "就你发的那两条"}, ensure_ascii=False)
+
+    history = (("家庭群这周有什么消息", "两条，都是你发的"),)
+    assert quick_chat(Once("现况"), "家庭群这一周有什么消息？", history) == Hunch("", "家庭群这一周有什么消息？")
+    assert "那两条" in quick_chat(Once("追问"), "第二条是谁发的", history)
+    assert claims_work("翻了翻 这周就你说话") and claims_work("我手上这份是刚翻出来的")
+    assert not claims_work("我看了挺喜欢的") and not claims_work("别看了，睡吧")

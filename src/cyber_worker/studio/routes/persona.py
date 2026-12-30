@@ -35,10 +35,25 @@ def put_persona(body: PersonaBody, request: Request):
 
 
 @router.post("/api/growth/claim")
-def claim_xp(request: Request):
-    """做成的事给的修为：页面领走（只给一个页面），加进人格、放动画。"""
+def claim_xp(request: Request, sound: bool = False):
+    """做成的事给的修为：页面领走（只给一个页面），加进人格、放动画。sound：这个页面现在放得出声音。
+    rang：提示音刚由工作室放过，动画就不再响一次。"""
     book = getattr(studio(request), "growth", None)
-    return {"gains": book.claim() if book is not None else []}
+    if book is None:
+        return {"gains": [], "rang": False}
+    gains = book.claim()
+    if gains and sound and book.sound is not None:
+        book.sound.hold()
+    return {"gains": gains, "rang": book.sound is not None and book.sound.just_rang()}
+
+
+@router.post("/api/growth/quiet")
+def quiet(request: Request):
+    """有页面正在放视频：这次做完不响。"""
+    book = getattr(studio(request), "growth", None)
+    if book is not None and book.sound is not None:
+        book.sound.hold()
+    return {"ok": True}
 
 
 @router.post("/api/actions/undo/{change_id}")

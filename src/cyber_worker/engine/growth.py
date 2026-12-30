@@ -29,7 +29,7 @@ TIRED = 0.2  # ……只给这一成
 OVERHEAD = frozenset({
     "finish", "fail", "ask_user", "wait_agent", "job_kill", "use_skill", "read_result", "wait",
     "zoom", "count_look", "app_query", "list_tabs", "get_dropdown_options", "read_clipboard", "web_list",
-    "save_flow", "create_flow",
+    "save_workflow", "create_workflow",
 })
 
 
@@ -42,7 +42,7 @@ class Work:
     job_seconds: float = 0.0
     asked_user: bool = False  # 中途问过你
     corrected: bool = False  # 干活时你插过话
-    used: set[str] = field(default_factory=set)  # 另外知道用了的程序（回放的流程属于哪个应用：不经过 open）
+    used: set[str] = field(default_factory=set)  # 另外知道用了的程序（回放的工作流属于哪个应用：不经过 open）
 
 
 def difficulty(work: Work) -> float:
@@ -64,7 +64,7 @@ def difficulty(work: Work) -> float:
 
 
 def programs(work: Work) -> set[str]:
-    """这件事用了哪些程序（open 的目标，网址按网站算；加上回放的流程所属的应用）。"""
+    """这件事用了哪些程序（open 的目标，网址按网站算；加上回放的工作流所属的应用）。"""
     out = {u.lower() for u in work.used if u}
     for ask in work.asks:
         if ask.get("tool") != "open" or ask.get("failed"):
