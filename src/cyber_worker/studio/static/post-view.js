@@ -20,7 +20,7 @@ export function postHtml(id, post) {
 
 const tile = (id, m, n, locked, numbered) => {
   const pic = m.kind === "video"
-    ? `<video src="${fileUrl(id, "media", n)}#t=0.1" muted preload="metadata"></video><span class="pv-play">${icon("play")}</span>`
+    ? `<img src="${fileUrl(id, "cover", n)}" alt="" draggable="false" data-video="${fileUrl(id, "media", n)}"><span class="pv-play">${icon("play")}</span>`
     : `<img src="${fileUrl(id, "media", n)}" alt="" draggable="false">`;
   return `<div class="pv-ph${m.kind === "video" ? " vid" : ""}" data-ui="open" data-tip="${m.kind === "video" ? "点一下播放" : "点一下看大图"}">${pic}${numbered ? `<span class="pv-no">${n + 1}</span>` : ""}${locked ? ""
     : `<button type="button" class="pv-del" data-command="review.edit" data-args='{"id":${id},"drop":${n}}' data-tip="去掉">${icon("x")}</button>`}</div>`;
@@ -37,8 +37,21 @@ export function mineHtml(p, { locked = false, me = "我" } = {}) {  // 评论也
     ${p.occasion === "post" ? `<input class="pv-tags" data-field="tags" data-ui="input" value="${esc((p.tags || []).map((t) => `#${t}`).join(" "))}" placeholder="#话题" ${ro}>` : ""}
     ${media.length || (!locked && p.occasion !== "comment") ? `<div class="pv-grid${one ? " one" : ""}">${media.map((m, n) => tile(p.id, m, n, locked, media.length > 1)).join("")}${locked || media.length >= 9 ? ""
       : `<button type="button" class="pv-add" data-ui="open" data-add-media data-tip="加图片或视频">${icon("plus")}</button><input type="file" accept="${ACCEPT}" multiple hidden>`}</div>` : ""}
-    ${p.platform ? `<div class="pv-foot">${icon("send")}发到 ${esc(p.platform)}${p.audience ? ` · ${esc(p.audience)}` : ""}</div>` : ""}</div>`;
+    ${p.platform ? `<div class="pv-foot">${icon("send")}发到 ${esc(p.platform)}${p.audience ? ` · ${esc(p.audience)}` : ""}${p.state ? ` · ${esc(p.state)}` : ""}</div>` : ""}</div>`;
 }
+
+// 视频的小图用它的封面；没有封面的（你自己加上来的）换成视频自己的画面；视频也读不到就写明，
+// 不留空的播放器：安卓会给它画一个很大的播放图标
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!img.dataset?.video) return;
+  const v = Object.assign(document.createElement("video"), { src: `${img.dataset.video}#t=0.1`, muted: true, preload: "metadata" });
+  v.addEventListener("error", () => {
+    v.parentElement?.querySelector(".pv-play")?.remove();
+    v.replaceWith(Object.assign(document.createElement("span"), { className: "pv-gone", textContent: "视频打不开" }));
+  });
+  img.replaceWith(v);
+}, true);
 
 const tagsOf = (s) => s.split(/[\s#＃,，]+/).map((t) => t.trim()).filter(Boolean);
 
@@ -75,10 +88,17 @@ export function bindMine(root, refresh) {
   root.addEventListener("pointerdown", (e) => dragTile(e, refresh));
 }
 
-const DRAG_FROM = 5;
+const DRAG_FROM = 5;  // 按下后挪这么多像素才算开始拖（只是点一下不算）
 
-// 点一张看：图片在原地用图片查看器（这一条的图都能左右翻），视频跳到视频页用那里的播放器放
-// （视频库里的就打开那一个，你自己加上来的不在视频库里，也用同一个播放器放）
+// 播放器（和视频页同一个）：这一页还没有就现取
+const loadPlayer = async () => {
+  await loadScript("/static/video-controls.js");
+  await loadScript("/static/watch-tracker.js");
+  await loadScript("/static/video-player.js");
+  return VideoPlayer;
+};
+
+// 点一张看：图片用图片查看器（这一条的图都能左右翻），视频用播放器，都在原地放，关掉还在这一条
 async function showMedia(id, n, tiles) {
   const got = (await Commands.call("review.media_where", { id, n })).data || {};
   if (got.kind === "image") {
@@ -92,8 +112,10 @@ async function showMedia(id, n, tiles) {
     viewImages({ title: "配的图", pics }, "one", at.i);
     return;
   }
-  location.href = got.tab ? `/videos?tab=${got.tab}&open=${encodeURIComponent(got.id)}` : `/videos?review=${id}&n=${n}`;
-}  // 按下后挪这么多像素才算开始拖（只是点一下不算）
+  const it = { id: got.id || `review/${id}/${n}`, title: got.title || "配的视频", plain: true, loose: !got.tab,
+    dl: got.tab !== "rec", cut: got.tab === "cut", src: fileUrl(id, "media", n) };
+  (await loadPlayer()).open(it);
+}
 
 // 按住一张拖到别处调顺序（设计图第 2 轮 B）：拿起的那张浮起来跟着手，原位置留虚线空位，放下的地方一道绿线，
 // 序号跟着变；放下才存（review.edit move，和跟助手说「把第三张放第一」是同一条命令）

@@ -37,10 +37,11 @@ def feishu(app_id: str, secret: str) -> None:
         """卡片上的按钮（回传交互）：按钮里存着的那句话当用户回的。"""
         from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
         ev = data.event
-        reply = str(((ev.action.value if ev and ev.action else None) or {}).get("reply", ""))
+        value = (ev.action.value if ev and ev.action else None) or {}
+        reply = str(value.get("reply", ""))
         chat = ev.context.open_chat_id if ev and ev.context else ""
         if reply:
-            _say(text=reply, target=chat or "")
+            _say(text=reply, target=chat or "", ask=str(value.get("ask", "")))
         return P2CardActionTriggerResponse({"toast": {"type": "success", "content": f"收到：{reply}" if reply else "收到"}})
 
     handler = (lark.EventDispatcherHandler.builder("", "").register_p2_im_message_receive_v1(on_message)

@@ -22,23 +22,38 @@ function wrapText(ctx, text, width) {
   return lines;
 }
 
-// 二维码占位：样子像，但扫不出东西。有了公开页面再换成真的
-function drawFakeQr(g, x, y, size) {
-  const n = 25, cell = (size - 12) / n, r = seeded("赛博打工人");
-  g.fillStyle = "#fff"; g.fillRect(x, y, size, size);
-  g.fillStyle = "#111";
-  const finder = (cx, cy) => (cx < 8 && cy < 8) || (cx > n - 9 && cy < 8) || (cx < 8 && cy > n - 9);
-  for (let cy = 0; cy < n; cy++) {
+// 项目主页的二维码：每行一个十六进制数，一位一格（由测试按仓库地址核对）
+const REPO_QR = "1fcd847f 105dd541 175b765d 1753b85d 174c835d 104ac141 1fd5557f 106300 1059face 1a2a26b6 15fab410 1b261288 573561 4b8b373 dd6a59c 123e3235 cf9eeac 1d1d3277 1edfa219 17294540 1373dff7 102918 1fc6b75c 104e2711 1741f7fa 1743bb8d 1747b7fe 104e246d 1fd0ce74".split(" ").map((r) => parseInt(r, 16));
+// 样子和「连手机」的码一样（qr_svg.py）：白底圆角、圆点、圆角定位框，中间放应用图标
+function drawQr(g, icon, x, y, size) {
+  const n = REPO_QR.length, EYE = 7, half = Math.round(n * 0.1) + 0.5, ink = "#101113";
+  const box = (left, top, w, r) => { g.beginPath(); g.roundRect(left, top, w, w, r); };
+  g.save();
+  g.fillStyle = "#fff"; box(x, y, size, size * 0.073); g.fill();
+  const pad = size * 0.09, cell = (size - pad * 2) / n;
+  g.translate(x + pad, y + pad);
+  g.scale(cell, cell);  // 往下一格是 1
+  g.fillStyle = g.strokeStyle = ink;
+  g.beginPath();
+  REPO_QR.forEach((row, cy) => {
     for (let cx = 0; cx < n; cx++) {
-      if (!finder(cx, cy) && r() < 0.48) g.fillRect(x + 6 + cx * cell, y + 6 + cy * cell, cell + 0.3, cell + 0.3);
+      const eye = ((cx < EYE || cx >= n - EYE) && cy < EYE) || (cx < EYE && cy >= n - EYE);
+      const mid = Math.abs(cx + 0.5 - n / 2) < half && Math.abs(cy + 0.5 - n / 2) < half;
+      if (eye || mid || !(row >> (n - 1 - cx) & 1)) continue;
+      g.moveTo(cx + 0.97, cy + 0.5);
+      g.arc(cx + 0.5, cy + 0.5, 0.47, 0, Math.PI * 2);
     }
-  }
-  [[0, 0], [n - 7, 0], [0, n - 7]].forEach(([cx, cy]) => {
-    const px = x + 6 + cx * cell, py = y + 6 + cy * cell;
-    g.fillStyle = "#111"; g.fillRect(px, py, cell * 7, cell * 7);
-    g.fillStyle = "#fff"; g.fillRect(px + cell, py + cell, cell * 5, cell * 5);
-    g.fillStyle = "#111"; g.fillRect(px + cell * 2, py + cell * 2, cell * 3, cell * 3);
   });
+  g.fill();
+  g.lineWidth = 1;
+  [[0, 0], [n - EYE, 0], [0, n - EYE]].forEach(([ex, ey]) => {
+    box(ex + 0.5, ey + 0.5, 6, 1.8); g.stroke();
+    box(ex + 2, ey + 2, 3, 0.9); g.fill();
+  });
+  const w = n * 0.193, at = (n - w) / 2;
+  box(at, at, w, w * 0.265); g.clip();
+  g.drawImage(icon, at, at, w, w);
+  g.restore();
 }
 // 晒图的画面，每个境界照人设页的舞台画，只有头像不变灰（晒图要好看，人设页的炼气才是灰的）：炼气素净；筑基绿光；金丹一道、元婴两道金环；化神金圈，光芒在圈里；飞升长光和翅膀
 // 晒图 1080×1440（3:4）：小红书竖图的标准比例，朋友圈、微博也不变形。下面的坐标都按 750×1000 写，画的时候放大
@@ -180,7 +195,11 @@ async function drawShare(d) {
   if (level !== null) shareStage(g, level, light);
   g.textBaseline = "alphabetic";
   g.fillStyle = `rgba(${ink},.8)`; g.font = `30px ${font}`; g.textAlign = "left";
-  g.fillText("🤖 赛博打工人", 54, 66);
+  const logo = new Image();
+  logo.src = "/static/logo.png";
+  await logo.decode();
+  g.drawImage(logo, 54, 35, 42, 42);
+  g.fillText("赛博打工人", 106, 66);
   g.textAlign = "center";
   if (d.portrait?.startsWith("data:")) {
     const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = d.portrait; });
@@ -216,30 +235,40 @@ async function drawShare(d) {
   });
   g.textAlign = "left"; g.fillStyle = `rgb(${ink})`; g.font = `bold ${level === null ? 36 : 34}px ${font}`; g.fillText(level === null ? "快来领取你的赛博牛马" : QUIPS.shareCard.lines[level], 70, H - 92);
   g.fillStyle = `rgba(${ink},.65)`; g.font = `27px ${font}`; g.fillText(level === null ? "扫码看看你是哪种牛马" : QUIPS.shareCard.invite, 70, H - 48);
-  drawFakeQr(g, W - 70 - 124, H - 164, 124);
+  const appIcon = new Image();
+  appIcon.src = "/static/app-icon.png";
+  await appIcon.decode();
+  drawQr(g, appIcon, W - 70 - 150, H - 184, 150);
   return c;
 }
-function shareDialog() {
-  return `<div class="pn-dialog" data-close><div class="pn-panel pn-share"><h2>晒一下</h2><div class="pn-share-pic">${S.shareUrl ? `<img src="${S.shareUrl}" alt="分享图">` : ""}</div>
-    <div class="pn-foot"><button class="btn ghost" type="button" data-ui="close" data-close>算了</button><span class="grow"></span><button class="btn" type="button" data-command="persona.share_copy">复制图片</button><button class="btn primary" type="button" data-command="persona.share_save">保存图片</button></div></div></div>`;
-}
 async function openShare() {
-  S.dialog = "share";
   try {
     S.shareCanvas = await drawShare(shareData());
     S.shareUrl = S.shareCanvas.toDataURL("image/png");
   } catch (e) {
-    S.dialog = null;
     toast("分享图没做出来：换一张形象再试试", true);
+    return;
   }
-  render();
+  const d = shareData();
+  await ShareDialog.open({ kind: "image", pic: S.shareUrl,
+    source: async () => ({ kind: "image", id: await keepShare(), about: `晒自己测出来的人格卡：我是「${d.type}」${d.summary ? `，${d.summary}` : ""}` }),
+    alt: `<button type="button" data-command="persona.share_copy">${icon("copy")}复制图片</button>
+      <button type="button" data-command="persona.share_save">${icon("download")}保存到电脑</button>` });
+}
+// 这张图放进图片库：助手去平台上传的就是它
+async function keepShare() {
+  const blob = await new Promise((ok) => S.shareCanvas.toBlob(ok, "image/png"));
+  const res = await fetch(`/api/assistant/attach?name=${encodeURIComponent("分享图.png")}`, { method: "POST", body: blob });
+  const got = await res.json().catch(() => ({}));
+  if (!res.ok || !got.image) throw new Error(got.detail || "图没存好，再点一次");
+  return got.image;
 }
 function saveShare() {
   const a = document.createElement("a");
   a.href = S.shareUrl;
   a.download = `赛博打工人-${shareData().type}.png`;
   a.click();
-  toast("图片已保存，去发朋友圈吧", "info");
+  toast("图片保存好了", "info");
 }
 async function copyShare() {
   try {
@@ -247,11 +276,11 @@ async function copyShare() {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     toast("图片已复制，快去分享吧", "info");
   } catch (e) {
-    toast("这个浏览器不让复制图片：点「保存图片」吧", true);
+    toast("这个浏览器不让复制图片：点「保存到电脑」吧", true);
   }
 }
 Commands.on("persona.share", () => { openShare(); return ""; });
 // 分享图：没打开就先生成再存 / 复制（助手说「把角色卡存下来」）
-const withShare = (fn) => async () => { if (!S.shareCanvas || S.dialog !== "share") await openShare(); await fn(); return ""; };
+const withShare = (fn) => async () => { if (!document.querySelector(".share-dialog")) await openShare(); await fn(); return ""; };
 Commands.on("persona.share_save", withShare(saveShare));
 Commands.on("persona.share_copy", withShare(copyShare));

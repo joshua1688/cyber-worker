@@ -66,7 +66,7 @@ class _LongConnection(TwoWay):
                         first, first_by, _ = self._parent(root)
                         chain = ((first_by, first),) if first else ()
                     self._heard(msg["text"], msg.get("target", ""), images + shown, quote, by,
-                                str(msg.get("msg_id") or ""), str(msg.get("parent") or ""), chain)
+                                str(msg.get("msg_id") or ""), str(msg.get("parent") or ""), chain, str(msg.get("ask") or ""))
             proc.wait()
             fails += 1
             self._stop.wait(RESTART_GAP[min(fails - 1, len(RESTART_GAP) - 1)])
@@ -178,7 +178,7 @@ class FeishuBot(_LongConnection):
                     images += 1
         cards[-1] += [{"tag": "button", "text": {"tag": "plain_text", "content": b.label},
                        "type": "primary" if i == 0 else "default", "width": "fill",
-                       "behaviors": [{"type": "callback", "value": {"reply": b.reply}}]}
+                       "behaviors": [{"type": "callback", "value": {"reply": b.reply, "ask": b.ask}}]}
                       for i, b in enumerate(notice.buttons)]
         total = len(notice.videos) + len(notice.files)
 

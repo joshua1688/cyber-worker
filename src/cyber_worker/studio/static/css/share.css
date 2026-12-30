@@ -1,0 +1,95 @@
+/* 分享窗口（share.js） */
+.vid-dialog.share-dialog { overflow: hidden; width: min(900px, calc(100vw - 48px)); }
+.vid-dialog.share-dialog.image { width: min(760px, calc(100vw - 48px)); }
+.share-body { display: flex; min-height: 0; max-height: calc(100vh - 130px); }
+.share-pic { flex: 1; min-width: 0; background: #000; display: grid; place-items: center; }
+.share-pic img { display: block; width: 100%; max-height: 520px; object-fit: contain; }
+.share-dialog.image .share-pic { flex: none; width: 330px; box-sizing: border-box; padding: 16px 0 16px 16px; background: none; align-items: start; }
+.share-dialog.image .share-pic img { border-radius: 12px; }
+/* 长图：按宽度铺满，在这一块里上下滚着看 */
+.share-dialog.image .share-pic:has(.long) { max-height: min(552px, calc(100vh - 130px)); padding: 0; margin: 16px 0 16px 16px; border-radius: 12px; overflow-y: auto; overscroll-behavior: contain; }
+.share-dialog.image .share-pic img.long { max-height: none; border-radius: 0; }
+.share-pic figure { display: grid; width: 100%; min-width: 0; margin: 0; }
+.share-pic figure > * { grid-area: 1 / 1; }
+/* 几张图：上下接着放，右上角写着第几张，点它跳到下一张 */
+.share-dialog .share-pic.many { max-height: min(552px, calc(100vh - 130px)); padding: 0; margin: 16px 0 16px 16px; border-radius: 12px; gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
+.share-pic figure button { position: sticky; top: 8px; z-index: 1; align-self: start; justify-self: end; margin: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px;
+  border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.share-pic figure button:hover { background: var(--surface-2); }
+.share-pic figure button .icon { width: 11px; height: 11px; }
+.share-side { width: 400px; flex: none; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 14px; border-left: 1px solid var(--border); overflow-y: auto; }
+.share-dialog.image .share-side { flex: 1; width: auto; min-width: 0; border-left: 0; }
+.share-places { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.share-places button { border: 1px solid transparent; border-radius: 12px; background: none; color: var(--text-2); font: inherit; font-size: 12px; padding: 9px 0 7px;
+  display: grid; justify-items: center; gap: 6px; cursor: pointer; }
+.share-places button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.share-places button.on:focus-visible { outline: none; }
+.share-places button:hover { background: var(--surface-2); }
+.share-places button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.share-places img { width: 38px; height: 38px; border-radius: 10px; display: block; box-shadow: 0 0 0 1px var(--border); }
+.share-copy { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); padding: 12px 14px 10px; display: grid; gap: 7px; }
+.share-copy:focus-within { border-color: var(--border-strong); }
+.share-copy input, .share-copy textarea { width: 100%; box-sizing: border-box; border: 0; padding: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px;
+  line-height: 1.65; outline: none; box-shadow: none; resize: none; height: auto; }
+.share-copy textarea { max-height: 200px; overflow-y: auto; }
+.share-copy .share-title { font-size: 14.5px; font-weight: 600; }
+.share-copy .share-tags { color: var(--accent); font-size: 13px; }
+.share-copy ::placeholder { color: var(--text-3); }
+.share-copy footer { display: flex; align-items: center; gap: 10px; min-height: 22px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12px; }
+.share-copy footer span { flex: 1; }
+.share-copy footer .bad { color: var(--warn); }
+.share-copy footer button, .share-alt button { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
+.share-copy footer button:hover, .share-alt button:hover { color: var(--text); }
+.share-copy footer .icon { width: 13px; height: 13px; }
+.share-wait { display: grid; gap: 11px; padding: 5px 0; }
+.share-wait i { height: 11px; border-radius: 6px; background: var(--border-strong); animation: share-wait 1.3s ease-in-out infinite; }
+.share-wait i:nth-child(2) { width: 88%; animation-delay: .12s; }
+.share-wait i:nth-child(3) { width: 56%; animation-delay: .24s; }
+@keyframes share-wait { 50% { opacity: .35; } }
+.share-who { display: flex; align-items: center; gap: 8px; position: relative; padding: 0 2px; font-size: 13px; color: var(--text-2); }
+.share-who[hidden] { display: none; }
+.share-who > .icon { width: 15px; height: 15px; }
+.share-who-now { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.share-who-now:hover, .share-who-now[aria-expanded="true"] { border-color: var(--border-strong); }
+.share-who-now .icon { width: 12px; height: 12px; color: var(--text-3); }
+.share-who-pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 2; width: 210px; box-sizing: border-box; padding: 5px; display: grid;
+  border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 34px rgba(0, 0, 0, .35); }
+.share-who-pop button { display: flex; align-items: center; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.share-who-pop button:hover, .share-who-pop button:focus-visible { background: var(--surface-2); outline: none; }
+.share-who-pop button[aria-selected="true"] { background: var(--accent-soft); font-weight: 600; }
+.share-who-pop .icon { margin-left: auto; width: 14px; height: 14px; color: var(--accent); }
+.share-note { margin: 0 2px -4px; display: flex; align-items: center; gap: 7px; font-size: 12.5px; line-height: 1.5; color: var(--text-3); }
+.share-note .icon { width: 14px; height: 14px; flex: none; }
+.share-go { height: 38px; flex: none; justify-content: center; width: 100%; }
+.share-alt { display: flex; justify-content: center; gap: 22px; font-size: 12.5px; }
+.share-alt .icon { width: 14px; height: 14px; }
+@media (max-width: 860px) {
+  .share-body { flex-direction: column; overflow-y: auto; }
+  .share-pic, .share-dialog.image .share-pic { width: auto; padding: 0; }
+  .share-pic img { max-height: 34vh; }
+  .share-dialog.image .share-pic:is(.many, :has(.long)) { max-height: 40vh; margin: 0; border-radius: 0; flex: none; }
+  .share-side { width: auto; border-left: 0; }
+}
+
+/* 聊天里：等你点发布、发出去的那条 */
+.assist-publish { flex: none; align-self: stretch; box-sizing: border-box; display: grid; gap: 8px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface-2); font-size: 13.5px; line-height: 1.6; }
+.assist-publish h6 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.assist-publish h6 img { width: 20px; height: 20px; border-radius: 6px; }
+.assist-publish h6 small { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.assist-publish h6 small.ok { color: var(--accent); }
+.assist-publish h6 small.w, .assist-publish h6 small.bad { color: var(--warn); }
+.assist-publish .pic { position: relative; justify-self: start; max-width: 100%; padding: 0; border: 0; border-radius: 9px; overflow: hidden; background: none; display: block; }
+.assist-publish button.pic { cursor: zoom-in; }
+.assist-publish .pic img { display: block; max-width: 100%; max-height: 240px; }
+.assist-publish .pic.long img { width: 150px; height: 240px; object-fit: cover; object-position: top; }
+.assist-publish .pic.long::after { content: "长图"; position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 5px; background: rgb(0 0 0 / .6); color: #fff; font-size: 11px; line-height: 1.5; }
+/* 字一块换（两边同步时重画），里面几行照样按卡片的间距排 */
+.assist-publish .words { display: contents; }
+.assist-publish p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.assist-publish em { font-style: normal; color: var(--accent); }
+.assist-publish .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.assist-publish .who .icon { width: 13px; height: 13px; }
+.assist-publish .acts { display: flex; gap: 8px; margin-top: 2px; }
+.assist-publish .acts .btn { flex: 1; justify-content: center; }

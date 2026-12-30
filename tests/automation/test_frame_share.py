@@ -1,6 +1,6 @@
 import numpy as np
 
-from cyber_worker.flow.frame_share import FrameReader, FrameWriter
+from cyber_worker.automation.frame_share import FrameReader, FrameWriter
 
 
 def test_the_reader_gets_the_latest_frame_exactly_and_waits_for_a_newer_one():

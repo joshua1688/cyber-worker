@@ -20,7 +20,7 @@ class ReviewItem:
     draft: str  # 模型拟的内容
     said: str = ""  # 在回复什么（原话）
     why: str = ""  # 为什么要回
-    flow: str = ""  # 用哪个流程发，没有就让助手自己去发
+    workflow: str = ""  # 用哪个工作流发，没有就让助手自己去发
     status: str = "pending"
     final: str = ""  # 用户确认的内容（可能改过）
     reason: str = ""  # 不发的理由：不该回 / 不像我 / 跳过

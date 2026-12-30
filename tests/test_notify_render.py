@@ -2,10 +2,12 @@
 import json
 import time
 
+import pytest
+
+from cyber_worker.automation.agent.notice_cards import body_of
 from cyber_worker.engine import markup as mk
-from cyber_worker.engine.notify import Bot, Notifier, asked
-from cyber_worker.engine.ports.notify import Button, Inbound, Notice
-from cyber_worker.flow.agent.notice_cards import body_of
+from cyber_worker.engine.notify import Bot, Notifier, asked, is_took_line, took_line
+from cyber_worker.engine.ports.notify import Button, Inbound, Notice, NotifyError
 from cyber_worker.infra.notify import render, telegram
 
 DOC = """# 今天的结果
@@ -212,7 +214,7 @@ def test_images_go_where_they_sit_on_the_card(tmp_path):
 
 def test_photos_sent_to_the_bot_reach_the_assistant(monkeypatch, tmp_path):
     """Telegram 里发来的图：下载、存进图片库，截图编号跟在那句话后面交给助手。"""
-    from cyber_worker.flow.agent.loop import tasky
+    from cyber_worker.automation.agent.loop import tasky
     monkeypatch.setattr(telegram, "call", lambda m, url, body=None, **kw: {"ok": True, "result": {"file_path": "photos/a.jpg"}})
     monkeypatch.setattr(telegram, "fetch", lambda url, limit=0: b"jpgdata")
     bot = telegram.TelegramBot("1:abc", "42")
@@ -263,7 +265,7 @@ def test_telegram_short_text_after_pictures_becomes_their_caption(tmp_path):
 
 
 def test_picture_alone_is_not_work_until_it_acts():
-    from cyber_worker.flow.agent.loop import LOOKING, looks_only
+    from cyber_worker.automation.agent.loop import LOOKING, looks_only
     assert looks_only("看看这张图（附图：截图编号 2026-12-11/x.jpg）")
     assert not looks_only("用计算器算一下 1+1")
     assert "see_image" in LOOKING and "click" not in LOOKING
@@ -272,12 +274,25 @@ def test_picture_alone_is_not_work_until_it_acts():
 def test_telegram_layout_is_tight_under_titles_and_around_quotes():
     from cyber_worker.infra.notify.render import TELEGRAM
     got = TELEGRAM.render("### 标题\n\n内容\n\n**李四** · 1小时前\n\n> 原话\n\n好啊\n\n下一段", "推送")
-    assert got == ["<b>推送</b>\n<b>标题</b>\n内容\n\n<b>李四</b> · 1小时前\n<blockquote>原话</blockquote>\n好啊\n\n下一段"]
+    assert got == ["<b>推送</b>\n\n<b>标题</b>\n内容\n\n<b>李四</b> · 1小时前\n<blockquote>原话</blockquote>\n好啊\n\n下一段"]
 
 
-def test_telegram_one_line_after_a_list_stays_with_it():
+def test_telegram_words_after_a_list_have_a_blank_line_above_them():
     from cyber_worker.infra.notify.render import TELEGRAM
-    assert TELEGRAM.render("- 一\n- 二\n\n回「撤销」就改回去\n\n另一段") == ["• 一\n• 二\n回「撤销」就改回去\n\n另一段"]
+    assert TELEGRAM.render("- 一\n- 二\n\n回「撤销」就改回去\n\n另一段") == ["• 一\n• 二\n\n回「撤销」就改回去\n\n另一段"]
+
+
+def test_telegram_words_leading_into_a_list_stay_with_it():
+    """「理由：」和它引出的列表是一件事，挨着；列表后面另起的话空一行。"""
+    got = render.TELEGRAM.render("前五名：\n\n1. 甲\n2. 乙\n\n**理由：**\n\n- 近\n\n就这些")
+    assert got == ["前五名：\n① 甲\n② 乙\n\n<b>理由：</b>\n• 近\n\n就这些"]
+
+
+def test_a_new_line_inside_a_list_item_stays_a_new_line():
+    text = "- 方案1：38 分钟，¥3\n  步行 2 分钟 → 1 号线\n- **方案2**：33 分钟\n  骑车到"
+    assert render.TELEGRAM.render(text) == [
+        "• 方案1：38 分钟，¥3\n   步行 2 分钟 → 1 号线\n• <b>方案2</b>\n   33 分钟\n   骑车到"]
+    assert render.DISCORD.render(text)[0].startswith("- 方案1：38 分钟，¥3\n   步行 2 分钟")
 
 
 def test_telegram_small_title_after_a_list_keeps_its_space():
@@ -469,7 +484,7 @@ def test_uploading_line_follows_each_file_and_goes_away():
 
 
 def test_share_short_links_that_land_on_a_big_site_go_to_parse_services(monkeypatch, tmp_path):
-    from cyber_worker.flow.media import video_fetch
+    from cyber_worker.automation.media import video_fetch
     monkeypatch.setattr(video_fetch, "final_url", lambda u: "https://www.bilibili.com/video/BV1zCCszwEoq?p=1")
     seen = {}
 
@@ -545,7 +560,7 @@ def test_upload_progress_goes_into_the_status_message_then_the_answer(monkeypatc
     up.progress(1 << 20, 4 << 20)
     up.close()
     assert log[0] == ("edit", "s1", "📤 正在上传 1/2\n剧 第01集")
-    assert log[1][:2] == ("edit", "s1") and log[1][2].endswith("🟩🟩⬜⬜⬜⬜⬜⬜ 25%\n1.0 / 4.0 MB · 还要 6 秒")
+    assert log[1][:2] == ("edit", "s1") and log[1][2].endswith("🟩🟩⬜⬜⬜⬜⬜⬜ 25%\n1 / 4 MB · 还要 6 秒")
     assert ("delete", "s1") not in log  # 状态消息之后换成回答，不删
     assert base.uploads_first([("text", "a"), ("images", []), ("videos", ["v"])])[0][0] == "videos"
 
@@ -650,7 +665,7 @@ def test_cutting_a_big_video_shows_progress_like_uploads():
 
 
 def test_split_meter_reports_share_text_and_eta():
-    from cyber_worker.flow.media.split_video import Meter
+    from cyber_worker.automation.media.split_video import Meter
     got = []
     m = Meter(say=lambda **kw: got.append(kw["progress"]))
     m.began -= 10
@@ -749,3 +764,65 @@ def test_long_quote_splits_by_platform_limit_and_keeps_numbering():
     assert all("<blockquote" in m for m in tg[1:])  # 拆开后每段还是折叠引用
     nums = [int(x) for m in DISCORD.render(body) for x in re.findall(r"(?m)^>\s*(\d+)\. ", m)]
     assert nums == list(range(1, 121))  # 拆开的编号接着数
+
+
+def test_the_time_taken_always_has_a_blank_line_above_it():
+    """列表、引用、小标题结尾的回答下面，收尾的话会贴上去；用时不是正文，一律空一行。"""
+    ends = ("查到了。", "- 甲\n- 乙", "1. 甲\n2. 乙", "结果\n\n> 引文", "| 名 | 价 |\n|---|---|\n| 甲 | 3 |", "内容\n\n**小结**")
+    for end in ends:
+        said = render.TELEGRAM.render(f"{end}\n\n用时 7 分 45 秒", "做完了：某事")[-1]
+        assert said.endswith("\n\n用时 7 分 45 秒"), end
+    assert render.TELEGRAM.render("- 甲\n- 乙\n\n就这些")[-1].endswith("乙\n\n就这些")
+
+
+def test_the_time_taken_is_written_like_in_the_window():
+    said = [took_line(s) for s in (12.4, 465, 120, 3900)]
+    assert said == ["用时 12 秒", "用时 7 分 45 秒", "用时 2 分钟", "用时 1 小时 5 分钟"]
+    assert all(is_took_line(took_line(s)) for s in (0, 12.4, 465, 120, 3900, 3725))
+    assert not is_took_line("用时 3 分钟的那条路最快")
+
+
+def test_a_picture_telegram_would_refuse_goes_as_a_file_and_the_words_still_arrive(monkeypatch, tmp_path):
+    from PIL import Image
+    tall, fine = tmp_path / "tall.png", tmp_path / "fine.png"
+    Image.new("RGB", (100, 2200)).save(tall)
+    Image.new("RGB", (100, 200)).save(fine)
+    assert not telegram.as_photo(str(tall)) and telegram.as_photo(str(fine))
+    sent = []
+
+    def upload(url, fields, files, **kw):
+        sent.append((url.rsplit("/", 1)[1], files[0][1]))
+        if url.endswith("sendPhoto"):
+            raise NotifyError("没传上去（400）")
+        return {"ok": True, "result": {"message_id": 1}}
+    monkeypatch.setattr(telegram, "multipart", upload)
+    monkeypatch.setattr(telegram, "call",
+                        lambda m, url, body=None, **kw: sent.append((url.rsplit("/", 1)[1], body.get("text"))) or {"ok": True})
+    monkeypatch.setattr(render.time, "sleep", lambda s: None)
+    bot = telegram.TelegramBot("1:a", "42")
+    bot.send(Notice("done", "", "x", body=f"![](<{tall}>)"))
+    assert sent == [("sendDocument", "tall.png")]
+    sent.clear()
+    with pytest.raises(NotifyError):
+        bot.send(Notice("done", "", "x", body=f"![](<{fine}>)\n\n说明"))
+    assert sent[0] == ("sendPhoto", "fine.png") and ("sendMessage", "说明") in sent
+
+
+def test_a_yes_or_no_question_gets_two_buttons_only_where_buttons_are_drawn():
+    yes = ("点「同意」才能进主页面查车。要同意吗？", "才能进 App。点吗？", "点「同意并继续」才能进，点不点？",
+           "会申请存储这些权限。点一下？",
+           "点「同意并进入」就代表你接受（查词记录），我帮你点一下？", "点「同意并继续」才能进主页面看热榜，要我帮你点吗？")
+    no = ("窗口标题上写的什么名字？我按名字搬过来", "弄好了跟我说",
+          "你要的是这个吗？", "发给张三还是李四？", "要几张？", "你在成都吗？", "是不是这个？")
+    for q in yes:
+        assert [(b.label, b.reply) for b in asked(q, []).buttons] == [("好", "好"), ("不用", "不用")], q
+    for q in no:
+        assert not asked(q, []).buttons, q
+    notice = asked(yes[0], [])
+    sent = []
+    bot = telegram.TelegramBot("1:a", "42")
+    bot._edit_or_plain = lambda method, msg, chunk: sent.append(msg)
+    bot._text("42", "要同意吗？", notice.buttons)
+    assert [[b["text"] for b in row] for row in sent[0]["reply_markup"]["inline_keyboard"]] == [["好", "不用"]]
+    assert render.DISCORD.buttons_text(notice.buttons) == "" and "回「" not in notice.markdown
+    assert [b.label for b in asked("要登录吗？", [{"title": "扫码"}, {"title": "不登了"}]).buttons] == ["1. 扫码", "2. 不登了"]

@@ -252,10 +252,10 @@ class QQBot(TwoWay):
 
     def _send_to(self, target: str, notice: Notice, into: str = "") -> None:
         """字合成尽量少的几条（被动回复有次数限制），图跟在后面（最多 IMAGES_MAX 张）；视频放得下就发，
-        放不下发封面 + 一句说明；文件 QQ 机器人发不了，写一句。选项写成「回「1」就行」。"""
+        太大的切成几段发（回复次数够用时），不够发封面 + 一句说明；文件 QQ 机器人发不了，写一句。选项写成「回「1」就行」。"""
         body = notice.markdown + (f"\n\n{notice.link}" if notice.link else "")
-        if notice.buttons:
-            body += "\n\n" + PLAIN.buttons_text(notice.buttons)
+        if words := PLAIN.buttons_text(notice.buttons):
+            body += "\n\n" + words
         notes = [too_big(f, 0, "QQ 机器人") for f in notice.files]
         texts: list[str] = []
         pics: list[str] = []
@@ -269,7 +269,8 @@ class QQBot(TwoWay):
                 pics.append(str(what))
             elif kind == "videos":
                 videos += list(what)  # type: ignore[call-overload]
-        for chunk in pack_texts([*texts, *notes]):
+        chunks = pack_texts([*texts, *notes])
+        for chunk in chunks:
             self._text(target, chunk)
         failed = each(pics[:IMAGES_MAX], lambda p: self._media(target, p, 1, IMAGE_MAX))
 
@@ -279,7 +280,11 @@ class QQBot(TwoWay):
                 if not (cover_of(path) and self._media(target, cover_of(path), 1, IMAGE_MAX)):
                     note += "（封面也没发出去）"
                 self._text(target, note)
-        failed += each(videos, video)
+        left = REPLY_MAX - len(chunks) - min(len(pics), IMAGES_MAX)  # 每段占一次回复，放不下就不切
+        try:
+            failed += each(self._split(videos, VIDEO_MAX, most=max(left, 0)), video)
+        finally:
+            self._done_pieces()
         if failed:
             try:
                 self._text(target, failed_text(failed))

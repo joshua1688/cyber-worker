@@ -77,3 +77,9 @@ def test_cases_load_with_a_persona():
     base, cases = load()
     assert base["max_chars"] and len(cases) >= 25
     assert len({c["id"] for c in cases}) == len(cases)
+
+
+def test_a_blank_in_the_draft_asks_the_user_to_fill_it():
+    got = draft(Script({"reply": True, "why": "", "text": "在[具体区]，你呢"}), P, ITEM)
+    assert "[具体区]" in got.check and got.text
+    assert not draft(Script({"reply": True, "why": "", "text": "回，八点到"}), P, ITEM).check

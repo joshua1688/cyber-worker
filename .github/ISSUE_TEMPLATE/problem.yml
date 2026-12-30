@@ -1,0 +1,37 @@
+name: 反馈问题
+description: 软件里点「反馈问题」会自动填好这张表
+labels: ["反馈"]
+body:
+  - type: markdown
+    attributes:
+      value: 这里谁都能看到，请不要写真实姓名、聊天内容、密码和密钥。
+  - type: textarea
+    id: goal
+    attributes: { label: 想做什么 }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: 预期结果, description: 本来应该怎样 }
+  - type: textarea
+    id: result
+    attributes: { label: 实际结果, description: 出了什么错 }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: 做到哪一步 }
+  - type: input
+    id: times
+    attributes: { label: 出现几次 }
+  - type: input
+    id: at
+    attributes: { label: 发生时间 }
+  - type: textarea
+    id: log
+    attributes: { label: 出错记录 }
+  - type: input
+    id: version
+    attributes: { label: 环境, description: 软件和系统的版本、用的手机和模型 }
+    validations: { required: true }
+  - type: textarea
+    id: note
+    attributes: { label: 补充, description: 什么时候才会这样。带了截图的话，在这里粘贴 }

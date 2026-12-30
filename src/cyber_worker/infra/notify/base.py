@@ -8,7 +8,7 @@ from contextlib import suppress
 
 from cyber_worker.engine.notify import job_lines, progress_line
 from cyber_worker.engine.ports.notify import Inbound, Notice, NotifyError, RateLimited
-from cyber_worker.engine.units import spoken_time
+from cyber_worker.engine.units import file_size, spoken_time
 
 UPLOADING = "📤 正在上传"
 CUT_TEXT = "⚠️ 上传被打断了（工作室重启了），回「重发」再试"
@@ -74,9 +74,8 @@ class TwoWay:
     def send(self, notice: Notice) -> list[tuple[str, str]]:
         if not self.target:
             raise NotifyError(f"还没绑定：{BIND_HINT}")
-        self._sent = []
         try:
-            self._send_to(self.target, notice)
+            self._send_all(self.target, notice)
         except NotifyError as e:
             self._set("error", str(e))
             raise
@@ -85,9 +84,17 @@ class TwoWay:
 
     def reply(self, target: str, notice: Notice | str) -> list[tuple[str, str]]:
         """回复一条消息（发到这条消息来的会话）。回发出去的 (编号, 内容摘要)。"""
-        self._sent = []
-        self._send_to(target or self.target, notice if isinstance(notice, Notice) else Notice("reply", notice))
+        self._send_all(target or self.target, notice if isinstance(notice, Notice) else Notice("reply", notice))
         return self._sent
+
+    def _send_all(self, target: str, notice: Notice, into: str = "") -> None:
+        """发一整条；半路出错的说明已经发出去了一部分（NotifyError.partial）。"""
+        self._sent = []
+        try:
+            self._send_to(target, notice, **({"into": into} if into else {}))
+        except NotifyError as e:
+            e.partial = bool(self._sent)
+            raise
 
     def _mark(self, r: dict | None, label: str) -> None:
         """平台回的消息（一条或一组）记下编号；拿不到编号就不记。"""
@@ -114,18 +121,22 @@ class TwoWay:
 
     def finish_status(self, target: str, handle: str, notice: Notice) -> list[tuple[str, str]]:
         """做完了：状态消息换成结果（结果的第一段字改进去，后面的图、字照常发）。回发出去的 (编号, 内容摘要)。"""
-        self._sent = []
-        self._send_to(target or self.target, notice, into=handle)
+        self._send_all(target or self.target, notice, into=handle)
         return self._sent
 
-    def _split(self, paths, limit: int, up: Uploading | None = None) -> list[str]:
-        """超过 limit 的视频换成切好的几段（按句子结尾切，每段在上限内）；切不了的原样留着（照旧说太大）。"""
+    def _split(self, paths, limit: int, up: Uploading | None = None, most: int | None = None) -> list[str]:
+        """超过 limit 的视频换成切好的几段（每段接近上限、不超过）；切不了的原样留着（照旧说太大）。
+        most：这个平台这次最多还能发几条；切开放不下的不切。"""
+        import shutil
         from pathlib import Path
         out: list[str] = []
-        for p in paths:
+        for i, p in enumerate(paths):
             try:
                 big = Path(p).stat().st_size > limit
             except OSError:
+                big = False
+            spare = None if most is None else most - len(out) - (len(paths) - i - 1)  # 给后面的视频各留一条
+            if big and spare is not None and Path(p).stat().st_size > limit * spare:
                 big = False
             if not big or self.split_video is None:
                 out.append(p)
@@ -136,6 +147,9 @@ class TwoWay:
                 pieces = (self.split_video(p, limit, progress=up.cut_progress) if up is not None
                           else self.split_video(p, limit))
             except Exception:  # noqa: BLE001 —— 切不了就照旧：封面 + 太大的说明
+                pieces = []
+            if pieces and spare is not None and len(pieces) > spare:
+                shutil.rmtree(Path(pieces[0]).parent, ignore_errors=True)
                 pieces = []
             if not pieces:
                 out.append(p)
@@ -177,7 +191,7 @@ class TwoWay:
             return ""
 
     def _heard(self, text: str, target: str, images: tuple[str, ...] = (), quote: str = "", quote_by: str = "",
-               msg_id: str = "", reply_to: str = "", chain: tuple[tuple[str, str], ...] = ()) -> None:
+               msg_id: str = "", reply_to: str = "", chain: tuple[tuple[str, str], ...] = (), ask: str = "") -> None:
         """收到用户消息：没绑定就先绑定并发欢迎语，再交给分发器。"""
         if not self.target and target:
             self.target = target
@@ -191,7 +205,7 @@ class TwoWay:
                     pass
         if self._on_message is not None and (text.strip() or images):
             self._on_message(Inbound(text.strip(), target, tuple(images), quote.strip(), quote_by,
-                                     str(msg_id or ""), str(reply_to or ""), tuple(chain)))
+                                     str(msg_id or ""), str(reply_to or ""), tuple(chain), ask))
 
     def start(self, on_message: Callable[[Inbound], None]) -> None:
         self._on_message = on_message
@@ -220,13 +234,9 @@ def eta_words(seconds: float) -> str:
     return f"还要 {round(seconds / 60)} 分钟"
 
 
-def size_words(n: int) -> str:
-    return f"{n / (1 << 20):.1f} MB" if n >= 1 << 20 else f"{max(1, n // 1024)} KB"
-
-
 def sizes_words(sent: int, total: int) -> str:
-    """「7.2 / 10.5 MB」：单位一样只写一次。"""
-    a, b = size_words(sent), size_words(total)
+    """「7.2 / 11 MB」：单位一样只写一次。"""
+    a, b = file_size(sent), file_size(total)
     return f"{a.rsplit(' ', 1)[0]} / {b}" if a.rsplit(" ", 1)[-1] == b.rsplit(" ", 1)[-1] else f"{a} / {b}"
 
 
@@ -310,11 +320,22 @@ class Uploading:
 
 def piece_captions(title: str, pieces: list[str]) -> dict[str, tuple[str, str]]:
     """切开的几段各配两行说明：片名，「第 1 段（共 3 段）· 0分0秒 – 4分54秒」（这段在整集里从几分到几分）。
-    不写「1/3」：名字里常有「第02集」，会看成集数。读不出时长的就不写时间。"""
+    不写「1/3」：名字里常有「第02集」，会看成集数。时间用切的时候记下的 pieces.json（后一段开头可能重复几秒，
+    不能拿时长累加）；没有就按各段时长累加，读不出时长的不写时间。"""
+    import json
+    from pathlib import Path
+
     from . import video_meta
     out, at, known = {}, 0.0, True
+    try:
+        spans = json.loads(Path(pieces[0]).with_name("pieces.json").read_text(encoding="utf-8")) if pieces else {}
+    except (OSError, ValueError):
+        spans = {}
     for i, q in enumerate(pieces, 1):
         line = f"第 {i} 段（共 {len(pieces)} 段）"
+        if span := spans.get(Path(q).name):
+            out[q] = (title, f"{line}· {spoken_time(span[0])} – {spoken_time(span[1])}")
+            continue
         sec = (video_meta.seconds(q) or video_meta.meta(q).get("duration")) if known else None  # 带小数累加，不攒误差
         if sec:
             # 全角括号后不空格；不写「4:54」：Telegram 会把它变成这一段里的时间链接，和整集的时间对不上

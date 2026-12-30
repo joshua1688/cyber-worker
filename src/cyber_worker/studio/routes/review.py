@@ -12,11 +12,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from cyber_worker.automation.agent.tools.post import PostError, kind_of, preview_path
 from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.review import meta_of
 from cyber_worker.engine.style import guess_off
 from cyber_worker.engine.wingman import STAGES
-from cyber_worker.flow.agent.tools.post import PostError, kind_of, preview_path
 
 router = APIRouter(prefix="/api/review")
 REPLY_PERSONA = "reply_persona.json"  # 人格页的设定里写回复要用的那几样（页面每次打开时送来）
@@ -81,7 +81,8 @@ def wingman_people(request: Request):
     return {"stages": list(STAGES), "people": [
         {"who": p.who, "app": p.app, "on": p.on, "stage": p.stage, "goal": p.goal, "since": p.since,
          "signals": p.last.get("signals", ""), "move": p.last.get("move", ""), "trend": p.last.get("trend", 0),
-         "at": p.last.get("at", ""), "held": held.get(p.who, "")} for p in people]}
+         "at": p.last.get("at", ""), "held": held.get(p.who, ""), "auto": p.auto, "aside": p.stepped_aside(),
+         "notes": p.notes[::-1], "about": p.about} for p in people]}
 
 
 @router.post("/{item_id}/approve")

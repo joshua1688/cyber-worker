@@ -13,6 +13,7 @@ from contextlib import suppress
 
 from cyber_worker.engine import markup as mk
 from cyber_worker.engine.links import find_links
+from cyber_worker.engine.notify import is_took_line
 from cyber_worker.engine.ports.notify import Button, Notice
 from cyber_worker.engine.voice import bubbles
 from cyber_worker.engine.voice.humanize import STICKER_MARK
@@ -85,8 +86,12 @@ class Renderer:
         """条目的字。没有原生列表时「**名字**：说明」拆成两行：名字加粗、说明缩进到名字下面。"""
         m = None if self.lists else _TITLED.match(text)
         if not m or not m.group(2).strip():
-            return self.inline(text)
-        return f"{self.strong(m.group(1))}\n{pad}{self.inline(m.group(2).strip())}"
+            return self._rows(text, pad)
+        return f"{self.strong(m.group(1))}\n{pad}{self._rows(m.group(2).strip(), pad)}"
+
+    def _rows(self, text: str, pad: str) -> str:
+        """条目里的几行：后面几行缩进到第一行的字下面。"""
+        return f"\n{pad}".join(self.inline(x.strip()) for x in text.split("\n"))
 
     def item_quote(self, said: str, pad: str) -> str:
         """列表条目引用的原话：另起一行，缩进到条目字下面。"""
@@ -173,7 +178,9 @@ class Renderer:
         return pack(parts, self.limit, self.measure)
 
     def buttons_text(self, buttons: tuple[Button, ...]) -> str:
-        """画不了按钮的平台：写一句「回「1」「2」就行」（各项正文里已经列着）。"""
+        """画不了按钮的平台：写一句「回「1」「2」就行」（各项正文里已经列着）；只有省得打字的那种按钮时不写。"""
+        if not (buttons := tuple(b for b in buttons if not b.quick)):
+            return ""
         links = "".join(f"\n{self.esc(b.label)}：{self.esc(b.url)}" for b in buttons if b.url)
         return "回" + "".join(f"「{self.esc(b.reply)}」" for b in buttons if not b.url) + "就行" + links
 
@@ -334,32 +341,30 @@ class TelegramHtml(Renderer):
         return "—————"
 
     def blocks(self, text: str) -> list[str]:
-        """紧凑排版：标题（含单独一行的加粗字）紧贴下面的内容；引用框本身有边框，和前后的字之间不再空一行；
-        列表下面一行收尾的话紧贴列表（列表每行有圆点，分得开）。别的块之间照常空一行。"""
+        """紧凑排版：说同一件事的挨着，换一件事空一行。标题（含单独一行的加粗字）、「：」结尾引出下面的话，紧贴下面的内容；
+        引用框本身有边框，和前后的字之间不再空一行；最后那行用时总是空一行。别的块之间（列表后面另起的话也是）照常空一行。"""
         out: list[str] = []
         tight = False  # 下一块紧贴上一块
-        last_list = False
         for b in mk.parse(text):
             *before, s = self.fitted(b) or [""]
             out += [x for x in before if x.strip()]  # 拆开的长引用：前几段各自成块
             if not s.strip():
                 continue
             quote = isinstance(b, mk.Quote)
-            # 列表下面一行收尾的话（不是小标题）：紧贴列表
-            if isinstance(b, mk.Para) and "\n" not in b.text and last_list and not _LEAD.match(b.text):
-                tight = True
+            if isinstance(b, mk.Para) and is_took_line(b.text):  # 用时不是正文：不管上面是什么都空一行
+                tight = False
             if out and (tight or quote) and self.measure(out[-1] + "\n" + s) <= self.limit:  # 拼上会超长就照常分开
                 out[-1] += "\n" + s
             else:
                 out.append(s)
-            last_list = isinstance(b, mk.ListBlock)
-            tight = quote or isinstance(b, mk.Heading) or (isinstance(b, mk.Para) and bool(_LEAD.match(b.text)))
+            tight = quote or isinstance(b, mk.Heading) or (
+                isinstance(b, mk.Para) and bool(_LEAD.match(b.text) or b.text.rstrip("* ").endswith(("：", ":"))))
         return out
 
     def render(self, text: str, title: str = "") -> list[str]:
         parts = self.blocks(text)
-        if title:  # 标题紧贴正文第一块
-            parts = [self.strong(title) + ("\n" + parts[0] if parts else ""), *parts[1:]]
+        if title:  # 标题管整条消息，和正文空一行；正文里的小标题照旧紧贴它下面的内容
+            parts = [self.strong(title), *parts]
         return pack(parts, self.limit)  # Telegram 按去掉标签后的字数算；这里连标签一起量，宁可短不超
 
 

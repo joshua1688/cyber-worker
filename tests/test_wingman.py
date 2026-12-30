@@ -17,6 +17,12 @@ T0 = datetime.datetime(2026, 12, 9, 20, 0)
 SPEC = MonitorSpec("wx/lin", "wx", "和小林聊天", "lin", {}, True, 30, False)
 
 
+def seen(*lines, new=1, first=False):
+    """画面上的聊天（谁, 说了什么），最后 new 句是这次新的。"""
+    pieces = [Piece("text", text, who) for who, text in lines]
+    return MonitorRun("t", True, first=first, new=[] if first else pieces[len(pieces) - new:], screen=pieces)
+
+
 class Clock:
     def __init__(self):
         self.t = T0
@@ -87,7 +93,7 @@ def test_a_coached_message_is_judged_then_drafted_with_that_aim():
         return Draft(True, "她在问你", "在家躺着，你呢")
     d = ReplyDrafter(lambda: Answers(WARM), lambda: Persona(), review.add, draft=draft,
                      coach=coach(b, lambda ev: None))
-    ids = d.handle(SPEC, MonitorRun("t", True, new=[Piece("text", "你周末一般干嘛呀", "对方")]))
+    ids = d.handle(SPEC, seen(("对方", "你周末一般干嘛呀")))
     m = meta_of(queue.get(ids[0]))
     assert (m["wingman"], m["stage"], m["move"], m["trend"], m["wait_min"]) == ("小林", 2, "问回去", 1, wingman.WAIT_DEFAULT)
     assert drafted[0].aim.startswith("这一条要做的：问回去")
@@ -108,7 +114,7 @@ class Assistant:
     def __init__(self):
         self.said, self.run = [], None
 
-    def start(self, text):
+    def start(self, text, review_item=0, shown=""):
         self.said.append(text)
         self.run = {"id": f"r{len(self.said)}", "status": "running"}
         return self.run["id"]
@@ -155,7 +161,7 @@ def test_a_held_opener_stays_hidden_until_it_is_due_and_she_has_not_written():
     r.release()
     assert (r.queue.get(later).status, r.queue.get(due).status) == ("held", "pending")
     r.drop_held("小林")                                    # 她先来找你了
-    assert r.queue.get(later).status == "rejected" and "她先来找你" in r.queue.get(later).result
+    assert r.queue.get(later).status == "rejected" and "对方先来找你" in r.queue.get(later).result
 
 
 def test_a_due_opener_is_dropped_once_coaching_her_stopped():
@@ -173,3 +179,58 @@ def test_holding_sets_when_to_show_it():
     m = wingman.meta(p, wingman.Assessment(1, "只回嗯", -1, wingman.HOLD, "先等等"))
     assert m["hold"] and m["show_at"] and m["wait_min"] == 0
     assert "show_at" not in wingman.meta(p, wingman.Assessment(2, "热", 1, "接住", "接住"))
+
+
+def coached_drafter(*answers):
+    b = book()
+    b.start("小林", app="手机上的 Soul", monitor="和小林的聊天")
+    queue = SqliteReviewQueue(connect(":memory:"))
+    review = Review(queue, lambda t: "r", lambda: None)
+    items = []
+
+    def draft(llm, persona, item, edits):
+        items.append(item)
+        return Draft(True, "她在问你", f"回「{item.said}」")
+    llm = Answers(*answers)
+    d = ReplyDrafter(lambda: llm, lambda: Persona(), review.add, draft=draft, program=lambda s: "手机上的 Soul",
+                     coach=coach(b, lambda ev: None, supersede=review.supersede))
+    return d, queue, items
+
+
+CHAT = MonitorSpec("soul/lin", "soul", "和小林的聊天", "lin", {}, True, 30, False)
+
+
+def test_several_messages_in_a_row_get_one_reply_with_the_earlier_chat_as_context():
+    d, queue, items = coached_drafter(WARM)
+    ids = d.handle(CHAT, seen(("对方", "在干嘛"), ("我", "刚忙完"), ("对方", "在工作呢"), ("对方", "被我抓到了"), new=2))
+    assert len(ids) == 1 and items[0].said == "在工作呢\n被我抓到了"
+    assert items[0].before == ("对方：在干嘛", "我：刚忙完")
+    item = queue.get(ids[0])
+    assert (item.to, item.app) == ("小林", "手机上的 Soul")
+    from cyber_worker.engine.review import instruction
+    assert instruction(item).startswith("打开手机上的 Soul，回复「小林」说的「在工作呢 被我抓到了」：")
+
+
+def test_a_line_left_unanswered_before_coaching_started_is_drafted_on_the_first_read():
+    d, _, items = coached_drafter(WARM)
+    assert d.handle(CHAT, seen(("我", "不知道"), ("对方", "哼，把人家忘了"), first=True))
+    assert items[0].said == "哼，把人家忘了"
+    d, _, items = coached_drafter()
+    assert d.handle(CHAT, seen(("对方", "在吗"), ("我", "在"), first=True)) == [] and items == []
+
+
+def test_a_stale_draft_goes_when_she_says_more_or_the_user_answers():
+    d, queue, _ = coached_drafter(WARM, WARM)
+    old = d.handle(CHAT, seen(("对方", "在吗")))[0]
+    new = d.handle(CHAT, seen(("对方", "在吗"), ("对方", "吃了没")))[0]
+    assert queue.get(old).status == "rejected" and queue.get(new).status == "pending"
+    d.handle(CHAT, seen(("对方", "在吗"), ("对方", "吃了没"), ("我", "吃了")))
+    assert queue.get(new).status == "rejected"
+
+
+def test_starting_again_drafts_the_same_unanswered_line_once_more():
+    d, _, _ = coached_drafter(WARM, WARM)
+    run = seen(("对方", "在吗"), first=True)
+    assert d.handle(CHAT, run) and not d.handle(CHAT, run)
+    d.forget(CHAT.key)
+    assert d.handle(CHAT, run)

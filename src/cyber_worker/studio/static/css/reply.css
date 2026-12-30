@@ -1,0 +1,12 @@
+/* 引用回复（assistant/reply.js）：消息上的菜单、输入框上方引着的那句 */
+.assist-msg-menu { position: absolute; z-index: 60; right: auto; width: max-content; min-width: 132px; }
+.assist-msg-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.assist-msg-menu button:hover { background: var(--hover); }
+.assist-msg-menu .icon { width: 16px; height: 16px; color: var(--text-3); }
+.assist-reply { display: flex; align-items: center; gap: 10px; padding: 0 0 8px 4px; }
+.assist-reply[hidden] { display: none; }
+.assist-reply > .icon { flex: none; width: 16px; height: 16px; color: var(--accent); }
+.assist-reply div { flex: 1; min-width: 0; padding-left: 10px; border-left: 2px solid var(--accent); line-height: 1.45; }
+.assist-reply b { display: block; color: var(--accent); font-size: 12px; font-weight: 600; }
+.assist-reply span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 12.500px; }
+.assist-you .assist-quote.still { cursor: pointer; }

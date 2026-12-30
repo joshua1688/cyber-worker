@@ -15,10 +15,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from cyber_worker.automation.media import captures
 from cyber_worker.config import delete_section, save_env, save_value
 from cyber_worker.engine.notify import Bot, Notifier
 from cyber_worker.engine.ports.notify import ASK, DONE, FAILED, KINDS, LIVE, RECORDING, REVIEW, Notice, NotifyError
-from cyber_worker.flow.media import captures
 from cyber_worker.infra.notify import platforms
 from cyber_worker.studio.routes.edit import studio
 
@@ -93,7 +93,7 @@ def _channel(st, bot_id: str, sec: dict):
     return ch
 
 
-SPLIT_CMD = ["-m", "cyber_worker.flow.media.split_video"]  # 大视频切段的子进程入口
+SPLIT_CMD = ["-m", "cyber_worker.automation.media.split_video"]  # 大视频切段的子进程入口
 SPLIT_TIMEOUT = 1800  # 切一个视频最多等多久（秒）
 
 

@@ -35,6 +35,7 @@
 .pv-bar.after { right: -5px; }
 .pv-grid.one .pv-ph { width: 200px; height: 150px; }
 .pv-ph img, .pv-ph video { width: 100%; height: 100%; border-radius: 6px; object-fit: cover; display: block; background: #000; }
+.pv-gone { width: 100%; height: 100%; box-sizing: border-box; border: 1px dashed var(--border-strong); display: grid; place-items: center; border-radius: 6px; color: var(--text-3); font-size: 12px; }
 .pv-play { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .55); color: #fff; pointer-events: none; }
 .pv-play .icon { width: 13px; height: 13px; }
 .pv-del { position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .6); color: #fff; cursor: pointer; opacity: 0; transition: opacity .15s; }

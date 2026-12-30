@@ -56,8 +56,8 @@ class DiscordBot(TwoWay):
         """按先后发：字、图（附件，一条最多 10 个）、视频（放得下当附件，放不下发封面 + 一句说明）、文件（附件）。
         into：状态消息的编号，第一段字改进它里面（第一样不是字就先删掉它）。"""
         body = notice.markdown + (f"\n\n{notice.link}" if notice.link else "")
-        if notice.buttons:
-            body += "\n\n" + DISCORD.buttons_text(notice.buttons)
+        if words := DISCORD.buttons_text(notice.buttons):
+            body += "\n\n" + words
         seq = sequence(notice, DISCORD, body)
         uploads = sum(len(w) for k, w in seq if k in ("videos", "files") and isinstance(w, (list, tuple)))
         if into and uploads and seq and seq[0][0] == "text":  # 先传，进度写在状态消息里；它最后换成回答的第一段

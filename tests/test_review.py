@@ -12,7 +12,7 @@ class Assistant:
         self.said, self.run = [], None
         self.busy = False
 
-    def start(self, text, one_off=False):
+    def start(self, text, one_off=False, review_item=0, shown="", post=None):
         if self.busy:
             raise RuntimeError("忙")
         self.said.append(text)
@@ -27,6 +27,24 @@ class Assistant:
 def review():
     a = Assistant()
     return Review(SqliteReviewQueue(connect(":memory:")), a.start, a.state), a
+
+
+def test_a_failed_item_can_be_sent_again():
+    r, a = review()
+    item_id = r.add(app="小红书", to="我", draft="正文", meta={"occasion": "post", "platform": "小红书", "title": "标题"})
+    with pytest.raises(ValueError):
+        r.resend(item_id)  # 还没发过
+    r.approve(item_id)
+    r.tick()
+    a.run["status"] = "failed"
+    r.tick()
+    assert r.queue.get(item_id).status == "failed"
+    r.resend(item_id)
+    r._ready.clear()  # 不等两次发送之间的间隔
+    r.tick()
+    got = r.queue.get(item_id)
+    assert got.status == "sending" and not got.result and len(a.said) == 2
+    assert "已经发出去了" in a.said[1] and "等" not in a.said[0] and "先问我" in a.said[1]  # 查重，发布前再问
 
 
 def test_an_approved_item_is_sent_with_the_users_words():
@@ -131,7 +149,7 @@ def test_posts_are_handed_over_as_one_off_tasks():
     post = r.add(app="微信", to="朋友圈", draft="今天去爬山了", meta={"occasion": "moments"})
     r.approve(post, "今天去爬山了")
     r.tick()
-    assert a.said and a.one_off  # 朋友圈每次内容不同：助手不存、不复用流程
+    assert a.said and a.one_off  # 朋友圈每次内容不同：助手不存、不复用工作流
     r, a = review()
     chat = r.add(app="微信", to="张三", draft="好的")
     r.approve(chat, "好的")

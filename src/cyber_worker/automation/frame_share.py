@@ -15,7 +15,7 @@ from multiprocessing import shared_memory
 
 import numpy as np
 
-from cyber_worker.flow.vision.change import Box, PixelChanges, overlaps
+from cyber_worker.automation.vision.change import Box, PixelChanges, overlaps
 
 HEAD = struct.Struct("<QdII")
 CHANGE = struct.Struct("<Q")      # 最新一条变化的编号

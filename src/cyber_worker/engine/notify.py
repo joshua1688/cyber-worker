@@ -3,16 +3,18 @@
 发送规则不变：从聊天软件派的活照样走助手的检查，模型自己写的、要发给别人的话照样先进审核。"""
 from __future__ import annotations
 
-import queue
 import re
 import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from cyber_worker.engine import choice, notify_login, quote_chain
 from cyber_worker.engine.markup import without_images
+from cyber_worker.engine.open_asks import ASIDE as ASIDE_ASK
+from cyber_worker.engine.open_asks import OpenAsks
+from cyber_worker.engine.outbox import Outbox
 from cyber_worker.engine.planner.checks import closed
 from cyber_worker.engine.ports.notify import (
     ASK,
@@ -25,16 +27,15 @@ from cyber_worker.engine.ports.notify import (
     Logged,
     MessageLog,
     Notice,
-    NotifyError,
     RateLimited,
 )
+from cyber_worker.engine.units import span_text
 from cyber_worker.engine.voice import bubbles
 from cyber_worker.engine.voice.humanize import STICKER_MARK, plain, without_mark
 
 REVIEW_CMD = re.compile(r"^\s*(不发|发)\s*#?(\d+)\s*$")
 UNDO_CMD = re.compile(r"^\s*撤销\s*#(\S+)\s*$")  # 「设置改了」卡片下面的「撤销」按钮（notice_cards.buttons_of）
 ATTACHED = "附图：截图编号 "  # 跟在用户那句话后面，助手用 see_image 看
-QUOTE_HEAD = re.compile(r"^（引用(助手|我自己)?(?:说)?的：「[\s\S]*?」）")  # 引用回复写在话前面的那段
 QUOTE_MAX = 300  # 引的那条最多带多少字
 COMMAND = re.compile(r"^\s*/(\w+)(?:@\w+)?\s*(.*)$", re.S)  # 聊天软件的斜杠命令（/start、群里是 /help@机器人名）
 LABEL_MAX = 30  # 按钮上的字
@@ -119,6 +120,19 @@ def _short_of(payload: dict) -> str:
     return _without_attached(str(payload.get("short") or "")).strip()
 
 
+_TOOK = "用时 "
+_TOOK_LINE = re.compile(rf"{_TOOK}[\d ]+(?:小时|分钟?|秒)[\d 分钟秒]*")
+
+
+def took_line(seconds: float) -> str:
+    """结果最后那行用时，和助手窗口里写法一样。"""
+    return _TOOK + span_text(seconds)
+
+
+def is_took_line(text: str) -> bool:
+    return _TOOK_LINE.fullmatch(text.strip()) is not None
+
+
 @dataclass
 class _Status:
     """派活的会话里那条状态消息。handle 由发送线程填（发出去才知道编号）。"""
@@ -161,6 +175,7 @@ class Notifier:
         # 要登录：局域网链接（帮手, 那件事, 要填哪几样, 网站）→ 网址；交账号密码给帮手；「回电脑前再弄」让问题多等一阵
         self.login_link, self.give_secrets, self.hold, self.secrets_in_chat = login_link, give_secrets, hold, secrets_in_chat
         self._login: notify_login.LoginAsk | None = None  # 最近一次要登录的提问（回序号、点按钮时对上）
+        self._asks = OpenAsks()  # 发出去的提问哪些还等着答
         self._flows: dict[tuple[str, str], notify_login.SecretFlow] = {}  # 会话 → 正在一样一样回账号密码
         self.undo = undo                  # 改动编号 → 回给用户的一句（撤销了 / 撤销不了的原因）
         self.sticker_file = sticker_file  # 表情包地址（页面取图用的）→ 本地图片；做不出来回 None
@@ -173,11 +188,9 @@ class Notifier:
         self._last_chat: tuple[str, str] | None = None  # 你最近在哪个会话里跟它说话：它主动说的、顺口问的、记忆更新发到这里
         self._talk_to: dict[str, tuple[str, str, str]] = {}  # run_id → (bot id, 会话, 你插的那句)：它回插话时回到这里
         self._status: dict[str, _Status] = {}  # run_id → 状态消息
-        self._busy = False  # 发送线程正在发一条（_drain）
         self._dots: threading.Thread | None = None  # 状态消息后面的点在跳（_dot_loop）
         self._lock = threading.Lock()
-        self._out: queue.Queue = queue.Queue()
-        threading.Thread(target=self._drain, daemon=True, name="notify-send").start()
+        self._out = Outbox(self._send, lambda bot_id: bot_id in self.bots, self._send_failed)
 
     # ---------- 渠道管理 ----------
     def put(self, bot: Bot) -> None:
@@ -210,9 +223,7 @@ class Notifier:
 
     def sending(self) -> bool:
         """还有消息在发 / 排着队（传视频可能要几分钟）：重启工作室前等它发完。"""
-        with self._out.mutex:  # 状态消息跳点那种小改动不算
-            waiting = any(not getattr(item[1], "dot", False) for item in self._out.queue)
-        return self._busy or waiting
+        return self._out.sending()
 
     # ---------- 推出去 ----------
     def publish(self, notice: Notice, only: str = "", skip: str = "", run_id: str = "") -> None:
@@ -220,28 +231,21 @@ class Notifier:
         with self._lock:
             bots = [b for b in self.bots.values() if (b.id == only if only else notice.kind in b.events and b.id != skip)]
         for b in bots:
-            self._out.put((b, notice, "", run_id))
+            self._out.put(b, notice, "", run_id)
 
-    def _drain(self) -> None:
-        while True:
-            bot, notice, target, run_id = self._out.get()
-            self._busy = not getattr(notice, "dot", False)
-            try:
-                if callable(notice):  # 状态消息：发 / 改 / 换成结果，和别的消息排在同一个队列里，先后不乱
-                    sent = notice()
-                elif target and hasattr(bot.channel, "reply"):
-                    sent = bot.channel.reply(target, notice)
-                else:
-                    sent = bot.channel.send(notice)
-                self._logged(bot, target or str(getattr(bot.channel, "target", "") or ""), sent, run_id)
-            except NotifyError as e:
-                if self.on_error is not None:
-                    self.on_error(bot.id, str(e))
-            except Exception as e:  # noqa: BLE001 —— 一个渠道出错不影响别的
-                if self.on_error is not None:
-                    self.on_error(bot.id, f"{type(e).__name__}: {e}")
-            finally:
-                self._busy = False
+    def _send(self, bot: Bot, notice: Notice | Callable[[], object], target: str, run_id: str) -> None:
+        """真的发一条（发送线程里跑，outbox）。"""
+        if callable(notice):  # 状态消息：发 / 改 / 换成结果，和别的消息排在同一个队列里，先后不乱
+            sent = notice()
+        elif target and hasattr(bot.channel, "reply"):
+            sent = bot.channel.reply(target, notice)
+        else:
+            sent = bot.channel.send(notice)  # type: ignore[func-returns-value]
+        self._logged(bot, target or str(getattr(bot.channel, "target", "") or ""), sent, run_id)
+
+    def _send_failed(self, bot_id: str, why: str) -> None:
+        if self.on_error is not None:
+            self.on_error(bot_id, why)
 
     def _logged(self, bot: Bot, target: str, sent: object, run_id: str) -> None:
         """发出去的记进消息账（渠道回 [(编号, 内容摘要)]；拿不到编号的渠道不记）。"""
@@ -253,7 +257,7 @@ class Notifier:
     def _reply(self, bot_id: str, target: str, said: Notice | str, run_id: str = "") -> None:
         bot = self.bots.get(bot_id)
         if bot is not None and said:
-            self._out.put((bot, said if isinstance(said, Notice) else Notice("reply", "", said), target, run_id))
+            self._out.put(bot, said if isinstance(said, Notice) else Notice("reply", "", said), target, run_id)
 
     def _sticker(self, stk: object) -> str:
         """这句配的表情包（页面用的 {src, alt}）→ 本地图片路径；没配、做不出来回空。"""
@@ -346,7 +350,7 @@ class Notifier:
             finally:
                 st.busy = False
         put.dot = True  # type: ignore[attr-defined]  # 只是改状态消息的字：重启前不用等它
-        self._out.put((bot, put, st.target, run_id))
+        self._out.put(bot, put, st.target, run_id)
 
     def _end_status(self, run_id: str, notice: Notice) -> bool:
         """做完了：状态消息换成结果。没有状态消息回 False（照常回复）。"""
@@ -362,7 +366,7 @@ class Notifier:
             if st.handle:
                 return bot.channel.finish_status(st.target, st.handle, notice)
             return bot.channel.reply(st.target, notice)
-        self._out.put((bot, put, st.target, run_id))
+        self._out.put(bot, put, st.target, run_id)
         return True
 
     @staticmethod
@@ -382,6 +386,14 @@ class Notifier:
             return job_lines(f"{head}：{step}", "", None, got.get("pct"), str(got.get("text") or ""))
         return f"{head}：{short}" if phase == "plan" and short else f"{head}…"
 
+    def origin_of(self, run_id: str) -> tuple[str, str] | None:
+        """这件事是从哪个机器人的哪个会话派来的；在助手窗口里说的是 None。"""
+        return self._origin.get(run_id)
+
+    def restore_origin(self, run_id: str, bot: str, chat: str) -> None:
+        """重启后接着做的事：结果照样发回派它来的那个会话。"""
+        self._origin[run_id] = (bot, chat)
+
     def event(self, kind: str, payload: dict) -> None:
         """助手的事件：ask（提问）、end（一件事结束）、working（确定要干活）、recording（一局录像）等。"""
         run_id = str(payload.get("run_id", ""))
@@ -392,6 +404,9 @@ class Notifier:
             if origin is None:
                 return
             if not self._editable(origin[0]):  # 改不了已发的消息：只说一句
+                bot = self.bots.get(origin[0])
+                if bot is not None and not getattr(bot.channel, "SAYS_START", True):
+                    return
                 said = short or _goal_of(payload) or _without_attached(str(payload.get("title", ""))).strip()
                 self._reply(*origin, f"开始做：{brief(said)}" if said else "开始做了。", run_id=run_id)
                 return
@@ -404,11 +419,15 @@ class Notifier:
         if kind == STATUS:
             if self._login is not None and self._login.run_id == run_id:  # 答过了、接着干活：不再按登录选项对
                 self._login = None
+            self._asks.close(run_id)
             st = self._status.get(run_id)
             if st is not None:
                 self._show_status(run_id, self._status_text(st, payload))
             return
         if kind == "end":
+            self._asks.close(run_id, ended=True)
+            if self._login is not None and self._login.run_id == run_id:
+                self._login = None
             # text：回答（Markdown）；body：回答 + 卡片转成的正文；images / videos：卡片里的图和视频（本地路径）
             answer = str(payload.get("text") or "")
             body = str(payload.get("body") or answer)
@@ -429,7 +448,7 @@ class Notifier:
                 status = payload["status"]
                 sec = payload.get("seconds")
                 title = ("做完了：" if status == DONE else "没做成：") + str(payload.get("title", ""))
-                took = f"\n\n用时 {sec} 秒" if sec and status == DONE else ""
+                took = f"\n\n{took_line(float(sec))}" if sec and status == DONE else ""
                 self.publish(Notice(status, title, (plain(answer) + took).strip(), body=(body + took).strip(), **media),
                              skip=origin[0] if origin else "", run_id=run_id)
             return
@@ -451,7 +470,7 @@ class Notifier:
                 return
             notice = away_notice(kind, payload, self._sticker(payload.get("sticker")))
             if notice is not None:
-                self._reply(*last, notice)
+                self._reply(*last, self._asks.stamp(notice, ASIDE_ASK, str(payload.get("text") or "")))
             return
         if kind == "qr":  # 扫码登录：换了新码 / 扫好了
             notice = self._qr_notice(payload)
@@ -471,6 +490,10 @@ class Notifier:
                 images, question = (path, *images), f"{question}\n\n{notify_login.QR_HOW}"
             notice = asked(question, options, list(payload.get("questions") or []), str(payload.get("title", "")),
                            lead, images, tuple(payload.get("videos") or ()))
+            if question.strip() or options or payload.get("questions"):
+                notice = self._asks.stamp(replace(notice, run_id=run_id), run_id, str(payload.get("text", "")))
+                if self._login is not None and notify_login.is_login(list(payload.get("options") or [])):
+                    self._login.ask = self._asks.last
             if origin is not None:
                 self._reply(origin[0], origin[1], notice, run_id=run_id)
             self.publish(notice, skip=origin[0] if origin else "", run_id=run_id)
@@ -508,7 +531,7 @@ class Notifier:
             self._secret_step(bot, bot_id, msg, flow)
             return True
         ask = self._login
-        if ask is None or msg.images:
+        if ask is None or msg.images or (msg.ask or self._asks.current() or ask.ask) != ask.ask:  # 答的是另一问
             return False
         i = choice.pick(msg.text, ask.options)
         if i is None:
@@ -558,13 +581,33 @@ class Notifier:
         self._login = None
         self._reply(bot_id, msg.target, notify_login.GOT_ALL)
 
-    def review_added(self, item_id: int, to: str, draft: str) -> None:
-        self.publish(Notice(REVIEW, f"待审核 #{item_id}：发给「{to}」",
+    def review_added(self, item_id: int, to: str, draft: str, auto_at: str = "", need: str = "") -> None:
+        """need：要用户自己拿主意的事（代聊的人约见面、要联系方式这些），写在标题上。
+        auto_at：开了自动发的，几点发（「16:59」）；不用确认，只留拦下的办法。"""
+        if auto_at:
+            self.publish(Notice(REVIEW, f"{auto_at} 自动发给「{to}」", f"{draft}\n回复「不发 {item_id}」拦下",
+                                body=f"{_quoted(draft)}\n\n回「不发 {item_id}」拦下",
+                                buttons=(Button("先别发", f"不发 {item_id}"),)))
+            return
+        self.publish(Notice(REVIEW, f"「{to}」要你拿主意：{need}" if need else f"待审核 #{item_id}：发给「{to}」",
                             f"{draft}\n回复「发 {item_id}」照这样发，「不发 {item_id}」就不发",
                             body=f"{_quoted(draft)}\n\n回「发 {item_id}」照这样发，「不发 {item_id}」就不发",
                             buttons=(Button("照这样发", f"发 {item_id}"), Button("不发", f"不发 {item_id}"))))
 
     # ---------- 回过来 ----------
+    def claim(self, bot_id: str, run_id: str, result: object, text: str) -> None:
+        """不经过 heard、在渠道自己的界面里说的话（手机 App 的聊天页）：这件事的提问、结果和回话也回到这个渠道。"""
+        self._last_chat = (bot_id, "")
+        if not run_id or result == "queued":
+            return
+        with self._lock:
+            if result is True:
+                self._talk_to[run_id] = (bot_id, "", text)
+                return
+            self._origin[run_id] = (bot_id, "")
+            while len(self._origin) > ORIGIN_KEEP:
+                self._origin.pop(next(iter(self._origin)))
+
     def heard(self, bot_id: str, msg: Inbound) -> None:
         bot = self.bots.get(bot_id)
         if bot is None:
@@ -572,6 +615,8 @@ class Notifier:
         if not bot.inbound:
             self._reply(bot_id, msg.target, "这个机器人现在只推送：在 设置 › 推送 里打开「回过来」，就能在这里派活")
             return
+        if (gone := self._asks.past(msg.text, msg.ask)) and (bot_id, msg.target) not in self._flows:
+            return self._reply(bot_id, msg.target, gone)
         if self._login_heard(bot, bot_id, msg):  # 要登录时回的话（选登录办法、一样一样回账号密码）：这里就处理了
             return
         cmd = None if msg.images else COMMAND.match(msg.text)
@@ -599,7 +644,9 @@ class Notifier:
             text = quoted_head(msg.quote, msg.quote_by) + quote_chain.prelude(found, msg.chain, self.recall) + text
         self._heard_log(bot_id, msg)
         self.came_from(text, bot.source or bot.name)
-        self._last_chat = (bot_id, msg.target)
+        self._last_chat, chat_ask = (bot_id, msg.target), f"{bot_id}|{msg.target}"
+        self._asks.close(chat_ask)  # 总管在这里反问过的：这句就是回答，或者说了别的
+        self._asks.last = ""
         try:
             run_id, result = self.say(text)
         except Exception as e:  # noqa: BLE001 —— 助手没接上
@@ -611,7 +658,8 @@ class Notifier:
             got = got if isinstance(got, tuple) else (got,)  # (话, 选项, 表情包)，后两样可以没有
             text, options, stk = got[0], (got[1] if len(got) > 1 else []), (got[2] if len(got) > 2 else None)
             if options:
-                return self._reply(bot_id, msg.target, asked(without_mark(text), options), run_id=str(run_id or ""))
+                question = self._asks.stamp(asked(without_mark(text), options), chat_ask, without_mark(text))
+                return self._reply(bot_id, msg.target, question, run_id=str(run_id or ""))
             sticker = self._sticker(stk)
             parts = tuple(bubbles.for_chat_app(text, sticker=bool(sticker)))
             return self._reply(bot_id, msg.target, Notice("reply", "", plain(without_mark(text)),
@@ -659,7 +707,7 @@ def split_answer(answer: str, body: str, sticker: bool = False) -> tuple[tuple[s
 
 def _without_attached(text: str) -> str:
     """去掉跟在话后面的「（附图：截图编号 …）」和写在前面的引用、前情。"""
-    text = quote_chain.PRELUDE.sub("", QUOTE_HEAD.sub("", text))
+    text = quote_chain.without_quote(text)
     at = text.find("（" + ATTACHED)
     return text[:at] if at >= 0 else text
 
@@ -691,6 +739,23 @@ def asked(question: str, options: list[dict], questions: list[dict] | None = Non
                   body="\n\n".join((lead, got.markdown)), images=images, videos=videos, buttons=got.buttons)
 
 
+YES_NO = ("好", "不用")
+_WH = re.compile(r"什么|哪|谁|几|多少|怎么|为什么|还是|要的")  # 不是答「好 / 不用」的
+_LEAVE = re.compile(r"要.*吗|([^是])不\1.*|.*(?:帮你|我来|我去|我就).+|.*(?:可以|行|好)吗|.*一下"
+                    r"|(?:继续|同意|点|删|发|装|下载|打开|换|关|试)[^，,]{0,6}吗")
+
+
+def asks_leave(question: str) -> bool:
+    """最后一句是不是在问「要不要我这么做」（「要我帮你点同意吗？」「点不点？」）：答一个「好」或「不用」就行。"""
+    text = question.strip()
+    if not text.endswith(("？", "?")):
+        return False
+    last = re.split(r"[。！!？?；;\n]", text.rstrip("？? "))[-1].strip()
+    if _WH.search(last):
+        return False
+    return any(_LEAVE.fullmatch(x) for x in (last, re.split(r"[，,]", last)[-1].strip()))
+
+
 def _asked(question: str, options: list[dict], questions: list[dict] | None, doing: str) -> Notice:
     tail = f"在做：{doing}" if doing else ""
     if questions:
@@ -699,7 +764,8 @@ def _asked(question: str, options: list[dict], questions: list[dict] | None, doi
                       body="\n\n".join(x for x in (text.replace("\n", "  \n"), tail) if x))
     if not options:
         return Notice(ASK, "助手问你", "\n".join(x for x in (question, tail, "直接回复这条消息就是回答") if x),
-                      body="\n\n".join(x for x in (question, tail, "直接回复就是回答") if x))
+                      body="\n\n".join(x for x in (question, tail, "直接回复就是回答") if x),
+                      buttons=tuple(Button(x, x, quick=True) for x in YES_NO) if asks_leave(question) else ())
     rec = choice.recommends(options)
     lines = [f"{i}. **{o['title']}**" + ("（推荐）" if i - 1 == rec else "") + (f"：{o['detail']}" if o.get("detail") else "")
              for i, o in enumerate(options, 1)]

@@ -8,7 +8,8 @@ import urllib.request
 from collections.abc import Callable
 from contextlib import suppress
 
-from cyber_worker.engine.ports.notify import NotifyError, RateLimited
+from cyber_worker.engine.ports.notify import NotifyError, RateLimited, Unreached
+from cyber_worker.engine.units import file_size
 
 TIMEOUT = 10
 UA = "cyber-worker"
@@ -51,7 +52,9 @@ def call(method: str, url: str, body: dict | None = None, headers: dict | None =
         if e.code == 429:
             raise RateLimited("平台嫌发得太勤，过一会儿再发", retry_after_of(detail, e.headers)) from e
         raise NotifyError(f"平台返回错误 {e.code}：{detail}") from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except urllib.error.URLError as e:  # 请求没送出去
+        raise Unreached("连不上这个平台：检查网络") from e
+    except (TimeoutError, OSError) as e:  # 送出去了、没等到回话：可能已经收下了，不自动重发
         raise NotifyError("连不上这个平台：检查网络") from e
     if not raw:
         return {}
@@ -103,8 +106,12 @@ def multipart(url: str, fields: dict[str, str], files: list[tuple[str, str, byte
             raw = r.read()
     except urllib.error.HTTPError as e:
         detail = e.read()[:300].decode("utf-8", "replace")
+        if e.code == 429:
+            raise RateLimited("平台嫌发得太勤，过一会儿再发", retry_after_of(detail, e.headers)) from e
         raise NotifyError(f"没传上去（{e.code}）：{detail}") from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except urllib.error.URLError as e:
+        raise Unreached("没传上去：网络断了，或者连不上这个平台") from e
+    except (TimeoutError, OSError) as e:
         raise NotifyError(f"没传上去：网络断了或太慢（{type(e).__name__}）") from e
     try:
         return json.loads(raw) if raw else {}
@@ -176,10 +183,10 @@ def too_big(path: str, limit: int, where: str) -> str:
     if not limit:
         return f"{what}「{name}」{where}发不了，在电脑上的助手里看"
     try:
-        mb = p.stat().st_size / (1 << 20)
+        size = p.stat().st_size
     except OSError:
         return f"{what}「{name}」没找到"
-    return f"{what}「{name}」有 {mb:.0f} MB，超过{where}的 {limit >> 20} MB，在电脑上的助手里看"
+    return f"{what}「{name}」有 {file_size(size)}，超过{where}的 {file_size(limit)}，在电脑上的助手里看"
 
 
 RETRY_NOTE = "回「重发」再试一次"

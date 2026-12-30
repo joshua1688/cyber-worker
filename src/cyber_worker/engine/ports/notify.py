@@ -17,6 +17,8 @@ class Button:
     label: str
     reply: str
     url: str = ""
+    ask: str = ""  # 属于哪一问（open_asks）：渠道点按钮时能带数据的，原样带回来
+    quick: bool = False  # 只是省得打字（「好」「不用」）：画不了按钮的渠道不提它
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Notice:
     # 回答拆成的几条消息（Markdown，engine/voice/bubbles）：像真人连着发几条，一条一个气泡，先发这些、再发 body
     bubbles: tuple[str, ...] = ()
     sticker: str = ""  # 表情包（本地图片路径）：发在 bubbles 里 STICKER_MARK 那条的位置，不套气泡
+    run_id: str = ""   # 提问（ask）属于哪件事：答过了，能收回通知的渠道（手机 App）就收掉
 
     @property
     def markdown(self) -> str:
@@ -64,6 +67,7 @@ class Inbound:
     msg_id: str = ""     # 这条消息在平台上的编号（记进消息账，以后被引用时认得出）
     reply_to: str = ""   # 引用的那条的编号：顺着消息账往上找到源头
     chain: tuple[tuple[str, str], ...] = ()  # 平台自己给的更早几层（谁的, 说了什么），从最早的起；消息账里没有时用
+    ask: str = ""        # 点的是哪一问的按钮（Button.ask）；自己打的字是空的
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,12 @@ class MessageLog(Protocol):
 
 class NotifyError(Exception):
     """推送失败；消息是给用户看的一句话（怎么修）。"""
+
+    partial = False  # 这条消息已经发出去了一部分：不能整条重发
+
+
+class Unreached(NotifyError):
+    """没连上平台，肯定没送到：可以放心再发。"""
 
 
 class RateLimited(NotifyError):

@@ -1,0 +1,62 @@
+/* 导出聊天截图：在聊天里勾；画好的截图卡片；画长图的页面 */
+.assist-win.ex-pick :is(.assist-head, .assist-foot, .assist-menu, .wk-strip) { display: none; }
+.assist-win.assist-win.ex-pick .assist-body { position: relative; padding-left: 44px; }  /* 手机页面有自己的边距，这里要盖过它 */
+.ex-head { flex: none; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); font-size: 15px; }
+.ex-head small { flex: 1; color: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ex-head button { height: 32px; padding: 0 9px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 13.5px; cursor: pointer; }
+.ex-head button:hover { background: var(--hover); color: var(--text); }
+.ex-tick { position: absolute; left: 12px; width: 20px; height: 20px; padding: 0; box-sizing: border-box; border: 1.5px solid var(--text-3); border-radius: 50%; background: none;
+  color: transparent; display: grid; place-items: center; cursor: pointer; }
+.ex-tick::after { content: ""; position: absolute; inset: -8px; }  /* 手指点得准 */
+.ex-tick .icon { width: 12px; height: 12px; stroke-width: 3; }
+.ex-tick.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.ex-pick .assist-body > * { cursor: pointer; transition: opacity .15s; }
+.ex-pick .assist-body > .ex-off { opacity: .34; }
+.ex-foot { position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.ex-foot .btn { height: 36px; margin-left: auto; padding: 0 20px; justify-content: center; border-radius: 18px; white-space: nowrap; }
+.ex-act { height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--text-2); font: inherit; font-size: 13.5px; white-space: nowrap; cursor: pointer; }
+.ex-act:hover { background: var(--hover); color: var(--text); }
+.ex-box { width: 18px; height: 18px; box-sizing: border-box; display: grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: 50%; }
+.ex-act .ex-box .icon { width: 11px; height: 11px; color: inherit; stroke-width: 3; }
+[aria-checked="true"] > .ex-box { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+[aria-checked="mixed"] > .ex-box { border-color: var(--accent); }
+[aria-checked="mixed"] > .ex-box::after { content: ""; width: 8px; height: 2px; border-radius: 2px; background: var(--accent); }
+
+/* 按日期选：快捷几项一排，月历从它上面弹出 */
+.ex-chips { position: relative; flex: none; display: flex; gap: 6px; padding: 10px 12px 0; border-top: 1px solid var(--border); }
+.ex-chips + .ex-foot { border-top: 0; }
+.ex-chips > button { flex: 1 1 auto; height: 32px; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.ex-chips > button b { font-weight: inherit; }
+.ex-chips > button .icon { width: 14px; height: 14px; }
+.ex-chips > button:hover:not(:disabled) { background: var(--hover); }
+.ex-chips > button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ex-chips > button:disabled { opacity: .45; cursor: default; }
+.ex-pop { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 3; padding: 12px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.ex-pop .cal-day { height: 34px; }
+.ex-pop .cal-day.in { border-radius: 0; background: var(--accent-soft); color: var(--text); opacity: 1; }
+.ex-pop .cal-day.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); opacity: 1; }
+.ex-pop .cal-day.on i { background: var(--accent-fg); }
+
+/* 聊天里的截图卡片 */
+.assist-shot { flex: none; align-self: stretch; box-sizing: border-box; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); overflow: hidden; }
+.assist-shot h5 { margin: 0; display: flex; align-items: center; gap: 6px; padding: 9px 10px 9px 12px; font-size: 13px; }
+.assist-shot h5 .icon { width: 14px; height: 14px; }
+.assist-shot h5 small { flex: 1; color: var(--text-3); font-size: 12px; font-weight: 400; }
+.assist-shot h5 button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.assist-shot .pic { display: block; width: 100%; height: 200px; padding: 0; border: 0; overflow: hidden; background: var(--surface); cursor: zoom-in; }
+body.phone .assist-shot .pic { height: 300px; }
+.assist-shot .pic img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.assist-shot .acts { display: flex; border-top: 1px solid var(--border); }
+.assist-shot .acts button { flex: 1; height: 42px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.assist-shot .acts button + button { border-left: 1px solid var(--border); }
+.assist-shot .acts button:hover { background: var(--hover); }
+.assist-shot .acts .icon { width: 14px; height: 14px; }
+
+/* 分享窗口里发给人、发到群：填发给谁 */
+.share-copy .share-to { font-size: 14.5px; font-weight: 600; }
+
+/* 画长图的页面：窗口多高就画多高 */
+body.chat-shot { margin: 0; background: var(--surface); }
+body.chat-shot .assist-win { position: absolute; inset: 0 auto auto 0; width: 384px; height: auto; border: 0; border-radius: 0; box-shadow: none; animation: none; }
+body.chat-shot .assist-body { flex: none; overflow: visible; }
+body.chat-shot * { animation: none !important; transition: none !important; }

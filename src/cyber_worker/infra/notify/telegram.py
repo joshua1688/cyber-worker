@@ -7,7 +7,7 @@ import html
 import json
 from contextlib import suppress
 
-from cyber_worker.engine.ports.notify import Button, Notice, NotifyError, RateLimited
+from cyber_worker.engine.ports.notify import Button, Notice, NotifyError, RateLimited, Unreached
 
 from . import video_meta
 from .base import TwoWay, Uploading, uploads_first
@@ -21,7 +21,9 @@ POLL = 25           # 长轮询超时（秒）
 GROUP = 10          # 一组相册最多几张（sendMediaGroup 上限）
 CAPTION_MAX = 1024  # 图片说明最多几个字（Bot API 上限，去掉标签后算）
 PHOTO_MAX = 10 << 20  # sendPhoto 单张上限 10 MB
+PHOTO_SIDES, PHOTO_RATIO = 10_000, 20  # sendPhoto：长宽之和、长宽比的上限
 VIDEO_MAX = 50 << 20  # 机器人上传文件上限 50 MB
+ASK_SEP = "|"        # callback_data = 哪一问的编号 | 回的话
 DATA_MAX = 64       # callback_data 上限（字节）
 DONE_MARK = "·"     # 点过的按钮换成一个不响应的「✓ 选了…」
 
@@ -103,7 +105,14 @@ class TelegramBot(TwoWay):
                 if (nxt and nxt[0] == "text" and len(_strip_tags(str(nxt[1]))) <= CAPTION_MAX
                         and not (i + 1 == last and notice.buttons)):  # 图后面紧跟的短字：当图片说明，和图合成一条
                     caption, skip = str(nxt[1]), i + 1
-                self._photos(target, list(what), caption)  # type: ignore[call-overload]
+                try:
+                    self._photos(target, list(what), caption)  # type: ignore[call-overload]
+                except (Unreached, RateLimited):
+                    raise
+                except NotifyError as e:  # 图没发成：配的字照发，后面的也不受影响
+                    failed.append(str(e))
+                    if caption:
+                        self._text(target, caption)
             elif kind == "videos":
                 failed += each(self._split(what, VIDEO_MAX, up), lambda v: self._video(target, v), up)
             else:
@@ -119,10 +128,13 @@ class TelegramBot(TwoWay):
         """发一段字；edit：改进这条已发的消息（改不了就照常发一条新的）。"""
         msg: dict = {"chat_id": target, "text": chunk, "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
         if buttons:
-            msg["reply_markup"] = {"inline_keyboard": [[self._button(b)] for b in buttons]}
+            rows = [buttons] if all(b.quick for b in buttons) else [(b,) for b in buttons]  # 「好」「不用」并排，选项一行一个
+            msg["reply_markup"] = {"inline_keyboard": [[self._button(b) for b in row] for row in rows]}
         if edit:
             try:
                 return self._edit_or_plain("editMessageText", {**msg, "message_id": int(edit)}, chunk)
+            except (Unreached, RateLimited):  # 过一会儿还能改：不另发一条，留下一条停在「思考中」的
+                raise
             except (NotifyError, ValueError):
                 pass
         try:
@@ -131,12 +143,14 @@ class TelegramBot(TwoWay):
             if not any(b.url for b in buttons):
                 raise
             # 不收这个链接（有的版本不认局域网地址）：换成普通按钮，点了再把链接发成文字
-            msg["reply_markup"] = {"inline_keyboard": [[self._button(Button(b.label, b.reply))] for b in buttons]}
+            msg["reply_markup"] = {"inline_keyboard": [[self._button(Button(b.label, b.reply, ask=b.ask))] for b in buttons]}
             self._edit_or_plain("sendMessage", msg, chunk)
 
     def _edit_or_plain(self, method: str, msg: dict, chunk: str) -> None:
         try:
             r = self._api(method, msg)
+        except (Unreached, RateLimited):  # 不是排版的事：原样等着再发
+            raise
         except NotifyError:  # 排版没被认（少见的标记组合）：退回纯文字再发一次
             msg.pop("parse_mode")
             msg["text"] = _strip_tags(chunk)
@@ -189,15 +203,18 @@ class TelegramBot(TwoWay):
         if b.url:  # 链接按钮：点了直接打开（手机上输密码的局域网链接）
             return {"text": b.label, "url": b.url}
         data = b.reply
-        if len(data.encode()) > DATA_MAX:
+        if len(data.encode()) + len(b.ask) + 1 > DATA_MAX or ASK_SEP in data:
             key = f"r{len(self._long)}"
             self._long[key] = b.reply
             data = key
-        return {"text": b.label, "callback_data": data}
+        return {"text": b.label, "callback_data": f"{b.ask}{ASK_SEP}{data}" if b.ask else data}
 
     def _photos(self, target: str, paths: list[str], caption: str = "") -> None:
         """一张发单图，多张发相册（每组 GROUP 张）；caption 挂在最后一组下面。"""
-        pics = [p for p in (read_image(x, PHOTO_MAX) for x in paths) if p]
+        whole = [x for x in paths if not as_photo(x)]  # 太长、太大的（长截图）：当文件原样发，不压缩，点开能放大看
+        pics = [p for p in (read_image(x, PHOTO_MAX) for x in paths if x not in whole) if p]
+        for x in whole:
+            self._document(target, x)
         if not pics:
             if caption:
                 self._text(target, caption)
@@ -303,7 +320,8 @@ class TelegramBot(TwoWay):
             pass
         if data == DONE_MARK or (self.target and chat != self.target):
             return
-        reply = self._long.get(data, data)
+        ask, _, said = data.rpartition(ASK_SEP)
+        reply = self._long.get(said, said)
         label = next((b.get("text", "") for row in (msg.get("reply_markup") or {}).get("inline_keyboard", [])
                       for b in row if b.get("callback_data") == data), reply)
         try:
@@ -311,7 +329,22 @@ class TelegramBot(TwoWay):
                 "inline_keyboard": [[{"text": f"✓ {label}", "callback_data": DONE_MARK}]]}})
         except NotifyError:
             pass
-        self._heard(reply, chat)
+        self._heard(reply, chat, ask=ask)
+
+
+def as_photo(path: str) -> bool:
+    """这张图 Telegram 收不收（sendPhoto：10 MB 以内、长宽加起来不超过 10000、长宽比不超过 20）。读不了的照旧当图发。"""
+    from pathlib import Path
+
+    from PIL import Image
+    try:
+        if Path(path).stat().st_size > PHOTO_MAX:
+            return False
+        with Image.open(path) as im:
+            w, h = im.size
+    except (OSError, ValueError):
+        return True
+    return w + h <= PHOTO_SIDES and max(w, h) <= PHOTO_RATIO * min(w, h)
 
 
 def _strip_tags(text: str) -> str:

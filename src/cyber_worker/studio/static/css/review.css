@@ -59,9 +59,24 @@
 .rv-judge.hold { border-style: dashed; background: none; }
 .rv-wm { flex: 1; min-height: 0; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .rv-wm:has(> .rv-empty:only-child) { display: flex; }
-.rv-person { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 13px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
-.rv-person.off > :not(.btn) { opacity: .55; }
+.rv-person { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 13px 16px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 20px; }  /* 行高取整数：普通倍率的屏上不落在半个像素，字和开关才对得齐 */
+.rv-person.off > :not(.rv-person-acts) { opacity: .55; }
+.rv-person-acts { display: flex; align-items: center; gap: 16px; height: 28px; }
+.rv-auto { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 13px; line-height: 22px; color: var(--text-2); white-space: nowrap; cursor: pointer; }
 .rv-person .rv-avatar { width: 34px; height: 34px; font-size: 14px; }
 .rv-person b { font-weight: 600; }
-.rv-person small { color: var(--text-3); font-size: 12px; margin-left: 6px; }
+.rv-person small { color: var(--text-3); font-size: 12px; margin-left: 6px; line-height: 1; }
 .rv-person .rv-stage { margin-top: 6px; }
+/* 聊完一段的小结 */
+.rv-recap { grid-column: 2 / -1; display: grid; gap: 8px; color: var(--text-2); }
+.rv-recap-line { display: grid; grid-template-columns: 86px 1fr auto; gap: 12px; }
+.rv-recap time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.rv-recap span { overflow-wrap: anywhere; }
+.rv-more { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0; border: 0; background: none; color: var(--text-3); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.rv-more:hover { color: var(--text); }
+.rv-more .icon { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform .12s; }
+.rv-more[aria-expanded="true"] .icon { transform: none; }
+.rv-owe { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 13%, transparent); color: var(--text); }
+.rv-owe b { color: var(--orange); font-size: 12px; white-space: nowrap; }
+.rv-about { padding: 9px 12px; border-radius: 10px; background: var(--surface-2); }
+.rv-about b { margin-right: 10px; color: var(--text); }

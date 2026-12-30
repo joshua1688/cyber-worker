@@ -36,6 +36,7 @@ class LoginAsk:
     kinds: list[str]
     site: str
     options: list[dict]  # 换过的选项：带 hold / phone / chat 标记
+    ask: str = ""  # 这一问的编号（open_asks）
 
 
 @dataclass
