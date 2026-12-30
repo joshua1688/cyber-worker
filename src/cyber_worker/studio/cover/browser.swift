@@ -399,9 +399,27 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
   func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo,
                completionHandler: @escaping () -> Void) { completionHandler() }
 
+  // 网页上点了「上传」：系统的选文件窗口（助手用 choose_file 选，你接手时自己选）
+  func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo,
+               completionHandler: @escaping ([URL]?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = p.allowsMultipleSelection
+    panel.canChooseDirectories = p.allowsDirectories
+    panel.canChooseFiles = true
+    panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+  }
+
   // ---------- 快捷键（和 Chrome 一样） ----------
+  var lastShortcut: TimeInterval = 0
+
+  func edit(_ action: Selector, _ e: NSEvent) -> NSEvent? {
+    window.firstResponder?.tryToPerform(action, with: nil) == true ? nil : e
+  }
+
   func shortcut(_ e: NSEvent) -> NSEvent? {
     guard e.modifierFlags.contains(.command) else { return e }
+    if e.timestamp == lastShortcut { return nil }  // 后台时同一下按键会被送来两遍：只做一次（不然粘贴会贴两份）
+    lastShortcut = e.timestamp
     switch e.charactersIgnoringModifiers {
     case "l": chrome.evaluateJavaScript("CW.focusAddress()", completionHandler: nil); window.makeFirstResponder(chrome); return nil
     case "t": newTab(nil); window.makeFirstResponder(chrome); chrome.evaluateJavaScript("CW.focusAddress()", completionHandler: nil); return nil
@@ -409,6 +427,13 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     case "[": active?.web.goBack(); return nil
     case "]": active?.web.goForward(); return nil
     case "r": active?.web.reload(); return nil
+    // 没有菜单栏的程序不会自己认编辑快捷键：直接交给正有焦点的网页 / 地址栏
+    case "v": return edit(#selector(NSText.paste(_:)), e)
+    case "c": return edit(#selector(NSText.copy(_:)), e)
+    case "x": return edit(#selector(NSText.cut(_:)), e)
+    case "a": return edit(#selector(NSText.selectAll(_:)), e)
+    case "z": return edit(Selector(("undo:")), e)
+    case "Z": return edit(Selector(("redo:")), e)
     default: return e
     }
   }

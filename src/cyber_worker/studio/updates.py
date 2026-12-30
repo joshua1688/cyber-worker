@@ -90,7 +90,7 @@ def install(release: dict, downloads: Path, done) -> None:
     """后台把安装包下到 downloads 再打开它；做完调 done(一句话)。没有这台电脑能用的包就打开发布页。"""
     url = release.get("asset") or ""
     if not url:
-        _open(release.get("page") or f"https://github.com/{REPO}/releases")
+        open_page(release.get("page") or f"https://github.com/{REPO}/releases")
         done("没有这台电脑能直接装的包，打开了发布页")
         return
 
@@ -107,27 +107,14 @@ def install(release: dict, downloads: Path, done) -> None:
             part.unlink(missing_ok=True)
             done("新版本没下下来，过会儿再试")
             return
-        _open(str(target))
+        open_page(str(target))
         done(f"新版本下好了，装好后重启就是 {release.get('version')}")
 
     threading.Thread(target=work, name="update-install", daemon=True).start()
 
 
-def _open(what: str) -> None:
+def open_page(what: str) -> None:
     if sys.platform == "win32":
         os.startfile(what)  # type: ignore[attr-defined]
     else:
         subprocess.Popen(["open", what])
-
-
-def check_later(st, current: str, publish) -> None:
-    """studio 启动后在后台查一次（设置里关了自动检查就不查）；查到了推给页面，查不到不出声。"""
-    def work() -> None:
-        try:
-            found = latest(current)
-        except UpdateUnavailable:
-            return
-        if found is not None:
-            st.update = found.as_dict()
-            publish(st)
-    threading.Thread(target=work, name="update-check", daemon=True).start()

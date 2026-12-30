@@ -8,6 +8,8 @@ PACK_MARK（版本 + 校验值），版本对得上就不再下。打包、上�
 from __future__ import annotations
 
 import json
+import logging
+import os
 import shutil
 import threading
 import time
@@ -18,6 +20,7 @@ from pathlib import Path
 
 from cyber_worker.infra import fetch
 
+log = logging.getLogger(__name__)
 REPO = "joshua1688/cyber-worker"
 TAG = "resources"  # 发布页上放资源包的标签（标成 prerelease，不会被检查更新当成新版本）
 BASE = f"https://github.com/{REPO}/releases/download/{TAG}/"
@@ -194,6 +197,43 @@ class Packs:
 
     def used(self) -> int:
         return sum(self.size(k) for k in PACKS if self.ready(k))
+
+
+BUNDLED_ENV = "CW_BUNDLED"  # 安装包里带着的资源在哪（desktop.swift 启动工作室时给），里面的摆法和 user_data 一样
+BUNDLED = ("stickers", "models/bge")  # 表情包图片、按意思挑图的模型
+BUNDLED_MARK = "bundled.json"  # 哪几样放过了：用户在设置里删掉的，重启后不再放回来
+
+
+def install_bundled(user_data: Path, source: str | None = None) -> list[str]:
+    """第一次打开安装包里的应用：带着的资源放进 user_data，装好就能用，不用再下。返回这次放了哪几样。"""
+    source = source or os.environ.get(BUNDLED_ENV)
+    if not source:
+        return []
+    mark = user_data / BUNDLED_MARK
+    try:
+        done = list(json.loads(mark.read_text("utf-8")))
+    except (OSError, ValueError):
+        done = []
+    placed = []
+    for name in BUNDLED:
+        src, dest = Path(source) / name, user_data / name
+        if name in done or not src.is_dir():
+            continue
+        if not dest.exists():
+            part = dest.with_name(dest.name + ".part")  # 放到一半被关掉：下次重来，不留半份
+            try:
+                shutil.rmtree(part, ignore_errors=True)
+                shutil.copytree(src, part)
+                part.rename(dest)
+            except OSError as e:  # 磁盘满了之类：照常启动，用到时再下
+                log.warning("bundled %s not placed: %s", name, e)
+                shutil.rmtree(part, ignore_errors=True)
+                continue
+            placed.append(name)
+        done.append(name)
+    user_data.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps(done), "utf-8")
+    return placed
 
 
 def merge(a: dict, b: dict) -> dict:

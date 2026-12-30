@@ -1,0 +1,24 @@
+<!doctype html>
+<!--
+桌面应用的界面：小窗口（主页 / 权限 / 通用 / 关于、第一次开权限）和菜单栏小卡片（?view=card）。
+各平台共用这一份，外壳（macOS desktop.swift）只管系统的事：窗口、菜单栏、权限、启动和停掉工作室、通知。
+
+界面 → 外壳：post({op, ...})
+  ready                 界面加载好了（外壳随后发一次 state）
+  grant {which}         去开启一项权限：ax 辅助功能 / screen 屏幕录制 / input 输入监控 / notify 通知
+  begin                 权限都开好了，点「开始」
+  open {path}           在浏览器里打开工作台的某一页（空 = 主页）
+  run {id, args}        执行一条命令（/api/commands/run）
+  stop                  停掉助手正在做的事
+  set {key, value}      改一个设置
+  retry                 后台没起来，再试一次
+  page {tab}            打开小窗口的某一页（卡片上的「设置」）
+  quit / drag / size {height}（卡片多高）
+外壳 → 界面：CW.state({perms: {ax, screen, input, notify}, started, phase, error, data, tab})
+  phase：off 还没启动 / starting / up / failed / gone（终端里启动的那个停了）/ closing；data：/api/desktop 的回答
+            CW.toast("一句话", "error" / "info" / "")、CW.show("tab")、CW.settled(key)（一个操作有结果了；key = 没改成的开关）
+-->
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>赛博打工人</title><link rel="stylesheet" href="app.css"></head>
+<body><div id="app"></div><div id="ask"></div><div class="toast" id="toast" role="status"></div><script src="app.js"></script></body>
+</html>

@@ -6,6 +6,7 @@
 // 先写一行 JSON {"rate": 采样率}，之后每段声音一个包：
 //   8 字节 double 小端（第一个采样的时刻，秒，和 Python 的 time.monotonic 同一个钟）
 //   4 字节 uint32 小端（帧数 n），然后 n × 2 个 int16 小端（立体声交错）。
+// 第四个参数写 muted：只录不放，录的时候这些程序不从喇叭出声（听语音消息），名单也看得更勤，开头不漏。
 // 父进程走了就退出。出错写一行 JSON {"error": …} 进管道、退出码非 0。
 import AudioToolbox
 import CoreAudio
@@ -15,6 +16,7 @@ let args = CommandLine.arguments
 guard args.count >= 4, let parent = pid_t(args[3]),
       let out = FileHandle(forWritingAtPath: args[2]) else { exit(2) }
 let listPath = args[1]
+let muted = args.count > 4 && args[4] == "muted"
 
 func fail(_ text: String) -> Never {
     out.write("{\"error\": \"\(text)\"}\n".data(using: .utf8)!)
@@ -59,7 +61,7 @@ var size = UInt32(0)
 var current = matching(owners())
 let tap = CATapDescription(stereoMixdownOfProcesses: current)
 tap.uuid = UUID()
-tap.muteBehavior = .unmuted  // 只是旁听：你照常听得到
+tap.muteBehavior = muted ? .mutedWhenTapped : .unmuted  // 平时只是旁听：你照常听得到
 tap.isPrivate = true
 var tapID = AudioObjectID(kAudioObjectUnknown)
 if AudioHardwareCreateProcessTap(tap, &tapID) != noErr { fail("建不了声音旁听（可能没有录音权限）") }
@@ -123,7 +125,7 @@ if status != noErr || AudioDeviceStart(aggregate, procID) != noErr { fail("开�
 DispatchQueue.global().async {  // 跟着名单走；父进程走了、或那边停了（管道文件删掉了）：收拾好退出
     var described = global(kAudioTapPropertyDescription)
     while kill(parent, 0) == 0 && access(args[2], F_OK) == 0 {  // 没声音时一直不写，靠写失败发现不了那边停了
-        usleep(500_000)
+        usleep(muted ? 30_000 : 500_000)
         let now = matching(owners())
         if now == current { continue }
         current = now

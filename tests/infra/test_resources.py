@@ -65,3 +65,30 @@ def test_status_never_waits_for_the_network(tmp_path):
     while p.status(["stickers"])["size"] != 9 and time.time() < end:
         time.sleep(0.02)
     assert p.status(["stickers"])["size"] == 9
+
+
+def _bundled(tmp_path):
+    src = tmp_path / "bundled"
+    for name in resources.BUNDLED:
+        (src / name).mkdir(parents=True)
+        (src / name / "a.txt").write_text(name)
+    return src
+
+
+def test_bundled_resources_are_placed_once_and_stay_removed(tmp_path):
+    src, data = _bundled(tmp_path), tmp_path / "user_data"
+    assert resources.install_bundled(data, str(src)) == list(resources.BUNDLED)
+    assert (data / "models/bge/a.txt").read_text() == "models/bge"
+    import shutil
+    shutil.rmtree(data / "stickers")  # 用户在设置里删掉
+    assert resources.install_bundled(data, str(src)) == [] and not (data / "stickers").exists()
+
+
+def test_bundled_resources_never_replace_what_the_user_has(tmp_path, monkeypatch):
+    src, data = _bundled(tmp_path), tmp_path / "user_data"
+    (data / "stickers").mkdir(parents=True)
+    (data / "stickers/mine.txt").write_text("mine")
+    assert resources.install_bundled(data, str(src)) == ["models/bge"]
+    assert not (data / "stickers/a.txt").exists()
+    monkeypatch.delenv(resources.BUNDLED_ENV, raising=False)
+    assert resources.install_bundled(tmp_path / "other") == []  # 从源码跑的：什么都不做

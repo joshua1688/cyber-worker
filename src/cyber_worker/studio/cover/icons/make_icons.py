@@ -1,5 +1,6 @@
 """画辅助程序的图标，一套样子（照「黑屏」原来那张）：深灰圆角底、铝质物件、只用一种点缀色。
 改了画法就跑一次：uv run python src/cyber_worker/studio/cover/icons/make_icons.py，写出 <名字>.icns。
+项目的 logo 就是 robot()：桌面图标、网页、安卓都从这里导出（画 desktop 时一起写出，见 write_logo）。
 只在改图标时用，studio 运行时不画（编辑助程序时把 .icns 放进去）。"""
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+from cyber_worker.studio.cover.icons import logo
 
 HERE = Path(__file__).parent
 K = 2                      # 放大两倍画再缩小：边缘平滑
@@ -281,13 +284,53 @@ def browser() -> Image.Image:
     return img
 
 
+def robot(img: Image.Image) -> None:
+    """项目的 logo：铝壳机器人的脸，黑玻璃屏幕上两只亮着的绿眼睛。"""
+    stem = shape(lambda d: d.rounded_rectangle(px(496, 240, 528, 340), 10 * K, fill=255))
+    paint(img, stem, grad(px(496, 240, 528, 340), *ALU_DARK))
+    bulb = shape(lambda d: d.ellipse(px(472, 188, 552, 268), fill=255))
+    glow(img, bulb, (47, 201, 142), 22, 150)
+    paint(img, bulb, grad(px(472, 188, 552, 268), (130, 240, 200), (40, 180, 140)))
+    for x0, x1 in ((172, 236), (788, 852)):
+        plate(img, (x0, 470, x1, 630), 24, ALU_DARK, 8)
+    plate(img, (216, 320, 808, 790), 92)
+    gb = (252, 356, 772, 754)
+    gm = shape(lambda d: d.rounded_rectangle(px(*gb), 62 * K, fill=255))
+    paint(img, gm, grad(px(*gb), *GLASS))
+    top = layer()
+    eyes = ImageChops.lighter(shape(lambda d: d.rounded_rectangle(px(361, 452, 443, 576), 41 * K, fill=255)),
+                              shape(lambda d: d.rounded_rectangle(px(581, 452, 663, 576), 41 * K, fill=255)))
+    glow(top, eyes, (90, 220, 170), 20, 170)
+    paint(top, eyes, grad(px(0, 452, 1024, 576), (150, 246, 212), (47, 201, 142)))
+    mouth = shape(lambda d: d.rounded_rectangle(px(438, 650, 586, 676), 13 * K, fill=255))
+    paint(top, mouth, solid((47, 201, 142), 210))
+    img.alpha_composite(masked(top, gm))
+    sheen(img, gm, gb)
+
+
+def desktop() -> Image.Image:
+    """桌面应用：深灰底上的 logo。"""
+    img = tile()
+    robot(img)
+    return img
+
+
 ICONS: dict[str, Callable[[], Image.Image]] = {
     "blackout": blackout, "cover": cover, "scene": scene, "headless": headless, "audio_tap": audio_tap,
-    "browser": browser,
+    "browser": browser, "desktop": desktop,
 }
 
 
-def write_icns(name: str, img: Image.Image) -> Path:
+def desktop_small() -> Image.Image:
+    """桌面应用图标的小尺寸版：访达列表、菜单里那么小的时候用。"""
+    img = tile()
+    top = layer()
+    logo.draw_small(top, lambda v: v * K)
+    img.alpha_composite(top)
+    return img
+
+
+def write_icns(name: str, img: Image.Image, small: Image.Image | None = None) -> Path:
     out = HERE / f"{name}.icns"
     with tempfile.TemporaryDirectory() as tmp:
         iconset = Path(tmp) / f"{name}.iconset"
@@ -295,15 +338,62 @@ def write_icns(name: str, img: Image.Image) -> Path:
         for size in (16, 32, 128, 256, 512):
             for k in (1, 2):
                 n = size * k
-                img.resize((n, n), Image.Resampling.LANCZOS).save(iconset / f"icon_{size}x{size}{'@2x' if k == 2 else ''}.png")
+                src = small if small and n <= SMALL_MAX else img
+                src.resize((n, n), Image.Resampling.LANCZOS).save(iconset / f"icon_{size}x{size}{'@2x' if k == 2 else ''}.png")
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
     return out
+
+
+STATIC = HERE.parents[1] / "static"
+DOCS = HERE.parents[4] / "docs/assets"
+ANDROID = HERE.parents[4] / "android/app/src/main/res"
+HEAD = (172, 188, 852, 790)  # 机器人在 1024 画布上的范围（不算光晕和影子）
+SMALL_MAX = 32               # 图标不超过这么多像素用小尺寸版
+LAUNCHER = 648               # 自适应图标 108dp × 6，桌面最多露出中间 72dp
+LAUNCHER_HEAD = 330          # 机器人多宽：圆形图标里天线和耳朵都不被裁到
+
+
+def head(size: int, width: float) -> Image.Image:
+    """透明底的机器人：居中放在 size × size 里，宽 width。"""
+    img = layer()
+    robot(img)
+    x0, y0, x1, y1 = HEAD
+    side = (x1 - x0) * size / width
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    x, y, w = px(cx - side / 2, cy - side / 2, side)
+    return img.crop((x, y, x + w, y + w)).resize((size, size), Image.Resampling.LANCZOS)
+
+
+def square(size: int) -> Image.Image:
+    """铺满的方形图标（圆角由显示它的地方裁）。"""
+    edge = 108  # 圆角底往里收一点，不带它的影子和高光
+    img = layer()
+    paint(img, shape(lambda d: d.rectangle((0, 0, S, S), fill=255)), grad(px(0, 100, 1024, 924), (96, 98, 107), (36, 37, 42)))
+    robot(img)
+    near, far = px(edge, 1024 - edge)
+    return img.crop((near, near, far, far)).resize((size, size), Image.Resampling.LANCZOS).convert("RGB")
+
+
+def write_logo() -> None:
+    """项目说明：矢量图；网页：logo.png（只有机器人）、app-icon.png（带底）、小尺寸版、单色版；
+    安卓：桌面图标的前景和单色主题图标、欢迎页的图、状态栏图标。"""
+    for file, text in ((DOCS / "logo.svg", logo.full_svg()), (DOCS / "logo-small.svg", logo.small_svg()),
+                       (DOCS / "logo-mono.svg", logo.mono_svg()), (STATIC / "logo-small.svg", logo.small_svg()),
+                       (ANDROID / "drawable/icon_mono.xml", logo.android_mono(108, 55)),
+                       (ANDROID / "drawable/ic_note.xml", logo.android_mono(24, 22))):
+        file.write_text(text, encoding="utf-8")
+    head(256, 244).save(STATIC / "logo.png", optimize=True)
+    square(192).save(STATIC / "app-icon.png", optimize=True)
+    head(LAUNCHER, LAUNCHER_HEAD).save(ANDROID / "drawable-nodpi/icon_head.png", optimize=True)
+    square(288).save(ANDROID / "drawable-nodpi/logo.png", optimize=True)
 
 
 def main(names: list[str]) -> None:
     for name in names or list(ICONS):
         img = ICONS[name]().resize((1024, 1024), Image.Resampling.LANCZOS)
-        print(write_icns(name, img).name)
+        print(write_icns(name, img, desktop_small() if name == "desktop" else None).name)
+        if name == "desktop":
+            write_logo()
 
 
 if __name__ == "__main__":

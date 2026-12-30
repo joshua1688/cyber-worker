@@ -3,7 +3,7 @@ import json
 import numpy as np
 from PIL import Image
 
-from cyber_worker.flow.media.cover import first_with_content, has_content, shot_cover
+from cyber_worker.automation.media.cover import first_with_content, has_content, shot_cover
 
 
 def _img(path, value=None):

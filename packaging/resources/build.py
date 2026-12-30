@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from cyber_worker.infra import resources  # noqa: E402
-from cyber_worker.infra.android import apps  # noqa: E402
 
 DIST = Path(__file__).parent / "dist"
 USER_DATA = ROOT / "user_data"
@@ -33,7 +32,6 @@ STAMP = (1980, 1, 1, 0, 0, 0)
 # 每个包从哪儿来：一个文件夹（整个打进去）或几个文件
 SOURCES = {
     "stickers": USER_DATA / "stickers",
-    "android-store": apps.BUNDLED_STORE,
 }
 
 
@@ -94,7 +92,7 @@ def gh(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 def upload(paths: list[Path]) -> None:
     if gh("release", "view", resources.TAG, check=False).returncode != 0:
         gh("release", "create", resources.TAG, "--prerelease", "--latest=false", "--title", "资源包",
-           "--notes", "程序用到时自动下载的资源包（表情包图片、应用宝安装包）。不是软件新版本。")
+           "--notes", "程序用到时自动下载的资源包（表情包图片）。不是软件新版本。")
     gh("release", "upload", resources.TAG, *map(str, paths), "--clobber")
     print("已上传：", ", ".join(p.name for p in paths))
 

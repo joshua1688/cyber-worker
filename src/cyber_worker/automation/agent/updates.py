@@ -8,24 +8,27 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 
-from cyber_worker.engine import choice
-from cyber_worker.engine.shown import for_user
-from cyber_worker.flow.agent.base import (
+from cyber_worker.automation import glide
+from cyber_worker.automation.agent.base import (
     LiveCancelled,
     LiveError,
 )
-from cyber_worker.flow.agent.common import (
+from cyber_worker.automation.agent.common import (
     on_screen,
 )
-from cyber_worker.flow.agent.state import (
+from cyber_worker.automation.agent.state import (
     ACTIVE,
     OPS_KEEP,
     Run,
     Step,
     fallback_objective,
 )
-from cyber_worker.flow.media import library
-from cyber_worker.flow.workers import SHORT_MAX, Worker
+from cyber_worker.automation.broadcast import shot_frame
+from cyber_worker.automation.media import library
+from cyber_worker.automation.workers import SHORT_MAX, Worker
+from cyber_worker.engine import choice
+from cyber_worker.engine.ports.llm import LLMCancelled
+from cyber_worker.engine.shown import for_user
 
 YOU_TYPE_GAP = 0.15  # 你打的字一个隔多久响一声：照人打字的速度（输入法一次上屏一整段，挤在一起响像乱敲）
 YOU_TYPE_MAX = 3.0  # 一次进来的一段最多响多久：字多才打快点
@@ -42,6 +45,14 @@ NOTICE_TEXT = ("text", "body", "reply_body", "result", "error", "question", "tit
 STILL_CHANGING = ("files",)  # 干到一半还在变的卡片（下载进度一行一行跟着走）：等结束时按最后的样子发
 
 
+def _in_touch_area(run: Run, x: float, y: float) -> tuple[float, float]:
+    """触屏上的手指出不了设备的画面：划过头的停在边上（设备收到的也是这样）。别的窗口原样。"""
+    area = run.steps[-1].touch if run.steps else None
+    if area is None:
+        return x, y
+    return min(area[0] + area[2], max(area[0], x)), min(area[1] + area[3], max(area[1], y))
+
+
 class RunUpdates:
     """LiveRunner 的一部分（mixin）：步骤更新：开始一步、目标、做法、进度、操作声、提醒页面刷新"""
 
@@ -55,7 +66,7 @@ class RunUpdates:
     def _push_cards(self, run: Run) -> dict:
         """问你之前：窗口里新出现、还没推到聊天软件的卡片（写好的帖子、一组图、挑视频…）按结束时同一套样子转好，
         跟问题一起发（lead 放在问题前面）。没有就回空。"""
-        from cyber_worker.flow.agent.notice_cards import body_of
+        from cyber_worker.automation.agent.notice_cards import body_of
         if getattr(self, "notify", None) is None:  # 没接聊天软件
             return {}
         with self._lock:
@@ -70,7 +81,8 @@ class RunUpdates:
     def _working(self, run: Run) -> None:
         """这件事确定是要动手干的活（不是闲聊、只看图）：告诉推送。派活的聊天会话里出一条状态消息
         （渠道改不了已发的消息就回一句「开始做：…」），之后 _status 跟着阶段改它。"""
-        self._emit("working", run_id=run.id, title=run.objective or fallback_objective(run.text), goal=run.objective,
+        self._persist()  # 「正在做」里记成干活的事：重启打断了说「做到一半」，不说「还没来得及回你」
+        self._emit("working", run_id=run.id, title=run.objective or fallback_objective(run.shown or run.text), goal=run.objective,
                    short=run.task_title)
 
     def _status(self, run: Run) -> None:
@@ -92,13 +104,12 @@ class RunUpdates:
         job = ({"verb": last.verb, "subject": last.subject, "count": list(last.count) if last.count else None}
                if phase == "wait" and last is not None and last.verb else {})
         self._emit("status", run_id=run.id, phase=phase, text=step, progress=progress, **job,
-                   title=run.objective or fallback_objective(run.text), goal=run.objective, short=run.task_title)
+                   title=run.objective or fallback_objective(run.shown or run.text), goal=run.objective, short=run.task_title)
 
     def _card(self, w: Worker) -> dict:
         last = for_user(w.run.steps[-1].name) if w.run and w.run.steps else ""
         return {"id": w.id, "kind": w.kind, "short": w.short, "title": w.title, "icon": w.icon,
                 "status": w.run.status if w.run else "", "progress": last, "focus": w.id == self._focus,
-                "seen": w.seen, "side": w.side,
                 "run": w.run.snapshot() if w.run and w.id != self._focus else None}
 
     def _rename(self, busy: list[Worker], names: dict) -> None:
@@ -162,16 +173,19 @@ class RunUpdates:
             run.marks = []  # 画面要动了：标注不追着跑，淡出
             run.progress = None  # 上一步工具报的进度（找到几处、读了几行）不挂到新的一步上；后台活下次报进度时再写上
             self.version += 1
+            n = len(run.steps)
         self._step_began = time.monotonic()
+        if self.on_step is not None:
+            self.on_step(run.id, n, step)
         self._status(run)
         return step
 
     def _objective(self, run: Run, d) -> None:
         """模型给的目标、小清单：写到卡片上。第一次定不算「更新」，之后改了页面播「目标更新」。"""
-        goal, parts, part_done = getattr(d, "goal", ""), getattr(d, "parts", ()), getattr(d, "part_done", None)
+        goal, parts, part_done = getattr(d, "goal", ""), getattr(d, "parts", ()), getattr(d, "part_done", ())
         title = getattr(d, "task_title", "")
         if not (goal and goal != run.objective) and not (title and title != run.task_title) and not parts \
-                and part_done is None:
+                and not part_done:
             return
         with self._lock:
             if title:
@@ -181,26 +195,33 @@ class RunUpdates:
                 run.objective_n += 1
             if parts and not run.parts:
                 run.parts = [{"text": t, "done": False} for t in parts]
-            if part_done is not None and 1 <= part_done <= len(run.parts):
-                run.parts[part_done - 1]["done"] = True
+            for n in part_done or ():
+                if 1 <= n <= len(run.parts):
+                    run.parts[n - 1]["done"] = True
+                    run.part_step = len(run.steps)
             self.version += 1
         if goal or title:
             self._status(run)  # 聊天软件里「规划中…」换成短标题
             self._name_worker(run)
 
-    def _name_worker(self, run: Run) -> None:
-        """帮手栏上的简称：规划出任务名以后在后台起一个（≤4 字），只起一次；总管、游戏名起过的不动。"""
+    def _name_worker(self, run: Run, ended: bool = False) -> None:
+        """帮手栏上的简称：规划出任务名以后在后台起一个（≤4 字），只起一次；总管、游戏名起过的不动。
+        只有一个帮手时等做完再起：干活中间插一问，会把这件事的缓存挤走，下一步多等一分多钟。"""
         namer = getattr(self, "namer", None)
         with self._lock:
             w = next((w for w in self._workers.values() if w.run is run), None)
-            if namer is None or w is None or not w.auto_short or w.named:
+            if namer is None or w is None or not w.auto_short or w.named or not (run.task_title or run.objective):
+                return
+            if not ended and len(self._busy()) < 2:
                 return
             w.named = True
             title, goal = run.task_title, run.objective
 
         def work() -> None:
             try:
-                name = namer(title, goal)
+                name = self._ask_aside(namer, title, goal) if ended else namer(title, goal)
+            except LLMCancelled:  # 你又说话了：空下来再起
+                raise
             except Exception:  # noqa: BLE001 —— 起不出来就留着种类名
                 return
             with self._lock:
@@ -208,7 +229,10 @@ class RunUpdates:
                     w.short = name[:SHORT_MAX]
                     self.version += 1
 
-        threading.Thread(target=work, daemon=True, name="worker-name").start()
+        if ended:
+            self._background("worker-name", work)
+        else:
+            threading.Thread(target=work, daemon=True, name="worker-name").start()
 
     def _tick_parts(self, run: Run) -> None:
         """交差且办成了：清单上模型没报 part_done 的项也算做完（它常常漏报）。"""
@@ -265,12 +289,33 @@ class RunUpdates:
         if kind == "move":
             self._moved(run, float(info.get("x", 0.0)), float(info.get("y", 0.0)))
             return
+        if kind == "frame" and info.get("box"):
+            info = {**info, "glide": bool(self._motion())}
+            if not info.get("screens"):
+                self._pulled(run, info["box"])
+        if kind == "touch" or info.get("touch"):
+            self._mark_touch(run)
+        place = self._touch_place(run, kind, info)
         with self._lock:
             run.ops_n += 1
-            run.ops.append({"n": run.ops_n, "kind": kind, "t": time.monotonic() if at is None else at,
-                            **{k: v for k, v in info.items() if k in ("label", "text", "dy", "dx", "button", "you", "count")}})
+            run.ops.append({"n": run.ops_n, "kind": kind, **place, "t": time.monotonic() if at is None else at,
+                            **{k: v for k, v in info.items()
+                               if k in ("label", "text", "dy", "dx", "button", "you", "count", "touch", "box", "screens",
+                                        "glide", "pic")}})
             del run.ops[:-OPS_KEEP]
             self.version += 1
+
+    def _pulled(self, run: Run, box: list[float]) -> None:
+        """截图拉完框，光标停在哪：下一次游（滚动、点击）从那里出发，不从拉框以前的位置。"""
+        if not run.screen:
+            return
+        sx, sy, sw, sh = run.screen
+        x, y = shot_frame.pull_path((0.0, 0.0), box)[-1][:2]
+        g = self._w.glider
+        if g is None or g.bounds != (0.0, 0.0, float(sw), float(sh)):
+            g = self._w.glider = glide.Glider((0.0, 0.0, float(sw), float(sh)))
+        g.jumped((x * sw, y * sh))
+        self._w.aimed = (sx + x * sw, sy + y * sh, 0.0, 0.0)
 
     def spoke_at(self, run: Run, said: float | None = None) -> float:
         """你这句话在这件事里第几秒说的（过程记录、录像上的标记）：从开始打第一个字算；没看到打字就用说话那一刻。
@@ -311,11 +356,38 @@ class RunUpdates:
             at += gap
         self._you_next[worker] = at
 
+    def _mark_touch(self, run: Run) -> None:
+        """手指动了，这一步还没记下触屏的画面在哪（滚动这类不先移光标的）：补上，抬手后停着的才是触点，不是光标。"""
+        step, screen = run.steps[-1] if run.steps else None, run.screen
+        if step is None or step.touch is not None or not screen or not screen[2] or not screen[3]:
+            return
+        area = getattr(self._w.driver, "touch_area", lambda: None)()
+        if area:
+            with self._lock:
+                step.touch = (*on_screen(screen, area[0], area[1]), area[2] / screen[2], area[3] / screen[3])
+
+    def _touch_place(self, run: Run, kind: str, info: dict) -> dict:
+        """触屏的操作在画面上的位置（0–1）：整个手势的触点轨迹，或一步一步按着挪时的那一点。别的操作没有。"""
+        screen = run.screen
+        if not screen or not screen[2] or not screen[3]:
+            return {}
+        if kind == "touch":
+            paths = [[(*(round(v, 5) for v in _in_touch_area(run, *on_screen(screen, x, y))), round(t, 3)) for x, y, t in c]
+                     for c in info.get("contacts") or [] if c]
+            if paths and self._glider is not None:  # 下一步从手指抬起的地方出发
+                x, y, _ = info["contacts"][0][-1]
+                self._glider.jumped((x - screen[0], y - screen[1]))
+            return {"contacts": paths}
+        if info.get("touch") and "x" in info:
+            x, y = _in_touch_area(run, *on_screen(screen, info["x"], info["y"]))
+            return {"x": round(x, 5), "y": round(y, 5)}
+        return {}
+
     def _moved(self, run: Run, x: float, y: float) -> None:
         screen = run.screen
         if not screen or not screen[2] or not screen[3]:
             return
-        fx, fy = on_screen(screen, x, y)
+        fx, fy = _in_touch_area(run, *on_screen(screen, x, y))
         now = time.monotonic()
         with self._lock:
             last = run.ops[-1] if run.ops else None
