@@ -1,9 +1,9 @@
 """.cwpack 平台包：整个平台目录打成一个 zip，分享给别人导入。
 
-这里只管格式本身：导出成字节、校验后解压到一个空目录。导入时的重名处理（流程改名、
-修正引用）由调用方用 relocate_flow 做，和保存草稿是同一套逻辑。
+这里只管格式本身：导出成字节、校验后解压到一个空目录。导入时的重名处理（工作流改名、
+修正引用）由调用方用 relocate_workflow 做，和保存草稿是同一套逻辑。
 
-导出自动去掉每个流程的参考截图（整窗截图，只给编辑器画布显示，最容易拍到别人的隐私）。
+导出自动去掉每个工作流的参考截图（整窗截图，只给编辑器画布显示，最容易拍到别人的隐私）。
 导入不问用户任何问题，但会先在内存里把整个包校验完，有一处不对就整包拒绝，不写半个包。
 """
 
@@ -21,8 +21,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
-from cyber_worker.flow.schema import Click, Flow, Hover
-from cyber_worker.flow.vision.fingerprint import PageBook
+from cyber_worker.automation.schema import Click, Hover, Workflow
+from cyber_worker.automation.vision.fingerprint import PageBook
 
 FORMAT = 1
 EXT = ".cwpack"
@@ -39,24 +39,24 @@ class PackError(ValueError):
     """包坏了或不安全：整包拒绝，消息直接给用户看。"""
 
 
-class PackFlow(BaseModel):
-    file: str  # 相对平台目录，如 flows/QQ.yaml
+class PackWorkflow(BaseModel):
+    file: str  # 相对平台目录，如 workflows/QQ.yaml
     name: str
 
 
 class Manifest(BaseModel):
     format: int
     platform: str
-    apps: list[str] = []  # 包里的流程会操作哪些程序
-    flows: list[PackFlow] = []
+    apps: list[str] = []  # 包里的工作流会操作哪些程序
+    workflows: list[PackWorkflow] = []
     exported_at: str = ""
     os: str = ""
 
 
-def is_flow(rel: str) -> bool:
-    """flows/ 下的 *.yaml 是流程；*.pages.yaml 是流程自己的页面锚点文件。"""
+def is_workflow(rel: str) -> bool:
+    """workflows/ 下的 *.yaml 是工作流；*.pages.yaml 是工作流自己的页面锚点文件。"""
     parts = rel.split("/")
-    return len(parts) == 2 and parts[0] == "flows" and rel.endswith(".yaml") \
+    return len(parts) == 2 and parts[0] == "workflows" and rel.endswith(".yaml") \
         and not rel.endswith(".pages.yaml")
 
 
@@ -65,39 +65,39 @@ def is_flow(rel: str) -> bool:
 def export_pack(platform_dir: Path, *, screenshots: bool = True) -> bytes:
     """把一个平台目录打成 .cwpack（字节）。
 
-    screenshots：带上录制时的整窗口截图（每个窗口的参考图、每一步的画面），导入的人打开流程就能看到
-    当时在哪点的。截图里可能有聊天内容；关掉时这些图不打进去，流程里对它们的引用也去掉（执行不受影响，
+    screenshots：带上录制时的整窗口截图（每个窗口的参考图、每一步的画面），导入的人打开工作流就能看到
+    当时在哪点的。截图里可能有聊天内容；关掉时这些图不打进去，工作流里对它们的引用也去掉（执行不受影响，
     执行只看锚点和目标图）。"""
     platform_dir = platform_dir.resolve()
     files = sorted(p for p in platform_dir.rglob("*") if p.is_file() and p.suffix.lower() in ALLOWED)
     skip: set[Path] = set()
-    flows: list[PackFlow] = []
+    workflows: list[PackWorkflow] = []
     apps: set[str] = set()
     texts: dict[Path, bytes] = {}
     for p in files:
         rel = p.relative_to(platform_dir).as_posix()
-        if not is_flow(rel):
+        if not is_workflow(rel):
             continue
         raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-        flow = Flow.model_validate(raw)
+        workflow = Workflow.model_validate(raw)
         if not screenshots:
-            if flow.reference:
-                skip.add((p.parent / flow.reference).resolve())
+            if workflow.reference:
+                skip.add((p.parent / workflow.reference).resolve())
                 raw.pop("reference", None)
-            for key, win in flow.windows.items():
+            for key, win in workflow.windows.items():
                 if win.reference:
                     skip.add((p.parent / win.reference).resolve())
                     raw["windows"][key].pop("reference", None)
-            for raw_step, step in zip(raw.get("steps", []), flow.steps):
+            for raw_step, step in zip(raw.get("steps", []), workflow.steps):
                 if step.shot:
                     skip.add((p.parent / step.shot).resolve())
                     raw_step.pop("shot", None)
         texts[p] = yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode("utf-8")
-        flows.append(PackFlow(file=rel, name=flow.name))
-        apps.update(w.app for w in (flow.window, *flow.windows.values()))
+        workflows.append(PackWorkflow(file=rel, name=workflow.name))
+        apps.update(w.app for w in (workflow.window, *workflow.windows.values()))
 
     manifest = Manifest(
-        format=FORMAT, platform=platform_dir.name, apps=sorted(apps), flows=flows,
+        format=FORMAT, platform=platform_dir.name, apps=sorted(apps), workflows=workflows,
         exported_at=datetime.now().isoformat(timespec="seconds"), os=_platform.system(),
     )
     buf = io.BytesIO()
@@ -134,18 +134,23 @@ def _inside(base: str, ref: str | None) -> bool:
     return not (joined == ".." or joined.startswith("../"))
 
 
-# 「宏」改叫「流程」以前导出的包：流程在 templates/ 下，清单里叫 macros。照样能导入
-_LEGACY_DIR = "templates/"
+# 改名以前导出的包照样能导入：叫「流程」时在 flows/ 下、清单里叫 flows；更早叫「宏」，是 templates/ 和 macros
+_LEGACY_DIRS = ("flows/", "templates/")
+_LEGACY_KEYS = ("flows", "macros")
 
 
 def _legacy_name(name: str) -> str:
-    return "flows/" + name[len(_LEGACY_DIR):] if name.startswith(_LEGACY_DIR) else name
+    old = next((d for d in _LEGACY_DIRS if name.startswith(d)), "")
+    return "workflows/" + name[len(old):] if old else name
 
 
 def _legacy_manifest(data: object) -> object:
-    if isinstance(data, dict) and "macros" in data and "flows" not in data:
-        data["flows"] = [{**m, "file": _legacy_name(m.get("file", ""))} if isinstance(m, dict) else m
-                         for m in data.pop("macros") or []]
+    if isinstance(data, dict) and "workflows" not in data:
+        for key in _LEGACY_KEYS:
+            if key in data:
+                data["workflows"] = [{**m, "file": _legacy_name(m.get("file", ""))} if isinstance(m, dict) else m
+                                     for m in data.pop(key) or []]
+                break
     return data
 
 
@@ -181,12 +186,12 @@ def read_pack(data: bytes) -> tuple[Manifest, dict[str, bytes]]:
     if not _PLATFORM.match(manifest.platform):
         raise PackError(f"应用名不合法：{manifest.platform}")
 
-    flows = 0
+    workflows = 0
     for name, content in files.items():
         _check_file(name, content)
-        flows += is_flow(name)
-    if not flows:
-        raise PackError("包里没有流程")
+        workflows += is_workflow(name)
+    if not workflows:
+        raise PackError("包里没有工作流")
     return manifest, files
 
 
@@ -201,18 +206,18 @@ def _check_file(name: str, content: bytes) -> None:
     except (UnicodeDecodeError, yaml.YAMLError, ValueError):
         raise PackError(f"{name} 读不出来") from None
     try:
-        if is_flow(name):
-            flow = Flow.model_validate(raw or {})
-            refs = [flow.pages, flow.reference, *(w.reference for w in flow.windows.values())]
-            refs += [s.shot for s in flow.steps]
-            refs += [img for s in flow.steps if isinstance(s, (Click, Hover)) and s.target for img in s.target.images()]
+        if is_workflow(name):
+            workflow = Workflow.model_validate(raw or {})
+            refs = [workflow.pages, workflow.reference, *(w.reference for w in workflow.windows.values())]
+            refs += [s.shot for s in workflow.steps]
+            refs += [img for s in workflow.steps if isinstance(s, (Click, Hover)) and s.target for img in s.target.images()]
         elif name.endswith(".pages.yaml"):
             book = PageBook.model_validate(raw or {})
             refs = [a.image for fp in [*book.pages.values(), *book.retired.values()] for a in fp.anchors]
         else:
             return
     except ValidationError:
-        raise PackError(f"{name} 不是有效的流程文件") from None
+        raise PackError(f"{name} 不是有效的工作流文件") from None
     for ref in refs:
         if not _inside(name, ref):
             raise PackError(f"{name} 引用了包外面的文件：{ref}")
