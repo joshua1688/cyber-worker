@@ -52,7 +52,8 @@ RULE = {
     "once": {"type": "string", "description": "只跑一次：「2026-11-19 15:00」，照「现在」那一行算日期"},
 }
 NAME = {"type": "string", "description": "名字"}
-SAY = {"type": "string", "description": "到点对你自己说的那句话"}
+SAY = {"type": "string", "description":
+       "到点对你自己说的那句话，用户也看得到：照用户的口气写，要告诉他的写「告诉我」，不写「告诉用户」"}
 
 
 @command("schedule.add", "新建定时任务（时间写 every_minutes，或 at，或 at + days / monthday，或 once）",

@@ -3,7 +3,7 @@
 // 数据来自 /api/schedule，任务有变化（新建、跑完）时服务端推 schedule 事件，页面重新拉一次。
 "use strict";
 
-const S = { jobs: [], pending: 0, loaded: false, error: "" };
+const S = { jobs: [], pending: 0, loaded: false, error: "", nexts: {}, order: null, shape: "" };
 const TONES = ["t3", "t2", "t1", "t4"];
 const WEEK = "日一二三四五六";
 
@@ -43,7 +43,7 @@ function lastOf(j) {
   const when = j.last_at ? `${relDay(j.last_at)} ` : "";
   const note = (j.last_note || "").split("\n")[0].trim();
   if (j.last_status === "running") return { text: "正在做…", level: "" };
-  if (j.last_status === "ok") return { text: note && note.length <= 24 ? `${when}${note}` : `${when}正常`, level: "" };
+  if (j.last_status === "ok") return { text: note && note.length <= 24 && !/[：:]$/.test(note) ? `${when}${note}` : `${when}正常`, level: "" };
   if (j.last_status === "failed") return { text: `${when}没跑成：${note || "没做完"}`, level: "bad" };
   if (j.last_status === "skipped") return { text: `${when}没跑：${note || "助手在忙"}`, level: "warn" };
   return { text: "还没跑过", level: "" };
@@ -55,23 +55,63 @@ function relDay(iso) {
 }
 
 // 开关：开着的点了暂停（schedule.pause），关着的点了恢复（schedule.resume），和跟助手说的走同一条命令
-const sw = (j) => `<button class="sched-sw ${j.on ? "on" : ""}" type="button" role="switch" aria-checked="${j.on}" aria-label="${j.on ? "暂停" : "开启"}「${escapeText(j.name)}」" data-command="schedule.${j.on ? "pause" : "resume"}" data-args='{"id":${j.id}}'></button>`;
+const sw = (j) => `<button class="switch" type="button" role="switch" aria-checked="${!!j.on}" aria-label="${j.on ? "暂停" : "开启"}「${escapeText(j.name)}」" data-command="schedule.${j.on ? "pause" : "resume"}" data-args='{"id":${j.id}}'><span></span></button>`;
 const mark = (j) => `<span class="sched-mark ${j.on ? TONES[j.id % TONES.length] : "t5"}">${escapeText([...j.name][0] || "定")}</span>`;
+const nextOf = (j) => j.next_at || S.nexts[j.id] || "";  // 暂停的任务服务端不给下次时间：用暂停前的
+const what = (j, soon = "") => {
+  const last = lastOf(j);
+  return `<div class="sched-what">${soon}<b title="${escapeText(j.say)}">${escapeText(j.name)}</b><small class="sched-sub ${last.level}">${escapeText(j.rule)} · ${escapeText(last.text)}</small></div>`;
+};
 
 function row(j) {
-  const last = lastOf(j);
-  const sub = `${escapeText(j.rule)}${j.on ? ` · ${escapeText(last.text)}` : ""}`;
+  const at = j.on ? nextOf(j) : "";
+  const hint = at ? hintOf(at) : "";  // 没有小字就不留空行：时间和图标、开关在一条中线上
+  const when = j.on ? `<b>${at ? escapeText(whenOf(at)) : ""}</b>${hint ? `<small>${escapeText(hint)}</small>` : ""}`
+    : `<b>${j.once && j.last_status ? "跑完了" : "已暂停"}</b>`;
   return `<div class="sched-row ${j.on ? "" : "off"}" role="button" tabindex="0" data-ui="open" data-job="${j.id}">
-    ${mark(j)}
-    <div class="sched-what"><b title="${escapeText(j.say)}">${escapeText(j.name)}</b><small class="sched-sub ${j.on ? last.level : ""}">${sub}</small></div>
-    <div class="sched-when"><b>${j.on && j.next_at ? escapeText(whenOf(j.next_at)) : j.once && j.last_status ? "跑完了" : "已暂停"}</b><small>${j.on && j.next_at ? escapeText(hintOf(j.next_at)) : ""}</small></div>
-    ${sw(j)}</div>`;
+    ${mark(j)}${what(j)}<div class="sched-when">${when}</div>${sw(j)}</div>`;
 }
 
-function render() {
+function hero(j) {
+  const at = nextOf(j);
+  const soon = `<span class="sched-soon">${j.on ? escapeText(hintOf(at) || j.rule) : "已暂停"}</span>`;
+  return `<section class="sched-hero ${j.on ? "" : "off"}" role="button" tabindex="0" data-ui="open" data-job="${j.id}">
+    <div class="sched-clock">${escapeText(whenOf(at))}</div>${what(j, soon)}${sw(j)}</section>`;
+}
+
+// 谁在最上面的大块、其他按什么顺序。只拨开关时顺序不动；增删改任务、任务跑过了才重排
+function arrange() {
+  const key = S.jobs.map((j) => `${j.id}|${j.rule}|${j.last_at || ""}`).sort().join("\n");
+  if (S.order && S.order.key === key) return S.order;
   const on = S.jobs.filter((j) => j.on && j.next_at).sort((a, b) => a.next_at.localeCompare(b.next_at));
   const off = S.jobs.filter((j) => !(j.on && j.next_at));
   const [next, ...rest] = on;
+  S.order = { key, hero: next?.id ?? null, rows: [...rest, ...off].map((j) => j.id) };
+  return S.order;
+}
+
+// 只换变了的字和颜色，开关留着原来那个：滑动的动画、键盘焦点都不断
+function patch(el, html) {
+  const t = document.createElement("template");
+  t.innerHTML = html.trim();
+  const now = t.content.firstElementChild, parts = [...now.children];
+  el.className = now.className;
+  [...el.children].forEach((c, i) => {
+    if (c.matches(".switch")) for (const a of parts[i].attributes) c.setAttribute(a.name, a.value);
+    else if (c.outerHTML !== parts[i].outerHTML) c.replaceWith(parts[i]);
+  });
+}
+
+function render() {
+  const order = arrange();
+  const job = (id) => S.jobs.find((j) => j.id === id);
+  const cards = [...(order.hero === null ? [] : [[order.hero, hero]]), ...order.rows.map((id) => [id, row])];
+  const shape = JSON.stringify([S.loaded, S.error, S.pending, order]);
+  if (shape === S.shape) {
+    for (const [id, draw] of cards) patch($(`#sched-main [data-job="${id}"]`), draw(job(id)));
+    return;
+  }
+  S.shape = shape;
   const head = `<div class="sched-head"><h1>定时</h1><button class="btn primary" type="button" id="sched-new" data-ui="open">${icon("plus")}新建</button></div>`;
   const notice = S.pending > 0
     ? `<a class="sched-notice" href="/review"><i></i>有 ${S.pending} 条回复等你审核<span>去审核 ›</span></a>` : "";
@@ -81,10 +121,7 @@ function render() {
   else if (!S.jobs.length) {
     body = `<div class="sched-empty"><b>还没有定时任务</b><small>点右上角「新建」，比如每天 9 点看一下评论</small></div>`;
   } else {
-    const last = next ? lastOf(next) : null;
-    body = `${next ? `<section class="sched-hero" role="button" tabindex="0" data-ui="open" data-job="${next.id}"><div class="sched-clock">${escapeText(whenOf(next.next_at))}</div>
-      <div class="sched-what"><span class="sched-soon">${escapeText(hintOf(next.next_at) || next.rule)}</span><b title="${escapeText(next.say)}">${escapeText(next.name)}</b><small class="sched-sub ${last.level}">${escapeText(next.rule)} · ${escapeText(last.text)}</small></div>${sw(next)}</section>` : ""}
-      <div class="sched-list">${rest.map(row).join("")}${off.map(row).join("")}</div>`;
+    body = `${order.hero === null ? "" : hero(job(order.hero))}<div class="sched-list">${order.rows.map((id) => row(job(id))).join("")}</div>`;
   }
   $("#sched-main").innerHTML = head + notice + body;
   hydrateIcons($("#sched-main"));
@@ -94,6 +131,7 @@ async function load() {
   try {
     const got = await api("GET", "/api/schedule");
     Object.assign(S, { jobs: got.jobs || [], pending: got.pending || 0, error: "" });
+    for (const j of S.jobs) if (j.next_at) S.nexts[j.id] = j.next_at;
   } catch (e) {
     S.error = e.message || String(e);
   }
@@ -203,6 +241,7 @@ function setOpen(which) {
     if (pick) pick.outerHTML = kind === "date" ? datePick() : timePick();
   }
   hydrateIcons(dlg);
+  if (which) fitDropdown(dlg.querySelector(".sched-pick > .menu:not([hidden])"));  // 下面放不下就往上展开
   if (which === "time") TimePicker.bind(dlg.querySelector(".sched-tp"), pickTime);
 }
 
@@ -367,4 +406,3 @@ function startTour() {
   ], "cw.tour.schedule");
 }
 Commands.on("page.tour", () => { startTour(); return ""; });
-if (!Tour.seen("cw.tour.schedule")) startTour();

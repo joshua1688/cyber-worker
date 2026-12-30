@@ -8,12 +8,12 @@ from fastapi.testclient import TestClient
 from helpers import pattern, screen_with
 from studio_fakes import fake_clicks, fake_listen, win_config
 
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.runner import Runner
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
 from cyber_worker.engine.ports.review import ReviewItem
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.runner import Runner
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.memory_store import SqliteRecordStore
@@ -160,16 +160,16 @@ def test_delete_a_video_and_switch_a_monitor(client, tmp_path):
     from unittest import mock
     bin_ = client.data / "bin"
     bin_.mkdir()
-    with mock.patch("cyber_worker.flow.media.library.trash",   # 测试里不真往废纸篓里放：挪进一个假的废纸篓
+    with mock.patch("cyber_worker.automation.media.library.trash",   # 测试里不真往废纸篓里放：挪进一个假的废纸篓
                     side_effect=lambda p: __import__("shutil").move(str(p), str(bin_ / p.name)) and bin_ / p.name):
         gone = reg.run("video.delete", {"name": "手冲咖啡"})
     assert [p.name for p in videos.iterdir()] == ["海边日落"] and gone["card"]["undo"]
     reg.undo(gone["card"]["id"])                                     # 撤销：从废纸篓挪回来
     assert sorted(p.name for p in videos.iterdir()) == ["手冲咖啡入门", "海边日落"]
     import yaml
-    flows = client.data / "platforms" / "qq" / "flows"
-    flows.mkdir(parents=True)
-    (flows / "family.yaml").write_text(yaml.safe_dump({
+    workflows = client.data / "platforms" / "qq" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "family.yaml").write_text(yaml.safe_dump({
         "name": "看家庭群", "window": {"app": "QQ", "width": 400, "height": 600},
         "steps": [{"id": "s01", "action": "read", "x": 0, "y": 0, "w": 100, "h": 100}],
         "auto": {"on": True, "when": "every", "every_minutes": 30}}, allow_unicode=True))
@@ -195,6 +195,23 @@ def test_assistant_renames_a_video_and_can_undo_it(client):
     assert json.loads((videos / "index" / "info.json").read_text())["title"] == "index"
 
 
+def test_chat_cards_follow_a_renamed_video(client):
+    st = client.app.state.studio
+    st.live.video_dir = videos = client.data / "videos"
+    (videos / "旧名").mkdir(parents=True)
+    file = (videos / "旧名" / "旧名.mp4").resolve()
+    file.write_text("x")
+    (file.parent / "info.json").write_text('{"title": "旧名"}')
+    row = {"id": "v-1", "kind": "video", "name": "旧名", "path": str(file), "play": "旧名"}
+    cards = [{"kind": "files", "items": [row]}, {"kind": "settings", "id": "c1", "rows": [{"before": "旧名", "after": "新名"}]}]
+    st.live._transcript.append({"kind": "run", "at": 0, "run": {"id": "r1", "cards": cards}})
+    card = st.actions.run("video.rename", {"name": "旧名", "title": "新名"})["card"]
+    assert (row["play"], row["name"]) == ("新名", "新名") and row["path"].endswith("/新名/新名.mp4")
+    assert cards[1]["rows"][0]["before"] == "旧名"                      # 「旧名 → 新名」是记录，不改
+    st.actions.undo(card["id"])
+    assert (row["play"], row["path"]) == ("旧名", str(file))
+
+
 def test_assistant_groups_videos_into_a_series_and_can_undo_it(client):
     import json
     reg = client.app.state.studio.actions
@@ -210,49 +227,49 @@ def test_assistant_groups_videos_into_a_series_and_can_undo_it(client):
     assert sorted(p.name for p in videos.iterdir()) == ["周末徒步", "山野厨房 第1集", "山野厨房 第2集"]
 
 
-def _two_flows(client):
+def _two_workflows(client):
     import yaml
     for platform, stem, name in (("qq", "family", "看家庭群"), ("qq", "notice", "发通知"), ("wechat", "notice", "发通知")):
-        flows = client.data / "platforms" / platform / "flows"
-        flows.mkdir(parents=True, exist_ok=True)
-        (flows / f"{stem}.yaml").write_text(yaml.safe_dump({
+        workflows = client.data / "platforms" / platform / "workflows"
+        workflows.mkdir(parents=True, exist_ok=True)
+        (workflows / f"{stem}.yaml").write_text(yaml.safe_dump({
             "name": name, "window": {"app": platform, "width": 400, "height": 600},
             "steps": [{"id": "s01", "action": "click", "x": 10, "y": 10}]}, allow_unicode=True))
 
 
-def test_assistant_renames_describes_and_deletes_flows_with_undo(client):
+def test_assistant_renames_describes_and_deletes_workflows_with_undo(client):
     reg = client.app.state.studio.actions
-    _two_flows(client)
+    _two_workflows(client)
     listed = reg.query("apps")
-    assert "「看家庭群」（flow=family）1 步" in listed and "没跑过" in listed
+    assert "「看家庭群」（workflow=family）1 步" in listed and "没跑过" in listed
     with pytest.raises(ValueError, match="好几个对得上"):   # 两个应用里都有「发通知」：要先问是哪一个
-        reg.run("flow.rename", {"name": "发通知", "title": "群发通知"})
-    with pytest.raises(ValueError, match="flow=notice"):   # 分不出来时列出各自的区别和 flow
-        reg.run("flow.rename", {"name": "发通知", "title": "群发通知"})
-    card = reg.run("flow.rename", {"name": "发通知", "app": "wechat", "title": "群发通知"})["card"]
+        reg.run("workflow.rename", {"name": "发通知", "title": "群发通知"})
+    with pytest.raises(ValueError, match="workflow=notice"):   # 分不出来时列出各自的区别和 workflow
+        reg.run("workflow.rename", {"name": "发通知", "title": "群发通知"})
+    card = reg.run("workflow.rename", {"name": "发通知", "app": "wechat", "title": "群发通知"})["card"]
     assert card["rows"][0]["after"] == "群发通知" and "「群发通知」" in reg.query("apps")
     reg.undo(card["id"])
     assert "群发通知" not in reg.query("apps")
-    said = reg.run("flow.describe", {"name": "看家庭群", "text": "每天看一眼家庭群"})
+    said = reg.run("workflow.describe", {"name": "看家庭群", "text": "每天看一眼家庭群"})
     assert "说明：每天看一眼家庭群" in reg.query("apps")
     reg.undo(said["card"]["id"])
     assert "说明" not in reg.query("apps")
-    gone = reg.run("flow.delete", {"name": "看家庭群"})
+    gone = reg.run("workflow.delete", {"name": "看家庭群"})
     assert "看家庭群" not in reg.query("apps") and "回收站" in gone["say"]
     reg.undo(gone["card"]["id"])                                     # 撤销：从回收站原样搬回来
-    assert "「看家庭群」（flow=family）1 步" in reg.query("apps")
-    assert (client.data / "platforms" / "qq" / "flows" / "family.yaml").exists()
-    gone = reg.run("flow.delete", {"id": "qq/flows/family.yaml"})     # 编辑器里点删除：按编号找
+    assert "「看家庭群」（workflow=family）1 步" in reg.query("apps")
+    assert (client.data / "platforms" / "qq" / "workflows" / "family.yaml").exists()
+    gone = reg.run("workflow.delete", {"id": "qq/workflows/family.yaml"})     # 编辑器里点删除：按编号找
     assert "看家庭群" not in reg.query("apps")
 
 
 def test_assistant_deletes_an_app_and_clears_a_day_of_runs(client):
     reg = client.app.state.studio.actions
-    _two_flows(client)
+    _two_workflows(client)
     card = reg.run("app.delete", {"app": "wechat"})["card"]
     assert not (client.data / "platforms" / "wechat").exists() and "wechat" not in reg.query("apps")
     reg.undo(card["id"])
-    assert (client.data / "platforms" / "wechat" / "flows" / "notice.yaml").exists()
+    assert (client.data / "platforms" / "wechat" / "workflows" / "notice.yaml").exists()
     assert reg.query("audit") == "最近 3 天没有运行记录"
     got = reg.run("audit.clear", {"day": "今天"})
     assert "本来就没有运行记录" in got["say"] and got["card"]["undo"] is False   # 清了找不回来：卡片上没有撤销
@@ -260,20 +277,20 @@ def test_assistant_deletes_an_app_and_clears_a_day_of_runs(client):
         reg.run("audit.clear", {"day": "上礼拜"})
 
 
-def test_two_flows_with_the_same_name_in_one_app_are_told_apart_by_flow(client):
+def test_two_workflows_with_the_same_name_in_one_app_are_told_apart_by_workflow(client):
     import yaml
-    flows = client.data / "platforms" / "calc" / "flows"
-    flows.mkdir(parents=True)
+    workflows = client.data / "platforms" / "calc" / "workflows"
+    workflows.mkdir(parents=True)
     for stem, steps in (("calc", 1), ("calc-2", 3)):
-        (flows / f"{stem}.yaml").write_text(yaml.safe_dump({
+        (workflows / f"{stem}.yaml").write_text(yaml.safe_dump({
             "name": "算一下", "window": {"app": "Calculator", "width": 400, "height": 600},
             "steps": [{"id": f"s0{i}", "action": "click", "x": 10, "y": 10} for i in range(1, steps + 1)]}, allow_unicode=True))
     reg = client.app.state.studio.actions
-    assert "flow=calc-2" in reg.query("apps")
+    assert "workflow=calc-2" in reg.query("apps")
     with pytest.raises(ValueError, match="3 步"):
-        reg.run("flow.rename", {"name": "算一下", "title": "算数"})
-    reg.run("flow.rename", {"name": "算一下", "flow": "calc-2", "title": "算数"})
-    assert "「算数」（flow=calc-2）3 步" in reg.query("apps")
+        reg.run("workflow.rename", {"name": "算一下", "title": "算数"})
+    reg.run("workflow.rename", {"name": "算一下", "workflow": "calc-2", "title": "算数"})
+    assert "「算数」（workflow=calc-2）3 步" in reg.query("apps")
 
 
 def test_buttons_run_server_commands_and_the_catalog_lists_them(client):
@@ -281,7 +298,9 @@ def test_buttons_run_server_commands_and_the_catalog_lists_them(client):
     assert {"live.view", "stream.stop", "schedule.add"} <= {c["id"] for c in got}
     assert client.post("/api/commands/run", json={"id": "stream.stop"}).json() == {"say": "现在没在直播"}
     assert client.post("/api/commands/run", json={"id": "live.take"}).status_code == 409  # 没在干活：不能用，说为什么
-    assert client.post("/api/commands/run", json={"id": "live.view", "args": {"size": "full"}}).status_code == 400
+    client.app.state.studio.actions.bridge._wait = 0.05
+    got = client.post("/api/commands/run", json={"id": "live.view", "args": {"size": "full"}})
+    assert got.status_code == 409 and "页面没开着" in got.json()["detail"]
     assert client.post("/api/commands/run", json={"id": "nope"}).status_code == 404
     assert client.post("/api/commands/ack", json={"key": "x"}).json() == {"ok": False}
 
@@ -333,6 +352,19 @@ def test_saying_send_right_after_the_preview_sends_the_post_just_written(client)
         reg.run("review.send", {"id": old}, said="帮我发个朋友圈；现在发")  # 不是刚写的那条：要点名
     reg.run("review.send", {"id": i, "at": "23:59"}, said="帮我发个朋友圈；晚上 23:59 发")
     assert review.queue.get(i).send_after.endswith("23:59:00")
+
+
+def test_posts_written_together_can_all_be_sent_but_not_the_ones_left_out(client):
+    review = client.app.state.studio.review
+    ids = [review.add(app="", to="我", draft="过关", meta={"occasion": "post", "platform": p, "batch": "r1"})
+           for p in ("抖音", "小红书", "B站")]
+    review.put_off(ids[1])
+    reg = client.app.state.studio.actions
+    with pytest.raises(ValueError):
+        reg.run("review.send", {"id": ids[1]}, said="发到抖音、小红书、B站；只发抖音和B站")
+    for i in (ids[0], ids[2]):
+        reg.run("review.send", {"id": i, "at": "23:59"}, said="发到抖音、小红书、B站；只发抖音和B站")
+        assert review.queue.get(i).send_after
 
 
 def test_the_pictures_of_a_post_can_be_put_in_another_order_and_back(client):

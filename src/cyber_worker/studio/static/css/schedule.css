@@ -11,7 +11,7 @@
 .sched-what { flex: 1; min-width: 0; }
 .sched-what b { display: block; font-weight: 500; line-height: 20px; }
 .sched-hero .sched-what b { font-size: 16px; }
-.sched-sub { display: block; color: var(--text-3); font-size: 12.5px; line-height: 18px; margin-top: 1px; text-decoration: none; }
+.sched-sub { display: block; color: var(--text-3); font-size: 12.5px; line-height: 20px; text-decoration: none; }
 a.sched-sub:hover { text-decoration: underline; }
 .sched-sub.warn { color: var(--warn); }
 .sched-sub.bad { color: var(--danger); }
@@ -26,21 +26,16 @@ a.sched-sub:hover { text-decoration: underline; }
 .sched-empty small { color: var(--text-3); font-size: 13px; }
 .sched-row { display: flex; align-items: center; gap: 14px; padding: 14px 2px; border-bottom: 1px solid var(--border); }
 .sched-row:last-child { border-bottom: 0; }
-.sched-row.off > :not(.sched-sw) { opacity: .55; }
+.off[data-job] > :not(.switch) { opacity: .55; }  /* 暂停只变淡，不动位置 */
 .sched-mark { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; font-size: 13px; font-weight: 600; }
 .sched-mark.t1 { background: var(--violet-soft); color: var(--violet); }
 .sched-mark.t2 { background: var(--orange-soft); color: var(--orange); }
 .sched-mark.t3 { background: var(--teal-soft); color: var(--teal); }
 .sched-mark.t4 { background: var(--info-soft); color: var(--info); }
 .sched-mark.t5 { background: var(--surface-2); color: var(--text-3); }
-.sched-when { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sched-when { width: 128px; flex: none; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sched-when b { display: block; font-weight: 500; line-height: 20px; }
-.sched-when small { display: block; min-height: 18px; color: var(--text-3); font-size: 12.5px; line-height: 18px; margin-top: 1px; }
-.sched-sw { width: 28px; height: 16px; padding: 0; border: 0; border-radius: 8px; background: var(--border-strong); position: relative; flex: none; margin-left: 4px; cursor: pointer; }
-.sched-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: left .12s; }
-.sched-sw.on { background: var(--accent); }
-.sched-sw.on::after { left: 14px; }
-.sched-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sched-when small { display: block; color: var(--text-3); font-size: 12.5px; line-height: 20px; }
 .sched-hero[data-job], .sched-row[data-job] { cursor: pointer; }
 .sched-row[data-job]:hover .sched-what b { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
 /* 新建 / 修改定时任务的表单 */
@@ -62,7 +57,7 @@ dialog.sched-form { width: min(540px, calc(100vw - 32px)); padding: 0; border-ra
 .sched-date .icon, .sched-time .icon { width: 14px; height: 14px; color: var(--text-2); }
 .sched-date[aria-expanded="true"], .sched-time[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .sched-cal, .sched-tp { position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; animation: menu-in .1s ease-out; }
-.sched-tp { right: auto; width: auto; min-width: 0; max-height: none; overflow: visible; }
+.sched-tp { right: auto; }
 .sched-cal .cal-day:not(:disabled) { color: var(--text); }
 .sched-unit { font-size: 13px; color: var(--text-2); }
 .sched-form-f { display: flex; align-items: center; gap: 10px; padding: 16px 22px 20px; margin-top: 6px; }
