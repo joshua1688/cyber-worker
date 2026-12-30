@@ -1,4 +1,4 @@
-// 流程编辑页：整页重画、右边三个标签页切换
+// 工作流编辑页：整页重画、右边三个标签页切换
 "use strict";
 
 function setTab(tab) {
@@ -10,7 +10,7 @@ function setTab(tab) {
 // ---------------- 渲染 ----------------
 
 function render() {
-  const has = !!S.flow;
+  const has = !!S.workflow;
   if (S.id && S.dirty !== S.reportedDirty) reportCurrent();
   renderWinSeg(); // 增删步骤后用到的窗口可能变了
   const busy = S.recording;
@@ -29,7 +29,7 @@ function render() {
   renderTotal();
   renderTabs();
   renderStepPane();
-  renderFlowPane();
+  renderWorkflowPane();
   renderVars();
   renderStatus();
   syncStage();
@@ -37,7 +37,7 @@ function render() {
 
 function renderTabs() {
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.tab));
-  ["step", "flow", "run"].forEach((t) => ($(`#pane-${t}`).hidden = S.tab !== t));
+  ["step", "workflow", "run"].forEach((t) => ($(`#pane-${t}`).hidden = S.tab !== t));
   $("#tab-run").innerHTML = `${icon("play")}运行${S.running ? `<span class="dot-live"></span>` : ""}`;
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));

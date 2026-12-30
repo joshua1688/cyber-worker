@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from cyber_worker.flow.schema import Click, Hover, TypeText, Wait
-from cyber_worker.flow.vision.ocr import TextBox
+from cyber_worker.automation.schema import Click, Hover, TypeText, Wait
+from cyber_worker.automation.vision.ocr import TextBox
 from cyber_worker.studio.routes.record import _auto_texts
 
 ROWS = [TextBox("张三", 200, 80, 80, 32, 0.99), TextBox("10:32", 660, 80, 80, 32, 0.99),

@@ -1,10 +1,10 @@
-// 流程编辑页：左边的步骤列表：画出来、选中 / 勾选、拖着排序
+// 工作流编辑页：左边的步骤列表：画出来、选中 / 勾选、拖着排序
 "use strict";
 
 function renderSteps() {
   const list = $("#step-list");
   const empty = $("#steps-empty");
-  const steps = S.flow?.steps || [];
+  const steps = S.workflow?.steps || [];
   const problems = localProblems();
   const marks = { ok: ["check", "ok"], skipped: ["skip", "skip"], aborted: ["x", "bad"], failed: ["x", "bad"],
                   cancelled: ["stop", "stop"], stop: ["stop", "stop"] };
@@ -50,8 +50,8 @@ function renderSteps() {
   empty.hidden = !isEmpty;
   list.hidden = isEmpty;
   if (isEmpty) {
-    empty.innerHTML = S.flow ? `
-      <div class="empty-ico">${icon("flow", "lg")}</div>
+    empty.innerHTML = S.workflow ? `
+      <div class="empty-ico">${icon("workflow", "lg")}</div>
       <h3>还没有步骤</h3>
       <p>录一遍你在目标窗口里的操作就行，其余的会自动处理。</p>
       <div class="actions">
@@ -77,7 +77,7 @@ function renderSteps() {
 }
 
 function renderTotal() {
-  const steps = S.flow?.steps || [];
+  const steps = S.workflow?.steps || [];
   const t = steps.reduce((sum, s) => sum + (s.action === "wait" ? s.seconds : s.delay_after ?? 0.5), 0);
   const n = steps.filter((s) => s.action !== "wait").length;  // 延迟不算步，时长照算
   // 有判断、重复：要多久事先不知道，不写时长
@@ -86,7 +86,7 @@ function renderTotal() {
 }
 
 $("#select-all").addEventListener("change", (e) => {
-  S.checked = e.target.checked ? new Set(S.flow.steps.map((_, i) => i)) : new Set();
+  S.checked = e.target.checked ? new Set(S.workflow.steps.map((_, i) => i)) : new Set();
   render();
 });
 

@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from cyber_worker.flow.media import headless
+from cyber_worker.automation.media import headless
 
 WAIT = 12           # 一张卡片最多等几秒（图多的卡片要等图加载）
 KEEP = 2 * 86400    # 截图留多久（推送发完就没用了）

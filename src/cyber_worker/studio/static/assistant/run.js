@@ -1,10 +1,14 @@
 // 一件事的状态：后台的新状态来了，更新卡片、问题、回答、各种卡片，做完了收尾
+import { readAloud } from "./broadcast.js";
+import { aimAt } from "./touch-points.js";
 import { citeFold, note } from "./bubbles.js";
 import { CAP_CPS, renderCap } from "./caption.js";
+import { placeAgents } from "./agent-card.js";
 import { memoCard, postCard, settingsCard } from "./cards.js";
 import { cardHtml, place } from "./chain.js";
+import { shotCard } from "./chat-share.js";
+import { publishCard } from "./publish-card.js";
 import { choiceBlock, questionsBlock, settleChoice, syncQr } from "./choices.js";
-import { showSuggest } from "./composer.js";
 import { active, el, esc, me, S, SCENE } from "./core.js";
 import { glideTo, moveCursor, placeCursor } from "./cursor.js";
 import { body, fsBar, live } from "./dom.js";
@@ -14,13 +18,17 @@ import { renderGoal } from "./goal.js";
 import { addRun, drawAnswers } from "./history.js";
 import { MIN_LIVE_W, room } from "./layout.js";
 import { closeStream, hideLive, LIVE_LINGER_MS, wake } from "./live-view.js";
+import { touched } from "./older.js";
 import { fileRows, filesCard, momentsCard, pickCard, showCard } from "./show.js";
 import { stickerAfter } from "./stickers.js";
 import { syncTake } from "./takeover.js";
 import { heard, speaking } from "./talk.js";
+import { keepEnd } from "./scroll.js";
 import { editCard, videoCard, videoSummary } from "./video-cards.js";
 import { sync } from "./window.js";
-import { hunchOf, onOther, renderStrip, switchTo, wkBusy, workerRun } from "./workers.js";
+import { hunchOf, keepDone, onOther, renderStrip, switchTo, wkBusy, workerRun } from "./workers.js";
+
+const PIECE_FROM = 800;  // 闲聊里写出来的长文（计划、信）：和干活的结果一样排版（bubbles.py 同一个数）
 // 全屏时有帮手问你问题：底栏右边的聊天按钮上冒一个气泡提醒，点它推出聊天面板回答
 function askedYou(workers) {
   S.wkAsked ||= {};
@@ -39,6 +47,7 @@ export function onState(d) {
   if (!d && active(S.run?.data)) d = { ...S.run.data, status: "failed", error: "工作室重启了，这件事没做完", hint: "要的话再说一遍" };
   if (d?.workers) {
     askedYou(d.workers);
+    keepDone(d.workers);
     S.workers = d.workers;
     for (const w of d.workers) if (w.run?.id) workerRun[w.id] = w.run.id;
     if (d.worker) workerRun[d.worker] = d.id;
@@ -69,6 +78,7 @@ export function onState(d) {
   // 这一步有了位置：光标移过去；按钮类再放波纹和音效
   S.stepKey = `${d.steps.length}|${last?.at}`;
   // 按着挪的时候光标跟真实位置，不回到这一步的位置；拖动那一步只跟真实的手走（预定路线跑在手前面，会被往回拉）
+  if (last?.touch || last?.at) aimAt(last.touch, last.at);  // 触屏的画面在哪：光标进去变成手指的触点（滚动的步骤没有 at）
   if (last?.at && S.hand !== S.stepKey && !last.drag) {
     if (last.glide?.length) glideTo(last.glide, `${d.steps.length}|${last.glide[0]}|${last.glide[last.glide.length - 1]}`);
     else moveCursor(last.at[0], last.at[1]);
@@ -85,6 +95,7 @@ export function onState(d) {
   const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
   run.card.innerHTML = cardHtml(run);
   if (keep) body.scrollTop = body.scrollHeight;
+  placeAgents(run, d);
   placePosts(run, d);  // 写好的评论 / 帖子：先摆出来，下面再问发不发
   if (d.status === "waiting" && run.asked !== d.note) {
     run.asked = d.note;
@@ -131,6 +142,7 @@ export function onState(d) {
   sync();
   renderStrip();
   renderCap();
+  readAloud(run, d);
   renderGoal();
   renderRest();
   wake();
@@ -161,36 +173,43 @@ function placePosts(run, d) {
   for (const c of d.cards || []) {
     if (c.kind !== "post" || (run.postShown ||= new Set()).has(c.id)) continue;
     run.postShown.add(c.id);
-    place(postCard(c), run);
+    place(c.direct ? publishCard(c) : postCard(c), run);  // 直接让发的：不用你点，只看发到哪一步
   }
 }
-// 一件事做完了：把回答（或停下、出错的说明）写在它的卡片后面；做成了流程再给个链接
+// 工作流常在交差以后才存好：有了编号就在回答下面放链接，只放一次
+function linkWorkflow(run, d) {
+  if (run.linked || !d.workflow_id) return;
+  run.linked = true;
+  place(el(`<a class="assist-link" href="/?workflow=${encodeURIComponent(d.workflow_id)}">打开工作流 ›</a>`), run);
+  keepEnd();
+}
+// 一件事做完了：把回答（或停下、出错的说明）写在它的卡片后面；做成了工作流再给个链接
 export function tell(run, d) {
   run.told = true;
+  if (!S.restoring) touched();
   // 自动剪辑的结果卡片：放在回答前面（回答一两句说剪了什么，卡片是细节）
   (d.cards || []).forEach((c) => { if (c.kind === "edit" && !(run.editShown ||= new Set()).has(c.id)) { run.editShown.add(c.id); place(editCard(c), run); } });
+  placeAgents(run, d);  // 回看旧任务：派出去的活和改了什么
   placePosts(run, d);  // 回看旧任务：写好的那条也摆上
   if (d.status === "done") {
     if (d.note || !d.sticker) {
-      const typed = note(d.note || "做完了。", "", run, d.task ? "all" : true, d.sticker);
+      const typed = note(d.note || "做完了。", "", run, d.task || (d.note || "").length > PIECE_FROM ? "all" : true, d.sticker);
       const last = run.tail;  // 回答的最后一条气泡：「N 个来源」收在它里面
       if (d.cites?.length) Promise.resolve(typed).then(() => citeFold(d.cites, run, last));
     } else stickerAfter(d.sticker, run, null, true);
-    if (d.suggest && !S.restoring && run === S.run) showSuggest(d.suggest);
     (d.cards || []).forEach((c) => {
       if (c.kind === "pick" && !(run.pickShown ||= new Set()).has(c.id)) place(pickCard(c, true), run);  // 回看旧任务：只看
       if (c.kind === "moments" && c.hits?.length) place(momentsCard(c), run);
       if (c.kind === "show") place(showCard(c), run);
+      if (c.kind === "chat_shot") place(shotCard(c), run);
       if (c.kind === "files" && !run.filesCard && fileRows(c).length) place(run.filesCard = filesCard(c), run);  // 回看旧任务
+      if (c.kind === "files") S.phoneVideos?.(c, run);  // 手机：下好的视频各一张卡片
       if (c.kind !== "video") return;
       place(videoCard(c), run);
       const sum = videoSummary(c);
       if (sum) place(sum, run);
     });
-    if (d.flow_id) {
-      place(el(`<a class="assist-link" href="/?flow=${encodeURIComponent(d.flow_id)}">打开流程 ›</a>`), run);
-      body.scrollTop = body.scrollHeight;
-    }
+    linkWorkflow(run, d);
   }
   else if (d.status === "stopped" && d.note) note(d.note, "stopped", run);
   else if (d.status === "failed") note(`${d.error}${d.hint ? `${/[。！？]$/.test(d.error) ? "" : "。"}${d.hint}` : ""}`, "stopped", run);

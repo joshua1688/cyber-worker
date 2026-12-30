@@ -1,7 +1,7 @@
 // 助手窗开合：点头像打开、收起飞回去，换页还开着，页面上的按钮和链接能叫它
 import { secOf } from "./chain.js";
 import { start, syncSend } from "./composer.js";
-import { active, afterSync, doing, el, fabFace, face, me, S, SCENE } from "./core.js";
+import { active, afterSync, doing, el, fabFace, face, me, PHONE, S, SCENE } from "./core.js";
 import { ease } from "./cursor.js";
 import { assist, chip, clearBtn, fab, fsBar, fsInput, input, live, liveItem } from "./dom.js";
 import { fsAva, setChat } from "./fullscreen.js";
@@ -17,10 +17,13 @@ export function sync() {
 }
 function syncView() {
   if (SCENE) S.liveOpen = true;  // 没在干活时也留着直播画面（黑屏 + 输入栏），不收起
+  if (PHONE) { S.open = true; S.openedAt ||= Date.now(); S.liveOpen = S.full; }  // 手机上就是聊天：一直开着，直播画面只有铺满屏幕一种
   assist.hidden = !S.open;
   fab.hidden = S.open;
   const running = !!S.run && active(S.run.data);
   live.hidden = !S.liveOpen;
+  for (const w of [assist, live]) if (w.hidden) w.classList.remove("still");  // 收起过了：再打开照旧放动画
+  if (S.booting && !PHONE && !SCENE && S.liveOpen) live.classList.add("still");
   chip.hidden = S.liveOpen || !running || !S.run?.data?.live;
   const m = me();
   const busy = !!S.run && doing(S.run.data);  // 右下角亮点：真干活才亮
@@ -37,7 +40,7 @@ function syncView() {
   if (inner !== S.fabInner) { S.fabInner = inner; fab.innerHTML = inner; }  // 重写会打断正在跳的头像
   const tick = fab.querySelector("[data-busy]");
   if (tick && tick.textContent !== busyText) tick.textContent = busyText;  // 每秒只换秒数，头像的小动作不被打断
-  if (S.open || running) Greet.stop();
+  if (S.open || running) Greet.quiet(S.open);
   fab.setAttribute("aria-label", running ? `打开${m ? m.name : "助手"}，看进度` : `打开${m ? m.name : "助手"}`);
   chip.style.right = S.open ? "" : `${innerWidth - fab.getBoundingClientRect().left + GAP}px`;  // 紧挨着按钮，按钮宽度会变
   live.classList.toggle("idle", !running);
@@ -180,6 +183,11 @@ function leaveChat() {
     seat.style.visibility = "hidden";
   } else shrink.onfinish = end;
 }
+Commands.on("assistant.window", ({ open }) => {
+  if (open && !S.open) enterChat(bubbleSpot());
+  else if (!open && S.open) leaveChat();
+  return open ? "助手窗打开了" : "收起来了，点右下角的头像再打开";
+});
 // 换页、刷新后照上次的样子：直播窗并排还是居中、收没收，助手窗开没开
 export function restoreWindow() {
   try {
@@ -190,10 +198,19 @@ export function restoreWindow() {
       live.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x.dataset.size === (S.small ? "side" : "center")));
     }
   } catch { /* 读不到就用默认 */ }
-  try { if (sessionStorage.getItem(OPEN_KEY)) { S.open = true; S.openedAt = Date.now(); } } catch { /* 同上 */ }
+  try { if (sessionStorage.getItem(OPEN_KEY)) { S.open = true; S.openedAt = Date.now(); if (!PHONE && !SCENE) assist.classList.add("still"); } } catch { /* 同上 */ }
 }
-// 链接带 ?assistant=提示语：打开助手，提示语放进输入框
+// 链接带 ?assistant=提示语：打开助手，提示语放进输入框；带 ?draft=一句话：替你把开头写好，接着补上链接、名字再发
 export function openFromLink() {
+  if (params.has("draft")) {
+    const said = params.get("draft");
+    openWith();
+    input.value = said;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.setSelectionRange(said.length, said.length);
+    params.delete("draft");
+    history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : ""));
+  }
   if (params.has("assistant")) {
     openWith(params.get("assistant"));
     params.delete("assistant");

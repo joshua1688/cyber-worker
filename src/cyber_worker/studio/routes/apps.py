@@ -1,4 +1,4 @@
-"""应用总览、应用首页：每个应用（QQ、微信…）和它的流程；删除 / 撤销删除整个应用。流程的增删改走 edit / record。"""
+"""应用总览、应用首页：每个应用（QQ、微信…）和它的工作流；删除 / 撤销删除整个应用。工作流的增删改走 edit / record。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from cyber_worker.flow.schema import Flow
+from cyber_worker.automation.schema import Workflow
 from cyber_worker.studio.app_icons import MAX_BYTES
 from cyber_worker.studio.routes.edit import studio
 from cyber_worker.studio.routes.monitors import auto_summary
@@ -21,15 +21,15 @@ class Restore(BaseModel):
 
 @router.get("/apps")
 def list_apps(request: Request):
-    """流程带上自动运行的情况（卡片上的「新 N 条」、筛选「自动运行」）。"""
+    """工作流带上自动运行的情况（卡片上的「新 N 条」、筛选「自动运行」）。"""
     st = studio(request)
     apps = st.apps(date.today())
     for a in apps:
-        for f in a["flows"]:
-            path = st.flow_path(f["id"])
+        for f in a["workflows"]:
+            path = st.workflow_path(f["id"])
             try:
-                f["auto"] = auto_summary(st, path, Flow.load(path), date.today())
-            except Exception:  # noqa: BLE001 —— 读不出来的流程不显示自动运行
+                f["auto"] = auto_summary(st, path, Workflow.load(path), date.today())
+            except Exception:  # noqa: BLE001 —— 读不出来的工作流不显示自动运行
                 f["auto"] = None
     return apps
 

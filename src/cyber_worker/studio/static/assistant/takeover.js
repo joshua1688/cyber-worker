@@ -1,5 +1,5 @@
 // 我来操作：直播窗标题栏的按钮，接管时画面上盖一层提示
-import { active, S } from "./core.js";
+import { active, PHONE, S } from "./core.js";
 import { live } from "./dom.js";
 // 接管（take over）：直播窗标题栏「✋ 我来操作」；接管着的时候它变成橙色「你在操作」，画面上盖一层「窗口在你的屏幕上」
 export const takeBtn = live.querySelector("[data-take]"), held = live.querySelector(".live-held");
@@ -18,4 +18,5 @@ const takeCmd = (on) => {
   takeBtn.dataset.command = on ? "live.give_back" : "live.take";
   takeBtn.dataset.args = JSON.stringify({ worker: S.run?.data?.worker || "" });
 };
-export const takeOver = () => Commands.run("live.take", { worker: S.run?.data?.worker || "" }).catch((e) => toast(e.message, true));
+export const takeOver = () => Commands.run("live.take", { worker: S.run?.data?.worker || "" })
+  .then(() => { if (PHONE) toast("窗口在电脑屏幕上了，去电脑上弄；弄完点右上角「直播」交还"); }).catch((e) => toast(e.message, true));

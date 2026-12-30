@@ -131,7 +131,7 @@ function syncCond(s) {
   if (CTL.key === key) return;
   CTL.key = key;
   CTL.count = null;
-  api("GET", `/api/flows/${S.id}/texts?${new URLSearchParams(Object.entries(frameParams()).filter(([, v]) => v != null))}`).then((d) => {
+  api("GET", `/api/workflows/${S.id}/texts?${new URLSearchParams(Object.entries(frameParams()).filter(([, v]) => v != null))}`).then((d) => {
     if (CTL.key !== key) return;
     const re = ctlPattern(text);
     CTL.count = d.boxes.filter((b) => re.test(b.text.replace(/\s+/g, ""))).length;
@@ -160,7 +160,7 @@ function ctlCommit(el) {
   const v = el.type === "number" ? Math.max(1, +el.value || 1) : el.value.trim();
   CTL.edit = null;
   if (v === "" && path !== "done_text") return renderStepPane();  // 空着 = 不改（「看到什么就接着往下」可以不填）
-  if (getPath(S.flow.steps[S.selected], path) === v) return renderStepPane();
+  if (getPath(S.workflow.steps[S.selected], path) === v) return renderStepPane();
   mutate((sc) => setPath(sc.steps[S.selected], path, v));
 }
 function ctlFocus() {
@@ -174,7 +174,7 @@ function setCondRegion(r) {
 // 「否则」的步骤放在这个判断的最后面
 function addElse() {
   const i = S.selected;
-  addStep("click", blockEnd(S.flow.steps, i) + 1, { inside: S.flow.steps[i].id, other: true });
+  addStep("click", blockEnd(S.workflow.steps, i) + 1, { inside: S.workflow.steps[i].id, other: true });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -198,7 +198,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const b = e.target.closest("[data-fold]");
     if (!b) return;
     e.stopPropagation();
-    const s = S.flow.steps[+b.dataset.fold];
+    const s = S.workflow.steps[+b.dataset.fold];
     s.open = s.open === false;  // 只是收起展开，不算一次修改，不进撤销
     S.dirty = true;
     renderSteps();

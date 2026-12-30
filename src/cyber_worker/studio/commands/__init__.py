@@ -25,6 +25,7 @@ class Done:
     rows: list[dict]
     say: str
     undo: Callable[[], object] | None = None
+    card: dict | None = None  # 直接给用户看的卡片（不是「设置改了」那种）
     data: dict = field(default_factory=dict)  # 页面按钮要的结果（导出的文件在哪）：/api/commands/run 原样带回
 
 
@@ -39,8 +40,9 @@ class Action:
     scope: str = "server"
     when: Callable[[], str | None] | None = None  # 现在不能用时回一句为什么
     instant: bool = False  # 总管在助手干活时可以直接执行（不打断手上的活）
-    page: str = ""  # 页面命令在哪一页做（nav.PAGES 的名字，editor = 流程编辑器）；空 = 哪一页都行
+    page: str = ""  # 页面命令在哪一页做（nav.PAGES 的名字，editor = 工作流编辑器）；空 = 哪一页都行
     agent: bool = True  # 给助手用（列进 app_do 的清单）；False = 只是页面按钮的入口，助手有自己的工具做这件事
+    stay: str = ""  # 页面命令管的是那一页现在的样子（正在放的视频）：只由开着它的标签页做，没有时回这一句
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class Spec:
     instant: bool = False
     page: str = ""
     agent: bool = True
+    stay: str = ""
 
 
 CATALOG: dict[str, Spec] = {}
@@ -74,7 +77,7 @@ def state(what: str, title: str):
 
 def command(id: str, title: str, *, risk: str = "change", params: dict | None = None, scope: str = "server",
             when: Callable[[Any], str | None] | None = None, instant: bool = False, page: str = "",
-            agent: bool = True):
+            agent: bool = True, stay: str = ""):
     """登记一条命令。params 写 properties / required（type 默认 object）。page：页面命令在哪一页做。"""
     if risk not in RISK or scope not in SCOPES:
         raise ValueError(f"命令 {id}：risk 只能是 {RISK}，scope 只能是 {SCOPES}")
@@ -85,17 +88,18 @@ def command(id: str, title: str, *, risk: str = "change", params: dict | None = 
     def wrap(fn: Callable[[Any, dict], Done]) -> Callable[[Any, dict], Done]:
         if id in CATALOG:
             raise ValueError(f"命令 {id} 登记了两次")
-        CATALOG[id] = Spec(id, title, fn, risk, schema, scope, when, instant, page, agent)
+        CATALOG[id] = Spec(id, title, fn, risk, schema, scope, when, instant, page, agent, stay)
         return fn
     return wrap
 
 
 def page_command(id: str, title: str, *, page: str = "", params: dict | None = None, risk: str = "change",
-                 instant: bool = False, done: str = "好了", agent: bool = True) -> None:
+                 instant: bool = False, done: str = "好了", agent: bool = True, stay: str = "") -> None:
     """登记一条只在页面上做的命令（做法在页面的 Commands.on 里）：后台只管发给页面、等回执。"""
     def fn(ctx: Any, a: dict) -> Done:
         return Done([], ctx.page(id, a) or done)
-    command(id, title, risk=risk, params=params, scope="page", instant=instant, page=page, agent=agent)(fn)
+    command(id, title, risk=risk, params=params, scope="page", instant=instant, page=page, agent=agent,
+            stay=stay)(fn)
 
 
 class Shim:
@@ -126,7 +130,12 @@ def bind(spec: Spec, ctx: Any) -> Action:
     check = spec.when
     when = (lambda: check(ctx)) if check is not None else None
     return Action(spec.id, spec.title + describe(spec.params), spec.risk, lambda a: spec.fn(ctx, a),
-                  spec.params, spec.scope, when, spec.instant, spec.page, spec.agent)
+                  spec.params, spec.scope, when, spec.instant, spec.page, spec.agent, spec.stay)
+
+
+def agent_actions() -> tuple[tuple[str, str, str, dict], ...]:
+    """给助手用的命令（名字、说明、风险档、参数），不用绑工作室：评测拿它当真的软件操作清单。"""
+    return tuple((c.id, c.title + describe(c.params), c.risk, c.params) for c in load().values() if c.agent)
 
 
 def describe(schema: dict) -> str:

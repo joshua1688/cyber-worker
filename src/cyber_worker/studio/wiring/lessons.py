@@ -17,7 +17,8 @@ from cyber_worker.engine.lessons import owner as lesson_owner
 from cyber_worker.engine.lessons import reflect as reflect_lessons
 from cyber_worker.engine.links import site_of
 from cyber_worker.engine.memory import InMemoryStore
-from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
+from cyber_worker.engine.ports.llm import LLMCancelled, LLMError, LLMTooLong, LLMUnavailable
+from cyber_worker.infra.llm.gate import yielding
 
 CATEGORY = "@"  # 经验存储里，大类的经验用「@大类名」做键，和具体程序分开
 REVIEW_KEEP = 8  # 等着复盘的事最多留几件（复盘在后台、空闲时才做）
@@ -65,6 +66,9 @@ def lesson_hooks(app, skills: SkillStore, api_state: dict) -> tuple[Callable, Ca
         since[program] = 0
         try:
             got = review(app.llm, program, book.items(program), recent_runs(app.config.paths.user_data / "runs", program))
+        except LLMCancelled:  # 给新的事让路：下次复盘完就接着整理，不用再攒
+            since[program] = REVIEW_EVERY
+            return
         except _FAILED:
             return
         if got is not None:
@@ -135,7 +139,12 @@ def lesson_hooks(app, skills: SkillStore, api_state: dict) -> tuple[Callable, Ca
         if worth_learning(trace) or given:  # 一路顺利、也没给过经验：没什么可复盘的
             fields = next((e.lesson_fields for e in layers.entries if e.lesson_fields), ())
             try:
-                got = reflect_lessons(app.llm, goal, trace, fields, names, [(c, a) for _, c, a in given])
+                with yielding():
+                    got = reflect_lessons(app.llm, goal, trace, fields, names, [(c, a) for _, c, a in given])
+            except LLMCancelled:  # 来了新的事：空下来再从头做，事先给过的经验放回去
+                if key is not None:
+                    reviewing[key] = handed
+                raise
             except _FAILED:
                 return  # 这次没整理上，不影响什么
             for i in got.misled:  # 照着做、紧接着就失败的经验：删掉
@@ -149,9 +158,10 @@ def lesson_hooks(app, skills: SkillStore, api_state: dict) -> tuple[Callable, Ca
                 mine = [x for x in got.lessons if lesson_owner(x, names) == program]
                 if mine:
                     book.add(program, mine)
-        for program in names:
-            tidy_up(program)
-        share(names, layers)
+        with yielding():  # 来了新的事就停在这里，下次复盘再整理
+            for program in names:
+                tidy_up(program)
+            share(names, layers)
 
     def used(run: dict) -> None:
         """一件事做完：记下给过它哪些经验，留给事后复盘查（对不对由复盘看每一条，不按整件事成没成算）。"""

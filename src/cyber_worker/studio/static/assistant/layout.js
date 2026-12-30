@@ -18,18 +18,23 @@ const CHROME = 2;  // 窗口上下、左右的边框合计
 const HEAD = 46;
 const fitWidth = (h) => Math.round((h - HEAD - CHROME) * S.ratio) + CHROME;
 const fitHeight = (w) => Math.round((w - CHROME) / S.ratio) + HEAD + CHROME;
+// 放的是终端、助手窗开着：字不能被助手窗盖住，摆在它左边
+const TERM_W = 480;
+const beside = () => S.term && S.open && !S.small && room() >= TERM_W;
 function liveSize() {
   if (room() < MIN_LIVE_W) { const w = Math.min(ASSIST_W, innerWidth - 32); return { w, h: fitHeight(w) }; }
   if (S.small) {  // 和助手窗一样高，宽度随高度定；放不下就窄一点
     const h = assist.getBoundingClientRect().height || Math.min(450, innerHeight - 92);
     return { w: Math.min(fitWidth(h), room()), h };
   }
+  if (beside()) return { w: Math.min(1000, room()), h: Math.min(640, innerHeight - 84) };
   const h = Math.min(fitHeight(Math.min(1000, innerWidth - 32)), innerHeight - 84);
   return { w: fitWidth(h), h };
 }
 function homeOf(w, h) {
   if (room() < MIN_LIVE_W) return { left: Math.max(8, innerWidth - 16 - w), top: 60 };  // 窄屏放不下并排，放到上面
   if (S.small) return { left: innerWidth - 16 - ASSIST_W - GAP - w, top: innerHeight - 16 - h };
+  if (beside()) return { left: innerWidth - 16 - ASSIST_W - GAP - w, top: 64 };
   return { left: (innerWidth - w) / 2, top: 64 };  // 默认：大，在页面居中
 }
 export function placeLive() {

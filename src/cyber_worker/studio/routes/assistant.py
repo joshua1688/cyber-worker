@@ -1,25 +1,33 @@
-"""助手窗 / 直播窗：发起任务、停下、推真实画面和进度。任务本身在 flow/live.py。"""
+"""助手窗 / 直播窗：发起任务、停下、推真实画面和进度。任务本身在 automation/live.py。"""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import sys
+import uuid
+from contextlib import suppress
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from cyber_worker.flow.live import LiveBusy, LiveError
+from cyber_worker.automation.agent.chat_log import PAGE
+from cyber_worker.automation.broadcast.listen import LiveAudio
+from cyber_worker.automation.live import LiveBusy, LiveError
+from cyber_worker.infra.notify import phone
+from cyber_worker.studio import chat_shot, spoken_persona
+from cyber_worker.studio.phone_access import PHONE_HEADER
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/assistant")
 
 PUSH_GAP = 1 / 25  # 多久看一次有没有新东西
+AUDIO_GAP = 0.04   # 秒：直播的声音多久送一小段
 
 
 class SoundEvent(BaseModel):
-    kind: Literal["click", "double", "press", "release", "key", "type", "scroll", "hover"]
+    kind: Literal["click", "double", "press", "release", "key", "type", "scroll", "hover", "shutter"]
     dy: int = 0
     dx: int = 0
     button: Literal["left", "right", "middle"] = "left"
@@ -51,7 +59,7 @@ class RunRequest(BaseModel):
     text: str
     persona: str = ""
     grit: int | None = None  # 人格的勤奋（1–10）；老页面不带
-    flow: str = ""  # 点名要跑的流程（起始窗口的例子）：不经过模型
+    workflow: str = ""  # 点名要跑的工作流（起始窗口的例子）：不经过模型
 
 
 class CoverRequest(BaseModel):
@@ -67,7 +75,9 @@ class ReachRequest(BaseModel):
 @router.post("/reach")
 def reach(body: ReachRequest, request: Request):
     """它主动找你说一句：时机页面看（在线时间、你一阵没说话、个性的主动），这里只问模型说什么。不说就是 null。"""
-    return {"text": studio(request).live.reach(body.why, body.persona, body.away)}
+    live = studio(request).live
+    text = live.reach(body.why, body.persona, body.away)
+    return {"text": text, "entry": live.reach_entry if text else ""}
 
 
 @router.post("/sound")
@@ -86,7 +96,7 @@ def cursor():
     """Agent 的光标就用系统现在的箭头。取不到（非 macOS）就 404，页面自己画一个。"""
     if sys.platform != "darwin":
         raise HTTPException(404)
-    from cyber_worker.flow.io.mac_live import system_cursor
+    from cyber_worker.automation.io.mac_live import system_cursor
 
     got = system_cursor()
     if got is None:
@@ -100,7 +110,7 @@ def watermark(w: int = 1920, h: int = 1080):
     """录像右上角的水印，给直播窗照样画：同一张图、同一个位置、同样的透明度（画面 w × h 里的点）。"""
     import base64
 
-    from cyber_worker.flow.broadcast import watermark as mark
+    from cyber_worker.automation.broadcast import watermark as mark
 
     w, h = max(160, min(7680, w)), max(90, min(4320, h))
     x, y = mark.placement(w, h)
@@ -115,10 +125,27 @@ def state(request: Request, worker: str = ""):
     return {"supported": live.supported, "run": live.worker_state(worker) if worker else live.state()}
 
 
+BOOT = uuid.uuid4().hex  # 这次启动的编号：页面看它变了，就知道重启前在做的那些不会再有消息
+
+
 @router.get("/transcript")
-def transcript(request: Request):
-    """这次启动以来的聊天记录：页面打开、刷新、换页时照着重画，和模型记得的一致。程序重启才清空。"""
-    return {"items": studio(request).live.transcript()}
+def transcript(request: Request, before: str = "", limit: int = PAGE, quote: str = ""):
+    """聊天记录，一次一页：不给 before 是最新的一页，给了是那一条之前的（页面往上翻时用）。more：还有更早的。
+    quote：点了引用，从那句原话一直取到 before；原话不在了 items 是空的。"""
+    live, drafts = studio(request).live, getattr(studio(request), "draft_cards", None)
+    fill = drafts.fill if drafts is not None else list
+    if quote:
+        items, more = live.transcript_until_quote(before, quote) or ([], False)
+        return {"items": fill(items), "more": more, "next": None}
+    items, more = live.transcript_page(before, limit)
+    return {"items": fill(items), "more": more, "next": None if before else live.next_offer(),
+            "queued": [] if before else live.waiting_words(), "boot": BOOT}
+
+
+@router.get("/transcript/days")
+def transcript_days(request: Request):
+    """聊过的日子 → 那天最早一条的编号（导出聊天截图时按日期选）。"""
+    return {"days": studio(request).live.transcript_days(skip=chat_shot.KIND)}
 
 
 @router.post("/run")
@@ -126,14 +153,23 @@ def run(body: RunRequest, request: Request):
     try:
         live = studio(request).live
         live.grit = body.grit if body.grit is not None else live.grit
-        run_id, kind = live.say(body.text, body.persona, body.flow)
+        run_id, kind = live.say(body.text, body.persona, body.workflow)
+        store = studio(request).app.persona_store
+        if body.persona and store is not None:
+            spoken_persona.save(studio(request).user_data, body.persona, live.grit, (store.load() or [{}])[0])
+        if request.headers.get(PHONE_HEADER):  # 手机 App 里说的：切到后台以后，提问和结果发到手机通知
+            live.said_away()
+            notifier = getattr(studio(request), "notifier", None)
+            if notifier is not None:
+                notifier.claim(phone.BOT_ID, str(run_id or ""), kind, body.text)
         steered = kind is True or kind == "stopped"  # 停掉一个帮手也是对它说的话：页面照插话那样冒气泡
         said = kind in ("answered", "asked")  # 总管自己回了一句：页面照聊天那样显示
         queued = kind == "queued"  # 排队：as = 轮到时那件事的文字（页面靠它认出是哪一句轮到了），place = 视频的队里排第几个
         return {"id": run_id, "steered": steered, "queued": queued, "dispatched": kind == "dispatched",
                 "as": live.queued_as if queued else "", "place": live.queued_place if queued else 0,
+                "entry": live.spoken_entry if said else "",
                 "answer": live.spoken if said else "", "options": live.spoken_options if said else [],
-                "sticker": live.spoken_sticker if said else None, "suggest": live.spoken_suggest if said else "",
+                "sticker": live.spoken_sticker if said else None,
                 "n": (live.state() or {}).get("told", 0) if steered else 0,
                 "shown": live.answered_as if kind is True else ""}  # 回答问题时聊天里写什么（回序号 → 选的那一项）
     except LiveBusy as e:
@@ -284,3 +320,27 @@ async def live_stream(socket: WebSocket):
         pass  # 页面关了或刷新了
     finally:
         gone.cancel()
+
+
+@router.websocket("/audio")
+async def live_audio(socket: WebSocket):
+    """直播的声音（手机上看直播）：二进制帧 = 48 kHz int16 立体声 PCM，安静时不发。"""
+    st = socket.app.state.studio
+    live = st.live
+    await socket.accept()
+    gone = asyncio.create_task(socket.receive())
+    audio = LiveAudio(live.audio, live.worker_steps, live.sound_on, st.narration.phones)
+    audio.start()
+    live.hear_programs()  # 没在录像时没人收程序的声音：现在开始收
+    try:
+        while not gone.done():
+            if pcm := audio.take():
+                await socket.send_bytes(pcm)
+            await asyncio.sleep(AUDIO_GAP)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        audio.stop()
+        gone.cancel()
+        with suppress(asyncio.CancelledError, RuntimeError):
+            await gone

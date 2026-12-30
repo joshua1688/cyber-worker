@@ -8,7 +8,7 @@
 .assist-node:first-child::before { top: 9px; }
 .assist-node:last-child::before { bottom: auto; height: 9px; }
 .assist-node:only-child::before { display: none; }
-.assist-step { display: flex; align-items: center; gap: 8px; line-height: 18px; }
+.assist-step { display: flex; align-items: center; gap: 8px; line-height: 18px; overflow-wrap: anywhere; }
 .assist-step .mark { position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; display: grid; place-items: center; background: var(--surface); color: var(--accent); font-size: 11px; line-height: 1; }
 .assist-step .mark .assist-spin { width: 12px; height: 12px; }
 .assist-node.now { color: var(--text); }

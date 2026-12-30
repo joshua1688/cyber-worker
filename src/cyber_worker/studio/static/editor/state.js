@@ -1,11 +1,11 @@
-// 流程编辑页：页面状态 S、步骤类型表、变量写法
+// 工作流编辑页：页面状态 S、步骤类型表、变量写法
 "use strict";
 
 const S = {
   list: [],
   id: null,
   detail: null, // 服务端返回的完整信息（锚点、画面、问题）
-  flow: null, // 正在编辑的流程（本地副本）
+  workflow: null, // 正在编辑的工作流（本地副本）
   selected: -1, // 选中的步骤下标
   checked: new Set(),
   undo: [],
@@ -21,7 +21,7 @@ const S = {
   recSteps: [],
   running: false, // false | "waiting"（等用户松开鼠标和键盘）| "running"
   recHotkey: "", // 开始 / 停止录制的全局快捷键
-  dryHotkey: "", // 空跑当前流程的全局快捷键
+  dryHotkey: "", // 空跑当前工作流的全局快捷键
   seenRecIds: new Set(), // 处理过的录制结果：按钮的响应和推送事件可能各来一次
   runMarks: {}, // step_id → 最近一次运行的状态
   hotkey: "",

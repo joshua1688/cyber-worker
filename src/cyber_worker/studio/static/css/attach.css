@@ -1,0 +1,20 @@
+/* 助手窗：输入框左边的加号、输入框上方带着的照片和文件、拖进来时的提示 */
+.assist-form:has(.assist-add) { padding-left: 7px; gap: 8px; }
+.assist-add { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--fill); color: var(--text); cursor: pointer; transition: background .15s, transform .1s; }
+.assist-add:hover { background: var(--border-strong); }
+.assist-add:active { transform: scale(.92); }
+.assist-add:focus-visible, .at-one button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.assist-add .icon { width: 16px; height: 16px; }
+.assist-tray { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 10px; }
+.assist-tray[hidden], .assist-drop[hidden] { display: none; }
+.at-one { position: relative; width: 60px; height: 60px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-2); }
+.at-one img { width: 100%; height: 100%; display: block; object-fit: cover; border-radius: 9px; }
+.at-one.doc { width: auto; max-width: 180px; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 12px; color: var(--text-2); font-size: 12px; }
+.at-one.doc .icon { flex: none; width: 16px; height: 16px; }
+.at-one.doc span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-one.going img, .at-one.going span { opacity: .5; }
+.at-one.going::after { content: ""; position: absolute; left: 6px; bottom: 5px; max-width: calc(100% - 12px); width: var(--p, 0%); height: 3px; border-radius: 2px; background: var(--accent); }
+.at-one button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: var(--text-2); cursor: pointer; }
+.at-one button:hover { color: var(--text); background: var(--hover); }
+.at-one button .icon, .at-one.doc button .icon { width: 10px; height: 10px; }
+.assist-drop { position: absolute; inset: 6px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--text); font-size: 14px; font-weight: 600; pointer-events: none; }

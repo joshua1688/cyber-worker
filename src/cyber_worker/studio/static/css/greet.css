@@ -48,8 +48,8 @@
 .greet-bubble.greet-bye { animation: greet-bye .32s ease-in both; }
 .greet-c { display: inline-block; animation: greet-c .34s cubic-bezier(.2, 1.7, .4, 1) both; }
 .greet-hi { display: inline-block; margin-left: 3px; font-size: 1.28em; line-height: 1; transform-origin: 70% 85%; animation: greet-hi 1.4s ease-in-out both; }
-@keyframes greet-pop { from { opacity: 0; transform: translateY(10px) scale(.6); } to { opacity: 1; transform: none; } }
-@keyframes greet-bye { to { opacity: 0; transform: translateY(26px) scale(.25); } }
+@keyframes greet-pop { from { opacity: 0; transform: translateY(var(--pop-y, 10px)) scale(.6); } to { opacity: 1; transform: none; } }
+@keyframes greet-bye { to { opacity: 0; transform: translateY(var(--bye-y, 26px)) scale(.25); } }
 @keyframes greet-c { from { opacity: 0; transform: translateY(8px) scale(.5); } to { opacity: 1; transform: none; } }
 @keyframes greet-fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @keyframes greet-hi { 0% { opacity: 0; transform: scale(.3) rotate(-30deg); } 10% { opacity: 1; transform: scale(1.15); } 25% { transform: rotate(24deg); } 40% { transform: rotate(-14deg); } 55% { transform: rotate(24deg); } 70% { transform: rotate(-14deg); } 85% { transform: rotate(14deg); } 100% { opacity: 1; transform: none; } }
@@ -140,6 +140,8 @@
 @keyframes greet-hold { to { stroke-dashoffset: 0; } }
 /* 突破：全屏变黑，光打到头像上 */
 @property --greet-r { syntax: "<length>"; inherits: false; initial-value: 120px; }
+/* 突破画面开着：聊天窗、直播窗、右下角的按钮和气泡先藏起来，不盖住画面和试招的头像；关了原样回来（全屏看直播时不动） */
+body:has(> .pn-up):not(.live-full) :is(.assist-win, .live-win, .live-chip, .assist-fab:not(.greet-try), .greet-bubble) { visibility: hidden; }
 .greet-dark { position: fixed; inset: 0; z-index: 100; --greet-r: 120px; background: radial-gradient(circle at calc(100% - 43px) calc(100% - 43px), rgba(255, 226, 150, .3) 0, rgba(255, 226, 150, .17) calc(var(--greet-r) * .65), rgba(255, 226, 150, .08) calc(var(--greet-r) - 2px), rgba(4, 5, 8, .97) calc(var(--greet-r) + 22px)); transition: --greet-r .45s cubic-bezier(.2, .8, .3, 1); animation: greet-dark .4s ease-out both; }
 @keyframes greet-dark { from { opacity: 0; } }
 .greet-words { position: fixed; z-index: 120; right: calc(var(--room) + 50px); bottom: calc(50px + var(--room) * .32); color: #fff; text-align: right; white-space: nowrap; pointer-events: none; transition: right .45s cubic-bezier(.2, .8, .3, 1), bottom .45s cubic-bezier(.2, .8, .3, 1); animation: greet-fade .4s ease-out both; }

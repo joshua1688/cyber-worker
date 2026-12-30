@@ -1,23 +1,24 @@
-"""助手的流程库：存下来的就是普通流程（固定步骤 + 变量），回放真的跑这些步骤。"""
+"""助手的工作流库：存下来的就是普通工作流（固定步骤 + 变量），回放真的跑这些步骤。"""
 
 from __future__ import annotations
 
 import random
+from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
 from fakes import FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
 
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io.base import WindowGeometry
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.live import WORKFLOW_NAME, BackgroundIO, LiveError, Recorded
+from cyber_worker.automation.runner import Gate, Runner
+from cyber_worker.automation.schema import Click, TypeText
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, PathsConfig
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io.base import WindowGeometry
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.live import FLOW_NAME, BackgroundIO, LiveError, Recorded
-from cyber_worker.flow.runner import Gate, Runner
-from cyber_worker.flow.schema import Click, TypeText
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.library import StudioLibrary
@@ -94,31 +95,31 @@ def _save(lib, img, boxes):
              Recorded("输入 {算式}", img, text="{算式}"),
              Recorded("按 =", img, boxes["="], _crop(img, boxes["="]))]
     geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
-    return lib.save_built(FLOW_NAME, "Calculator", geo, img, boxes["7"], steps)
+    return lib.save_built(WORKFLOW_NAME, "Calculator", geo, img, boxes["7"], steps)
 
 
-def test_built_flow_is_fixed_steps_plus_a_variable(env):
+def test_built_workflow_is_fixed_steps_plus_a_variable(env):
     c, st, lib = env
     img, boxes = _board()
-    assert lib.find(FLOW_NAME) is None
+    assert lib.find(WORKFLOW_NAME) is None
     fid = _save(lib, img, boxes)
-    assert lib.find(FLOW_NAME) == fid
-    flow = st.load(fid)
-    assert flow.variables == ["算式"]
-    assert isinstance(flow.steps[0], Click) and flow.steps[0].finds_target
-    typed = flow.steps[1]
+    assert lib.find(WORKFLOW_NAME) == fid
+    workflow = st.load(fid)
+    assert workflow.variables == ["算式"]
+    assert isinstance(workflow.steps[0], Click) and workflow.steps[0].finds_target
+    typed = workflow.steps[1]
     assert isinstance(typed, TypeText) and typed.text == "{算式}" and not typed.clear_first and typed.expected_page
-    assert all(s.shot for s in flow.steps)
+    assert all(s.shot for s in workflow.steps)
     assert lib.labels(fid) == ["按 AC", "输入 {算式}", "按 ="]
-    d = c.get(f"/api/flows/{fid}/detail")
-    assert d.status_code == 200 and d.json()["flow"]["steps"][1]["text"] == "{算式}"  # 编辑器看到的就是它
+    d = c.get(f"/api/workflows/{fid}/detail")
+    assert d.status_code == 200 and d.json()["workflow"]["steps"][1]["text"] == "{算式}"  # 编辑器看到的就是它
 
 
 def test_replay_runs_the_saved_steps_with_the_variable_filled(env):
     _, st, lib = env
     img, boxes = _board()
     fid = _save(lib, img, boxes)
-    before = st.flow_path(fid).read_text(encoding="utf-8")
+    before = st.workflow_path(fid).read_text(encoding="utf-8")
     t = _Target(img)
     io = BackgroundIO(t, lambda x, y: None, lambda: None, sleep=lambda s: None)
     status, reason = lib.replay(fid, {"算式": "12×8"}, io, Gate())
@@ -129,16 +130,16 @@ def test_replay_runs_the_saved_steps_with_the_variable_filled(env):
     assert 1000 + ac[0] <= x <= 1000 + ac[0] + ac[2] and 100 + ac[1] <= y <= 100 + ac[1] + ac[3]
     x, y = t.done[-1]
     assert 1000 + eq[0] <= x <= 1000 + eq[0] + eq[2] and 100 + eq[1] <= y <= 100 + eq[1] + eq[3]
-    assert st.flow_path(fid).read_text(encoding="utf-8") == before
+    assert st.workflow_path(fid).read_text(encoding="utf-8") == before
 
 
 def test_editing_a_saved_step_changes_what_replay_does(env):
     _, st, lib = env
     img, boxes = _board()
     fid = _save(lib, img, boxes)
-    flow = st.load(fid)
-    flow.steps = [s for s in flow.steps if s.id != "s03"]  # 用户在编辑器里删掉「按 =」
-    flow.dump(st.flow_path(fid))
+    workflow = st.load(fid)
+    workflow.steps = [s for s in workflow.steps if s.id != "s03"]  # 用户在编辑器里删掉「按 =」
+    workflow.dump(st.workflow_path(fid))
     t = _Target(img)
     io = BackgroundIO(t, lambda x, y: None, lambda: None, sleep=lambda s: None)
     status, reason = lib.replay(fid, {"算式": "1+1"}, io, Gate())
@@ -146,36 +147,36 @@ def test_editing_a_saved_step_changes_what_replay_does(env):
     assert t.done[1:] == list("1+1")  # 少按了最后一下，说明回放真的读步骤
 
 
-def test_old_flow_without_variable_says_how_to_fix(env):
+def test_old_workflow_without_variable_says_how_to_fix(env):
     _, st, lib = env
     img, boxes = _board()
     fid = _save(lib, img, boxes)
-    flow = st.load(fid)
-    flow.variables, flow.backstage = [], False  # 以前建的流程没有这个标记
-    flow.dump(st.flow_path(fid))
+    workflow = st.load(fid)
+    workflow.variables, workflow.backstage = [], False  # 以前建的工作流没有这个标记
+    workflow.dump(st.workflow_path(fid))
     with pytest.raises(LiveError, match="旧版本"):
         lib.labels(fid)
 
 
-def test_old_flow_is_skipped_and_a_new_one_is_built_next_to_it(env):
-    """之前版本建的流程没有变量：助手跳过它重新建，不让用户去删，旧流程原样留着。"""
+def test_old_workflow_is_skipped_and_a_new_one_is_built_next_to_it(env):
+    """之前版本建的工作流没有变量：助手跳过它重新建，不让用户去删，旧工作流原样留着。"""
     _, st, lib = env
     img, boxes = _board()
     old = _save(lib, img, boxes)
-    flow = st.load(old)
-    flow.variables, flow.backstage = [], False
-    flow.dump(st.flow_path(old))
-    assert lib.find(FLOW_NAME) is None
+    workflow = st.load(old)
+    workflow.variables, workflow.backstage = [], False
+    workflow.dump(st.workflow_path(old))
+    assert lib.find(WORKFLOW_NAME) is None
 
     new = _save(lib, img, boxes)
     assert new != old
-    assert st.load(new).name == f"{FLOW_NAME}-2"
-    assert lib.find(FLOW_NAME) == new  # 下次直接复用新的，不会一直新建
+    assert st.load(new).name == f"{WORKFLOW_NAME}-2"
+    assert lib.find(WORKFLOW_NAME) == new  # 下次直接复用新的，不会一直新建
     assert st.load(old).variables == []
 
 
-def test_flow_built_by_the_assistant_shows_up_with_its_steps(env):
-    """用户在应用页能看到：新应用、这个流程、每一步。"""
+def test_workflow_built_by_the_assistant_shows_up_with_its_steps(env):
+    """用户在应用页能看到：新应用、这个工作流、每一步。"""
     c, st, lib = env
     img, boxes = _board()
     steps = [Recorded("点「清除」", img, boxes["AC"], _crop(img, boxes["AC"])),
@@ -183,10 +184,10 @@ def test_flow_built_by_the_assistant_shows_up_with_its_steps(env):
     geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
     fid = lib.save_built("记事本写字", "记事本", geo, img, (0.0, 0.0, 400.0, 28.0), steps,
                          variables=("内容",), description="在记事本里写一句话")
-    flow = st.load(fid)
-    assert flow.backstage and flow.variables == ["内容"] and flow.description == "在记事本里写一句话"
-    assert [s.note for s in flow.steps] == ["点「清除」", "输入 {内容}", "按 Enter"]
-    assert flow.steps[2].combo == "enter"
+    workflow = st.load(fid)
+    assert workflow.backstage and workflow.variables == ["内容"] and workflow.description == "在记事本里写一句话"
+    assert [s.note for s in workflow.steps] == ["点「清除」", "输入 {内容}", "按 Enter"]
+    assert workflow.steps[2].combo == "enter"
     assert lib.backstage("记事本写字") == (fid, "记事本")
     apps = c.get("/api/apps").json()
     shown = str(apps)
@@ -194,8 +195,8 @@ def test_flow_built_by_the_assistant_shows_up_with_its_steps(env):
     assert [o.name for o in lib.operations()] == ["记事本写字"]
 
 
-def test_flow_the_assistant_built_can_be_replayed_whatever_its_variables(env):
-    """回归：它存的流程变量不叫「算式」，第二次回放曾被当成旧版本。页面名也不能写死成计算器。"""
+def test_workflow_the_assistant_built_can_be_replayed_whatever_its_variables(env):
+    """回归：它存的工作流变量不叫「算式」，第二次回放曾被当成旧版本。页面名也不能写死成计算器。"""
     _, st, lib = env
     img, _boxes = _board()
     steps = [Recorded("输入 {内容}", img, text="{内容}")]
@@ -230,10 +231,30 @@ def test_every_step_kind_is_saved_as_a_normal_step(env):
              Recorded("等", img, gesture={"kind": "wait", "seconds": 1.0}), g("读", kind="read")]
     geo = WindowGeometry(1000.0, 100.0, 400.0, 400.0, scale=1.0, handle=1)
     fid = lib.save_built("手势", "程序", geo, img, (0.0, 0.0, 400.0, 28.0), steps, variables=(), description="d")
-    flow = st.load(fid)
-    actions = [s.action for s in flow.steps if s.action != "wait"]
+    workflow = st.load(fid)
+    actions = [s.action for s in workflow.steps if s.action != "wait"]
     assert actions == ["click", "click", "click", "click", "hover", "drag", "scroll", "key", "read"]
-    by_note = {s.note: s for s in flow.steps}
+    by_note = {s.note: s for s in workflow.steps}
     assert by_note["双击"].count == 2 and by_note["右键"].button == "right" and by_note["长按"].hold == 2.0
     assert by_note["按住点"].modifiers == ["cmd"] and by_note["滚"].dy == 3 and by_note["按"].combo == "cmd+a"
     assert by_note["等"].seconds == 1.0 and by_note["读"].w == 400.0
+
+
+def test_a_failing_workflow_rests_for_a_day_and_can_still_be_named(env):
+    """连着失败两次先停用：别的话里不给模型；点了它的名照样能用；停用满一天再给一次机会；做成一次就恢复。"""
+    _, st, lib = env
+    img, boxes = _board()
+    workflow_id = _save(lib, img, boxes)
+    name = st.load(workflow_id).name
+    offered = lambda said="算个数": [o.name for o in lib.operations(said)]  # noqa: E731
+    lib.note_replay(workflow_id, False)
+    assert offered() == [name]
+    lib.note_replay(workflow_id, False)
+    assert offered() == [] and offered(f"用「{name}」算一下") == [name]
+
+    workflow = st.load(workflow_id)
+    workflow.missed_at = (datetime.now() - timedelta(days=1, minutes=1)).isoformat()
+    workflow.dump(st.workflow_path(workflow_id))
+    assert offered() == [name]
+    lib.note_replay(workflow_id, True)
+    assert st.load(workflow_id).misses == 0 and st.load(workflow_id).missed_at is None

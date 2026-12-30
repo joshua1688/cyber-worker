@@ -1,6 +1,7 @@
 // 思考链和任务卡片：一步步做了什么、正在做哪一步、用了多久
 import { active, doing, esc, me, S } from "./core.js";
 import { body, fab } from "./dom.js";
+import { pointUp } from "./scroll.js";
 import { gameSay, pickOne, ta } from "./voice.js";
 
 // ---------- 任务 ----------
@@ -15,7 +16,7 @@ const thinking = (phase, first = false) => {
   return `<div class="assist-node now" role="status" aria-label="${label}" style="--spin-at:${ago(.8)};--hop-at:${ago(1.2)};--sweep-at:${ago(1.8)}"><div class="assist-step"><span class="mark"><span class="assist-spin sm"></span></span><span class="assist-wave" aria-hidden="true">${
     [...label].map((c, i) => `<i style="--i:${i}">${c}</i>`).join("")}<span class="assist-dots">${[3, 4, 5].map((i) => `<b style="--i:${i}"></b>`).join("")}</span></span></div></div>`;
 };
-// 照存好的流程做的那一步：「⟲ 计算器算术 · 3/3」画成回放图标 + 流程名和进度
+// 照存好的工作流做的那一步：「⟲ 计算器算术 · 3/3」画成回放图标 + 工作流名和进度
 // 想法是对着你说的：模型偶尔还是会写「用户」，显示时改成「你」（「用户名」是界面上的字，不动）
 export const toYou = (t) => (t || "").replace(/用户(?!名)/g, "你");
 const thinkHtml = (t) => (t?.startsWith("⟲ ") ? `${icon("replay", "think-ic")}${esc(t.slice(2))}` : esc(toYou(t)));
@@ -89,17 +90,10 @@ export function cardHtml(run) {
 // 它的回答：检查过才显示，再一个字一个字打出来（一直是约 40 字/秒，长短都一样，不突然变快；点一下就整段出来）。
 // 出错、停下这类正经话（cls 有值）一次显示
 // run：这句回答属于哪件事——接在那件事的卡片后面，你排着队的下一句还在它下面
+// 几件同时干也一样：回答跟着自己那句问题，不按做完的先后排到最后；下面已经有别的了就在按钮上提一句（pointUp）
 export function place(n, run) {
   if (run?.id) n.dataset.run = run.id;  // 属于哪件事：几个帮手同时干时，没在看的那个的东西整组收起来
-  if (run?.tail?.isConnected && !othersAfter(run)) { run.tail.after(n); run.tail = n; return; }
-  // 它的卡片后面已经有别的帮手的事了（几件同时干、那件先做完）：按发生的先后接在最后，不插回前面
-  body.append(n);
+  if (run?.tail?.isConnected) run.tail.after(n); else body.append(n);
   if (run) run.tail = n;
-}
-// 这件事的卡片后面，有没有别的帮手的东西（你排队的话、它自己的回答不算）
-function othersAfter(run) {
-  for (let n = run.tail?.nextElementSibling; n; n = n.nextElementSibling) {
-    if (n.dataset.run && n.dataset.run !== run.id) return true;
-  }
-  return false;
+  if (!S.restoring && run && n.nextElementSibling) pointUp(n, run);
 }

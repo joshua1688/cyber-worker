@@ -1,19 +1,28 @@
 """设置：设置窗口里能用话改的那些开关和数（routes/settings.FIELDS 的名字）。"""
 from __future__ import annotations
 
-from cyber_worker.studio.commands import Done, command, state
+from cyber_worker.automation.io.hotkeys import LABELS
+from cyber_worker.infra.speech.voice_service import supported
+from cyber_worker.studio.commands import Done, command, route, state
 
 # 设置里能改的 → 名字、怎么显示
 SETTINGS = {
     "theme": ("主题", {"dark": "深色", "light": "浅色", "system": "跟随系统"}),
     "play_sounds": ("操作音效", None), "assistant_sounds": ("助手音效", None), "show_effects": ("显示操作效果", None),
+    "voice_broadcast": ("语音播报", None), "voice_name": ("语音播报用哪个声音", None),
+    "voice_speed": ("语音播报的语速", {"slow": "慢", "normal": "正常", "fast": "快"}),
     "record_chime": ("录制提示音", None), "run_chime": ("执行提示音", None),
+    "quiet_hours": ("夜间免打扰", None), "quiet_from": ("夜间免打扰从几点开始", None), "quiet_to": ("夜间免打扰到几点结束", None),
     "open_browser": ("启动时打开浏览器", None), "update_check": ("自动检查更新", None),
     "keep_virtual_display": ("任务结束后保留虚拟显示器", None), "debug_mode": ("调试模式", None),
-    "recording_enabled": ("自动录像", None),
+    "recording_enabled": ("自动录像", None), "recording_voice": ("录像里的语音播报", None),
+    "recording_effects": ("录像里的操作音效", None),
     "recording_max_gb": ("录像最多占用（GB）", None), "audit_keep_days": ("审计记录保留天数", None),
     "pause_on_user_input": ("你动鼠标键盘时暂停", None), "record_append": ("重新录制时接在后面", None),
-    "record_delays": ("录制延迟", None),
+    "record_delays": ("录制延迟", None), "pack_screenshots": ("导出应用包带上截图", None),
+    "run_idle_sec": ("开始执行前等你停手几秒", None), "resume_after_idle_sec": ("你停手几秒后接着做", None),
+    "desktop_login": ("开机自动启动", None), "desktop_notify": ("做完、要你拿主意时弹系统通知", None),
+    "desktop_menubar": ("在菜单栏显示图标", None),
     "login_lan_https": ("手机上输密码用加密连接", None), "login_secrets_in_chat": ("出门时可以在聊天里回密码", None),
 }
 
@@ -33,12 +42,14 @@ def show(ctx) -> str:
         sec, key = FIELDS[k]
         v = getattr(getattr(cfg, sec), key)
         parts.append(f"{k}（{name}）= {labels.get(v, v) if labels else shown(v)}")
-    return "；".join(parts)
+    keys = "；".join(f"{n}（{LABELS[n]}）= {ctx.st.app.hotkeys.effective(n)}" for n in LABELS)
+    return "；".join(parts) + f"\n全局快捷键：{keys}（改用 hotkey.set）"
 
 
 @command("setting.set", "改设置", params={"properties": {
     "key": {"type": "string", "enum": list(SETTINGS), "enumNames": [v[0] for v in SETTINGS.values()]},
-    "value": {"description": "开关写 true / false，主题写 dark / light / system，其余写数"}},
+    "value": {"description": "开关写 true / false，主题写 dark / light / system，"
+                             "声音写名字（先查 voices），语速写 slow / normal / fast，几点写 HH:MM，其余写数"}},
     "required": ["key"]})
 def set_value(ctx, a: dict) -> Done:
     from cyber_worker.studio.routes.settings import FIELDS, SettingsPatch, apply
@@ -55,6 +66,11 @@ def set_value(ctx, a: dict) -> Done:
         raise ValueError(f"{name}不能设成「{value}」") from e
     if key not in checked:
         raise ValueError(f"{name}要写一个值")
+    if key == "voice_broadcast" and checked[key]:
+        voice = getattr(ctx.st, "voice", None)
+        if voice is None or not voice.available():
+            raise ValueError("语音播报这个组件还没下载：先用 model.download 下载「语音播报」，下好再打开"
+                             if supported() else "这台电脑暂时用不了语音播报（要 Apple 芯片、macOS 15 以上）")
     sec, attr = FIELDS[key]
     old = getattr(getattr(ctx.st.app.config, sec), attr)
     new = checked[key]
@@ -64,3 +80,16 @@ def set_value(ctx, a: dict) -> Done:
     apply(ctx.st, {key: new})
     return Done([{"label": name, "before": show_(old), "after": show_(new)}], f"{name}：{show_(old)} → {show_(new)}",
                 lambda: apply(ctx.st, {key: old}))
+
+
+@command("hotkey.set", "改一个全局快捷键；和别的程序、系统冲突会告诉原因", params={"properties": {
+    "which": {"type": "string", "enum": list(LABELS), "enumNames": list(LABELS.values())},
+    "combo": {"type": "string", "description": "新的组合键，如 alt+r、ctrl+alt+p"}}, "required": ["which", "combo"]})
+def set_hotkey(ctx, a: dict) -> Done:
+    from cyber_worker.studio.routes import hotkeys
+    name = a["which"]
+    old = hotkeys.configured(ctx.st.app.config)[name]
+    route(hotkeys.save, {name: a["combo"]}, ctx.request)
+    new = hotkeys.configured(ctx.st.app.config)[name]
+    return Done([{"label": f"快捷键 · {LABELS[name]}", "before": old, "after": new}], f"{LABELS[name]}的快捷键改成 {new} 了",
+                lambda: route(hotkeys.save, {name: old}, ctx.request))

@@ -9,6 +9,7 @@ import pytest
 from studio_fakes import client  # noqa: F401 —— 共用的假 studio
 
 from cyber_worker.infra import models
+from cyber_worker.studio.routes import models as model_routes
 
 TINY = models.Model("bge", "按意思找", "聊天时按意思挑表情包", (models.File("m.bin", 8, ("x",)),))
 
@@ -66,10 +67,11 @@ def wait(c, want, fid="stickers"):
     raise AssertionError(f"没等到 {want}：{state(c, fid)}")
 
 
-def test_features_are_listed_without_model_names(client):  # noqa: F811
+def test_features_are_listed_without_model_names(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(model_routes, "supported", lambda: True)
     got = client.get("/api/models").json()
     assert [f["title"] for f in got["features"]] == [
-        "视频分析", "语音识别", "认整体", "以图搜图", "文字搜图", "发表情包", "移动设备"]
+        "视频分析", "语音识别", "语音播报", "认整体", "以图搜图", "文字搜图", "发表情包", "移动设备"]
     assert all(f["state"] == "no" and f["size"] > 0 for f in got["features"])
 
 
@@ -141,3 +143,8 @@ def test_video_row_counts_only_its_own_size_and_shares_speech(client, monkeypatc
     assert state(client, "video")["state"] == "no"  # 缺了语音识别：视频分析要再点下载补上
     assert client.delete("/api/models/video").status_code == 200
     assert not models.ready(root, "shots")
+
+
+def test_voice_is_not_offered_where_it_cannot_run(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(model_routes, "supported", lambda: False)
+    assert "voice" not in [f["id"] for f in client.get("/api/models").json()["features"]]

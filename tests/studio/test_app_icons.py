@@ -86,8 +86,8 @@ def studio(tmp_path):
     return st
 
 
-def flow(st, platform, app, title=None):
-    d = st.root / platform / "flows"
+def workflow(st, platform, app, title=None):
+    d = st.root / platform / "workflows"
     d.mkdir(parents=True)
     title_line = f"  title: {title}\n" if title else ""
     text = f"name: a\nplatform: {platform}\nwindow:\n  app: {app}\n  width: 800\n  height: 600\n{title_line}steps: []\n"
@@ -95,7 +95,7 @@ def flow(st, platform, app, title=None):
 
 
 def test_the_program_icon_comes_first_and_is_kept(studio):
-    flow(studio, "QQ", "QQ")
+    workflow(studio, "QQ", "QQ")
     studio.app.io.icons["QQ"] = png(rounded(color=(0, 0, 255, 255)))
     got = opened(studio.app_icon("QQ"))
     assert got.getpixel((64, 64))[:3] == (0, 0, 255)
@@ -103,13 +103,13 @@ def test_the_program_icon_comes_first_and_is_kept(studio):
 
 
 def test_a_browser_app_uses_the_catalog_not_the_browser_icon(studio):
-    flow(studio, "Google-Chrome", "Google Chrome", "小红书 - Google Chrome")
+    workflow(studio, "Google-Chrome", "Google Chrome", "小红书 - Google Chrome")
     studio.app.io.icons["Google Chrome"] = png(rounded(color=(0, 0, 255, 255)))
     assert studio.app_icon("Google-Chrome") == app_icons.bundled(app_icons.find(["小红书"]))
 
 
 def test_an_unknown_app_has_no_icon_and_a_custom_one_wins(studio):
-    flow(studio, "我的博客", "Blog")
+    workflow(studio, "我的博客", "Blog")
     assert studio.app_icon("我的博客") is None
     studio.set_app_icon("我的博客", png(rounded()))
     assert opened(studio.app_icon("我的博客")).getpixel((64, 64))[:3] == (255, 0, 0)
@@ -126,6 +126,6 @@ def test_built_in_apps_with_the_same_name_follow_the_system():
 
 
 def test_the_program_reader_gets_the_usual_window_title(studio):
-    flow(studio, "计算器", "ApplicationFrameHost", "计算器")
+    workflow(studio, "计算器", "ApplicationFrameHost", "计算器")
     studio.app_icon("计算器")
     assert studio.app.io.icon_titles == {"ApplicationFrameHost": "计算器"}

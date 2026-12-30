@@ -13,13 +13,25 @@ const Settings = (() => {
     ["hotkeys", "keyboard", "快捷键"],
     ["run", "play", "录制与执行"],
     ["media", "video", "录像与直播"],
+    ["voice", "speech", "语音播报"],
     ["parse", "link", "解析服务"],
     ["model", "brain", "模型服务"],
     ["models", "download", "功能组件"],
     ["push", "plug", "推送"],
+    ["agents", "terminal", "智能体"],
     ["mcp", "puzzle", "MCP"],
     ["about", "info", "关于"],
   ];
+  // 左栏图标原图留边不一，直接排成一列有大有小：各按实际占的面积取一块画面 [x, y, 边长]，看起来一样大；线条粗细照旧
+  const NAV_BOX = {
+    sliders: [0.6, 0.6, 22.8], keyboard: [-0.6, -0.6, 25.1], play: [2.6, 1.1, 21.8], video: [-0.6, -0.6, 25.1],
+    speech: [-2.6, -1.9, 27.3], link: [-1.7, -1.7, 27.4], brain: [-1.5, -1.5, 27.1], download: [0.6, 0.6, 22.9],
+    plug: [0, 0, 24], puzzle: [-1.6, -1.6, 27.2], info: [-0.3, -0.3, 24.6], "speech-off": [-2.6, -1.9, 27.3],
+  };
+  function navIcon(name) {
+    const [x, y, side] = NAV_BOX[name] || [0, 0, 24];
+    return icon(name).replace('viewBox="0 0 24 24"', `viewBox="${x} ${y} ${side} ${side}" style="stroke-width:${(side / 12).toFixed(2)}"`);
+  }
   const OLD_SERVER = "程序后台还是旧版本：在终端里按 Ctrl+C 关掉，再运行 uv run cyber-worker studio";
 
   let data = null; // 服务端的设置
@@ -31,14 +43,15 @@ const Settings = (() => {
   const strm = { data: null, open: false };  // 直播推流设置（GET /api/stream）
   // 解析服务：list = 地址列表（GET /api/parse）；checks[地址] = 检测结果；adding = 最下面多一行空框在填
   const prs = { list: null, checks: {}, adding: false };
-  const mdl = { list: null, used: 0, timer: 0, was: {}, hold: {} };  // 功能组件：was = 上次的状态，hold = 刚下完满格停一下
   // 推送（通知渠道）：list 列表 / bot 管理一个 / add 添加
   const push = { data: null, view: "list", bot: null, plat: "feishu", busy: false };
-  let Mcp = null;  // 设置 › MCP（settings-mcp.js，第一次打开那一栏时才加载）
-  const loadMcp = async () => {
-    Mcp = Mcp || await import("/static/settings-mcp.js");
-    Mcp.init({ render: () => section === "mcp" && dlg?.open && render(), body: () => dlg.querySelector("#set-body") });
-    return Mcp.load();
+  let Sound = null, Models = null, Voice = null, Quota = null;  // 声音、功能组件、语音播报、订阅用量各在自己的文件里（打开设置时加载）
+  const Extra = { mcp: null, agents: null };  // 设置 › MCP、智能体：各在 settings-<名字>.js，第一次打开那一栏时才加载
+  const openExtra = async (sec) => {
+    if (Extra[sec]) return Extra[sec].back();
+    const page = Extra[sec] = await import(`/static/settings-${sec}.js`);
+    page.init({ render: () => section === sec && dlg?.open && render(), row, body: () => dlg.querySelector("#set-body") });
+    return page.load();
   };
 
   // ---------------- 同步 ----------------
@@ -50,7 +63,7 @@ const Settings = (() => {
 
   function apply(r) {
     data = r;
-    if (Theme.pref !== r.theme) Theme.set(r.theme);
+    if (Theme.pref !== r.theme && !document.body.classList.contains("phone")) Theme.set(r.theme);  // 手机上由 phone/look.js 管
     document.dispatchEvent(new CustomEvent("settings", { detail: r }));
     if (dlg?.open) render();
   }
@@ -74,7 +87,7 @@ const Settings = (() => {
         <nav class="set-nav" aria-label="设置">
           <div class="set-nav-title">设置</div>
           ${SECTIONS.map(([id, ic, name]) =>
-            `<button type="button" data-ui="nav" data-sec="${id}">${icon(ic)}<span>${name}</span></button>`).join("")}
+            `<button type="button" data-ui="nav" data-sec="${id}">${navIcon(ic)}<span>${name}</span></button>`).join("")}
         </nav>
         <section class="set-main">
           <header class="set-head">
@@ -98,7 +111,7 @@ const Settings = (() => {
       if (backdropClick(e, dlg)) dlg.close(); // 点遮罩关闭（在里面按下、拖到遮罩上松开不算）
       const sec = e.target.closest("[data-sec]");
       if (sec) show(sec.dataset.sec);
-      if (e.target.closest("#set-title [data-push-back]")) section === "mcp" ? Mcp?.back() : onPushClick(e);  // 标题路径里的上一层：回到列表
+      if (e.target.closest("#set-title [data-push-back]")) section in Extra ? Extra[section]?.back() : onPushClick(e);  // 标题路径里的上一层：回到列表
     });
     dlg.addEventListener("close", stopCapture);
     dlg.addEventListener("cancel", (e) => {
@@ -123,19 +136,32 @@ const Settings = (() => {
     }, true);
   }
 
-  async function open(sec = "general") {
+  const loadModelsPage = async () => {
+    if (Models) return;
+    Models = await import("/static/settings-models.js");
+    Models.init({ showing: () => section === "models" && dlg?.open, render, oldServer: OLD_SERVER, body: () => dlg.querySelector("#set-body"),
+      changed: (rows) => { const v = rows.find((f) => f.id === "voice"); if (v && data && (v.state === "ok") !== data.voice_ready) load(); } });  // 语音播报下好、删了：直播窗的播报开关跟着变
+  };
+
+  async function open(sec = "general", feature = "") {
     if (!dlg) build();
     if (!data) await load();
     if (!data) return toast(OLD_SERVER, true);
     await loadHotkeys();
+    Sound ||= await import("/static/settings-sound.js").then((m) => m.init({ dlg, update, render }));
+    Quota ||= await import("/static/settings-quota.js").then((m) => m.init({ dlg }));
+    await loadModelsPage();
+    Voice ||= await import("/static/settings-voice.js").then((m) => m.init({ dlg, update, showing: () => section === "voice" && dlg?.open, render, download: () => { Models.point("voice"); show("models"); }, justGot: () => Models.takeFresh("voice") }));
     section = SECTIONS.some((x) => x[0] === sec) ? sec : "general";  // 不认识的栏目（旧链接、说错名字）开「通用」
+    if (feature) Models.point(feature);
     render();
     if (sec === "model") loadLlm();
     if (sec === "parse") loadParse();
-    if (sec === "models") loadModels();
+    if (sec === "models") Models.load();
+    if (sec === "voice") Voice.load();
     if (sec === "media") loadStream();
     if (sec === "push") loadPush();
-    if (sec === "mcp") Mcp ? Mcp.back() : loadMcp();
+    if (sec in Extra) openExtra(sec);
     if (!dlg.open) dlg.showModal();
   }
 
@@ -148,10 +174,11 @@ const Settings = (() => {
     render();
     if (sec === "model") loadLlm();
     if (sec === "parse") loadParse();
-    if (sec === "models") loadModels();
+    if (sec === "models") Models.load();
+    if (sec === "voice") Voice.load();
     if (sec === "media") loadStream();
     if (sec === "push") { push.view = "list"; loadPush(); }
-    if (sec === "mcp") Mcp ? Mcp.back() : loadMcp();
+    if (sec in Extra) openExtra(sec);
   }
 
   async function loadPush() {
@@ -178,17 +205,45 @@ const Settings = (() => {
     render();
   }
 
+  // 左边「语音播报」的图标跟着开关：没开（没下载也算）是划一道斜线的那个，和直播窗的开关一样
+  function voiceIcon() {
+    const btn = dlg.querySelector('[data-sec="voice"]'), name = data.voice_ready && data.voice_broadcast ? "speech" : "speech-off";
+    if (btn.dataset.icon === name) return;
+    btn.dataset.icon = name;
+    btn.querySelector("svg").outerHTML = navIcon(name);
+  }
+
   function render() {
+    voiceIcon();
     dlg.querySelectorAll("[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === section));
-    const title = SECTIONS.find((x) => x[0] === section)[2], sub = section === "push" ? pushCrumb() : section === "mcp" ? Mcp?.crumb() || "" : "";
+    const title = SECTIONS.find((x) => x[0] === section)[2], sub = section === "push" ? pushCrumb() : Extra[section]?.crumb() || "";
     // 点进去的一页：标题就是路径「推送 › 渠道名」，灰色的上一层点了就回去，不再另放一行返回
     dlg.querySelector("#set-title").innerHTML = sub
       ? `<button type="button" class="set-crumb" data-ui="nav" data-push-back>${escapeHtml(title)}</button><span class="set-crumb-sep" aria-hidden="true">›</span><span>${escapeHtml(sub)}</span>`
       : escapeHtml(title);
-    const view = { general, hotkeys, run, media, parse: parseView, model, models: modelsView, push: pushView, mcp: () => Mcp ? Mcp.view() : `<p class="muted">正在读取…</p>`, about }[section];
+    const view = { general, hotkeys, run, media, parse: parseView, model, models: () => Models.view(), voice: () => Voice.view(data, row, sw), push: pushView, about }[section] || (() => Extra[section] ? Extra[section].view() : `<p class="muted">正在读取…</p>`);
     let html;  // 画这一栏出错（多半是页面代码旧了）：说出来，不停在「正在读取…」
     try { html = view(); } catch (e) { console.error(e); html = `<p class="muted">这一栏没显示出来，刷新页面再试一次</p>`; }
     dlg.querySelector("#set-body").innerHTML = html;
+    if (section === "general") Sound.drawn();
+    if (section === "models") Models.drawn();
+    dlg.querySelector("#set-body").style.paddingBottom = "";
+    const pop = dlg.querySelector("#set-body .dd-pop:not([hidden])");
+    if (!pop) return;
+    const box = dlg.querySelector("#set-body");
+    const at = pop.parentElement.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const over = at.bottom + pop.offsetHeight + 14 - b.bottom, room = at.top - b.top - 12;
+    if (over > 0 && room > 0) {  // 下面放不下：先把页面往上滚，尽量整个列出来；页面不够长就在末尾垫一截，收起时去掉
+      const up = Math.min(over, room);
+      pop.hidden = true;
+      const lack = box.scrollTop + up - (box.scrollHeight - box.clientHeight);
+      if (lack > 0) box.style.paddingBottom = `${parseFloat(getComputedStyle(box).paddingBottom) + lack}px`;
+      pop.hidden = false;
+      box.scrollTop += up;
+    }
+    fitDropdown(pop, box);  // 还放不下就收短了自己滚
+    const on = pop.querySelector(".on");  // 选中的那项一打开就看得到
+    if (on) pop.scrollTop = Math.max(0, on.offsetTop + on.offsetHeight - pop.clientHeight + 8);
   }
 
   const row = (title, desc, control, cls = "") => `
@@ -216,7 +271,7 @@ const Settings = (() => {
             <button type="button" class="theme-card ${data.theme === v ? "on" : ""}" data-command="setting.set" data-args='{"key":"theme","value":"${v}"}' data-theme-pref="${v}" role="radio"
                 aria-checked="${data.theme === v}">
               <span class="tc-preview ${v}"><i></i><i></i><i></i></span>
-              <span class="tc-name">${data.theme === v ? icon("check") : ""}${name}</span>
+              <span class="tc-name">${name}${data.theme === v ? icon("check") : ""}</span>
             </button>`).join("")}
         </div>
       </div>
@@ -224,13 +279,7 @@ const Settings = (() => {
         <div class="set-group-head"><b>启动</b></div>
         ${row("启动时打开浏览器", "启动后自动打开这个页面", sw("open_browser"))}
       </div>
-      <div class="set-group">
-        <div class="set-group-head"><b>声音</b></div>
-        ${row("录制提示音", "开始、停止录制时「叮」一声", sw("record_chime"))}
-        ${row("执行提示音", "空跑、执行开始时「叮」一声", sw("run_chime"))}
-        ${row("操作音效", "执行时给点击、打字、滚轮配上声音", sw("play_sounds"))}
-        ${row("助手音效", "助手放招、飞进聊天窗时的声音", sw("assistant_sounds"))}
-      </div>
+      ${Sound.view(data, row, sw)}
       <div class="set-group">
         <div class="set-group-head"><b>审计</b></div>
         ${row("审计记录保留", "更早的记录和截图，下次启动时自动删掉", days("audit_keep_days", 1, 3650))}
@@ -250,8 +299,8 @@ const Settings = (() => {
 
   // 页面内快捷键按页面分块：每块一个小标题
   const LOCAL_KEYS = [
-    ["流程设计页", [
-      ["Ctrl / ⌘ + K", "打开流程选择器"],
+    ["工作流设计页", [
+      ["Ctrl / ⌘ + K", "打开工作流选择器"],
       ["Ctrl / ⌘ + Enter 按两次", "执行（会真的发送，所以要按两次）"],
       ["Ctrl / ⌘ + S", "立刻保存（平时改完会自动保存）"],
       ["Ctrl / ⌘ + Z", "撤销"],
@@ -423,64 +472,6 @@ const Settings = (() => {
 
   // ---------------- 解析服务 ----------------
   // 公开视频直接下不了时，下载会把链接交给这些地址一起解析，先挑最清楚的、再挑最快的。
-  // ---------------- 功能组件 ----------------
-  // 一行一个功能（不写模型名字）：图标 · 名字和一句话 · 大小 · 状态 · 删除 / 停下。
-  // 下载中不另起一行写进度（会把这一行撑高，开头几秒估的时间也不准）：按钮自己在涨，百分比在鼠标提示里
-  // 下载按钮和视频页「下载视频」一样：下载时按钮本身从左往右涨满，箭头一直往下掉，下好满格停一下再变「已下好」
-  const DONE_HOLD = 1200;
-  const dlFace = (label) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="dl-arrow" d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg><span>${label}</span>`;
-
-  // 移动设备按连接状态说（ⓘ 下载前就有，先看清怎么连）：接着 = 绿点 + 设备名；插着没授权 = 去设备上点允许；没接 = 原来那句说明 + ⓘ，悬停看怎么连（Android 官方说法）
-  function modelsView() {
-    if (!mdl.list) return `<p class="muted">正在读取…</p>`;
-    const rows = mdl.list.map((f) => {
-      const held = mdl.hold[f.id], going = f.state === "go" || held;
-      const p = held ? 100 : f.state === "go" && f.total ? (100 * f.got) / f.total : 0;
-      const pct = Math.floor(p);
-      const sub = f.state === "bad" ? `<span class="ml-eta bad" title="${escapeHtml(f.error)}">${escapeHtml(f.id === "mobile" ? f.error : "下不下来，看看网络再试一次")}</span>`
-        : f.state === "no" && f.note ? `<span class="ml-eta">${escapeHtml(f.note)}</span>` : "";
-      const doing = f.step ? `${f.step} ${pct}%` : `正在下载 ${pct}%`;
-      const cell = f.state === "ok" && !held ? `<span class="ml-st">${icon("check")}已下好</span>`
-        : `<button type="button" class="btn primary dl-open ml-dl ${going ? "going" : ""}" data-command="model.download" data-args='{"feature":"${f.id}"}' data-model-dl="${f.id}" style="--p:${p.toFixed(1)}%"
-            ${going ? "disabled" : ""} title="${going ? escapeHtml(doing) : ""}" aria-label="${going ? escapeHtml(doing) : `下载${f.title}`}">${dlFace(going ? "下载中" : f.state === "bad" ? "重试" : "下载")}<span class="dl-fill" aria-hidden="true">${dlFace("下载中")}</span></button>`;
-      const end = f.state === "go" ? `<button type="button" class="icon-btn ml-x" data-command="model.stop" data-args='{"feature":"${f.id}"}' title="停下">${icon("x")}</button>`
-        : f.state === "ok" && !held ? `<button type="button" class="icon-btn ml-x row-del" data-command="model.delete" data-args='{"feature":"${f.id}"}' title="删除">${icon("trash")}</button>` : `<span></span>`;
-      const desc = f.id === "mobile" ? mobileState(f, f.state === "ok" && !held) : `<small>${escapeHtml(f.text)}</small>`;
-      return `<div class="ml-row del-row"><span class="ml-ic" aria-hidden="true">${f.icon}</span>
-        <div class="ml-main"><b>${escapeHtml(f.title)}</b>${desc}${sub}</div>
-        <div class="ml-cols"><span class="ml-size">${fileSize(f.size)}</span>${cell}${end}</div></div>`;
-    }).join("");
-    return `<div class="set-group ml">
-        <p class="muted px-lead">有些功能要先下载才能用，可以在这里下载或删除。</p>
-        ${rows}
-        ${mdl.used ? `<div class="ml-sum">占用空间 <b>${fileSize(mdl.used)}</b></div>` : ""}
-      </div>`;
-  }
-
-  async function loadModels() {
-    clearTimeout(mdl.timer);
-    const r = await api("GET", "/api/models").catch(() => null);
-    if (!r) return toast(OLD_SERVER, true);
-    for (const f of r.features) {  // 刚下完：按钮满格停一下
-      if (mdl.was[f.id] === "go" && f.state === "ok") {
-        mdl.hold[f.id] = true;
-        setTimeout(() => { delete mdl.hold[f.id]; if (section === "models" && dlg?.open) render(); }, DONE_HOLD);
-      }
-      mdl.was[f.id] = f.state;
-    }
-    mdl.list = r.features;
-    mdl.used = r.used;
-    if (section === "models" && dlg?.open) {
-      render();
-      if (r.features.some((f) => f.state === "go")) mdl.timer = setTimeout(loadModels, 700);  // 下载中：一直刷新进度
-    }
-  }
-
-  async function modelCall(method, url) {
-    await api(method, url).catch((e) => toast(e.message || "没做成，再试一次", true));
-    loadModels();
-  }
-
   // 一行一个：状态圆点 · 地址（点一下就能改，回车或点别处保存并检测）· 连接时间 · 上次解出的清晰度 · 删除
 
   async function loadParse() {
@@ -589,6 +580,8 @@ const Settings = (() => {
     if (seq !== llm.seq) return;
     llm.check = { state: r.ok ? "ok" : r.need_login ? "need_login" : r.need_key ? "need_key" : "error", ...r };
     if (r.ok) llm.waiting = 0;
+    if (r.account?.state === "in") Quota.load();
+    else if (r.ok) Quota.loadMoney(llm.data.provider);
     if (r.ok && llm.data) llm.data.model = r.model;
     if (section === "model" && dlg?.open) render();
   }
@@ -639,6 +632,7 @@ const Settings = (() => {
         <span class="mono">${escapeHtml(modelName(m))}</span>${m === d.model ? icon("check") : ""}</button>`).join("");
     const brand = p.name.replace(/ 订阅$/, "");
     const acct = c.account || {};
+    const signedIn = acct.state === "in" || (c.state === "checking" && !c.account);  // 没登录就只留登录按钮；还在查时先按登录了排，免得一闪
     const signIn = Date.now() < llm.waiting
       ? `<button type="button" class="btn primary" data-ui="view" disabled>在浏览器里登录…</button>`
       : `<button type="button" class="btn primary" data-command="llm.login">用 ${escapeHtml(brand)} 账号登录</button>`;
@@ -655,16 +649,17 @@ const Settings = (() => {
           <button type="button" class="dd-trigger" data-ui="toggle" data-llm-dd="provider" aria-haspopup="listbox"
             aria-expanded="${llm.open === "provider"}">${provLogo(p)}<span>${escapeHtml(p.name)}</span>${icon("chevron")}</button>
           <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "provider" ? "" : "hidden"}>${provMenu}</div></div>`)}
-        ${p.kind === "subscription" ? field("账号", `<div class="llm-acct">${account}</div>`) : ""}
         ${p.kind === "local" || p.kind === "custom" ? field("API 地址", `<input class="input" data-llm="base_url" value="${escapeHtml(d.base_url)}"
             spellcheck="false" autocomplete="off" placeholder="${escapeHtml(p.base_url)}">${p.kind === "local" ? status : ""}`) : ""}
         ${p.kind === "cloud" || p.kind === "custom" ? field(`API 密钥${p.key_url ? ` <a href="${escapeHtml(p.key_url)}" target="_blank" rel="noopener">去 ${escapeHtml(p.name)} 官网获取 ›</a>` : ""}`,
             `<input class="input" type="password" data-llm="api_key" placeholder="${keyPh}" autocomplete="off">${status}`)
           : ""}
-        ${field("模型", `<div class="dd">
+        ${p.kind === "subscription" && !signedIn ? "" : field("模型", `<div class="dd">
           <button type="button" class="dd-trigger" data-ui="toggle" data-llm-dd="model" aria-haspopup="listbox" aria-expanded="${llm.open === "model"}"
-            ${models.length ? "" : "disabled"}><span class="${models.length ? "mono" : "muted"}">${models.length ? escapeHtml(modelName(d.model)) : p.kind === "subscription" ? "登录以后自动列出" : "连上以后自动列出"}</span>${icon("chevron")}</button>
+            ${models.length ? "" : "disabled"}><span class="${models.length ? "mono" : "muted"}">${models.length ? escapeHtml(modelName(d.model)) : p.kind === "subscription" ? "正在读取…" : "连上以后自动列出"}</span>${icon("chevron")}</button>
           <div class="menu dd-pop llm-pop" role="listbox" ${llm.open === "model" ? "" : "hidden"}>${modelMenu}</div></div>`)}
+        ${p.kind === "subscription" ? field("账号", `<div class="llm-acct ${signedIn ? "in" : ""}">${account}</div>`) : ""}
+        ${p.kind !== "subscription" ? field("用量", Quota.tokens(p.id, d.used?.[p.id]) + Quota.chart(d.used?.[p.id])) : acct.state === "in" ? field("用量", Quota.detail(p.id) + Quota.chart(d.used?.[p.id], true)) : ""}
       </div>`;
   }
 
@@ -678,7 +673,9 @@ const Settings = (() => {
     return `
       <div class="set-group">
         <div class="set-group-head"><b>录像</b></div>
-        ${row("自动录像", "玩游戏时每一局自动录一个视频，存在本机", sw("recording_enabled"))}
+        ${row("自动录像", "助手做任务时自动录成视频，存在本机", sw("recording_enabled"))}
+        ${row("录进操作音效", "录像里有点击、打字、滚轮的声音", sw("recording_effects"))}
+        ${data.voice_ready ? row("录进语音播报", "喇叭不出声的时候也照样录进去", sw("recording_voice")) : ""}
         ${row("最多占用", "录像加起来超过这么大，从最旧的删起", gb)}
         ${row("存放位置", `<span title="${escapeHtml(`${data.user_data}/recordings`)}">${escapeHtml(`${String(data.user_data).split(/[\\/]/).pop()}/recordings`)}</span>`,
           `<button type="button" class="btn sm" data-command="recording.reveal">打开文件夹</button>`)}
@@ -816,17 +813,17 @@ const Settings = (() => {
     const path = (p) => p ? `<code class="path">${escapeHtml(p)}</code>` : `<span class="muted">没有（只改内存）</span>`;
     return `
       <div class="set-group about-brand">
-        <span class="about-logo" aria-hidden="true">🤖</span>
+        <img class="about-logo" src="/static/logo.png" alt="">
         <b class="about-name">赛博打工人 <span class="brand-tag">Studio</span></b>
         <span class="about-version">版本 ${escapeHtml(data.version)}</span>
         <p class="about-slogan">将另一个自己派去数字世界上班</p>
         ${data.update ? updateCard(data.update) : `<p class="about-update"><span class="ok">${icon("check")}已是最新版本</span>·<button type="button" class="link" data-command="update.check" data-toast>检查更新</button></p>`}
       </div>
       <div class="set-group">
-        ${row("自动检查更新", "有新版本时在这里提醒你", sw("update_check"))}
+        ${row("自动检查更新", "每天看一次，有新版本时助手会告诉你", sw("update_check"))}
         ${row("配置文件", "这里的设置都保存在这个文件里", path(data.config_path))}
-        ${row("数据目录", "流程、截图、审计记录都在这里", path(data.user_data))}
-        ${row("新手引导", "看过的引导不会再自动出现，可以在这里重新打开",
+        ${row("数据目录", "工作流、截图、审计记录都在这里", path(data.user_data))}
+        ${row("新手引导", "重新教一遍怎么用助手、怎么连手机；各页的说明也会再出现一次",
           `<button type="button" class="btn sm" data-ui="tour" id="tour-again">${icon("help")}重新看引导</button>`)}
       </div>`;
   }
@@ -841,15 +838,13 @@ const Settings = (() => {
       dlg.querySelector('.px-in[data-parse-i="new"]')?.focus();
       return;
     }
-    if (section === "mcp" && Mcp?.click(e)) return;
+    if (Extra[section]?.click(e)) return;
     if (section === "push" && e.target.closest("[data-push-bot], [data-push-new], [data-push-back], [data-push-plat]")) {
       return onPushClick(e);
     }
     if (e.target.closest("[data-stream-dd]")) {
       strm.open = !strm.open;
-      render();
-      fitDropdown(dlg.querySelector(".stream-dd .dd-pop"), dlg.querySelector("#set-body"));  // 靠近底边就往上展开
-      return;
+      return render();
     }
     if (strm.open && clickedOutside(e, ".stream-dd")) { strm.open = false; render(); }
     const dd = e.target.closest("[data-llm-dd]");
@@ -868,7 +863,7 @@ const Settings = (() => {
         Object.keys(localStorage).filter((k) => k.startsWith("cw.tour.")).forEach((k) => localStorage.removeItem(k));
       } catch {}
       dlg.close();
-      if (Commands.handlers["page.tour"]) Commands.run("page.tour");
+      Commands.run("assistant.teach");
     }
   }
 
@@ -899,8 +894,8 @@ const Settings = (() => {
   // 新版本在后台下好了（或没下下来）：哪一页都弹一句
   if (location.pathname !== "/scene") connectEvents((ev) => {
     if (ev.type === "update_note") toast(ev.text, "info");
-    if (ev.type === "mobile" && section === "models" && dlg?.open) loadModels();  // 手机 / 平板插上、拔掉
-  });
+    if (ev.type === "mobile" && section === "models" && dlg?.open) Models.load();  // 手机 / 平板插上、拔掉
+  }, load);  // 每次连上都重新读：断开时推的设置（免打扰到点、别的页面改的）收不到
 
   Commands.on("setting.set", async ({ key, value }) => {
     if (key === "theme") Theme.set(value);  // 先换上，不等服务端
@@ -908,8 +903,9 @@ const Settings = (() => {
     return "";
   });
   const modelGo = (id, method, tail) => async ({ feature }) => {
-    if (id === "model.download") mdl.was[feature] = "go";
-    await modelCall(method, `/api/models/${feature}${tail}`);  // 删了随时能再下回来：不用确认
+    await loadModelsPage();
+    if (id === "model.download") Models.started(feature);
+    await Models.call(method, `/api/models/${feature}${tail}`);  // 删了随时能再下回来：不用确认
     return "";
   };
   Commands.on("model.download", modelGo("model.download", "POST", ""));

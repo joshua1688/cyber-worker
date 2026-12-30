@@ -1,4 +1,4 @@
-// 流程设计页和审计页共用：图标、主题、请求封装、提示、WebSocket。
+// 工作流设计页和审计页共用：图标、主题、请求封装、提示、WebSocket。
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -33,13 +33,16 @@ const ICON_PATHS = {
   swap: '<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 12 4 4-4 4"/><path d="M21 16H7"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
+  phone: '<rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M11 17.5h2"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
-  broom: '<path d="M14.5 3.5l-4 7"/><path d="M6.5 11.5h8l1.5 2.5-1 6.5H6l-1-6.5z"/><path d="M9 15v5M12.5 15v5"/>',
+  cut: '<circle cx="6.5" cy="6.5" r="2.5"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.6 8L20 17M8.6 16L20 7"/>',
+  broom: '<path d="M15 3.5L12.8 10"/><path d="M7 10h10l2 4-1 6.500H6L5 14z"/><path d="M10 15.5v5M14 15.5v5"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
   minus: '<path d="M5 12h14"/>',
   maximize: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   side: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14"/>',
   center: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="7" y="8.5" width="10" height="7" rx="1"/>',
+  rotate: '<g stroke-width="1.6"><rect x="1.4" y="3.2" width="11.3" height="17.6" rx="2.2"/><path d="M5 16.6h4.1M16 12.4h3.3a3.3 3.3 0 0 1 3.3 3.3v1.8a3.3 3.3 0 0 1-3.3 3.3H16"/></g>',
   fullscreen: '<path d="M3 8V6a3 3 0 0 1 3-3h2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2"/>',
   minimize: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -52,12 +55,19 @@ const ICON_PATHS = {
   star4: '<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  contrast: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
+  voice: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.500v3"/>',
+  micOff: '<path d="M9 9.500V11a3 3 0 0 0 4.700 2.460M15 10V6a3 3 0 0 0-5.800-1.050M5.500 11.500a6.500 6.500 0 0 0 10.400 5.200M18.500 11.500a6.500 6.500 0 0 1-.500 2.500M12 18v3M4 4l16 16"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   scan: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
   play: '<path d="M7 4l13 8-13 8z"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  speech: '<g><circle cx="7.5" cy="7" r="4.5"/><path d="M1 21.5a6.5 6 0 0 1 13 0"/></g><path d="M16.32 5.21A4.2 4.2 0 0 1 16.32 9.79"/><path d="M19.28 2.09A8.6 8.6 0 0 1 19.28 12.91"/>',
+  "speech-off": '<path d="M6.56 2.60A4.5 4.5 0 0 1 11.90 7.94M7.54 11.50A4.5 4.5 0 0 1 3.00 6.96M1.00 21.50A6.5 6 0 0 1 14.00 21.50M16.32 5.21A4.2 4.2 0 0 1 16.32 9.79M19.28 2.09A8.6 8.6 0 0 1 19.28 12.91M3 3L21 21"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>',
   "volume-low": '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
   "volume-off": '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
@@ -81,6 +91,7 @@ const ICON_PATHS = {
   audit: '<path d="M3 6l2 2 3-3M3 13l2 2 3-3M11 7h10M11 14h10M11 20h10"/>',
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/>',
   folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h9A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5"/><path d="M13 15h4"/>',
   puzzle: '<path d="M15.4 4.4a1 1 0 0 0 1.7-.5 2.5 2.5 0 1 1 3 3 1 1 0 0 0-.5 1.7l1.7 1.7a2.4 2.4 0 0 1 0 3.4l-1.7 1.7a1 1 0 0 1-1.7-.5 2.5 2.5 0 1 0-3 3 1 1 0 0 1 .5 1.7l-1.7 1.7a2.4 2.4 0 0 1-3.4 0l-1.7-1.7a1 1 0 0 0-1.7.5 2.5 2.5 0 1 1-3-3 1 1 0 0 0 .5-1.7l-1.7-1.7a2.4 2.4 0 0 1 0-3.4l1.7-1.7a1 1 0 0 1 1.7.5 2.5 2.5 0 1 0 3-3 1 1 0 0 1-.5-1.7l1.7-1.7a2.4 2.4 0 0 1 3.4 0z"/>',
   plug: '<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -88,14 +99,15 @@ const ICON_PATHS = {
   page: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   mask: '<path d="M5 4.5c4.3 1.6 9.7 1.6 14 0V11a7 7 0 0 1-14 0z"/><path d="M8.3 10.2c.8-.6 1.6-.6 2.4 0M13.3 10.2c.8-.6 1.6-.6 2.4 0M9.5 14.2c1.5 1.3 3.5 1.3 5 0"/>',
+  star: '<path d="M12 3.500l2.650 5.370 5.930.860-4.290 4.180 1.010 5.900L12 17.020l-5.300 2.790 1.010-5.900-4.290-4.180 5.930-.860z"/>',
   spark: '<path fill="currentColor" stroke="none" d="M12 2c.8 5.6 3.4 9.2 10 10-6.6.8-9.2 4.4-10 10-.8-5.6-3.4-9.2-10-10 6.6-.8 9.2-4.4 10-10z"/>',
   brain: '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/>',
-  flow: '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M9 6h4a3 3 0 0 1 3 3v6"/>',
+  workflow: '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M9 6h4a3 3 0 0 1 3 3v6"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
   braces: '<path d="M8 4c-2 0-3 1-3 3v2c0 1-1 3-2 3 1 0 2 2 2 3v2c0 2 1 3 3 3M16 4c2 0 3 1 3 3v2c0 1 1 3 2 3-1 0-2 2-2 3v2c0 2-1 3-3 3"/>',
   loop: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
   window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
-  screen: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/><path d="M10 7.5l4.5 2.5-4.5 2.5z"/>',
+  screen: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M12 16.5V20M8.5 20h7"/><path d="M10.5 8l4 2.250-4 2.250z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
   edit: '<path d="M4 6h11M4 12h7M4 18h4"/><path d="M19.4 10.6a1.9 1.9 0 0 1 2.7 2.7L15 20.4l-3.4.9.9-3.4z"/>',
@@ -106,8 +118,12 @@ const ICON_PATHS = {
   logo: '<path d="M7 8l-3 4 3 4M17 8l3 4-3 4M14 5l-4 14"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   upload: '<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.500 12.500a9.500 9.500 0 0 1 13 0M8.500 16a5 5 0 0 1 7 0"/><path d="M12 19.500h.01"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  bug: '<path d="M8.5 2.5l1.9 1.9M15.5 2.5l-1.9 1.9"/><path d="M8.5 8V7a3.5 3.5 0 0 1 7 0v1"/><path d="M12 20.5a6 6 0 0 1-6-6V12a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2.5a6 6 0 0 1-6 6zM12 20.5V12"/><path d="M6 11L3 8.5M18 11l3-2.5M6 14.5H2M18 14.5h4M7 18l-3 2.5M17 18l3 2.5"/>',
   chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
-  replay: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',  // 照存好的流程再做一遍
+  replay: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',  // 照存好的工作流再做一遍
 };
 
 // 音频焦点：这一页有视频正在出声地放着（视频页的播放器、核对剪辑），后台的操作音、提示音先不响；视频停了、关了照常
@@ -137,7 +153,10 @@ function hydrateIcons(root = document) {
 const Theme = {
   pref: "dark",
   apply() {
-    const dark = this.pref === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : this.pref !== "light";
+    // 手机 App 里问壳子：有的网页内核不报系统的深浅
+    this.paint(this.pref === "system" ? window.CwShell?.dark?.() ?? matchMedia("(prefers-color-scheme: dark)").matches : this.pref !== "light");
+  },
+  paint(dark) {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     document.dispatchEvent(new CustomEvent("themechange"));
   },
@@ -196,18 +215,18 @@ function toastBox() {
 
 // kind：true / "error" = 出错了（红色 ⚠）；"info" = 告诉你接下来怎么做（ⓘ）；其他 = 做完了（✓）。
 // 停留时间按字数算，长的也读得完（中文大约每秒 6 个字）；鼠标放上去不消失
-// action：{label, command, args}，提示后面带一个按钮（比如「撤销」），点了跑那条命令、提示收起
+// action：{label, command, args}，提示后面带一个按钮（比如「撤销」），点了跑那条命令、提示收起；只在这个页面里做的事给 run 函数
 function toast(msg, kind = false, action = null) {
   const error = kind === true || kind === "error";
   const box = toastBox();
   const el = document.createElement("div");
   el.className = "toast" + (error ? " error" : kind === "info" ? " info" : "");
   el.innerHTML = icon(error ? "alert" : kind === "info" ? "info" : "check") + `<span>${escapeHtml(msg)}</span>`
-    + (action ? `<button class="toast-act" type="button" data-command="${escapeHtml(action.command)}" data-args="${escapeHtml(JSON.stringify(action.args || {}))}">${escapeHtml(action.label)}</button>` : "");
-  el.querySelector(".toast-act")?.addEventListener("click", () => setTimeout(() => el.remove(), 0));
+    + (action ? `<button class="toast-act" type="button" ${action.run ? `data-ui="view"` : `data-command="${escapeHtml(action.command)}" data-args="${escapeHtml(JSON.stringify(action.args || {}))}"`}>${escapeHtml(action.label)}</button>` : "");
+  el.querySelector(".toast-act")?.addEventListener("click", () => { action.run?.(); setTimeout(() => el.remove(), 0); });
   box.append(el);
   while (box.children.length > 4) box.firstChild.remove();
-  const ms = Math.min(15000, Math.max(error ? 6000 : 2600, String(msg).length * 170));
+  const ms = Math.min(15000, Math.max(error || action ? 6000 : 2600, String(msg).length * 170));
   let timer = setTimeout(() => el.remove(), ms);
   el.addEventListener("mouseenter", () => clearTimeout(timer));
   el.addEventListener("mouseleave", () => { timer = setTimeout(() => el.remove(), 2000); });
@@ -276,6 +295,34 @@ function clickedOutside(e, sel) {
 function backdropClick(e, mask) {
   return e.target === mask && Press.path[0] === mask;
 }
+
+// ---------- 夜间免打扰 ----------
+const quietNow = () => typeof Settings !== "undefined" && !!Settings.data?.quiet_now;
+// 助手自己的声音现在能不能响：「助手音效」开着、不在免打扰、没在看视频
+const assistantSoundOn = () => !quietNow() && !mediaPlaying() && (typeof Settings === "undefined" || Settings.data?.assistant_sounds !== false);
+// 播放器：免打扰时默认静音，点喇叭只让正在放的这个出声（不改存着的偏好）；到点静音，结束时照 prefers() 恢复
+function quietVideo(v, prefers) {
+  let was = quietNow();
+  if (was) v.muted = true;
+  const follow = () => {
+    if (!v.isConnected) return document.removeEventListener("settings", follow);
+    if (was === quietNow()) return;
+    was = !was;
+    v.muted = was || prefers();
+  };
+  document.addEventListener("settings", follow);
+}
+
+// 用到才加载的脚本：同一个只加载一次；没加载出来下次再试
+const loadScript = (() => {
+  const got = {};
+  return (src) => got[src] ||= document.querySelector(`script[src="${src}"]`) ? Promise.resolve() : new Promise((ok, bad) => {
+    const s = Object.assign(document.createElement("script"), { src });
+    s.onload = () => ok();
+    s.onerror = () => { delete got[src]; s.remove(); bad(new Error("播放器没加载出来，再点一次试试")); };
+    document.head.append(s);
+  });
+})();
 
 // ---------- 悬停提示：元素上写 data-tip="…" 就有，全站一个样子 ----------
 // 停 DELAY 才出（划过不闪）；刚看过一个提示，移到下一个马上出。默认在下面，下面放不下翻到上面；左右贴边往里挪，尖角仍指着元素。
@@ -348,7 +395,7 @@ function connectEvents(onEvent, onOpen) {
       Build.check();
       Events.opens.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
     };
-    ws.onclose = () => setTimeout(open, (retry = Math.min(retry * 2, 8000)));
+    ws.onclose = () => { Events.lost?.(); setTimeout(open, (retry = Math.min(retry * 2, 8000))); };
   };
   open();
 }
@@ -356,11 +403,17 @@ function connectEvents(onEvent, onOpen) {
 // 命令（docs/commands.md）：按钮写 data-command="编号"（参数 data-args='{"size":"side"}'），点了和助手说话走同一条。
 // 页面命令在这里登记做法（Commands.on(id, (args, el) => …)，el 是点的那个按钮，助手发来的是 null）；
 // 没登记做法的就是后台命令（POST /api/commands/run）。后台发来的页面命令（助手说「全屏」）由一个标签页做：
-// 有焦点的马上做，看得见的稍等，藏着的再等，先在 localStorage 占住这次的编号（idempotency key），别的标签页就不做了；
-// 这一页没有做法就马上说一声（miss），后台不用干等。
+// 有焦点的马上做，看得见的稍等，藏着的再等（都一样就最近用过的先），先在 localStorage 占住这次的编号（idempotency key），
+// 别的标签页就不做了。带 home 的（放视频）是要给你看的：你正看着的标签页不在那一页就自己跳过去，加载完再做（resume）；
+// 不带的，这一页没有做法就马上说一声（miss），后台不用干等。
 // 按钮上还能写：data-confirm="确认删除？"（点两次才做）、data-toast（做完把回的那句弹出来）。
 // 开关、下拉框（input / select / textarea）写 data-command 的在 change 时做，参数里带 value（开关是 true / false）。
 // 纯界面的按钮（关掉、展开、翻页、在表单里先选着）不写命令，写 data-ui="为什么"（契约测试认这两种）。
+const PENDING = "cw.cmd.pending", PENDING_MS = 12000;  // 和 bridge.MOVE_WAIT 一样长：过了后台就不等了
+const TAB_ID = Math.random().toString(36).slice(2);
+const inFront = () => { try { localStorage.setItem("cw.tab.front", TAB_ID); } catch { /* 记不住就算了 */ } };
+addEventListener("focus", inFront);
+if (document.hasFocus()) inFront();
 const Commands = {
   handlers: {},
   on(id, fn) { this.handlers[id] = fn; },
@@ -378,14 +431,41 @@ const Commands = {
     setTimeout(() => localStorage.removeItem(k), 60000);
     return true;
   },
+  urgency: {},  // 命令 → () => 等几毫秒再抢：不看谁在前面、看谁手上有要管的东西（正在放的播放器先）
+  ready: null,  // 这一页的数据读好了（Promise）：刚跳过来的命令等它
+  turn() {
+    if (document.hasFocus()) return 0;
+    let last = false;
+    try { last = localStorage.getItem("cw.tab.front") === TAB_ID; } catch { /* 没有记录就只看看不看得见 */ }
+    return (document.visibilityState === "visible" ? 150 : 400) - (last ? 75 : 0);
+  },
   async remote(ev) {
     const fn = this.handlers[ev.id];
-    if (!fn) { api("POST", "/api/commands/miss", { key: ev.key }).catch(() => {}); return; }
-    const wait = document.hasFocus() ? 0 : document.visibilityState === "visible" ? 150 : 400;
+    if (ev.home && new URLSearchParams(location.search).has("cover")) {  // 全屏直播窗盖着屏幕：让开，由浏览器里的标签页做
+      window.webkit?.messageHandlers?.cover?.postMessage("close");
+      return;
+    }
+    if (!fn && !ev.home) { api("POST", "/api/commands/miss", { key: ev.key }).catch(() => {}); return; }
+    const wait = this.urgency[ev.id] ? this.urgency[ev.id]() : this.turn();
     if (wait) await new Promise((r) => setTimeout(r, wait));
     if (!this.claim(ev.key)) return;
+    if (fn) return this.perform(ev);
+    sessionStorage.setItem(PENDING, JSON.stringify({ key: ev.key, id: ev.id, args: ev.args, at: Date.now() }));
+    await api("POST", "/api/commands/moving", { key: ev.key }).catch(() => {});
+    location.href = `/${ev.home}`;
+  },
+  // 上一页接下、跳过来做的那一条
+  async resume() {
+    let ev = null;
+    try { ev = JSON.parse(sessionStorage.getItem(PENDING)); sessionStorage.removeItem(PENDING); } catch { /* 没有 */ }
+    if (!ev) return;
+    setTimeout(() => localStorage.removeItem(`cw.cmd.${ev.key}`), 60000);  // 占住编号的那一页已经不在了
+    if (Date.now() - ev.at < PENDING_MS) await this.perform(ev);
+  },
+  async perform(ev) {
+    const fn = this.handlers[ev.id];
     let body = { key: ev.key, ok: true, say: "" };
-    try { body.say = String((await fn(ev.args || {}, null)) || ""); } catch (e) { body = { key: ev.key, ok: false, error: e.message || String(e) }; }
+    try { await this.ready; body.say = String((await fn(ev.args || {}, null)) || ""); } catch (e) { body = { key: ev.key, ok: false, error: e.message || String(e) }; }
     await api("POST", "/api/commands/ack", body).catch(() => {});
     this.after?.();
     this.after = null;
@@ -420,22 +500,37 @@ document.addEventListener("change", (e) => {
   runFrom(b);
 });
 Commands.on("monitor.pause_all", async (args) => {
-  toast(await Commands.server("monitor.pause_all", args), "info");
-  WatchPill.refresh();
+  toast(await Commands.server("monitor.pause_all", args), "info",
+    args.paused ? { command: "monitor.pause_all", args: { paused: false }, label: "撤销" } : null);
+  Watching.refresh();
   return "";
 });
 // 打开某个页面：先回执再跳（跳走以后回不了）
-Commands.on("page.open", ({ page }) => {
+Commands.on("page.go", ({ url }) => {
+  if (!/^\/(?!\/)/.test(url)) throw new Error("只能打开工作室里的页面");
+  if (location.pathname + location.search !== url) Commands.after = () => { location.href = url; };
+  return "";
+});
+// 链接带 ?settings=llm：直接打开设置的那一栏（桌面应用用）
+addEventListener("load", () => {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("settings") || typeof Settings === "undefined") return;
+  Settings.open(q.get("settings"));
+  q.delete("settings");
+  history.replaceState(null, "", location.pathname + (q.size ? `?${q}` : ""));
+});
+Commands.on("page.open", ({ page, section, feature }) => {
   if (page === "settings") {
     if (typeof Settings === "undefined") throw new Error("这一页打不开设置");
-    Settings.open();
+    Settings.open(section, feature);
     return "打开了设置";
   }
   const path = `/${page}`;
   if (location.pathname !== path) Commands.after = () => { location.href = path; };
   return "";
 });
-if (location.pathname !== "/scene") connectEvents((ev) => { if (ev.type === "command") Commands.remote(ev); });  // 录像用的场景页只看不做
+if (location.pathname !== "/scene" && location.pathname !== "/m") connectEvents((ev) => { if (ev.type === "command") Commands.remote(ev); });  // 录像用的场景页、手机上的小窗不代电脑做页面命令
+addEventListener("load", () => Commands.resume());
 
 // 一句回话里 [表情包] 那个位置放图（cls 是图的样式）；没配上图就去掉这个位置，空行并成一行
 const STICKER_SLOT = "[表情包]";  // 和 engine/humanize.STICKER_MARK 一样
@@ -445,15 +540,22 @@ function replyHtml(text, stk, cls) {
   return parts.reduce((html, x, i) => html + (i ? img : "") + x, "") + (img && !String(text || "").includes(STICKER_SLOT) ? img : "");
 }
 // 给人看的文件大小，全站一个写法（Python 那边是 engine/units.file_size，规则一样）：
-// 单位跟着大小走，满 1 GB 写 GB、满 1 MB 写 MB……；不到 10 留一位小数（3.2 GB），10 以上取整（386 MB）
+// 单位跟着大小走，满 1 GB 写 GB、满 1 MB 写 MB……（1024 进位）；不到 10 留一位小数（3.2 GB），10 以上取整（386 MB）
 function fileSize(n) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let v = Math.max(0, Number(n) || 0), u = 0;
-  while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+  while (Math.round(v) >= 1024 && u < units.length - 1) { v /= 1024; u++; }
   if (!u) return `${Math.round(v)} B`;
-  let text = v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v));
-  if (text === "1024" && u < units.length - 1) { text = "1"; u++; }  // 1023.6 MB 四舍五入成 1024：进一位
-  return `${text} ${units[u]}`;
+  return `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)} ${units[u]}`;
+}
+
+// 等多久再发：0.3 → 「约 20 秒后」，3 → 「3 分钟后」
+const waitText = (min) => (min < 1 ? `约 ${Math.max(10, Math.round(min * 6) * 10)} 秒后` : `${min} 分钟后`);
+
+// 给人看的大数：12345 → 1.2 万，不用千分位逗号
+function shortCount(n) {
+  for (const [size, unit] of [[1e8, " 亿"], [1e4, " 万"]]) if (n >= size) return `${(n / size).toFixed(1).replace(/\.0$/, "")}${unit}`;
+  return String(n);
 }
 
 function escapeHtml(s) {
@@ -496,7 +598,7 @@ const KEY_CODE_NAMES = {
   Period: ".", Comma: ",", Minus: "-", Equal: "=", Slash: "/", Semicolon: ";", Backquote: "`",
 };
 
-// 同一个应用总是同一个颜色（流程选择框、应用页的小方块）
+// 同一个应用总是同一个颜色（工作流选择框、应用页的小方块）
 function hueOf(text) {
   let h = 0;
   for (const ch of text || "") h = (h * 31 + ch.codePointAt(0)) % 360;
@@ -510,7 +612,27 @@ function avatar(platform, cls = "", label = platform) {
 // 没有图标（404）就去掉图片，露出下面的文字头像。error 不冒泡，要在捕获阶段听
 document.addEventListener("error", (e) => { if (e.target.classList?.contains("app-icon")) e.target.remove(); }, true);
 
-// 导出一个应用的全部流程（.cwpack）：流程设计页、应用页共用
+// 把 .cwpack 拖进页面就导入（应用页、工作流设计页；步骤列表里拖动排序不是文件，不受影响）
+function dropPacks(importPack) {
+  const layer = $("#drop-overlay");
+  const hasFile = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  let depth = 0;  // 进出子元素会各报一次：数着，回到 0 才是真离开
+  const over = (n) => { depth = Math.max(0, n); layer.hidden = !depth; };
+  document.addEventListener("dragenter", (e) => { if (hasFile(e)) over(depth + 1); });
+  document.addEventListener("dragleave", (e) => { if (hasFile(e)) over(depth - 1); });
+  document.addEventListener("dragover", (e) => { if (hasFile(e)) e.preventDefault(); });
+  document.addEventListener("drop", (e) => {
+    if (!hasFile(e)) return;
+    e.preventDefault();
+    over(0);
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    if (/\.(cwpack|zip)$/i.test(file.name)) importPack(file);
+    else toast("这里只收应用包（.cwpack）。想给助手看，拖进助手窗里", "info");  // 照片没对准助手窗，松在了页面上
+  });
+}
+
+// 导出一个应用的全部工作流（.cwpack）：工作流设计页、应用页共用
 async function exportPack(platform) {
   const res = await fetch(`/api/packs/${encodeURIComponent(platform)}`);
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
@@ -543,7 +665,7 @@ function prettyKey(combo) {
 }
 
 // 第几步：延迟不算「步」（它不操作窗口），动作按顺序 1、2、3…；延迟返回 null。
-// 和步骤编号一致：动作 s01、s02…，延迟 d01、d02…（服务端 Flow.renumber）
+// 和步骤编号一致：动作 s01、s02…，延迟 d01、d02…（服务端 Workflow.renumber）
 function actionNo(steps, i) {
   if (!steps[i] || steps[i].action === "wait") return null;
   let n = 0;
@@ -570,7 +692,7 @@ const STATUS_TEXT = {
 // ---------------- 运行结果说人话（审计页用；编辑器的运行面板只用 human 那一句） ----------------
 
 const stepNo = (e) => { const m = /^s(\d+)$/.exec(e.step_id); return m ? +m[1] : null; };
-// 执行时你动了鼠标或键盘、程序让给你（runner 记成「中止」）：和急停一样是人为打断，流程没毛病，不算失败
+// 执行时你动了鼠标或键盘、程序让给你（runner 记成「中止」）：和急停一样是人为打断，工作流没毛病，不算失败
 const userStop = (e) => e.status === "aborted" && /检测到你在用电脑/.test(e.detail || "");
 
 // 程序写的原因 → 一句人话。细节（得分、等了几秒）放在审计页右边的「详细」里。
@@ -599,12 +721,12 @@ function human(detail) {
   return t;
 }
 
-// 出了问题的那一步怎么修：{ text, edit }。edit = 要改流程（审计页显示「去修改」）；
-// 不用改流程的（你动了鼠标或键盘、窗口没开）只给一句说明。认不出的原因返回 null
+// 出了问题的那一步怎么修：{ text, edit }。edit = 要改工作流（审计页显示「去修改」）；
+// 不用改工作流的（你动了鼠标或键盘、窗口没开）只给一句说明。认不出的原因返回 null
 function advise(e) {
   const t = e.detail || "";
   const no = stepNo(e) ? `第 ${stepNo(e)} 步` : "这一步";
-  if (/用了判断、重复这些控制步骤/.test(t)) return { edit: false, text: "流程本身没问题，等控制步骤做好就能跑。" };
+  if (/用了判断、重复这些控制步骤/.test(t)) return { edit: false, text: "工作流本身没问题，等控制步骤做好就能跑。" };
   if (/没有声明 expected_page|没有 pages\.yaml/.test(t)) {
     return { edit: true, text: `${no}还没设「在哪个画面执行」。打字、发送之前，程序要先认出窗口里一块不会变的区域（锚点，`
       + `比如聊天窗口顶部的名字），确认画面对了才动手，所以停下了。点「去修改」打开${no}，点「自动选一个」，`
@@ -649,28 +771,33 @@ function advise(e) {
   return null;
 }
 
-// 顶部的「在盯 N 个」：每页都有（有流程开着自动运行才显示），点一下全部暂停 / 继续，写进 config.toml，重启也记得
-const WatchPill = {
+// 顶部的小眼睛：正有工作流在自动盯着才显示，点一下全部暂停（提示里能撤销）；没有在盯的、已经暂停的不占地方，
+// 要继续去应用页。暂停写进 config.toml，重启也记得。paused / watching 变了发 watch-change，应用页、编辑器跟着重画
+const Watching = {
   el: null,
+  paused: false,
+  count: 0,
   async refresh() {
     let s;
     try { s = await api("GET", "/api/monitors/status"); } catch { return; }
+    const changed = s.paused !== this.paused || s.watching !== this.count;
+    this.paused = s.paused;
+    this.count = s.watching;
     if (!this.el) {
       this.el = document.createElement("button");
       this.el.type = "button";
-      this.el.className = "watch-pill";
-      this.el.dataset.command = "monitor.pause_all";  // 点一下全部暂停 / 继续：和助手说的同一条命令
+      this.el.className = "icon-btn watch-now";
+      this.el.innerHTML = icon("eye");
+      this.el.dataset.command = "monitor.pause_all";
+      this.el.dataset.args = JSON.stringify({ paused: true });
       const anchor = document.querySelector("#status, #btn-settings");
       anchor?.parentNode.insertBefore(this.el, anchor);
     }
-    this.paused = s.paused;
-    this.el.dataset.args = JSON.stringify({ paused: !s.paused });
-    this.el.hidden = !s.watching && !s.paused;
-    this.el.classList.toggle("paused", s.paused);
-    this.el.innerHTML = `${icon("eye")}${s.paused ? "自动运行已全部暂停" : `在盯 ${s.watching} 个`}`;
-    this.el.title = s.paused ? "点一下继续自动运行；恢复后第一次只记下现在的内容" : "开着自动运行的流程在替你盯着；点一下全部暂停";
+    this.el.hidden = s.paused || !s.watching;
+    this.el.title = `正在自动盯 ${s.watching} 个，点一下全部暂停`;
+    this.el.setAttribute("aria-label", this.el.title);
+    if (changed) document.dispatchEvent(new Event("watch-change"));
   },
-
 };
 
 // ---------------- 示意小图 ----------------
@@ -693,8 +820,8 @@ document.addEventListener("DOMContentLoaded", () => {
   hydrateIcons();
   Theme.init();
   if (document.querySelector(".topbar")) {
-    WatchPill.refresh();
-    setInterval(() => document.visibilityState === "visible" && WatchPill.refresh(), 30000);
+    Watching.refresh();
+    setInterval(() => document.visibilityState === "visible" && Watching.refresh(), 30000);
   }
 });
 
@@ -707,15 +834,17 @@ function brandIcon(p, cls) {
 const platLogo = (p) => brandIcon(p, "plat-logo");
 
 // 下拉列表放进可见区域：下面放不下、上面更宽就往上展开（.up），高度不超过那一边能放下的空间
-function fitDropdown(pop, box = document.documentElement) {
+function fitDropdown(pop, box = null) {  // box 不给 = 整个窗口
   if (!pop || pop.hidden) return;
   pop.classList.remove("up");
   pop.style.maxHeight = "";
-  const r = pop.getBoundingClientRect(), b = box.getBoundingClientRect(), t = pop.parentElement.getBoundingClientRect();
-  const below = b.bottom - t.bottom - 12, above = t.top - b.top - 12;
-  if (r.bottom <= b.bottom - 6) return;
+  const b = box ? box.getBoundingClientRect() : { top: 0, bottom: innerHeight }, t = pop.parentElement.getBoundingClientRect();
+  const tall = pop.offsetHeight;  // 不用 getBoundingClientRect：展开动画还没走完，量出来偏小
+  const below = b.bottom - t.bottom - 14, above = t.top - b.top - 12;
+  if (tall <= below) return;
   if (above > below) pop.classList.add("up");
-  pop.style.maxHeight = `${Math.max(120, Math.min(r.height, above > below ? above : below))}px`;
+  if (pop.getAttribute("role") === "dialog") return;  // 日历、选时间：只换方向，收短了会缺一块
+  pop.style.maxHeight = `${Math.max(120, Math.min(tall, above > below ? above : below))}px`;
 }
 
 // 直播平台下拉的选项（顺序按后台给的：国内在前、国外在后、组内按热度），attr 是选项上的 data 属性名

@@ -1,4 +1,4 @@
-/* 流程编辑页：左边的步骤列表、添加菜单、步骤类型图标和标签、按文字找的目标 */
+/* 工作流编辑页：左边的步骤列表、添加菜单、步骤类型图标和标签、按文字找的目标 */
 
 .add-menu { width: 300px; padding: 6px; animation: menu-in .12s ease-out; }
 .add-item {

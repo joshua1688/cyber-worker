@@ -36,7 +36,7 @@ const Greet = (() => {
   const SPOT = { 0: 170, 1: 250, 2: 260, 3: 280, 4: 250, 5: 470 };  // 放招时光圈开多大：刚好装下动作
   const SPOT_WAIT = 120;
 
-  const state = { timers: [], parts: [], fab: null, demo: null, off: [], plays: 0, playedAt: 0 };
+  const state = { timers: [], parts: [], fab: null, demo: null, off: [], plays: 0, playedAt: 0, asked: false };
 
   const later = (fn, ms) => { state.timers.push(setTimeout(fn, ms)); };
   const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
@@ -173,19 +173,30 @@ const Greet = (() => {
   }
 
   function clear() {
-    MoveSound.stop();
+    MoveSound.stop("move");
     state.timers.splice(0).forEach(clearTimeout);
     state.parts.splice(0).forEach((n) => n.remove());
     state.fab?.classList.remove("greet-hop", ...[0, 1, 2, 3, 4, 5].map((i) => `greet-l${i}`));
     state.fab = null;
+    state.asked = false;
   }
 
-  function stop() {
+  // 正在请你试新招式（unlock）时不收：助手干活、刷新页面都不打断。force：突破画面自己关了，一起收
+  let trying = false;
+  function stop(force = false) {
+    if (trying && !force) return;
     clear();
     state.off.splice(0).forEach((fn) => fn());
     state.demo?.remove();
     state.demo = null;
   }
+
+  // 助手开始干活、窗口开着：收掉打招呼。用户点开的演示、按住头像放的招不收，放完为止；窗口开了头像就藏起来，按住放的跟着收
+  function quiet(open = false) {
+    if (!state.demo && (open || !state.asked)) stop();
+  }
+  // 永远只有一个气泡：干活时要冒「思考中」、回话，放招说的那句先收掉
+  const dropLine = () => state.parts.filter((n) => n.classList.contains("greet-bubble")).forEach((n) => n.remove());
 
   function part(cls, css = "", host = document.body, text = "") {
     const n = document.createElement("div");
@@ -323,12 +334,12 @@ const Greet = (() => {
   // 进应用页：放招，放完冒泡提醒「我在这儿」。fab：右下角的圆圈按钮；open(气泡的位置)：打开聊天窗。
   // 已经开着窗、正在干活、在看引导时不打招呼。
   async function play(fab, level, open) {
-    if (document.hidden || document.querySelector(".tour-pop") || walkingAround()) return;
+    if (document.hidden || document.querySelector(".tour-pop, .page-tip, body.teaching") || walkingAround() || trying) return;
     const now = Date.now();
     const last = Number(localStorage.getItem(LAST)) || 0;
     const moves = fab.classList.contains("is-me") && !calm() && fits(level);
     const { failed, ranOk } = await today();
-    if (fab.hidden) return;  // 等数据的时候窗口被打开了
+    if (fab.hidden || trying) return;  // 等数据的时候窗口被打开了
     // 刚打过招呼就安静：来回点、刷新不打扰。新失败要说，这次打开程序第一次见也要有
     if (!failed && sessionStorage.getItem(WAVED) && now - last < QUIET_MS) return;
     stop();
@@ -353,7 +364,7 @@ const Greet = (() => {
     later(stop, per(DEMO_MS, level));
   }
 
-  // 单击照常（进入助手），按住放招。走圈开始之后松手就是取消，不算单击。ready：现在能不能放（干活时不能）。
+  // 单击照常（进入助手），按住放招。走圈开始之后松手就是取消，不算单击。ready：现在能不能放。
   function hold(fab, ready, full) {
     let timers = [], swallow = false;
     const ring = () => {
@@ -383,11 +394,12 @@ const Greet = (() => {
 
   // 应用页的头像：按住放当前招式，放完说一句；连着玩，态度越来越不一样。
   function bind(fab, level, open) {
-    hold(fab, () => fab.classList.contains("is-me") && !fab.classList.contains("is-busy") && !calm() && fits(level()), () => {
+    hold(fab, () => fab.classList.contains("is-me") && !calm() && fits(level()), () => {
       const now = Date.now();
       state.plays = now - state.playedAt > PLAY_RESET ? 1 : state.plays + 1;
       state.playedAt = now;
       clear();
+      state.asked = true;
       leap(fab, level());
       const tier = PLAY_TIERS.filter((n) => state.plays >= n).length;
       const lv = level();
@@ -396,6 +408,7 @@ const Greet = (() => {
       const tone = Growth.realm(Growth.load()?.xp ?? 0).i;
       const mine = QUIPS.assistant.moods?.[Growth.moodOf(Growth.load())]?.play?.[tier];  // 个性台词里这一档的那句
       const said = own ? pick(`realm${tone}`, QUIPS.assistant.playRealm[tone]) : mine || pick(`play${tier}`, QUIPS.assistant.play[tier]);
+      if (busy.parts.some((n) => n.isConnected)) return;  // 头像上正冒着「思考中」或回你的话：只放招，不盖住它
       talk(oneLine(voiced(said, { move: moveName(lv) })), per(LEAP_S, lv), open);
     });
   }
@@ -404,8 +417,10 @@ const Greet = (() => {
   // 突破时的「解锁新招式」：聚光灯打在头像上请你按住试一下（不按也会自己放一次）。
   // done：这一段结束（试完、Esc、点暗处跳过）时调一次，突破画面这时才弹出新招式卡片
   function unlock(level, ring, name, done = () => {}) {
-    stop();
+    stop(true);
     if (calm() || !fits(level)) return false;
+    hush();  // 正冒着的气泡先收掉
+    trying = true;
     const fab = document.createElement("div");
     fab.className = `assist-fab is-me me-l${level} greet-try`;
     fab.innerHTML = `<span class="assist-me-sm"><span class="assist-face">${ring}</span></span>`;
@@ -428,6 +443,7 @@ const Greet = (() => {
     document.body.append(dark, words, arrow, pulse);
     let played = false, over = false;
     const lightsUp = () => {
+      trying = false;
       [dark, words, arrow, pulse].forEach((n) => n.remove());
       document.removeEventListener("keydown", onKey, true);
       if (!over) { over = true; done(); }
@@ -671,7 +687,7 @@ const Greet = (() => {
         add("greet-spark", [0, 0], `left:auto;top:auto;${above}right:${innerWidth - to[0] - 1.5}px;bottom:${innerHeight - to[1] - 1.5}px;background:${c};color:${c};--dx:${Math.cos(a) * r}px;--dy:${Math.sin(a) * r}px;${late(land + 60)}`);
       }
     }
-    return finish;
+    return () => { MoveSound.stop("enter"); finish(); };  // 飞到一半就收：声音跟着停
   }
 
   // ---------- 干活时被把玩 ----------
@@ -756,26 +772,30 @@ const Greet = (() => {
     return voiced(pick(`busy${tier}-${b.voices[code] ? code : "plain"}`, list));
   }
 
+  const ROOM_ABOVE = 56;  // 一行字的气泡加上和头像的间隔，头像上面至少要留这么多
   // 气泡冒在头像正上方，尖角对着头像；挤不下就往里收，尖角跟着挪
   function aim(b, face) {
     const r = face.getBoundingClientRect();
     const cx = r.left + r.width / 2, w = b.offsetWidth, h = b.offsetHeight;
     const size = 6, half = size / 2;  // 小尖角：一个字的气泡也不显得尖角太宽
     const tip = Math.min(22, (w - size) / 2);  // 气泡多大就多大，只挪尖角：靠右下对着头像，窄时往中间收，不出边框
-    const left = Math.min(Math.max(16, cx + tip + half - w), innerWidth - 16 - w);
+    const below = r.top < ROOM_ABOVE;  // 头像贴着屏幕顶（手机聊天页）：气泡冒在头像下面，尖角朝上
+    const left = Math.min(Math.max(16, below ? cx - 25 : cx + tip + half - w), innerWidth - 16 - w);
     b.style.left = `${left}px`;
     b.style.right = "auto";
+    b.classList.toggle("greet-below", below);
     // 全屏底栏里的头像：和你说的那句一样，对着输入框的上边留 10，两边气泡一样高
     const bar = face.closest(".fs-bar")?.getBoundingClientRect();
     const above = bar ? innerHeight - bar.top + 10 : innerHeight - r.top + 12;
-    b.style.bottom = `${Math.min(above, innerHeight - h - 8)}px`;
+    b.style.bottom = below ? "auto" : `${Math.min(above, innerHeight - h - 8)}px`;
+    b.style.top = below ? `${r.bottom + 10}px` : "";
     b.style.setProperty("--tip-size", `${size}px`);
     b.style.setProperty("--tip", `${Math.min(Math.max(8, left + w - cx - half), w - 8 - size)}px`);
   }
 
   // 开窗 / 收窗的动画放完以后调：先做小动作，做完再冒气泡。face：头像现在在哪（标题栏或圆圈里）；body：动的那一块（圈不动）
   function tease(tier, face, body, open) {
-    if (!tier) return;
+    if (!tier || trying) return;
     const realm = Growth.realm(Growth.load()?.xp ?? 0).i;
     act(busyLine(tier), tierMove(tier, realm), face, body, open);
   }
@@ -795,6 +815,7 @@ const Greet = (() => {
     if (parts?.length) text = parts[0].text || "";
     // 第一条是表情包时 text 是空的：照样一条条说（先出图），不能当成没回话去说「收到」
     const say = parts?.length ? { title: text, rest, first: parts[0] } : text ? { title: text } : voicedPick("ack");
+    if (trying) return say.title;  // 正在试新招式：不冒气泡挡着，回的话聊天里有
     const p = pondering;
     pondering = null;
     if (p?.b.isConnected && p.face === face) {  // 头像上正冒着「思考中」：就在这个气泡里开口，不收起来再冒一个
@@ -814,11 +835,12 @@ const Greet = (() => {
   // 你插了话、它还在想：头像上先冒「思考中」（html 由聊天窗那边给，和窗口里那行一样跳、闪），想好了 ack 在原处换成回的话
   let pondering = null;
   function think(face, open, html) {
-    if (!face?.isConnected) return;
+    if (!face?.isConnected || trying) return;
     if (pondering?.b.isConnected && pondering.face === face) return;  // 还在想：你又说一句，接着想，不重新冒
     busy.run++;
     busy.timers.splice(0).forEach(clearTimeout);
     busy.parts.splice(0).forEach((n) => n.remove());  // 永远只有一个气泡
+    dropLine();
     const b = bubble({ title: "" }, 0, open);
     state.parts.splice(state.parts.indexOf(b), 1);
     busy.parts.push(b);
@@ -904,6 +926,7 @@ const Greet = (() => {
   function act(say, move, face, body, open) {
     if (!face?.isConnected) return;
     busy.parts.splice(0).forEach((n) => n.remove());  // 永远只有一个气泡
+    dropLine();
     const my = busy.run;
     const wait = (ms, fn) => busy.timers.push(setTimeout(() => { if (my === busy.run) fn(); }, ms));
     const talk = () => {
@@ -931,5 +954,5 @@ const Greet = (() => {
   // 一条条说完要多久（打字 + 读完，表情包看 stickerMs）：说完再冒下一个「思考中」
   const speakMs = (parts) => parts.reduce((ms, p) => ms + (p.img ? stickerMs(p.alt)
     : ([...p.text].length * CHAR_S + .2) * 1000 + readMs(p.text)), 0);
-  return { enter, play, stop, demo, route, bind, unlock, poke, tease, ack, think, unthink, hush, speakMs };
+  return { enter, play, stop, quiet, demo, route, bind, unlock, poke, tease, ack, think, unthink, hush, speakMs };
 })();

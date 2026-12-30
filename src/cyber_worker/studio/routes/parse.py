@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from cyber_worker.flow.media import parse_service
+from cyber_worker.automation.media import parse_service
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/parse")

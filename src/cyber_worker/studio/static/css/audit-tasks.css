@@ -1,0 +1,100 @@
+/* 审计页的任务详情、反馈问题的预览 */
+.audit-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text-3); }
+.audit-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.audit-search .icon { width: 14px; height: 14px; flex: none; }
+.audit-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; box-shadow: none; outline: 0; color: var(--text); font: inherit; font-size: 13px; }
+.run-line .task-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-line .times, .run-line .time { flex: none; }
+
+.task-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; }
+.run-row.brief .task-name { font-weight: 500; }
+.task-head { display: flex; align-items: center; gap: 12px; flex: none; }
+.task-title { min-width: 0; margin: 0; font-size: 17px; font-weight: 650; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-head .pill, .task-when { flex: none; }
+.task-when { font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.task-ask { display: flex; align-items: flex-start; gap: 10px; flex: none; margin-top: -8px; font-size: 13px; line-height: 1.7; }
+.task-ask p { flex: 1; min-width: 0; margin: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-ask.open p { overflow: auto; max-height: 180px; white-space: pre-line; overflow-wrap: anywhere; }
+.task-ask .link { flex: none; font-size: inherit; line-height: inherit; }
+.twins { margin: -6px 0 0; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.task-why { padding: 13px 15px; border-radius: var(--radius); background: var(--danger-soft); }
+.task-why b { font-size: 13px; color: var(--danger); }
+.task-why p { margin: 2px 0 6px; font-size: 14px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+.task-why small { font-size: 13px; color: var(--text-2); }
+.task-why.warn { background: var(--warn-soft); }
+.task-why.warn b { color: var(--warn); }
+.task-said { padding: 18px 22px 20px; line-height: 1.7; overflow-wrap: anywhere; user-select: text; }
+.task-said .ui-blocks { max-width: 760px; margin-top: 0; }
+/* 步骤收成一行在上，画面 / 回答在下占满剩下的高度，各滚各的；上面的原因、原话太长时不再压扁，整页滚 */
+.task-run { flex: 1 0 0; min-height: 320px; display: flex; flex-direction: column; gap: 12px; }
+.task-run[hidden], .task-chain[hidden], .chain-nav[hidden] { display: none; }
+.task-chain { flex: none; border: 1px solid var(--border); border-radius: 10px; }
+.chain-bar { display: flex; align-items: center; gap: 8px; height: 38px; padding-right: 6px; }
+/* 箭头和下面的圆点同一条中线（左边 18px），字和步骤的字左对齐（32px） */
+.chain-toggle { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 11px; border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.chain-toggle > * { flex: none; }
+.chain-toggle .icon { width: 14px; height: 14px; color: var(--text-2); transform: rotate(-90deg); transition: transform .15s; }
+.task-chain.open .chain-toggle .icon { transform: none; }
+.chain-toggle .chain-now { flex: 0 1 auto; min-width: 0; margin-left: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.chain-nav { flex: none; display: flex; align-items: center; gap: 2px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.chain-nav .icon-btn { width: 26px; height: 26px; }
+.chain-nav .icon { width: 14px; height: 14px; transform: rotate(90deg); }
+.chain-nav [data-go="1"] .icon { transform: rotate(-90deg); }
+.task-chain:not(.open) .task-steps { display: none; }
+.task-steps { list-style: none; max-height: 34vh; margin: 0; padding: 0 6px 6px; overflow: auto; }
+.task-steps li { position: relative; }
+.task-steps li:not(:last-child)::before { content: ""; position: absolute; left: 11.5px; top: 20px; bottom: -10px; width: 1px; background: var(--border-strong); }
+.task-steps button { position: relative; display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
+.task-steps button:hover { background: var(--hover); }
+.task-steps button.on { color: var(--text); font-weight: 600; background: var(--surface-2); }
+.task-steps .dot { margin-top: 6px; }
+.task-steps button > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.task-steps small { flex: none; margin-left: auto; color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.task-shot { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; border-radius: 12px; background: var(--surface-2); }
+.task-shot button { flex: 1; min-height: 0; padding: 12px; border: 0; background: none; cursor: zoom-in; }
+.task-shot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.task-shot .no-shot { flex: 1; flex-direction: column; justify-content: center; gap: 10px; }
+.task-shot .no-shot .icon { width: 26px; height: 26px; }
+.task-doubt { display: flex; gap: 7px; margin: 0; padding: 12px 14px 0; font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.task-doubt .icon { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--warn); }
+.task-doubt a { color: var(--accent); }
+.safe-tip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3); }
+.safe-tip .icon { width: 13px; height: 13px; color: var(--accent); }
+
+.fb-dialog { width: min(880px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+.fb-dialog[open] { display: flex; flex-direction: column; }
+.fb-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.dialog-head .fb-count { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin-top: 8px; }
+.fb-count .icon { width: 15px; height: 15px; color: var(--accent); }
+.fb-count b { font-weight: 500; color: var(--accent); }
+.fb-paper { padding: 16px 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.fb-paper.busy { min-height: 220px; animation: fb-wait 1.4s ease-in-out infinite; }
+@keyframes fb-wait { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .fb-paper.busy { animation: none; } }
+.fb-paper h4 { margin: 0 0 8px; font-size: 15px; line-height: 1.7; }
+.fb-row { display: flex; gap: 12px; font-size: 14px; line-height: 1.9; }
+.fb-row > span { flex: none; width: 76px; color: var(--text-3); }
+.fb-row > div { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fb-mask { display: inline; padding: 1px 8px; margin: 0 2px; border: 0; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 400; cursor: pointer; }
+.fb-mask:hover { text-decoration: line-through; }
+.fb-mask.locked { background: var(--hover); color: var(--text-2); cursor: default; text-decoration: none; }
+.fb-mask .icon { width: 11px; height: 11px; margin-right: 3px; vertical-align: -1px; }
+.fb-note { box-sizing: border-box; width: 100%; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; field-sizing: content; min-height: 40px; max-height: 120px; resize: none; }
+.fb-note:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.fb-shot { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.fb-shot small, .fb-hint { font-size: 12.5px; color: var(--text-3); }
+.fb-picture canvas { display: block; max-width: 100%; max-height: min(420px, 45vh); cursor: crosshair; touch-action: none; border: 1px solid var(--border); border-radius: 8px; }
+.fb-dialog .dialog-foot { align-items: center; }
+.fb-logo { flex: none; width: 18px; height: 18px; background: currentColor; mask: var(--mark) center / contain no-repeat; }
+.fb-logo.github { --mark: url("/static/brands/github.png"); }
+.fb-logo.qq { --mark: url("/static/brands/qq.svg"); mask-size: 90%; } /* 原图顶满四边，缩到看着和 GitHub 一样大 */
+.fb-logo.wechat { --mark: url("/static/brands/wechat.png"); }
+
+/* 交流群：二维码、群号、加群按钮上下居中，底下是复制反馈内容 */
+dialog.grp { width: min(400px, calc(100vw - 32px)); }
+.grp .phl-b { flex-direction: column; gap: 0; }
+.grp h4 { margin: 18px 0 0; font-size: 18px; font-weight: 600; }
+.grp-no { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 13px; color: var(--text-2); }
+.grp-no b { font-weight: 400; font-variant-numeric: tabular-nums; user-select: all; }
+.grp a.btn { width: 220px; height: 40px; margin-top: 14px; justify-content: center; text-decoration: none; }
+.grp-foot { display: flex; align-items: center; justify-content: space-between; }

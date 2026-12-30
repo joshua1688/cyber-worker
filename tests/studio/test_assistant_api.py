@@ -8,13 +8,13 @@ import pytest
 from fakes import FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
 
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io.effects import EffectsIO, NullOverlay
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.runner import Runner
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, PathsConfig
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io.effects import EffectsIO, NullOverlay
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.runner import Runner
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
@@ -116,31 +116,31 @@ def test_assistant_is_on_every_page(env):
 
 
 def test_the_chat_transcript_survives_page_reloads(env):
-    """页面打开、刷新、换页时照着重画的记录：后台留着，程序重启才清空。"""
+    """页面打开、刷新、换页时照着重画的记录：后台留着，往上翻时一页一页取。"""
     client, _, _ = env
-    assert client.get("/api/assistant/transcript").json() == {"items": []}
+    page = client.get("/api/assistant/transcript").json()
+    assert page.pop("boot")
+    assert page == {"items": [], "more": False, "next": None, "queued": []}
     live = client.app.state.studio.live
     live._keep({"kind": "reach", "text": "早呀"})
-    assert [{k: v for k, v in e.items() if k != "at"} for e in client.get("/api/assistant/transcript").json()["items"]] == [
-        {"kind": "reach", "text": "早呀"}]
+    items = client.get("/api/assistant/transcript").json()["items"]
+    assert [(e["kind"], e["text"]) for e in items] == [("reach", "早呀")]
     assert client.post("/api/assistant/forget").status_code in (404, 405)  # 不再有「页面一开就清空」
 
 
-def test_the_project_ships_a_star_flow_that_is_always_there(env):
+def test_the_project_ships_a_star_workflow_that_is_always_there(env):
     """项目自带的「给本项目点个赞」：启动时装进应用页，删了再启动补回来，你改过的不覆盖。"""
     client, _, _ = env
     st = client.app.state.studio
     assert len(st.install_defaults()) >= 1  # 启动 studio 时调的那一下
-    names = {f["name"]: f for f in st.list_flows()}
+    names = {f["name"]: f for f in st.list_workflows()}
     star = names["给本项目点个赞"]
-    film = st.load(names["wsyzy搜索"]["id"])  # 影视资源按片名搜片用的，也是项目自带
-    assert film.backstage and "{关键词}" in film.start_url and names["wsyzy搜索"]["platform"] == "浏览器"
-    flow = st.load(star["id"])
-    assert flow.backstage and flow.start_url.startswith("https://github.com/") and star["platform"] == "github"
+    workflow = st.load(star["id"])
+    assert workflow.backstage and workflow.start_url.startswith("https://github.com/") and star["platform"] == "github"
     pinned = {a["platform"]: a["pinned"] for a in client.get("/api/apps").json()}
-    assert pinned["github"] == 1 and pinned["浏览器"] == 2  # 自带的应用固定排最前：GitHub 在前、浏览器在后
+    assert pinned["github"] == 1  # 自带的应用固定排最前
     assert st.install_defaults() == []  # 已经有了：不重装
-    path = st.flow_path(star["id"])
+    path = st.workflow_path(star["id"])
     path.write_text(path.read_text().replace("点个 Star", "点个赞赞"))
     assert st.install_defaults() == [] and "点个赞赞" in path.read_text()  # 改过的不覆盖
     path.unlink()
@@ -175,7 +175,7 @@ def test_cover_not_built_yet_falls_back_and_builds_in_background(tmp_path, monke
 def test_words_about_an_analysed_video_bring_the_video_helper_along(tmp_path):
     from types import SimpleNamespace
 
-    from cyber_worker.flow.media import library
+    from cyber_worker.automation.media import library
     from cyber_worker.studio.server import about_videos
     folder = tmp_path / "videos" / "周末徒步记"
     folder.mkdir(parents=True)

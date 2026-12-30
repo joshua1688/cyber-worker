@@ -1,5 +1,6 @@
 /* 选时间（time-picker.js）：时、分两列滚动，正中那一行绿底是选中的，上下渐隐 */
-.tp-pop { padding: 10px 12px 12px; }
+/* 宽高跟着两列数字走：通用菜单的最小宽度会让右边空出一块 */
+.menu.tp-pop { width: max-content; min-width: 0; max-height: none; padding: 10px 12px 12px; overflow: visible; }
 .tp-hd { display: flex; gap: 6px; }
 .tp-hd b { width: 64px; padding-bottom: 6px; font-size: 11px; font-weight: 500; color: var(--text-3); text-align: center; }
 .tp-cols { display: flex; gap: 6px; }
@@ -16,3 +17,5 @@
 }
 .tp-c:hover { color: var(--text); background: var(--hover); }
 .tp-c.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+/* 按钮上的时间、日期：按数字本身的高度居中（字体上下留白不一样高，照行高居中会低 1px，和图标对不齐） */
+:is(.qh-time, .sched-date, .sched-time) > span { text-box: trim-both cap alphabetic; }

@@ -1,8 +1,8 @@
-// 流程编辑页：框页面锚点，页面自动分给同一窗口的输入 / 发送步骤
+// 工作流编辑页：框页面锚点，页面自动分给同一窗口的输入 / 发送步骤
 "use strict";
 
 Commands.on("editor.anchor", () => {
-  if (!S.flow) throw new Error("编辑器里还没打开流程");
+  if (!S.workflow) throw new Error("编辑器里还没打开工作流");
   setAnchorMode(!S.anchorMode || S.regionFor !== "anchor");
   return "";
 });
@@ -11,7 +11,7 @@ function setAnchorMode(on, purpose = "anchor") {
   S.regionFor = on ? purpose : "anchor";
   stage.setAnchorMode(on);
   stage.tapOk = on && purpose === "signal";  // 点红点：点一下就行，不用拖
-  $("#anchor-reset").hidden = !(on && purpose === "signal" && S.flow?.auto?.signal);  // 已经点过：可以重置成不用
+  $("#anchor-reset").hidden = !(on && purpose === "signal" && S.workflow?.auto?.signal);  // 已经点过：可以重置成不用
   $("#btn-anchor-mode").classList.toggle("on", on && purpose === "anchor");
   $("#anchor-bar").hidden = !on;
   $("#anchor-form").hidden = true;
@@ -44,18 +44,18 @@ $("#anchor-ok").addEventListener("click", async () => {
   const page = $("#anchor-page").value.trim();
   if (!page) return toast("给页面起个名字", true);
   if (!(await ensureSaved())) return;
-  const d = await attempt(() => api("POST", `/api/flows/${S.id}/anchors`, { page, ...stage.region, ...frameParams() }));
+  const d = await attempt(() => api("POST", `/api/workflows/${S.id}/anchors`, { page, ...stage.region, ...frameParams() }));
   if (d) {
     applyDetail(d);
     setAnchorMode(false);
     $("#anchor-page").value = "";
     toast(`已添加锚点：${page}`);
     // 从某一步的「我自己框」来的：这个页面直接给那一步
-    const asked = S.flow.steps.findIndex((x) => x.id === S.anchorFor);
+    const asked = S.workflow.steps.findIndex((x) => x.id === S.anchorFor);
     S.anchorFor = null;
-    if (asked >= 0 && pageWins(page).has(S.flow.steps[asked].win || null)) {
-      const key = S.flow.steps[asked].action === "wait_page" ? "page" : "expected_page";
-      if (S.flow.steps[asked][key] !== page) mutate((sc) => (sc.steps[asked][key] = page));
+    if (asked >= 0 && pageWins(page).has(S.workflow.steps[asked].win || null)) {
+      const key = S.workflow.steps[asked].action === "wait_page" ? "page" : "expected_page";
+      if (S.workflow.steps[asked][key] !== page) mutate((sc) => (sc.steps[asked][key] = page));
     }
     await autoAssignPage(page);
   }
@@ -83,10 +83,10 @@ function pageWindow(page, fallback = null) {
 // 主窗口的锚点拿去核对聊天窗口，永远对不上
 async function autoAssignPage(page) {
   const wins = pageWins(page);
-  const idx = S.flow.steps
+  const idx = S.workflow.steps
     .map((s, i) => (NEEDS_PAGE(s) && !s.expected_page && wins.has(s.win || null) ? i : -1))
     .filter((i) => i >= 0);
   if (!idx.length) return;
   mutate((sc) => idx.forEach((i) => (sc.steps[i].expected_page = page)));
-  if (await ensureSaved()) toast(`已把「${page}」设为第 ${idx.map((i) => actionNo(S.flow.steps, i)).join("、")} 步的所在页面`);
+  if (await ensureSaved()) toast(`已把「${page}」设为第 ${idx.map((i) => actionNo(S.workflow.steps, i)).join("、")} 步的所在页面`);
 }

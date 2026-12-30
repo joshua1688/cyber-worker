@@ -1,4 +1,4 @@
-// 流程编辑页：点击 / 悬停的定位：按图找 / 按文字找 / 固定坐标，目标框选、点击位置跟着目标走
+// 工作流编辑页：点击 / 悬停的定位：按图找 / 按文字找 / 固定坐标，目标框选、点击位置跟着目标走
 "use strict";
 
 // 序号跟着定位走：换了要找的图 / 字（或者切到按图找 / 按文字找）时，点击位置不在它上面就移到它正中间；
@@ -27,10 +27,10 @@ function locateMode(s) {
 
 // 「重新框选目标」框好了：直接存成这一步的目标图
 async function saveTarget(r) {
-  const step = S.flow.steps[S.selected];
+  const step = S.workflow.steps[S.selected];
   if (!step || (step.action !== "click" && step.action !== "hover")) return setAnchorMode(false);
   if (!(await ensureSaved())) return;
-  const d = await attempt(() => api("POST", `/api/flows/${S.id}/targets`,
+  const d = await attempt(() => api("POST", `/api/workflows/${S.id}/targets`,
     { ...frameParams(), step_id: step.id, shot_of: frameParams().step_id, ...r }));
   setAnchorMode(false);
   if (d) {
@@ -38,7 +38,7 @@ async function saveTarget(r) {
     applyDetail(d);
     S.selected = keep;
     render();
-    toast(`第 ${actionNo(S.flow.steps, keep)} 步改成按这块图找`);
+    toast(`第 ${actionNo(S.workflow.steps, keep)} 步改成按这块图找`);
   }
 }
 

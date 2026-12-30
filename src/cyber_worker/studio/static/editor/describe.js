@@ -1,4 +1,4 @@
-// 流程编辑页：步骤写成人话：摘要、标签、运行结果那一句
+// 工作流编辑页：步骤写成人话：摘要、标签、运行结果那一句
 "use strict";
 
 // [1, 2, 3, 5] → "1–3、5"
@@ -13,8 +13,8 @@ function numRanges(nums) {
 }
 
 function windowLabel(key) {
-  if (!key) return S.flow?.window.title || S.flow?.window.app || "主窗口";
-  const w = S.flow?.windows?.[key];
+  if (!key) return S.workflow?.window.title || S.workflow?.window.app || "主窗口";
+  const w = S.workflow?.windows?.[key];
   return w ? (w.title || w.app) : key;
 }
 

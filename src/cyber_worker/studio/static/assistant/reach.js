@@ -1,8 +1,10 @@
 // 它主动找你说话、顺口问一句、进应用页打个招呼
 import { bubbles, note } from "./bubbles.js";
+import { actionRow } from "./cards.js";
 import { choiceBlock } from "./choices.js";
-import { active, face, me, S, SCENE } from "./core.js";
+import { active, face, me, PHONE, S, SCENE } from "./core.js";
 import { body, fab, input } from "./dom.js";
+import { saw } from "./older.js";
 import { personaLine } from "./voice.js";
 import { enterChat } from "./window.js";
 // ---------- 主动找你说话：个性里「主动」那一格定多勤（高冷 / 被动 / 正常 / 主动 / 黏人）。
@@ -35,22 +37,24 @@ function reachWhy(p, now) {
   return tier >= 3 ? "care" : null;  // 被动只问早，正常问早和晚，主动、黏人随时关心
 }
 async function reachOut() {
-  if (SCENE) return;
+  if (SCENE || PHONE) return;
   const p = Growth.load();
   if (!p || reaching || S.queue.length || input.value.trim()) return;
   if ((S.run && active(S.run.data)) || Date.now() - saidAt < REACH_QUIET_MS) return;
   const now = new Date(), why = reachWhy(p, now);
   if (!why || Math.random() > REACH_CHANCE) return;
   reaching = true;
-  let text = null;
+  let text = null, entry = "";
+  S.posting = (S.posting || 0) + 1;
   try {
     const r = await fetch("/api/assistant/reach", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why, persona: personaLine(), away: document.hidden }) });
-    text = r.ok ? (await r.json()).text : null;
-  } catch { /* 连不上就不说 */ }
+    ({ text, entry } = r.ok ? await r.json() : { text: null });
+  } catch { /* 连不上就不说 */ } finally { S.posting--; }
   reaching = false;
   if (!text || (S.run && active(S.run.data)) || Date.now() - saidAt < REACH_QUIET_MS) return;  // 问模型的时候你开口了：不插嘴
   const r = reachLog(), today = now.toDateString();
   reachSave({ ...r, day: today, n: (r.day === today ? r.n || 0 : 0) + 1, at: +now, [why === "care" ? "care" : why]: today });
+  saw(entry);
   note(text, "", null, true);
   if (!S.open) {  // 窗口收着：头像点个头冒个气泡，点气泡打开聊天
     const face = fab.querySelector(".assist-face");
@@ -58,6 +62,20 @@ async function reachOut() {
   }
 }
 setInterval(reachOut, REACH_TICK);
+
+// 后台的事告诉你一声（代聊的小结、要你拿主意的）：聊天里一段话，窗口收着就头像冒个气泡
+export function showMention(text, action) {
+  if (SCENE || !text) return;
+  body.querySelector(".assist-empty")?.remove();
+  const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  const said = note(text, "", null, true);
+  if (action) said.then(() => { body.append(...actionRow(action)); if (keep) body.scrollTop = body.scrollHeight; });  // 说完再出按钮
+  if (keep) body.scrollTop = body.scrollHeight;
+  if (!S.open) {
+    const face = fab.querySelector(".assist-face");
+    if (face) Greet.ack(face, face, (spot) => enterChat(spot), text.split("\n")[0]);
+  }
+}
 
 // 它顺口问一句（后台拿不准的事）：聊天里带选项；窗口收着就头像冒个气泡，点了打开聊天
 export function showAside(ev) {
@@ -78,11 +96,14 @@ const greet = () => {
   if (!S.open && !(S.run && active(S.run.data))) Greet.play(fab, m ? m.move : 0, enterChat);
 };
 // 进门打招呼：顶上六个标签页都会；多久打一次由 Greet 按时间管（各页共用一个计时，来回切不会烦）。
-// 流程编辑器、初次设置不打。新手引导在放就等它放完
+// 工作流编辑器、初次设置不打。新手引导在放就等它放完
 const GREET_PAGES = ["/persona", "/apps", "/review", "/schedule", "/videos", "/audit"];
 export function greetOnApps() {
   if (!GREET_PAGES.some((p) => location.pathname.startsWith(p))) return;
-  const touring = () => document.querySelector(".tour-block, .tour-pop");
-  const wait = () => (touring() ? setTimeout(wait, 500) : setTimeout(() => { if (!document.querySelector("dialog[open], .pn-up")) greet(); }, 300));
+  const touring = () => document.querySelector(".tour-block, .tour-pop, .page-tip, body.teaching");
+  const wait = () => (touring() ? setTimeout(wait, 500) : setTimeout(() => {
+    if (touring()) wait();  // 这一会儿里说明刚冒出来：等它收了再打，不能就此不打了
+    else if (!document.querySelector("dialog[open], .pn-up")) greet();
+  }, 300));
   setTimeout(wait, 700);
 }

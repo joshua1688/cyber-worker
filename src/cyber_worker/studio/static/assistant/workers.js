@@ -1,13 +1,13 @@
 // 几个帮手同时在干：标题下面的切换条，切过去看哪个帮手
 import { note } from "./bubbles.js";
 import { cardHtml } from "./chain.js";
-import { active, el, esc, S } from "./core.js";
+import { active, el, esc, S, SCENE } from "./core.js";
 import { placeCursor } from "./cursor.js";
 import { assist, assistHead, body, fsBar } from "./dom.js";
 import { resetFx } from "./effects.js";
 import { MIN_LIVE_W, room } from "./layout.js";
 import { drawLive } from "./live-view.js";
-import { tell } from "./run.js";
+import { onState, tell } from "./run.js";
 import { view } from "./scene.js";
 import { heard } from "./talk.js";
 import { sync } from "./window.js";
@@ -22,18 +22,34 @@ const WK_SHOWN = 3;
 export const stopBody = () => JSON.stringify({ worker: S.run?.data?.worker || "" });  // 停正看着的那个帮手
 export const wkBusy = () => S.workers.filter((w) => w.status === "running" || w.status === "waiting");
 const wkTip = (w) => `${w.title} · ${w.status === "waiting" ? "在等你回答" : w.progress || "在干活"}`;
-// 另派的做完了：打勾；还没看过结果的再带个小圆点（看过、离开以后并回主助手，这一格就没了）
-const wkChip = (w, cls = "wk-chip") => {
-  const done = w.side && !isBusy(w);
-  return `<button data-ui="nav" class="${cls}${w.status === "waiting" ? " ask" : ""}${w.focus ? " on" : ""}${done ? " done" : ""}${done && !w.seen ? " new" : ""}" type="button" data-ui="nav" data-wk="${esc(w.id)}" title="${esc(done ? `${w.title}（做完了${w.seen ? "" : "，还没看"}）` : wkTip(w))}"><span>${done ? icon("check") : esc(w.icon || "✦")}</span>${esc(w.short || w.title)}</button>`;
-};
-// 帮手栏：最左边是主助手（最早交代的那件事，它的窗口是完整的聊天记录；它先做完了也留着当入口），后面是另派出去的、还在干的帮手
 export const isBusy = (w) => w.status === "running" || w.status === "waiting";
+// 做完的：打勾；还没点进去看过的再带个小圆点
+const wkChip = (w) => {
+  const done = !isBusy(w), on = S.sub ? runOf(w) === S.sub : w.focus;
+  return `<button class="wk-chip${w.status === "waiting" ? " ask" : ""}${on ? " on" : ""}${done ? " done" : ""}${done && !w.seen ? " new" : ""}" type="button" data-ui="nav" data-wk="${esc(w.id)}" title="${esc(done ? `${w.title}（做完了${w.seen ? "" : "，还没看"}）` : wkTip(w))}"><span>${done ? icon("check") : esc(w.icon || "✦")}</span>${esc(w.short || w.title)}</button>`;
+};
+// 帮手栏放谁：在主聊天里只放在干的，做完的回答就在你那句话下面，不用再占一格；
+// 正看着某个帮手的过程时，刚做完的先留着（S.stay），回到主聊天一起收掉。每个页面各管各的，电脑上开着的页面不会把手机上正看的收走
+const order = (w) => Number(w.id.slice(1)) || 0;
 function wkShown() {
-  const sides = S.workers.filter((w) => w.side);
-  if (!sides.length) return wkBusy();  // 没有另派的帮手：照旧，两个以上在干才显示
-  const main = S.workers.find((w) => !w.side);  // 最早交代的那件 = 主助手，排最左边
-  return main ? [main, ...sides] : sides;
+  const busy = wkBusy();
+  if (!S.sub) return busy;
+  const ids = new Set(busy.map((w) => w.id));
+  return [...busy, ...[...S.stay.values()].filter((w) => !ids.has(w.id))].sort((x, y) => order(x) - order(y));
+}
+// 状态换成新的以前：正看着过程时做完的记下来
+export function keepDone(next) {
+  if (!S.sub) return;
+  for (const w of wkBusy()) {
+    const now = next.find((x) => x.id === w.id), id = runOf(w);
+    if ((!now || !isBusy(now)) && id) S.stay.set(w.id, { ...w, ...now, status: now?.status || "done", focus: false, run: { id }, seen: id === S.sub });
+  }
+}
+// 正看着的那个做完了、别的还在干：主聊天换成看还在干的（停止键、直播窗跟着它），等它的回答打完字再换
+export function lookAtBusy() {
+  if (SCENE || S.sub || !S.run || active(S.run.data) || (S.typeChars || 0) > 0 || (S.typeGap || 0) > 0) return;
+  const busy = wkBusy(), w = busy.find((x) => x.status === "waiting") || busy[0];
+  if (w) focusWorker(w.id);
 }
 // 帮手 → 它这件事（正看着的那个，帮手卡片里不带 run：记下来，点回它时不用等后台）
 export const workerRun = {};
@@ -47,12 +63,12 @@ export function renderStrip() {
   fsBar.querySelector(".fs-chat")?.classList.toggle("ask", busy.some((w) => w.status === "waiting"));
   if (!many) { S.wkPop?.remove(); S.wkPop = null; return; }
   const shown = list.slice(0, WK_SHOWN);
-  const at = list.findIndex((w) => w.focus);
+  const at = list.findIndex((w) => (S.sub ? runOf(w) === S.sub : w.focus));
   if (at >= WK_SHOWN) shown[WK_SHOWN - 1] = list[at];  // 正看着的收在「+N」里：换到最后一格，看得到在看谁
   const more = list.length - shown.length;
   const html = shown.map((w) => wkChip(w)).join("") + (more ? `<button class="wk-more" type="button" data-ui="toggle" data-wk-more aria-label="还有 ${more} 个帮手">+${more}</button>` : "");
   if (html !== strip.dataset.html) { strip.dataset.html = html; strip.innerHTML = html; }
-  if (S.wkPop) S.wkPop.innerHTML = list.map((w) => `<button class="wk-row${w.status === "waiting" ? " ask" : ""}${w.focus ? " on" : ""}" type="button" data-ui="nav" data-wk="${esc(w.id)}"><span>${esc(w.icon || "✦")}</span><b>${esc(w.title)}</b><small>${esc(w.status === "waiting" ? "等你回答" : w.progress || "在干活")}</small></button>`).join("");
+  if (S.wkPop) S.wkPop.innerHTML = list.map((w) => `<button class="wk-row${w.status === "waiting" ? " ask" : ""}${w.focus ? " on" : ""}" type="button" data-ui="nav" data-wk="${esc(w.id)}"><span>${esc(w.icon || "✦")}</span><b>${esc(w.title)}</b><small>${esc(!isBusy(w) ? "做完了" : w.status === "waiting" ? "等你回答" : w.progress || "在干活")}</small></button>`).join("");
 }
 strip.addEventListener("click", (e) => {
   const chipEl = e.target.closest("[data-wk]");
@@ -67,10 +83,10 @@ strip.addEventListener("click", (e) => {
 });
 addEventListener("pointerdown", (e) => { if (S.wkPop && !e.composedPath().includes(S.wkPop) && !e.target.closest("[data-wk-more]")) { S.wkPop.remove(); S.wkPop = null; } });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.wkPop) { S.wkPop.remove(); S.wkPop = null; } });
-// 点帮手栏一格：换成看它（进行区、直播窗跟着换）；在子对话里就换成它的子对话；另派的做完了，进它的子对话看结果
+// 点帮手栏一格：换成看它（进行区、直播窗跟着换）；在子对话里就换成它的子对话
 function chipClick(id) {
-  const w = S.workers.find((x) => x.id === id), runId = runOf(w);
-  if (runId && (S.sub || (w.side && !isBusy(w)))) { openSub(runId); return; }
+  const runId = runOf(wkShown().find((x) => x.id === id));
+  if (S.sub && runId) { openSub(runId); return; }
   focusWorker(id);
 }
 export function focusWorker(id) {
@@ -84,7 +100,9 @@ export function focusWorker(id) {
     renderStrip();
     sync();
   }
-  fetch("/api/assistant/focus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ worker: id }) }).catch(() => {});
+  fetch("/api/assistant/focus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ worker: id }) })
+    .then(() => (S.ws ? null : fetch("/api/assistant/state").then((r) => r.json()).then(({ run: d }) => { if (d) onState(d); })))  // 都做完以后没有推送了：自己核对一次
+    .catch(() => {});
 }
 // 换成看另一个帮手：卡片还是它自己的那张，光标、波纹、标签重新来（画面等它那块屏的下一帧）
 export function switchTo(run) {
@@ -110,7 +128,11 @@ export function hunchOf(run, d) {
   const card = run.card;
   if (!card.isConnected) return;  // 只为接着放画面的空卡片：这句早在聊天记录里了
   card.hidden = true;  // 先把这句说完，再出卡片（「规划中」）；后台照常同时在查
-  note(d.hunch, "", { id: run.id, tail: card.previousElementSibling }, true).then(() => {
+  const was = S.restoring;
+  S.restoring ||= !!run.resumed;  // 换页、刷新前就说过了：直接摆上，不重新打一遍
+  const said = note(d.hunch, "", { id: run.id, tail: card.previousElementSibling }, true);
+  S.restoring = was;
+  said.then(() => {
     const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     card.hidden = false;
     if (keep) body.scrollTop = body.scrollHeight;

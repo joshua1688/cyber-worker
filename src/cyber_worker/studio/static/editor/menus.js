@@ -1,4 +1,4 @@
-// 流程编辑页：「＋」添加菜单和步骤右键菜单（在后面 / 前面添加、换成、复制、删除）
+// 工作流编辑页：「＋」添加菜单和步骤右键菜单（在后面 / 前面添加、换成、复制、删除）
 "use strict";
 
 // 「＋ 添加」下拉：选一种就插在选中的步骤后面
@@ -8,12 +8,6 @@ function setAddMenu(open) {
 }
 $("#add-menu").addEventListener("click", (e) => {
   if (toggleGroup(e)) return renderAddMenu();
-});
-Commands.on("editor.add_step", ({ kind }) => {
-  if (!S.flow) throw new Error("编辑器里还没打开流程");
-  setAddMenu(false);
-  addStep(kind);
-  return "";
 });
 $("#btn-add").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -25,7 +19,7 @@ document.addEventListener("click", (e) => {
 });
 
 // 右键一步：在后面添加 / 在前面添加 / 换成 / 复制一份 / 删除；「添加」「换成」往右弹出 8 种步骤类型。
-// 在列表空白处右键（或空流程里点「手动添加一步」）：直接是类型，加在最后
+// 在列表空白处右键（或空工作流里点「手动添加一步」）：直接是类型，加在最后
 const MENU = { i: -1, sub: null };
 const SUB_TITLE = { after: "在后面添加", before: "在前面添加", change: "换成", end: "添加到最后" };
 // 子菜单（在后面添加 / 换成…）照搬添加菜单，连分组标题一起；换成时去掉现在这种，去掉后空了的分组不要标题
@@ -87,7 +81,7 @@ function openStepMenu(i, x, y) {
     `<button type="button" class="ctx-item ${cls}" data-ui="pick" role="menuitem" ${attr}>${icon(ico)}<span>${text}</span><i>${tail}</i></button>`;
   $("#step-menu").innerHTML = item('data-sub="after"', "plus", "在后面添加")
     + item('data-sub="before"', "plus", "在前面添加")
-    + (isCtrl(S.flow.steps[i]) ? "" : item('data-sub="change"', "loop", "换成"))
+    + (isCtrl(S.workflow.steps[i]) ? "" : item('data-sub="change"', "loop", "换成"))
     + `<div class="menu-sep"></div>`
     + item('data-act="dup"', "copy", "复制一份", "<kbd>Ctrl+D</kbd>")
     + item('data-act="del"', "trash", "删除", "<kbd>Del</kbd>", "danger");
@@ -100,14 +94,14 @@ function openSub(kind, anchor) {
   $$("#step-menu [data-sub]").forEach((b) => b.classList.toggle("on", b.dataset.sub === kind));
   const sub = $("#step-submenu");
   sub.innerHTML = `<div class="menu-title menu-head">${icon(kind === "change" ? "swap" : "plus")}${SUB_TITLE[kind]}</div>`
-    + typeItems(kind === "change" ? S.flow.steps[MENU.i]?.action : null, kind === "change");
+    + typeItems(kind === "change" ? S.workflow.steps[MENU.i]?.action : null, kind === "change");
   sub.hidden = false;
   const r = anchor.getBoundingClientRect();
   const w = sub.getBoundingClientRect().width;
   placeMenu(sub, r.right + 4 + w > innerWidth ? r.left - w - 4 : r.right + 4, r.top - 6);
 }
 function openEndMenu(anchor, x, y) {
-  if (!S.flow) return;
+  if (!S.workflow) return;
   MENU.i = -1;
   $("#step-menu").hidden = true;
   MENU.sub = "end";
@@ -141,7 +135,7 @@ $("#step-submenu").addEventListener("click", (e) => {
     const { left, top } = sub.getBoundingClientRect();
     const head = sub.querySelector(".menu-head").outerHTML;
     const change = MENU.sub === "change";
-    sub.innerHTML = head + typeItems(change ? S.flow.steps[MENU.i]?.action : null, change);
+    sub.innerHTML = head + typeItems(change ? S.workflow.steps[MENU.i]?.action : null, change);
     return placeMenu(sub, left, top);  // 变高了也不出屏幕
   }
   const kind = e.target.closest("[data-pick]")?.dataset.pick;
@@ -162,7 +156,7 @@ list.addEventListener("contextmenu", (e) => {
   openStepMenu(i, e.clientX, e.clientY);
 });
 $("#steps-card").addEventListener("contextmenu", (e) => {
-  if (e.defaultPrevented || e.target.closest("li, .card-head, input, textarea, button") || !S.flow || S.recording) return;
+  if (e.defaultPrevented || e.target.closest("li, .card-head, input, textarea, button") || !S.workflow || S.recording) return;
   e.preventDefault();
   openEndMenu(null, e.clientX, e.clientY);
 });

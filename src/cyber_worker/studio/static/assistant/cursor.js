@@ -1,5 +1,6 @@
 // 直播画面上的光标：像小鱼一样游到要点的地方
 import { el, S } from "./core.js";
+import { aimAt, IDLE_ALPHA, IDLE_RADIUS } from "./touch-points.js";
 // 系统的箭头光标（28×40 点，点击点在图片里的比例）
 export const CURSOR = { img: null, w: 28, h: 40, hx: 5 / 28, hy: 5 / 40 };
 fetch("/api/assistant/cursor").then(async (r) => {
@@ -17,7 +18,7 @@ export function moveCursor(x, y) {
   const from = c ? cursorNow(performance.now()) : { x: x - 0.04, y: y + 0.05 };
   S.cursor = { x, y, fromX: from.x, fromY: from.y, t: performance.now(), born: c ? c.born : performance.now() };
 }
-// 开着：绿色光标照着后台算好的路线游（step.glide：x、y 是 0–1，t 是秒；路线和快慢在 flow/glide.py）。
+// 开着：绿色光标照着后台算好的路线游（step.glide：x、y 是 0–1，t 是秒；路线和快慢在 automation/glide.py）。
 // 游的时候尖朝前、轻轻摆尾（不拖尾迹，用户的决定）；到了往前冲过一点再弹回停稳；停着时轻轻浮
 export function glideTo(keys, key) {
   const c = S.cursor;
@@ -31,6 +32,7 @@ export function placeCursor(d) {
   const i = (d.steps || []).findLastIndex((s) => s.at);
   if (i < 0) return;
   const st = d.steps[i], now = performance.now();
+  aimAt(st.touch, st.at);
   if (st.glide?.length) {
     glideTo(st.glide, `${i + 1}|${st.glide[0]}|${st.glide[st.glide.length - 1]}`);
     S.cursor.t = now - (st.glide[st.glide.length - 1][2] + 1) * 1000;  // 已经游完、冲过头那一下也弹完了
@@ -63,6 +65,29 @@ const DART = (() => {  // 三角「飞镖」的轮廓（贝塞尔：点、进来
   const a = 20 * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), turn = ([x, y]) => [x * c - y * s, x * s + y * c];
   return raw.map(([v, ti, to]) => [turn([v[0] - 55, v[1] - 30]), turn(ti), turn(to)]);
 })();
+// 变成触点用的两个轮廓（点一一对应）：飞镖，和尖对着最前面的圆（半径 1）。录像里同一套在 broadcast/cursor.py
+const OUTLINE = DART.flatMap((a, i) => {
+  const b = DART[(i + 1) % DART.length], p1 = [a[0][0] + a[2][0], a[0][1] + a[2][1]], p2 = [b[0][0] + b[1][0], b[0][1] + b[1][1]];
+  return Array.from({ length: 8 }, (_, k) => { const t = k / 8, v = 1 - t; return [0, 1].map((j) => v ** 3 * a[0][j] + 3 * v * v * t * p1[j] + 3 * v * t * t * p2[j] + t ** 3 * b[0][j]); });
+});
+const DOT = (() => {
+  const step = OUTLINE.map((p, i) => { const q = OUTLINE[(i + 1) % OUTLINE.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]); });
+  const all = step.reduce((a, b) => a + b, 0);
+  const way = Math.sign(OUTLINE.reduce((n, p, i) => { const q = OUTLINE[(i + 1) % OUTLINE.length]; return n + p[0] * q[1] - q[0] * p[1]; }, 0));
+  let along = 0;
+  return step.map((d) => { const a = TIP_REST + way * along / all * Math.PI * 2; along += d; return [Math.cos(a), Math.sin(a)]; });
+})();
+// m：0 是飞镖，1 是没按着的触点，中间是变形的样子
+export function drawMorph(ctx, x, y, rot, s, m) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s, s);
+  ctx.beginPath();
+  OUTLINE.forEach((p, i) => ctx.lineTo(...[0, 1].map((j) => p[j] * 0.27 * (1 - m) + DOT[i][j] * IDLE_RADIUS * m)));
+  ctx.closePath();
+  ctx.shadowColor = `rgba(47,201,142,${1 - m})`; ctx.shadowBlur = 26 * 0.27 * s * (1 - m);
+  ctx.fillStyle = `rgba(47,201,142,${1 - (1 - IDLE_ALPHA) * m})`; ctx.fill();
+  ctx.shadowBlur = 0; ctx.lineWidth = 5 * 0.27 * (1 - m) + 3 * m; ctx.strokeStyle = "#fff"; ctx.lineJoin = "round"; ctx.stroke();
+  ctx.restore();
+}
 export function drawDart(ctx, x, y, rot, s) {
   const k = 0.27 * s;
   ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(k, k);

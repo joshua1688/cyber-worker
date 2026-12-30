@@ -1,6 +1,6 @@
 // 电脑磁盘快没了：头像冒个气泡，点气泡去视频页挑几个删。一次快满只说一次（磁盘不紧张了再重新算）；
 // 视频页自己顶上有提示，那里不冒；窗口开着、正在干活时等下一次再看。
-import { active, face, S, SCENE } from "./core.js";
+import { active, face, PHONE, S, SCENE } from "./core.js";
 import { fab } from "./dom.js";
 
 const SAID = "cw.diskSaid";
@@ -26,7 +26,7 @@ async function check() {
   try { localStorage.setItem(SAID, "1"); } catch { /* 记不住：下次还会提醒 */ }
 }
 
-if (!SCENE) {
+if (!SCENE && !PHONE) {
   setTimeout(check, FIRST_MS);
   setInterval(check, CHECK_MS);
 }

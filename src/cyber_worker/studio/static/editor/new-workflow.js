@@ -1,4 +1,4 @@
-// 流程编辑页：新建流程：点一下目标窗口（或从列表点一个）就建好
+// 工作流编辑页：新建工作流：点一下目标窗口（或从列表点一个）就建好
 "use strict";
 
 // 新建：点一下目标窗口（或从列表点一个）就直接创建，名字、标题、尺寸全部自动
@@ -55,7 +55,7 @@ async function createFromWindow(w, { record = false } = {}) {
     height: (custom && +$("#nf-height").value) || w.height,
     platform: (custom && $("#nf-platform").value.trim()) || S.newApp || null,
   };
-  const d = await attempt(() => api("POST", "/api/flows", body));
+  const d = await attempt(() => api("POST", "/api/workflows", body));
   if (!d) return false;
   if ($("#new-dialog").open) $("#new-dialog").close();
   await loadList(d.id);
@@ -130,7 +130,7 @@ $("#new-form").addEventListener("submit", async (e) => {
   if (w) await createFromWindow(w);
 });
 
-// 还没有流程时的一键流程：点窗口 → 建流程 → 开始录制
+// 还没有工作流时的一键工作流：点窗口 → 建工作流 → 开始录制
 async function quickStart() {
   const w = await pickByClick();
   if (w) await createFromWindow(w, { record: true });

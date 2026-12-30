@@ -28,14 +28,16 @@ live.append(over);
 const stage = over.querySelector(".lv-stage"), goalCard = over.querySelector(".ga"), marksLayer = over.querySelector(".lv-marks");
 export const G = { run: "", n: -1, text: "", side: "", got: 0, sec: 0, ended: false, timer: 0, upd: 0, shown: new Map(), notes: [] };
 const ovH = () => Math.round(OV_W / (S.ratio || 16 / 9));
-// 画面画在画布的哪一块（画布像素）→ 标注层放到同一块上、按比例缩放
-export function placeOver(ox, oy, iw, ih) {
-  const k = canvas.width / (canvas.getBoundingClientRect().width || 1) || 1;
-  const key = [ox, oy, iw, ih, canvas.offsetLeft, canvas.offsetTop, k].map((v) => Math.round(v)).join(",");
+// 画面画在画布的哪一块（画布像素）→ 标注层放到同一块上、按比例缩放。
+// 标注层只有一份，跟着正在画的那块画布走：直播窗，或手机聊天里任务卡片的小画面
+export function placeOver(ox, oy, iw, ih, on = canvas) {
+  const k = on.width / (on.getBoundingClientRect().width || 1) || 1;
+  const key = [ox, oy, iw, ih, on.offsetLeft, on.offsetTop, k].map((v) => Math.round(v)).join(",");
+  if (over.parentElement !== on.parentElement) { on.after(over); over.dataset.at = ""; }
   over.hidden = false;
   if (over.dataset.at === key) return;
   over.dataset.at = key;
-  Object.assign(over.style, { left: `${canvas.offsetLeft + ox / k}px`, top: `${canvas.offsetTop + oy / k}px`, width: `${iw / k}px`, height: `${ih / k}px` });
+  Object.assign(over.style, { left: `${on.offsetLeft + ox / k}px`, top: `${on.offsetTop + oy / k}px`, width: `${iw / k}px`, height: `${ih / k}px` });
   stage.style.height = `${ovH()}px`;
   stage.style.transform = `scale(${iw / k / OV_W})`;
   placeWatermark();

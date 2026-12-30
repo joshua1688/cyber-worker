@@ -49,6 +49,7 @@ dialog::backdrop { background: var(--mask); }
 .toast .icon { margin-top: 1px; color: var(--accent); }
 .toast.info .icon { color: var(--text-2); }
 .toast span { white-space: pre-line; }
+.toast > .btn { align-self: center; margin: -5px 0; }  /* 按钮比一行字高：上下收回去，不把提示条撑高，和图标、文字在一条线上 */
 .toast-act { margin-left: 4px; padding: 0 2px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; flex: none; }
 .toast-act:hover { text-decoration: underline; }
 .toast.error .icon { color: var(--danger); }

@@ -6,15 +6,15 @@ import { start } from "./composer.js";
 import { esc } from "./core.js";
 import { head } from "./dom.js";
 import { tag } from "./effects.js";
-import { inline, TONE_WORD } from "./markdown.js";
-import { briefUrl, clockOf } from "./video-cards.js";
+import { inline, shownUrl, TONE_WORD } from "./markdown.js";
+import { briefUrl, clockOf, LOADED } from "./video-cards.js";
 
 export const imageUrl = (p) => p.url ? p.url : p.store === "captures"
   ? `/api/images/file/${p.image.split("/").map(encodeURIComponent).join("/")}` : briefUrl(p.image);
 const SOURCE_TAG = { capture: "截图", web: "原图" };  // 本机图片不标：那是你自己的图
 // 图上右下角的小标签：模型写的 tag 优先；视频镜头写开始时间
 export const picTag = (p, ref = {}) => ref.tag || (p.store === "videos" ? clockOf(p.start || 0) : "");
-export const sourceTag = (p) => p.store === "videos" ? clockOf(p.start || 0) : SOURCE_TAG[p.source] || "";
+export const sourceTag = (p) => p.store === "videos" ? clockOf(p.start || 0) : p.long ? "长截图" : SOURCE_TAG[p.source] || "";
 
 const CALL_ICON = { note: "info", tip: "spark", important: "alert", warning: "alert", caution: "alert" };
 const LIMITS = { grid: 6, masonry: 3 };  // 列数上限：再多一格太小看不清
@@ -26,14 +26,26 @@ function gridOf(b, n) {
   return { cols, ratio };
 }
 
+// 单独一张图画多大：小图照原样；横图最宽占满气泡；竖图、长图高一点，再长就从顶上露出一截，点开看全
+const ONE = { wide: 340, side: 220, tall: 320, min: 44 };
+function oneSize(p) {
+  if (!p?.w || !p.h) return "";
+  const high = p.h > p.w ? ONE.tall : ONE.side;
+  const w = Math.max(ONE.min, p.w * Math.min(1, ONE.wide / p.w, high / p.h), Math.min(p.w, p.h > p.w ? ONE.side : 0));
+  return `--pw:${Math.round(w)}px;--ph:${high}px;`;
+}
+const single = (b) => b.type === "images" && !["hero", "masonry", "carousel", "compare"].includes(b.layout) && b.images?.length === 1 && (!b.ratio || b.ratio === "auto");
+// 卡片里只有单张的图：气泡跟着图的大小走，不撑满一行
+export const hugs = (c) => !!c.blocks?.length && c.blocks.every(single);
+
 export function blocksHtml(c) {
   const pics = c.pics || [];
   const pic = (ref, cls = "", more = 0) => {
     const p = pics[ref.pic];
     if (!p) return "";
     const tag = picTag(p, ref);
-    return `<button type="button" class="ui-p ${cls} ${ref.mark ? "ui-hl" : ""}" data-ui="view" data-pic="${ref.pic}">`
-      + `<img src="${imageUrl(p)}" alt="${esc(ref.caption || "")}" loading="lazy">`
+    return `<button type="button" class="ui-p load ${cls} ${ref.mark ? "ui-hl" : ""}" data-ui="view" data-pic="${ref.pic}">`
+      + `<img ${LOADED} ${p.w && p.h ? `width="${p.w}" height="${p.h}"` : ""} src="${imageUrl(p)}" alt="${esc(ref.caption || "")}" loading="lazy">`
       + (tag && !more ? `<span class="ui-tag">${esc(tag)}</span>` : "")
       + (more ? `<span class="ui-more">+${more}</span>` : "") + "</button>";
   };
@@ -52,8 +64,9 @@ export function blocksHtml(c) {
     }
     const g = gridOf(b, shown.length);
     const one = shown.length === 1 && g.ratio === "auto";
-    return `${title}<div class="ui-g ${one ? "one" : ""}" style="--cols:${g.cols};--ar:${g.ratio === "auto" ? "auto" : g.ratio}">${cells()}</div>`
-      + (one && shown[0].caption ? `<div class="ui-cap left">${esc(shown[0].caption)}</div>` : "");
+    const size = one ? oneSize(pics[shown[0].pic]) : "";
+    return `${title}<div class="ui-g ${one ? "one" : ""}" style="${size}--cols:${g.cols};--ar:${g.ratio === "auto" ? "auto" : g.ratio}">${cells()}</div>`
+      + (one && shown[0].caption ? `<div class="ui-cap left" style="${size}">${esc(shown[0].caption)}</div>` : "");
   };
   const cell = (x) => typeof x === "object" && x ? pic(x) : inline(x ?? "");
   // 一条清单：下面再分的点（items）画成里面一层，跟这一条的字左边对齐（业界的嵌套列表缩进）
@@ -126,8 +139,8 @@ export function blocksHtml(c) {
           + `<span>${esc(x.text ?? String(x.value))}</span></div>`).join("")}</div>`;
       }
       case "link":
-        return `<a class="ui-link" href="${esc(b.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(b.title || b.url)}</b>`
-          + `${b.text ? `<span>${esc(b.text)}</span>` : ""}<small>${esc(b.url)}</small></a>`;
+        return `<a class="ui-link" href="${esc(b.url)}" title="${esc(b.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(b.title || shownUrl(b.url))}</b>`
+          + `${b.text ? `<span>${esc(b.text)}</span>` : ""}<small>${esc(shownUrl(b.url))}</small></a>`;
       default: return "";
     }
   };

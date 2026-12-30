@@ -9,8 +9,8 @@ from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
-from cyber_worker.flow.netcap import har, redact
-from cyber_worker.flow.netcap.query import from_dict
+from cyber_worker.automation.netcap import har, redact
+from cyber_worker.automation.netcap.query import from_dict
 
 router = APIRouter(prefix="/api/network")
 HAR_MAX = 2000  # 一次最多导出这么多条

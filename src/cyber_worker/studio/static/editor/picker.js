@@ -1,9 +1,9 @@
-// 流程编辑页：流程选择器（Ctrl/⌘+K），应用包导出 / 导入（选文件或拖进页面）
+// 工作流编辑页：工作流选择器（Ctrl/⌘+K），应用包导出 / 导入（选文件或拖进页面）
 "use strict";
 
 // ---------------- 事件 ----------------
 
-// ---------------- 流程选择器：可搜索、按平台分组、草稿置顶、键盘可用 ----------------
+// ---------------- 工作流选择器：可搜索、按平台分组、草稿置顶、键盘可用 ----------------
 
 const MP = { open: false, q: "", active: 0, items: [] };
 
@@ -23,20 +23,20 @@ function renderPickerTrigger() {
     av.className = "mp-avatar none";
     av.textContent = "+";
     av.style.removeProperty("--h");
-    $("#mp-name").textContent = S.list.length ? "选择一个流程" : "还没有流程";
+    $("#mp-name").textContent = S.list.length ? "选择一个工作流" : "还没有工作流";
     $("#mp-sub").textContent = S.list.length ? "" : "点这里新建";
     $("#mp-badge").innerHTML = "";
     return;
   }
   av.className = "mp-avatar";
   av.style.setProperty("--h", hueOf(cur.platform));
-  const appName = S.flow?.window.title || S.flow?.window.app || cur.platform;  // 和应用页一样：窗口标题
+  const appName = S.workflow?.window.title || S.workflow?.window.app || cur.platform;  // 和应用页一样：窗口标题
   // 和应用页、审计页一样：有图标就盖在字母上面，没有（404）就露出字母
   av.innerHTML = `${escapeHtml(([...appName][0] || "?").toUpperCase())}<img class="app-icon" src="/api/app-icon/${encodeURIComponent(cur.platform)}" alt="" draggable="false">`;
-  $("#mp-name").innerHTML = `<span class="mp-app">${escapeHtml(appName)}</span><span class="mp-sep">›</span>${escapeHtml(S.flow?.name || cur.name)}`;
+  $("#mp-name").innerHTML = `<span class="mp-app">${escapeHtml(appName)}</span><span class="mp-sep">›</span>${escapeHtml(S.workflow?.name || cur.name)}`;
   $("#mp-back").href = `/apps?app=${encodeURIComponent(cur.platform)}`;
   $("#mp-back").title = `回到 ${appName} 的首页`;
-  const w = S.flow?.window;
+  const w = S.workflow?.window;
   $("#mp-sub").textContent = S.dirty ? "正在保存…" : "已自动保存";
   $("#mp-sub").title = w ? `${w.app}${w.title ? " · " + w.title : ""} · ${w.width} × ${w.height}` : "";
   $("#mp-badge").innerHTML = "";
@@ -58,7 +58,7 @@ function renderPickerList() {
   let i = 0;
   $("#mp-list").innerHTML = MP.items.length ? groups.map(([title, xs]) => `
     <div class="mp-group"><span>${escapeHtml(title)}</span><span class="mp-group-r">${xs.length}${xs[0].draft ? ""
-      : `<button type="button" class="btn sm mp-export" data-command="app.export" data-args="${escapeHtml(JSON.stringify({ app: xs[0].platform }))}" title="把这个应用的所有流程导出成一个 .cwpack 文件，别人导入后就能直接使用">${icon("download")}导出</button>`}</span></div>
+      : `<button type="button" class="btn sm mp-export" data-command="app.export" data-args="${escapeHtml(JSON.stringify({ app: xs[0].platform }))}" title="把这个应用的所有工作流导出成一个 .cwpack 文件，别人导入后就能直接使用">${icon("download")}导出</button>`}</span></div>
     ${xs.map((x) => {
       const idx = i++;
       return `<button type="button" class="mp-item ${idx === MP.active ? "active" : ""}" data-ui="nav" data-mp="${idx}"
@@ -68,7 +68,7 @@ function renderPickerList() {
         ${x.id === S.id ? `<span class="ok">${icon("check")}</span>` : ""}
       </button>`;
     }).join("")}`).join("")
-    : `<div class="mp-empty">${q ? `没有找到「${escapeHtml(MP.q.trim())}」` : "还没有流程"}</div>`;
+    : `<div class="mp-empty">${q ? `没有找到「${escapeHtml(MP.q.trim())}」` : "还没有工作流"}</div>`;
   $(`#mp-list [data-mp="${MP.active}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
@@ -152,7 +152,7 @@ async function importPack(file) {
   if (S.dirty && !(await ensureSaved())) return;
   const r = await attempt(() => api("POST", "/api/packs", file));
   if (!r) return;
-  toast(`已导入「${r.title || r.platform}」：${r.ids.length} 个流程`);
+  toast(`已导入「${r.title || r.platform}」：${r.ids.length} 个工作流`);
   await attempt(() => loadList(r.ids[0]));
 }
 
@@ -163,31 +163,7 @@ $("#pack-file").addEventListener("change", (e) => {
   if (file) importPack(file);
 });
 
-// 拖文件进页面（步骤列表里拖动排序不是文件，不受影响）
-let dragDepth = 0;
-const isFileDrag = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-document.addEventListener("dragenter", (e) => {
-  if (!isFileDrag(e)) return;
-  dragDepth++;
-  $("#drop-overlay").hidden = false;
-});
-document.addEventListener("dragleave", (e) => {
-  if (isFileDrag(e) && --dragDepth <= 0) {
-    dragDepth = 0;
-    $("#drop-overlay").hidden = true;
-  }
-});
-document.addEventListener("dragover", (e) => {
-  if (isFileDrag(e)) e.preventDefault();
-});
-document.addEventListener("drop", (e) => {
-  if (!isFileDrag(e)) return;
-  e.preventDefault();
-  dragDepth = 0;
-  $("#drop-overlay").hidden = true;
-  const file = e.dataTransfer.files[0];
-  if (file) importPack(file);
-});
+dropPacks(importPack);
 document.addEventListener("mousedown", (e) => {
   if (MP.open && !e.target.closest("#mp")) closePicker();
 });

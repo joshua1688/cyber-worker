@@ -4,9 +4,13 @@ const MoveSound = (() => {
   const VOLUME = 0.6;
   const LOUDNESS = 0.55;  // 放招和飞入一样响：打开聊天窗是最常用的操作，声音要轻
   let ctx = null, out = null, allowed = true;
-  const live = [], made = {}, files = {};
+  // 正在响的按是谁开始的分开记（放招 / 飞进窗口 / 涨修为）：谁开始的谁来停，互不切断
+  const live = { move: [], enter: [], gain: [] }, made = {}, files = {};
+  let who = "move";
 
-  const refresh = () => api("GET", "/api/settings").then((s) => { allowed = s?.assistant_sounds !== false; }).catch(() => {});
+  const allow = (s) => { allowed = s?.assistant_sounds !== false && !s?.quiet_now; };
+  document.addEventListener("settings", (e) => allow(e.detail));
+  const refresh = () => api("GET", "/api/settings").then((s) => { allow(s); }).catch(() => {});
 
   function load(name, url) {
     fetch(url).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => {
@@ -33,18 +37,18 @@ const MoveSound = (() => {
   // 按下鼠标时解锁声音，也顺便看一眼开关
   addEventListener("pointerdown", () => { ready(); refresh(); }, true);
 
-  function tone(t, f0, f1, len, vol, type = "sine") {
+  function tone(t, f0, f1, len, vol, type = "sine", attack = 0.006) {
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
     o.frequency.exponentialRampToValueAtTime(f1, t + len);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + len);
     o.connect(g).connect(out);
     o.start(t);
     o.stop(t + len + 0.02);
-    live.push(o);
+    live[who].push(o);
   }
   function sample(buffer, t, { rate = 1, vol = 1, at = 0, cut = buffer.duration } = {}) {
     const s = ctx.createBufferSource(), g = ctx.createGain();
@@ -56,7 +60,7 @@ const MoveSound = (() => {
     s.connect(g).connect(out);
     s.start(t, at);
     s.stop(t + cut + 0.02);
-    live.push(s);
+    live[who].push(s);
   }
   // 算一段声音，只算一次
   function make(name, seconds, fill) {
@@ -135,19 +139,58 @@ const MoveSound = (() => {
     (t, v) => { for (let i = 0; i < 6; i++) blink(t + 0.13 + i * 0.11, v, 1 + i * 0.06); crash(t + 0.86, v); },
   ];
 
-  function start(table, level, v) {
+  // 涨修为：经验珠打到头像「咚」一下 → 一口气吸进来 → 数字涨一格嗒一声、越来越高 → 涨完「叮叮」。时间表见 growth.js
+  const bell = (t, f, len, v) => [[1, 1, len], [2.76, 0.38, len / 1.93], [5.4, 0.16, len / 3.78], [0.5, 0.22, len]].forEach(([m, w, l]) => tone(t, f * m, f * m, l, v * w, "sine", 0.005));
+  const breath = (t, v) => {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), len = 0.5;
+    s.buffer = make("breath", len, (d) => { for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; });
+    f.type = "bandpass";
+    f.Q.value = 1.6;
+    f.frequency.setValueAtTime(500, t);
+    f.frequency.exponentialRampToValueAtTime(2200, t + len);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(v, t + len * 0.75);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    s.connect(f).connect(g).connect(out);
+    s.start(t);
+    live[who].push(s);
+  };
+  const SCALE = [0, 2, 4, 7, 9];  // 五声音阶
+  function gain(points, { wait, ms }) {
+    if (!allowed || mediaPlaying() || !ready()) return;
+    begin("gain");
+    const t = ctx.currentTime + 0.01, at = t + wait / 1000, len = ms / 1000, ticks = points > 50 ? 14 : 9;
+    tone(t, 300, 110, 0.13, 0.3, "sine", 0.004);
+    breath(Math.max(t, at - 0.5), 0.1);
+    for (let i = 0; i < ticks; i++) {
+      const k = Math.floor(i * 9 / ticks), f = 523.25 * 2 ** ((SCALE[k % 5] + 12 * Math.floor(k / 5)) / 12);
+      tone(at + len * (1 - (1 - i / ticks) ** 1.6), f, f, 0.07, 0.2, "triangle", 0.002);
+    }
+    bell(at + len, 1567.98, 1.1, 0.28);
+    bell(at + len + 0.095, 2093, 1.4, 0.26);
+  }
+
+  // 同一种的重新开始：先停掉上一段
+  function begin(name) {
+    stop(name);
+    who = name;
+  }
+  function start(name, table, level, v) {
     if (!allowed || mediaPlaying() || !ready()) return;  // 在看视频：招式的声音不响
-    stop();
+    begin(name);
     (table[level] || table[0])(ctx.currentTime + 0.01, v);
   }
-  function stop() {
-    live.splice(0).forEach((n) => { try { n.stop(); } catch { /* 已经停了 */ } });
+  function stop(name) {
+    live[name].splice(0).forEach((n) => { try { n.stop(); } catch { /* 已经停了 */ } });
   }
+  const canSound = () => allowed && !mediaPlaying() && ready();  // 现在放得出声音：开关开着、没在看视频、浏览器放行
   refresh();
   ready();  // 进页面就把录音加载好：第一次放招时才加载，第一下就没声音
   return {
-    move: (level) => start(MOVE, level, LOUDNESS),
-    enter: (level) => start(ENTER, level, LOUDNESS),
+    move: (level) => start("move", MOVE, level, LOUDNESS),
+    enter: (level) => start("enter", ENTER, level, LOUDNESS),
+    gain,
+    canSound,
     stop,
   };
 })();

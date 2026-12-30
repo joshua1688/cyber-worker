@@ -1,8 +1,8 @@
 """直播窗的命令：我来操作 / 交还、并排 / 居中 / 全屏 / 收起、开播 / 停播。"""
 from __future__ import annotations
 
-from cyber_worker.flow.agent.base import LiveError
-from cyber_worker.flow.io.android import mirror
+from cyber_worker.automation.agent.base import LiveError
+from cyber_worker.automation.io.android import mirror
 from cyber_worker.studio.commands import Done, command
 from cyber_worker.studio.routes import stream
 

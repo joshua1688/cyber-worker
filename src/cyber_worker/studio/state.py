@@ -1,4 +1,4 @@
-"""studio 的共享状态：流程目录、最新截图帧、录制会话。路由只通过这里访问文件系统。"""
+"""studio 的共享状态：工作流目录、最新截图帧、录制会话。路由只通过这里访问文件系统。"""
 
 from __future__ import annotations
 
@@ -16,37 +16,38 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 from cyber_worker.adapters import pack
-from cyber_worker.adapters.monitors import flow_specs
-from cyber_worker.bootstrap import App
-from cyber_worker.flow.anchors import (
+from cyber_worker.adapters.monitors import workflow_specs
+from cyber_worker.automation.anchors import (
     anchors_dir,
     default_pages_ref,
     refs_dir,
     shots_dir,
     targets_dir,
 )
-from cyber_worker.flow.io.base import stable_title
-from cyber_worker.flow.live import LiveRunner
-from cyber_worker.flow.recorder import RecordingBuilder
-from cyber_worker.flow.schema import (
+from cyber_worker.automation.io.base import stable_title
+from cyber_worker.automation.live import LiveRunner
+from cyber_worker.automation.recorder import RecordingBuilder
+from cyber_worker.automation.schema import (
     MAIN,
     Click,
-    Flow,
     Hover,
     Step,
     TypeText,
     Wait,
     WaitPage,
+    Workflow,
     needs_page_check,
 )
-from cyber_worker.flow.screenshot.storage import write_image
-from cyber_worker.flow.vision.fingerprint import PageBook
+from cyber_worker.automation.screenshot.storage import write_image
+from cyber_worker.automation.vision.fingerprint import PageBook
+from cyber_worker.bootstrap import App
+from cyber_worker.engine.read_aloud import Turns
 from cyber_worker.studio import app_icons
 from cyber_worker.studio.ws import Hub
 
 _NAME = re.compile(r"^[\w\-]+$")
-LEGACY_DIR = "templates"  # 流程目录以前的名字
-DRAFT = "_draft/"  # 草稿流程 id 的前缀
+LEGACY_DIRS = ("flows", "templates")  # 工作流目录以前的名字：叫「流程」时、更早叫「宏」时
+DRAFT = "_draft/"  # 草稿工作流 id 的前缀
 _VAR_USE = re.compile(r"\{(\w+)\}")
 
 
@@ -61,9 +62,9 @@ _UNSAFE = re.compile(r'[\\/:*?"<>|#%&\s]+')
 
 
 def safe_stem(name: str) -> str:
-    """用户起的流程名（可以是中文、带空格）→ 文件名。"""
+    """用户起的工作流名（可以是中文、带空格）→ 文件名。"""
     stem = _UNSAFE.sub("_", name.strip()).strip("._")
-    return stem[:60] or "flow"
+    return stem[:60] or "workflow"
 
 
 # 「文档名 - 程序名」这类标题：前半截跟着打开的文件、网页变，按它认窗口以后会对不上
@@ -71,7 +72,7 @@ _CHANGING_TITLE = re.compile(r" [-–—|] ")
 
 
 def window_json(w, shared_apps: set[str]) -> dict:
-    """窗口 → 前端需要的一切，包括替用户想好的流程名和用来认窗口的标题。"""
+    """窗口 → 前端需要的一切，包括替用户想好的工作流名和用来认窗口的标题。"""
     title = stable_title(w.title)
     shared = w.app.lower() in shared_apps
     return {
@@ -110,7 +111,7 @@ class Frame:
 
 @dataclass
 class Recording:
-    flow_id: str
+    workflow_id: str
     builder: RecordingBuilder
     stop: threading.Event
     thread: threading.Thread
@@ -131,21 +132,32 @@ class Recording:
 
 CUSTOM_ICON = "icon.png"  # 你自己换的
 PROGRAM_ICON = "icon-program.png"  # 从程序里读出来的
-SHIPPED_ORDER = ("github", "浏览器")  # 项目自带的应用（adapters/<应用>/flows）在应用页上固定排最前，按这个顺序
+SHIPPED_ORDER = ("github",)  # 项目自带的应用（adapters/<应用>/workflows）在应用页上固定排最前，按这个顺序
 
 @dataclass
 class Studio:
     app: App
     hub: Hub = field(default_factory=Hub)
     live: LiveRunner = field(default_factory=lambda: LiveRunner(None))  # 直播任务（create_app 换成真的）
+    voice_turns: Turns = field(default_factory=Turns)  # 开着几个页面时，每一步只给一个页面念
+    narration: Any = None  # 播报的声音送进录像（automation/broadcast/narration.Narration，create_app 接上）
+    talking: tuple[object, Any] | None = None  # 正在进行的语音对话（是哪一处的, 往那页发消息）
+    voice: Any = None  # 语音播报（infra/speech/voice_service.VoiceService，create_app 接上）
+    phones: Any = None  # 配过对的手机和它们走的局域网入口（studio/phone_access.PhoneAccess，create_app 接上）
+    phone_channel: Any = None  # 手机 App 的通知渠道（infra/notify/phone.PhoneChannel，create_app 接上）
+    notifier: Any = None  # 推送分发器（engine/notify.Notifier，create_app 接上）
+    persona: Any = None  # 人格（actions.PersonaBook，create_app 接上）
+    daily: Any = None  # 每日小任务（engine/daily.Daily，create_app 接上）
+    desktop_channel: Any = None  # 桌面应用的通知：和手机同一种渠道，外壳按编号来取
     actions: Any = None  # 命令注册表（studio/actions.Registry，create_app 接上）
+    update: dict | None = None  # 查到的新版本（updates.Release 的内容），没有 None
     # studio 里手动点「执行」后只需空闲这么久就开始（默认配置是 120 秒，面向无人值守）
     run_idle_sec: float = 2.0  # 设置里可改（[studio] run_idle_sec）
-    latest: dict[str, dict[str, Frame]] = field(default_factory=dict)  # 流程 → 窗口键 → 这个窗口最新的一帧
+    latest: dict[str, dict[str, Frame]] = field(default_factory=dict)  # 工作流 → 窗口键 → 这个窗口最新的一帧
     recording: Recording | None = None
-    current_id: str | None = None  # 界面上当前打开的流程：按录制 / 空跑快捷键时用的就是它
+    current_id: str | None = None  # 界面上当前打开的工作流：按录制 / 空跑快捷键时用的就是它
     current_vars: dict[str, str] = field(default_factory=dict)  # 界面上给它填的变量（空跑快捷键用）
-    # 报告当前流程的那个页面（每个标签页一个随机编号）、它有没有没保存的修改：
+    # 报告当前工作流的那个页面（每个标签页一个随机编号）、它有没有没保存的修改：
     # 有的话空跑快捷键交给那个页面去跑（先写回再跑，和点按钮一样），不然跑的是磁盘上的旧版本
     current_page: str | None = None
     current_dirty: bool = False
@@ -168,137 +180,140 @@ class Studio:
     def drafts(self) -> Path:
         return self.user_data / "drafts"
 
-    # ---- 流程 ----
+    # ---- 工作流 ----
 
-    def flow_path(self, flow_id: str) -> Path:
-        flow_id = flow_id.replace(f"/{LEGACY_DIR}/", "/flows/")  # 改名以前的链接（qq/templates/群聊天.yaml）
-        root, rel = (self.drafts, flow_id[len(DRAFT):]) if flow_id.startswith(DRAFT) else (self.root, flow_id)
+    def workflow_path(self, workflow_id: str) -> Path:
+        for old in LEGACY_DIRS:  # 改名以前的链接（qq/flows/群聊天.yaml）
+            workflow_id = workflow_id.replace(f"/{old}/", "/workflows/")
+        root, rel = (self.drafts, workflow_id[len(DRAFT):]) if workflow_id.startswith(DRAFT) else (self.root, workflow_id)
         path = (root / rel).resolve()
         if not path.is_relative_to(root.resolve()) or path.suffix != ".yaml":
-            raise HTTPException(400, "流程地址不对：回到应用页重新选一个流程")
+            raise HTTPException(400, "工作流地址不对：回到应用页重新选一个工作流")
         if not path.exists():
-            raise HTTPException(404, f"流程「{path.stem}」已经不在了（可能删掉或改了名）：回到应用页重新选一个")
+            raise HTTPException(404, f"工作流「{path.stem}」已经不在了（可能删掉或改了名）：回到应用页重新选一个")
         return path
 
-    def flow_id(self, path: Path) -> str:
+    def workflow_id(self, path: Path) -> str:
         path = path.resolve()
         if path.is_relative_to(self.drafts.resolve()):
             return DRAFT + path.relative_to(self.drafts.resolve()).as_posix()
         return path.relative_to(self.root.resolve()).as_posix()
 
-    def list_flows(self) -> list[dict]:
+    def list_workflows(self) -> list[dict]:
         """带上应用的显示名（和应用页一样，QQ 而不是目录名 qq）：选择器按它分组。"""
         titles = {platform: title for platform, title, _ in self._library()}
         out = []
         for root, draft in ((self.drafts, True), (self.root, False)):
-            for p in sorted(root.glob("*/flows/*.yaml")):
-                if p.name.endswith(".pages.yaml"):  # 流程自己的页面锚点文件，不是流程
+            for p in sorted(root.glob("*/workflows/*.yaml")):
+                if p.name.endswith(".pages.yaml"):  # 工作流自己的页面锚点文件，不是工作流
                     continue
                 platform = p.parent.parent.name
-                out.append({"id": self.flow_id(p), "platform": platform,
+                out.append({"id": self.workflow_id(p), "platform": platform,
                             "platform_title": titles.get(platform, platform),
                             "name": _display_name(p), "draft": draft})
         return out
 
-    def update_meta(self, flow_id: str, *, name: str | None = None, description: str | None = None) -> dict:
-        """应用首页卡片上改名、写说明。名字和同一个应用里的别的流程重了就加 -2（和新建时一样，不弹窗），
+    def update_meta(self, workflow_id: str, *, name: str | None = None, description: str | None = None) -> dict:
+        """应用首页卡片上改名、写说明。名字和同一个应用里的别的工作流重了就加 -2（和新建时一样，不弹窗），
         改了名把以前的审计记录也改过来。返回改完的名字和说明。"""
-        path = self.flow_path(flow_id)
-        flow = Flow.load(path)
+        path = self.workflow_path(workflow_id)
+        workflow = Workflow.load(path)
         if description is not None:
-            flow.description = description.strip()
-        if name is not None and name.strip() and name.strip() != flow.name:
+            workflow.description = description.strip()
+        if name is not None and name.strip() and name.strip() != workflow.name:
             taken = {_display_name(p) for p in path.parent.glob("*.yaml")
                      if p != path and not p.name.endswith(".pages.yaml")}
             new, n = name.strip(), 2
             while new in taken:
                 new, n = f"{name.strip()}-{n}", n + 1
-            self.rename_runs(flow.name, new, path.parent.parent.name)
-            flow.name = new
-        flow.dump(path)
-        return {"name": flow.name, "description": flow.description}
+            self.rename_runs(workflow.name, new, path.parent.parent.name)
+            workflow.name = new
+        workflow.dump(path)
+        return {"name": workflow.name, "description": workflow.description}
 
     def rename_runs(self, old: str, new: str, platform: str | None = None) -> None:
-        """流程改名后，审计里以前的记录跟着改名（只改这个应用的）。"""
-        if old != new and hasattr(self.app.audit, "rename_flow"):
-            self.app.audit.rename_flow(old, new, platform)
+        """工作流改名后，审计里以前的记录跟着改名（只改这个应用的）。"""
+        if old != new and hasattr(self.app.audit, "rename_workflow"):
+            self.app.audit.rename_workflow(old, new, platform)
 
-    def forget_auto(self, path: Path, flow: Flow) -> None:
-        """忘掉这个流程（每个群）读到哪了：下次只记下现在的内容。"""
+    def forget_auto(self, path: Path, workflow: Workflow) -> None:
+        """忘掉这个工作流（每个群）读到哪了：下次只记下现在的内容。"""
         if self.app.monitor is not None:
-            for m in flow_specs(path.parent.parent.name, path.stem, flow):
+            for m in workflow_specs(path.parent.parent.name, path.stem, workflow):
                 self.app.monitor.store.forget(m.key)
 
-    def _library(self) -> list[tuple[str, str, list[tuple[Path, Flow]]]]:
-        """流程库里的每个应用：(平台目录名, 显示名, [(流程文件, 流程)])。显示名是主窗口标题里最常见的那个
-        （Windows PowerShell），没有标题用程序名，一个流程都没有用目录名。读不出来的流程跳过，别的照样显示。"""
+    def _library(self) -> list[tuple[str, str, list[tuple[Path, Workflow]]]]:
+        """工作流库里的每个应用：(平台目录名, 显示名, [(工作流文件, 工作流)])。显示名是主窗口标题里最常见的那个
+        （Windows PowerShell），没有标题用程序名，一个工作流都没有用目录名。读不出来的工作流跳过，别的照样显示。"""
         out = []
         for d in sorted(p for p in self.root.glob("*") if p.is_dir()):
-            flows, titles = [], Counter()
-            for p in sorted(d.glob("flows/*.yaml")):
+            workflows, titles = [], Counter()
+            for p in sorted(d.glob("workflows/*.yaml")):
                 if p.name.endswith(".pages.yaml"):
                     continue
                 try:
-                    s = Flow.load(p)
-                except Exception:  # noqa: BLE001, S112 —— 一个流程读不出来，别的照样显示
+                    s = Workflow.load(p)
+                except Exception:  # noqa: BLE001, S112 —— 一个工作流读不出来，别的照样显示
                     continue
                 titles[s.window.title or s.window.app] += 1
-                flows.append((p, s))
-            out.append((d.name, titles.most_common(1)[0][0] if titles else d.name, flows))
+                workflows.append((p, s))
+            out.append((d.name, titles.most_common(1)[0][0] if titles else d.name, workflows))
         return out
 
     @staticmethod
     def _owners(library) -> dict[str, str]:
-        """流程名 → 应用，只收只在一个应用里出现的名字：没记应用的旧审计记录靠它认应用，重名的不猜。"""
+        """工作流名 → 应用，只收只在一个应用里出现的名字：没记应用的旧审计记录靠它认应用，重名的不猜。"""
         seen: dict[str, set[str]] = {}
-        for platform, _, flows in library:
-            for _, s in flows:
+        for platform, _, workflows in library:
+            for _, s in workflows:
                 seen.setdefault(s.name, set()).add(platform)
         return {name: next(iter(ps)) for name, ps in seen.items() if len(ps) == 1}
 
     def audit_apps(self) -> tuple[dict[str, str], dict[tuple[str, str], str], dict[str, str]]:
-        """审计页要的：应用显示名 {平台: 名字}、流程 id {(平台, 流程名): id}（「去修改」用）、旧记录认应用用的 {流程名: 平台}。"""
+        """审计页要的：应用显示名 {平台: 名字}、工作流 id {(平台, 工作流名): id}（「去修改」用）、
+        旧记录认应用用的 {工作流名: 平台}。"""
         library = self._library()
         titles = {platform: title for platform, title, _ in library}
-        ids = {(platform, s.name): self.flow_id(p) for platform, _, flows in library for p, s in flows}
+        ids = {(platform, s.name): self.workflow_id(p) for platform, _, workflows in library for p, s in workflows}
         return titles, ids, self._owners(library)
 
     def apps(self, today: date) -> list[dict]:
-        """应用总览 / 应用首页要的东西：每个应用（流程库里的一个平台目录）和它的流程，流程带上说明、几步、大概多久、
+        """应用总览 / 应用首页要的东西：每个应用（工作流库里的一个平台目录）和它的工作流，工作流带上说明、几步、大概多久、
         最近一次运行的结果（卡片上只放要紧的：变量、窗口这些细节进了编辑器再看）；应用带上今天运行了几次、几次出了问题。
-        运行记录按（应用, 流程名）对；没记应用的旧记录按流程名认（名字只在一个应用里有才算）。草稿不算：打开就会存进流程库。"""
+        运行记录按（应用, 工作流名）对；没记应用的旧记录按工作流名认（名字只在一个应用里有才算）。草稿不算：打开就会存进工作流库。
+        """
         library = self._library()
         owners = self._owners(library)
         runs = self.app.audit.runs() if hasattr(self.app.audit, "runs") else []
         for r in runs:
-            r["platform"] = r.get("platform") or owners.get(r["flow"])
-        last = {(r["platform"], r["flow"]): r for r in runs}  # 按先后排的，后面的覆盖前面的：留下的就是最近一次
+            r["platform"] = r.get("platform") or owners.get(r["workflow"])
+        last = {(r["platform"], r["workflow"]): r for r in runs}  # 按先后排的，后面的覆盖前面的：留下的就是最近一次
         today_runs = [r for r in runs if r["at"][:10] == today.isoformat()]
         out = []
         for platform, title, entries in library:
-            flows = []
+            workflows = []
             for p, s in entries:
                 run = last.get((platform, s.name))
-                flows.append({
-                    "id": self.flow_id(p), "name": s.name, "description": s.description,
+                workflows.append({
+                    "id": self.workflow_id(p), "name": s.name, "description": s.description,
                     "steps": sum(not isinstance(st, Wait) for st in s.steps),
                     "seconds": round(sum(st.seconds if isinstance(st, Wait) else st.delay_after for st in s.steps), 1),
                     "stem": p.stem, "sends": any(getattr(st, "sends", False) for st in s.steps),
                     "last": run and {k: run[k] for k in ("at", "dry_run", "bad", "stopped", "step_id", "detail")},
                 })
             mine = [r for r in today_runs if r["platform"] == platform]
-            runs_at = [m["last"]["at"] for m in flows if m["last"]]
+            runs_at = [m["last"]["at"] for m in workflows if m["last"]]
             out.append({"platform": platform, "title": title,
                         "icon_custom": (self.root / platform / CUSTOM_ICON).is_file(),
-                        "flows": flows, "last_at": max(runs_at, default=None),  # 「最近用过」排序用
+                        "workflows": workflows, "last_at": max(runs_at, default=None),  # 「最近用过」排序用
                         "pinned": SHIPPED_ORDER.index(platform) + 1 if platform in SHIPPED_ORDER else 0,
                         "today": {"runs": len(mine), "bad": sum(r["bad"] for r in mine),
                                   "done": sum(not (r["bad"] or r["dry_run"] or r["stopped"]) for r in mine)}})
         return out
 
     def unique_stem(self, platform: str, stem: str) -> str:
-        """在流程库和草稿里都不重名。"""
-        taken = lambda s: any((r / platform / "flows" / f"{s}.yaml").exists()  # noqa: E731
+        """在工作流库和草稿里都不重名。"""
+        taken = lambda s: any((r / platform / "workflows" / f"{s}.yaml").exists()  # noqa: E731
                               for r in (self.root, self.drafts))
         if stem.endswith(".pages"):  # 会和页面文件同名
             stem += "_"
@@ -307,27 +322,27 @@ class Studio:
             out, n = f"{stem}-{n}", n + 1
         return out
 
-    def commit(self, flow_id: str) -> str:
-        """把草稿搬进流程库（连同参考图、页面锚点），返回新的 id。"""
-        src = self.flow_path(flow_id)
-        if not flow_id.startswith(DRAFT):
-            raise HTTPException(400, "这个流程已经在流程库里了")
+    def commit(self, workflow_id: str) -> str:
+        """把草稿搬进工作流库（连同参考图、页面锚点），返回新的 id。"""
+        src = self.workflow_path(workflow_id)
+        if not workflow_id.startswith(DRAFT):
+            raise HTTPException(400, "这个工作流已经在工作流库里了")
         platform = src.parent.parent.name
-        dst_dir = self.root / platform / "flows"
+        dst_dir = self.root / platform / "workflows"
         stem = src.stem
-        while (dst_dir / f"{stem}.yaml").exists():  # 草稿期间别处建了同名流程
+        while (dst_dir / f"{stem}.yaml").exists():  # 草稿期间别处建了同名工作流
             stem = self.unique_stem(platform, src.stem)
-        dst = relocate_flow(src, dst_dir, stem)
-        new_id = self.flow_id(dst)
-        if flow_id in self.latest:
-            self.latest[new_id] = self.latest.pop(flow_id)
+        dst = relocate_workflow(src, dst_dir, stem)
+        new_id = self.workflow_id(dst)
+        if workflow_id in self.latest:
+            self.latest[new_id] = self.latest.pop(workflow_id)
         return new_id
 
-    def delete(self, flow_id: str) -> None:
-        """删除流程及它自己的参考图、页面锚点（共用的页面文件不动）。"""
-        path = self.flow_path(flow_id)
-        _remove_flow_files(path)
-        self.latest.pop(flow_id, None)
+    def delete(self, workflow_id: str) -> None:
+        """删除工作流及它自己的参考图、页面锚点（共用的页面文件不动）。"""
+        path = self.workflow_path(workflow_id)
+        _remove_workflow_files(path)
+        self.latest.pop(workflow_id, None)
 
     # ---- 删除应用：整个挪进回收站，能撤销 ----
 
@@ -343,12 +358,12 @@ class Studio:
                 return (d / name).read_bytes()
         apps, titles = Counter(), Counter()
         titles_of: dict[str, Counter] = {}
-        for p in sorted(d.glob("flows/*.yaml")):
+        for p in sorted(d.glob("workflows/*.yaml")):
             if p.name.endswith(".pages.yaml"):
                 continue
             try:
-                s = Flow.load(p)
-            except Exception:  # noqa: BLE001, S112 —— 一个流程读不出来，别的照样看
+                s = Workflow.load(p)
+            except Exception:  # noqa: BLE001, S112 —— 一个工作流读不出来，别的照样看
                 continue
             apps[s.window.app] += 1
             if s.window.title:
@@ -385,23 +400,23 @@ class Studio:
         return d
 
     def delete_app(self, platform: str, now: datetime | None = None) -> dict:
-        """删除一个应用（它的全部流程、锚点、截图）：整个目录挪进 user_data/.trash/<平台>-<时间>，
+        """删除一个应用（它的全部工作流、锚点、截图）：整个目录挪进 user_data/.trash/<平台>-<时间>，
         撤销就原样挪回来；过了 TRASH_DAYS 天的在 studio 启动时清掉。审计记录不动。"""
         d = self.app_dir(platform)
-        if self.recording and self.flow_path(self.recording.flow_id).is_relative_to(d):
-            raise HTTPException(409, "正在录制这个应用里的流程，先停止录制")
+        if self.recording and self.workflow_path(self.recording.workflow_id).is_relative_to(d):
+            raise HTTPException(409, "正在录制这个应用里的工作流，先停止录制")
         if self.app.executor.busy:
             raise HTTPException(409, "正在执行，稍后再删")
-        flows = [p for p in d.glob("flows/*.yaml") if not p.name.endswith(".pages.yaml")]
+        workflows = [p for p in d.glob("workflows/*.yaml") if not p.name.endswith(".pages.yaml")]
         name = f"{platform}-{(now or datetime.now()):%Y%m%d-%H%M%S}"
         self.trash.mkdir(parents=True, exist_ok=True)
         shutil.move(str(d), str(self.trash / name))
         for sid in [k for k in self.latest if k.startswith(f"{platform}/")]:
             self.latest.pop(sid, None)
-        return {"trash": name, "platform": platform, "flows": len(flows)}
+        return {"trash": name, "platform": platform, "workflows": len(workflows)}
 
     def restore_app(self, trash: str) -> str:
-        """撤销删除：把回收站里的应用挪回流程库。流程库里已经又有同名的应用了就不覆盖。返回平台名。"""
+        """撤销删除：把回收站里的应用挪回工作流库。工作流库里已经又有同名的应用了就不覆盖。返回平台名。"""
         src = (self.trash / trash).resolve()
         if src.parent != self.trash.resolve() or not src.is_dir():
             raise HTTPException(404, "回收站里没有这个应用了")
@@ -421,32 +436,32 @@ class Studio:
             if when is None or (now - when).days >= TRASH_DAYS:
                 shutil.rmtree(d, ignore_errors=True)
 
-    def load(self, flow_id: str) -> Flow:
-        return Flow.load(self.flow_path(flow_id))
+    def load(self, workflow_id: str) -> Workflow:
+        return Workflow.load(self.workflow_path(workflow_id))
 
     def install_defaults(self, builtin: Path | None = None) -> list[str]:
-        """项目自带的流程（adapters/<应用>/flows/*.yaml）：你这边没有就装一份（删了下次启动补回来，改过的不覆盖）。
+        """项目自带的工作流（adapters/<应用>/workflows/*.yaml）：你这边没有就装一份（删了下次启动补回来，改过的不覆盖）。
         返回这次装了哪些。studio 启动时调用。"""
         from cyber_worker.adapters.loader import BUILTIN
         installed = []
-        for src in sorted((builtin or BUILTIN).glob("*/flows/*.yaml")):
+        for src in sorted((builtin or BUILTIN).glob("*/workflows/*.yaml")):
             if src.name.endswith(".pages.yaml"):
                 continue
-            dest = self.root / src.parent.parent.name / "flows" / src.name
+            dest = self.root / src.parent.parent.name / "workflows" / src.name
             if dest.exists():
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(src.read_bytes())
-            installed.append(self.flow_id(dest))
+            installed.append(self.workflow_id(dest))
         return installed
 
     def migrate_layout(self) -> int:
-        """「宏」改叫「流程」以前，每个应用的流程放在 templates/ 下：挪成 flows/（宏库、草稿、回收站里的都挪）。
-        flows/ 已经有了就一个个挪过去，同名的留在 templates/ 里不覆盖。返回挪了几个目录。studio 启动时调用。"""
+        """改名以前，每个应用的工作流放在 flows/（更早是 templates/）下：挪成 workflows/（工作流库、草稿、回收站里的都挪）。
+        workflows/ 已经有了就一个个挪过去，同名的留在原处不覆盖。返回挪了几个目录。studio 启动时调用。"""
         moved = 0
         for root in (self.drafts, self.root, self.trash):
-            for old in root.glob(f"*/{LEGACY_DIR}") if root.is_dir() else []:
-                new = old.parent / "flows"
+            for old in [d for name in LEGACY_DIRS for d in root.glob(f"*/{name}")] if root.is_dir() else []:
+                new = old.parent / "workflows"
                 if not new.exists():
                     old.rename(new)
                 else:
@@ -459,16 +474,16 @@ class Studio:
         return moved
 
     def collect_garbage(self, now: float | None = None) -> int:
-        """所有流程（含草稿）各清一遍没人用的旧图，返回删了几个文件。studio 启动时调用。
-        还会清掉上次留下的「最新截图」（只记在内存里，重启后没人再读它们；删掉的流程、用不到的窗口的也一直留着），
-        以及流程全删光后剩下的空平台目录（里面一个文件都没有才删）。"""
+        """所有工作流（含草稿）各清一遍没人用的旧图，返回删了几个文件。studio 启动时调用。
+        还会清掉上次留下的「最新截图」（只记在内存里，重启后没人再读它们；删掉的工作流、用不到的窗口的也一直留着），
+        以及工作流全删光后剩下的空平台目录（里面一个文件都没有才删）。"""
         removed = 0
         for root in (self.drafts, self.root):
-            for p in root.glob("*/flows/*.yaml"):
+            for p in root.glob("*/workflows/*.yaml"):
                 if not p.name.endswith(".pages.yaml"):
                     try:
                         removed += collect_garbage(p, now=now)
-                    except Exception:  # noqa: BLE001, S112 —— 一个流程读不出来不影响启动和别的流程
+                    except Exception:  # noqa: BLE001, S112 —— 一个工作流读不出来不影响启动和别的工作流
                         continue
         if not self.latest:
             for f in (self.user_data / "frames").glob("*.png"):
@@ -481,27 +496,27 @@ class Studio:
         self._purge_trash(datetime.fromtimestamp(now) if now is not None else datetime.now())
         return removed
 
-    def set_latest(self, flow_id: str, key: str | None, img, scale: float) -> None:
+    def set_latest(self, workflow_id: str, key: str | None, img, scale: float) -> None:
         """记下某个窗口的「最新截图」：每个窗口各一张，截别的窗口不会把它覆盖掉。"""
         key = key or MAIN
-        name = flow_id.replace("/", "__").removesuffix(".yaml") + ("" if key == MAIN else f"__{key}")
+        name = workflow_id.replace("/", "__").removesuffix(".yaml") + ("" if key == MAIN else f"__{key}")
         out = self.user_data / "frames" / f"{name}.png"
         write_image(out, img)
-        self.latest.setdefault(flow_id, {})[key] = Frame(out, scale, None if key == MAIN else key)
+        self.latest.setdefault(workflow_id, {})[key] = Frame(out, scale, None if key == MAIN else key)
 
     # ---- 平台包 ----
 
     def export_pack(self, platform: str, *, screenshots: bool = True) -> bytes:
-        """流程库里的一个平台 → .cwpack（草稿不算）。"""
+        """工作流库里的一个平台 → .cwpack（草稿不算）。"""
         path = (self.root / platform).resolve()
         if not path.is_relative_to(self.root.resolve()) or path == self.root.resolve():
             raise HTTPException(400, "应用地址不对：回到应用页重新选一个")
-        if not any(pack.is_flow(p.relative_to(path).as_posix()) for p in path.glob("flows/*.yaml")):
-            raise HTTPException(404, f"「{self.app_title(platform)}」里还没有流程，先录一个再导出")
+        if not any(pack.is_workflow(p.relative_to(path).as_posix()) for p in path.glob("workflows/*.yaml")):
+            raise HTTPException(404, f"「{self.app_title(platform)}」里还没有工作流，先录一个再导出")
         return pack.export_pack(path, screenshots=screenshots)
 
     def import_pack(self, data: bytes) -> dict:
-        """导入 .cwpack：先解压到临时目录，再一个个流程搬进流程库，重名的自动加 -2，不问用户。"""
+        """导入 .cwpack：先解压到临时目录，再一个个工作流搬进工作流库，重名的自动加 -2，不问用户。"""
         self.user_data.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".import-", dir=self.user_data))
         try:
@@ -513,16 +528,16 @@ class Studio:
             platform = manifest.platform
             dst = self.root / platform
             ids = []
-            for src in sorted(staging.glob("flows/*.yaml")):
+            for src in sorted(staging.glob("workflows/*.yaml")):
                 if src.name.endswith(".pages.yaml"):
                     continue
-                path = relocate_flow(src, dst / "flows", self.unique_stem(platform, src.stem))
-                flow = Flow.load(path)
-                if flow.auto and flow.auto.on:  # 别人的流程不在你电脑上自己跑起来：自动运行先关着，你看过再开
-                    flow.auto.on = False
-                    flow.dump(path)
-                ids.append(self.flow_id(path))
-            # 流程自己的文件已经跟着搬走了；剩下的是平台级文件，本机已有的不覆盖
+                path = relocate_workflow(src, dst / "workflows", self.unique_stem(platform, src.stem))
+                workflow = Workflow.load(path)
+                if workflow.auto and workflow.auto.on:  # 别人的工作流不在你电脑上自己跑起来：自动运行先关着，你看过再开
+                    workflow.auto.on = False
+                    workflow.dump(path)
+                ids.append(self.workflow_id(path))
+            # 工作流自己的文件已经跟着搬走了；剩下的是平台级文件，本机已有的不覆盖
             for p in sorted(staging.rglob("*")):
                 target = dst / p.relative_to(staging)
                 if p.is_file() and not target.exists():
@@ -545,52 +560,52 @@ class Studio:
             return None
         return f"/api/file?path={quote(rel)}&v={path.stat().st_mtime_ns}"
 
-    def describe(self, flow_id: str) -> dict:
-        """前端需要的一切：流程、页面锚点、参考图、问题列表。"""
-        flow = self.load(flow_id)
-        if flow.renumber():  # 以前的流程延迟也占「步」号：打开时统一改成 动作 s01…、延迟 d01…
-            flow.dump(self.flow_path(flow_id))
-        book = PageBook.load(flow.pages_path) if flow.pages_path else PageBook()
+    def describe(self, workflow_id: str) -> dict:
+        """前端需要的一切：工作流、页面锚点、参考图、问题列表。"""
+        workflow = self.load(workflow_id)
+        if workflow.renumber():  # 以前的工作流延迟也占「步」号：打开时统一改成 动作 s01…、延迟 d01…
+            workflow.dump(self.workflow_path(workflow_id))
+        book = PageBook.load(workflow.pages_path) if workflow.pages_path else PageBook()
         pages = {
             name: [
-                {**a.model_dump(), "url": self.file_url(flow.pages_path.parent / a.image)}
+                {**a.model_dump(), "url": self.file_url(workflow.pages_path.parent / a.image)}
                 for a in fp.anchors
             ]
             for name, fp in book.pages.items()
         }
         # 画面：每个窗口各有参考图和最新截图，键是窗口键（主窗口 = "main"）
         refs = {}
-        for key, win in [(MAIN, flow.window), *flow.windows.items()]:
-            ref = flow.shown_reference(key)
+        for key, win in [(MAIN, workflow.window), *workflow.windows.items()]:
+            ref = workflow.shown_reference(key)
             if ref is not None and ref.exists():
                 refs[key] = {"url": self.file_url(ref), "scale": win.scale}
         latest = {key: {"url": self.file_url(f.path), "scale": f.scale}
-                  for key, f in self.latest.get(flow_id, {}).items() if f.path.exists()}
+                  for key, f in self.latest.get(workflow_id, {}).items() if f.path.exists()}
         return {
-            "id": flow_id,
-            "draft": flow_id.startswith(DRAFT),
-            "flow": flow.model_dump(mode="json"),
+            "id": workflow_id,
+            "draft": workflow_id.startswith(DRAFT),
+            "workflow": workflow.model_dump(mode="json"),
             "pages": pages,
             "frames": {"reference": refs, "latest": latest},
             # 每一步录制时的画面：步骤编号 → 图（选中这一步时画布显示它）
             "shots": {
-                s.id: {"url": self.file_url(flow.base_dir / s.shot), "scale": flow.window_for(s.win).scale}
-                for s in flow.steps if s.shot and (flow.base_dir / s.shot).exists()
+                s.id: {"url": self.file_url(workflow.base_dir / s.shot), "scale": workflow.window_for(s.win).scale}
+                for s in workflow.steps if s.shot and (workflow.base_dir / s.shot).exists()
             },
-            "problems": problems(flow, {name: {a.win for a in fp.anchors} for name, fp in book.pages.items()}),
+            "problems": problems(workflow, {name: {a.win for a in fp.anchors} for name, fp in book.pages.items()}),
             # 按图找的目标图：步骤编号 → 图片地址（步骤参数里显示缩略图）
             "targets": {
-                s.id: self.file_url(flow.base_dir / s.target.image)
-                for s in flow.steps if isinstance(s, (Click, Hover)) and s.target is not None
+                s.id: self.file_url(workflow.base_dir / s.target.image)
+                for s in workflow.steps if isinstance(s, (Click, Hover)) and s.target is not None
             },
         }
 
 
-def _own_files(path: Path, flow: Flow) -> tuple[Path | None, Path | None, Path | None]:
-    """流程自己的参考图、页面文件、锚点目录（页面文件是平台共用的就返回 None）。"""
-    ref = flow.reference_path
-    own_pages = flow.pages == default_pages_ref(path)
-    pages = flow.pages_path if own_pages else None
+def _own_files(path: Path, workflow: Workflow) -> tuple[Path | None, Path | None, Path | None]:
+    """工作流自己的参考图、页面文件、锚点目录（页面文件是平台共用的就返回 None）。"""
+    ref = workflow.reference_path
+    own_pages = workflow.pages == default_pages_ref(path)
+    pages = workflow.pages_path if own_pages else None
     anchors = path.parent / anchors_dir(path) if own_pages else None
     return ref, pages, anchors
 
@@ -601,17 +616,17 @@ GARBAGE_AGE = 3 * 24 * 3600  # 秒：没人用的旧图过了这么久才删（�
 
 
 def collect_garbage(path: Path, *, now: float | None = None, min_age: float = GARBAGE_AGE) -> int:
-    """删掉这个流程目录里没有任何地方引用、而且很久没动过的图片：重新录制、替换录制画面时为了能撤销留下的旧图
+    """删掉这个工作流目录里没有任何地方引用、而且很久没动过的图片：重新录制、替换录制画面时为了能撤销留下的旧图
     （s01-2.png、main-3.png…），以及录制清出去很久的页面和它们的锚点图。刚产生的不删，撤销还要用。返回删了几个文件。"""
     import time
 
     now = time.time() if now is None else now
-    flow = Flow.load(path)
+    workflow = Workflow.load(path)
     base = path.parent
-    refs = {flow.reference, *(w.reference for w in flow.windows.values()), *(s.shot for s in flow.steps)}
-    refs |= {img for s in flow.steps if isinstance(s, (Click, Hover)) and s.target is not None
+    refs = {workflow.reference, *(w.reference for w in workflow.windows.values()), *(s.shot for s in workflow.steps)}
+    refs |= {img for s in workflow.steps if isinstance(s, (Click, Hover)) and s.target is not None
              for img in s.target.images()}
-    _, pages, anchors = _own_files(path, flow)
+    _, pages, anchors = _own_files(path, workflow)
     dirs = [base / targets_dir(path), base / refs_dir(path), base / shots_dir(path)]
     if pages is not None and pages.exists():
         book = PageBook.load(pages)
@@ -635,10 +650,10 @@ def collect_garbage(path: Path, *, now: float | None = None, min_age: float = GA
     return removed
 
 
-def _remove_flow_files(path: Path) -> None:
-    flow = Flow.load(path)
-    ref, pages, anchors = _own_files(path, flow)
-    # <流程名>.png 也删：参考图换过（存到 .refs/ 里）以后，它就不再是 flow.reference 了
+def _remove_workflow_files(path: Path) -> None:
+    workflow = Workflow.load(path)
+    ref, pages, anchors = _own_files(path, workflow)
+    # <工作流名>.png 也删：参考图换过（存到 .refs/ 里）以后，它就不再是 workflow.reference 了
     for f in (ref, pages, path.with_suffix(".png")):
         if f is not None:
             f.unlink(missing_ok=True)
@@ -648,18 +663,18 @@ def _remove_flow_files(path: Path) -> None:
     path.unlink()
 
 
-def relocate_flow(src: Path, dst_dir: Path, stem: str) -> Path:
-    """把流程连同自己的参考图、页面锚点搬到 dst_dir 下、改名为 stem，修正文件里的引用。"""
-    from cyber_worker.flow.vision.fingerprint import PageBook
+def relocate_workflow(src: Path, dst_dir: Path, stem: str) -> Path:
+    """把工作流连同自己的参考图、页面锚点搬到 dst_dir 下、改名为 stem，修正文件里的引用。"""
+    from cyber_worker.automation.vision.fingerprint import PageBook
 
-    flow = Flow.load(src)
-    flow.name = renamed(flow.name, src.stem, stem)
-    ref, pages, anchors = _own_files(src, flow)
+    workflow = Workflow.load(src)
+    workflow.name = renamed(workflow.name, src.stem, stem)
+    ref, pages, anchors = _own_files(src, workflow)
     dst_dir.mkdir(parents=True, exist_ok=True)
     dst = dst_dir / f"{stem}.yaml"
     if ref is not None and ref.exists():
         shutil.move(ref, dst_dir / f"{stem}{ref.suffix}")
-        flow.reference = f"{stem}{ref.suffix}"
+        workflow.reference = f"{stem}{ref.suffix}"
     if pages is not None and pages.exists():
         book = PageBook.load(pages)
         old_dir, new_dir = anchors_dir(src), anchors_dir(dst)
@@ -671,36 +686,36 @@ def relocate_flow(src: Path, dst_dir: Path, stem: str) -> Path:
                     a.image = new_dir + a.image[len(old_dir):]
         book.dump(dst_dir / default_pages_ref(dst))
         pages.unlink()
-        flow.pages = default_pages_ref(dst)
+        workflow.pages = default_pages_ref(dst)
     old_r, new_r = refs_dir(src), refs_dir(dst)
     if (src.parent / old_r).exists():
         shutil.move(src.parent / old_r, dst_dir / new_r)
-    for win in flow.windows.values():
+    for win in workflow.windows.values():
         if win.reference and win.reference.startswith(old_r + "/"):
             win.reference = new_r + win.reference[len(old_r):]
     old_s, new_s = shots_dir(src), shots_dir(dst)
     if (src.parent / old_s).exists():
         shutil.move(src.parent / old_s, dst_dir / new_s)
-    for step in flow.steps:
+    for step in workflow.steps:
         if step.shot and step.shot.startswith(old_s + "/"):
             step.shot = new_s + step.shot[len(old_s):]
     old_t, new_t = targets_dir(src), targets_dir(dst)
     if (src.parent / old_t).exists():
         shutil.move(src.parent / old_t, dst_dir / new_t)
-    for step in flow.steps:  # 点击和悬停都可能有目标图，两种样子都要改路径
+    for step in workflow.steps:  # 点击和悬停都可能有目标图，两种样子都要改路径
         t = step.target if isinstance(step, (Click, Hover)) else None
         if t is not None:
             t.image = new_t + t.image[len(old_t):] if t.image.startswith(old_t + "/") else t.image
             t.alt = new_t + t.alt[len(old_t):] if t.alt and t.alt.startswith(old_t + "/") else t.alt
-    flow.dump(dst)
+    workflow.dump(dst)
     src.unlink()
     return dst
 
 
 def _display_name(path: Path) -> str:
-    """列表里显示流程名（流程里的 name，可能是中文），读不出来就用文件名。"""
+    """列表里显示工作流名（工作流里的 name，可能是中文），读不出来就用文件名。"""
     try:
-        return Flow.load(path).name
+        return Workflow.load(path).name
     except Exception:  # noqa: BLE001 —— 坏文件也要能在列表里看到并删除
         return path.stem
 
@@ -716,11 +731,11 @@ def off_target(step: Step) -> bool:
     return not (t.x - m <= step.x <= t.x + t.w + m and t.y - m <= step.y <= t.y + t.h + m)
 
 
-def problems(flow: Flow, pages: dict[str, set[str | None]]) -> list[dict]:
+def problems(workflow: Workflow, pages: dict[str, set[str | None]]) -> list[dict]:
     """执行前就能发现的问题；runner 遇到这些也会拒绝执行。pages：页面名 → 它的锚点截自哪些窗口（None = 主窗口）。"""
     out = []
     seen: set[str] = set()
-    for step in flow.steps:
+    for step in workflow.steps:
         def add(msg: str, sid: str = step.id) -> None:  # 绑定这一步的编号（循环变量不能在闭包里直接用）
             out.append({"step": sid, "message": msg})
 
@@ -739,7 +754,7 @@ def problems(flow: Flow, pages: dict[str, set[str | None]]) -> list[dict]:
             add(f"录制时开着中文输入法，录到的只是按键「{step.text}」：请改成实际要输入的文字")
         if isinstance(step, TypeText):
             for name in _VAR_USE.findall(step.text):
-                if name not in flow.variables:
+                if name not in workflow.variables:
                     add(f"{{{name}}} 没有声明为变量，会按原文输入")
         if isinstance(step, WaitPage):
             if not step.page:

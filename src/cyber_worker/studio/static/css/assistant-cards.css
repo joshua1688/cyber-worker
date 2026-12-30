@@ -95,6 +95,17 @@
 .ao-opt:disabled { cursor: default; opacity: .5; }
 .ao-opt.on { opacity: 1; border-color: var(--accent); }
 .ao-opt.on > .icon { display: none; }
+/* 推荐的下一句（next-prompt.js）：不理也行，比「它在问你」那种框轻，颜色圆角跟着回答气泡 */
+.assist-result.next-opts { padding: 12px; border: 0; border-radius: 18px; border-bottom-left-radius: 6px; background: color-mix(in srgb, var(--surface-2) 70%, var(--text) 9%); }
+.next-opts p { font-size: 12.5px; color: var(--text-2); }
+.next-opts .ao-opts { gap: 6px; margin-top: 8px; }
+.next-opts .ao-opt { grid-template-columns: 22px 1fr 14px; min-height: 44px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.next-opts .ao-opt:hover:not(:disabled), .next-opts .ao-opt:focus-visible { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.next-opts .ao-opt > b { width: 22px; height: 22px; border: 0; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text-2); font-size: 12px; }
+.next-opts .ao-opt > span { font-weight: 500; }
+.next-opts .ao-opt > .icon { width: 13px; height: 13px; }
+body.phone .next-opts p { font-size: 13.5px; }
+body.phone .next-opts .ao-opt > span { font-size: 15px; }
 .sec-form { display: grid; gap: 8px; margin: 2px 0 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .sec-form label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
 .sec-form label span { width: 42px; flex: none; }
@@ -128,3 +139,4 @@
 .mq-foot .btn { padding: 6px 16px; }
 .mq-back { margin-right: auto; padding: 0; border: 0; background: none; font: inherit; color: var(--text-3); cursor: pointer; }
 .mq-back:hover { color: var(--text); }
+.assist-act { align-self: flex-start; margin-top: -2px; }

@@ -7,8 +7,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cyber_worker.flow.media import captures
-from cyber_worker.flow.media.video_fetch import safe_name
+from cyber_worker.automation.media import captures
+from cyber_worker.automation.media.video_fetch import safe_name
 from cyber_worker.studio.routes.edit import studio
 from cyber_worker.studio.routes.recordings import downloads_dir, open_default, reveal
 

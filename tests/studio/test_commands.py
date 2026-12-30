@@ -46,3 +46,35 @@ def test_a_page_command_waits_for_the_first_ack_and_says_when_no_page_answers():
     failing = PageBridge(lambda e: failing.ack(e["key"], False, error="这一页打不开设置"), wait=1)
     with pytest.raises(ValueError, match="打不开设置"):
         failing.send("page.open", {"page": "settings"})
+
+
+def test_a_page_that_moves_first_gets_longer_to_answer():
+    bridge = PageBridge(lambda e: threading.Thread(target=page, args=(e,)).start(), wait=0.2)
+
+    def page(e):
+        assert e["home"] == "videos"
+        bridge.moving(e["key"])
+        threading.Event().wait(0.5)  # 新页面加载完才回
+        bridge.ack(e["key"], True, say="在放")
+
+    assert bridge.send("video.play", {"name": "a"}, home="videos") == "在放"
+
+
+def test_show_commands_follow_the_user_and_player_controls_stay_with_the_player():
+    from cyber_worker.studio.actions import Registry
+    from cyber_worker.studio.commands.bridge import NoPage
+
+    class Bridge:
+        def send(self, cid, args, home=""):
+            if cid == "video.control":
+                assert home == ""
+                raise NoPage("没有页面")
+            return home
+
+    reg = object.__new__(Registry)
+    reg.actions = {k: commands.bind(v, reg) for k, v in commands.load().items()}
+    reg.bridge = Bridge()
+    assert reg.page("video.play", {}) == "videos" and reg.page("audit.view", {}) == "audit"
+    assert reg.page("live.view", {}) == ""
+    with pytest.raises(ValueError, match="没有在放的视频"):
+        reg.page("video.control", {"do": "pause"})

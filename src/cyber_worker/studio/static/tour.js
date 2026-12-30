@@ -12,7 +12,9 @@ const Tour = {
   // steps: [{ el: "#selector", title, body, pic?: 小示意图 html, before?: () => void }]
   start(steps, key, onEnd) {
     this.stop(false);
-    this.steps = steps.filter((s) => !s.when || s.when());
+    // 要指的东西不在页面上就不讲这一步（自己会把它调出来的 before 除外）
+    this.steps = steps.filter((s) => (!s.when || s.when()) && (s.before || this.visible(s.el)));
+    if (!this.steps.length) { onEnd?.(); return; }
     this.key = key;
     this.onEnd = onEnd;
     this.i = 0;
@@ -48,6 +50,11 @@ const Tour = {
     document.addEventListener("keydown", this._key, true);
     window.addEventListener("resize", this._place);
     this.go(0);
+  },
+
+  visible(sel) {
+    const r = $(sel)?.getBoundingClientRect();
+    return !!r && (r.width > 0 || r.height > 0);
   },
 
   next() {

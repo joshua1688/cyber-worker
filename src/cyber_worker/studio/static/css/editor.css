@@ -1,8 +1,8 @@
-/* 流程编辑页：三栏布局、顶上一栏（流程选择器、录制 / 空跑 / 执行）、拖文件进页面 */
+/* 工作流编辑页：三栏布局、顶上一栏（工作流选择器、录制 / 空跑 / 执行）、拖文件进页面 */
 
 /* ---------- 编辑页布局 ---------- */
 .subbar {
-  /* 和下面三栏同一套列宽：流程选择框和步骤列表左右对齐，录制 / 空跑 / 执行和参数面板右边对齐 */
+  /* 和下面三栏同一套列宽：工作流选择框和步骤列表左右对齐，录制 / 空跑 / 执行和参数面板右边对齐 */
   flex: none;
   display: grid;
   grid-template-columns: minmax(260px, 320px) minmax(0, 1fr) minmax(300px, 360px);
@@ -12,13 +12,13 @@
 }
 .subbar > .grow { display: none; }
 .subbar > .run-bar { grid-column: 2 / -1; justify-self: end; }
-/* 录制 / 空跑 / 执行和左边的流程选择框一样高、一样的圆角；录制和它的 ▾ 是一体的，中间相接处保持直角 */
+/* 录制 / 空跑 / 执行和左边的工作流选择框一样高、一样的圆角；录制和它的 ▾ 是一体的，中间相接处保持直角 */
 .subbar .run-bar .btn { height: 44px; border-radius: 10px; }
 .subbar .split > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .subbar .split > .btn:nth-child(2) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.flow-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.flow-picker .mp { flex: 1; min-width: 0; }
-/* 流程选择框左边的「‹」：回到这个应用的首页 */
+.workflow-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.workflow-picker .mp { flex: 1; min-width: 0; }
+/* 工作流选择框左边的「‹」：回到这个应用的首页 */
 .mp-back {
   display: grid; place-items: center; width: 32px; height: 44px; flex: none; border-radius: 10px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text-2); box-shadow: var(--shadow-sm);
@@ -27,7 +27,7 @@
 .mp-back .icon { transform: rotate(90deg); }
 .mp-app { color: var(--text-2); font-weight: 500; }
 .mp-sep { margin: 0 6px; color: var(--text-3); font-weight: 400; }
-/* 流程选择器：可搜索的下拉框（按平台分组、草稿置顶、键盘可用） */
+/* 工作流选择器：可搜索的下拉框（按平台分组、草稿置顶、键盘可用） */
 .mp { position: relative; }
 .mp-trigger {
   display: flex;

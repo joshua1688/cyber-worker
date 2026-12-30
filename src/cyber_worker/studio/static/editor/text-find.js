@@ -1,4 +1,4 @@
-// 流程编辑页：按文字找：认画面上的字、挑能拿来找的、点一段字换成按它找
+// 工作流编辑页：按文字找：认画面上的字、挑能拿来找的、点一段字换成按它找
 "use strict";
 
 // ---------------- 按文字找 ----------------
@@ -62,7 +62,7 @@ function textParams(s) {
 // 选中按文字找的步骤（或正在「换一段字」）：认出画面上的字，画布上框出来，面板里说当前画面找不找得到。
 // 同一张画面、同一段字只认一次
 function syncTexts() {
-  const s = S.flow?.steps[S.selected];
+  const s = S.workflow?.steps[S.selected];
   const want = s && S.frame !== "shot" && S.shownUrl
     && ((s.action === "click" || s.action === "hover") ? (locateMode(s) === "text" || S.pickText === S.selected)
       : isCtrl(s) && S.pickText === S.selected);
@@ -79,7 +79,7 @@ function syncTexts() {
   if (S.texts?.key === key) return stage.setTexts(S.texts.data || null, S.pickText === S.selected);
   S.texts = { key };
   stage.setTexts(null, S.pickText === S.selected);
-  api("GET", `/api/flows/${S.id}/texts?${params}`).then((d) => {
+  api("GET", `/api/workflows/${S.id}/texts?${params}`).then((d) => {
     if (S.texts?.key !== key) return;
     S.texts.data = d;
     stage.setTexts(d, S.pickText === S.selected);
@@ -101,7 +101,7 @@ async function textsNow(s) {
 
 // 切到「按文字找」：已经有要找的字就直接切；没有就用点击处的那段字；点击处没有字就让人在画面上点一段
 async function useText() {
-  const i = S.selected, s = S.flow.steps[i];
+  const i = S.selected, s = S.workflow.steps[i];
   if (s.text_target) return mutate((sc) => {
     sc.steps[i].locate = "text";
     followTarget(sc.steps[i], sc.steps[i].text_target);
@@ -118,9 +118,9 @@ async function useText() {
 // 画面上点了一段字（「换一段字」时）：按它找
 function pickText(box) {
   const i = S.pickText;
-  if (i == null || !S.flow?.steps[i]) return;
+  if (i == null || !S.workflow?.steps[i]) return;
   S.pickText = null;
-  if (isCtrl(S.flow.steps[i])) {  // 判断、重复要找的字：数字会变，写成 N
+  if (isCtrl(S.workflow.steps[i])) {  // 判断、重复要找的字：数字会变，写成 N
     const path = CTL.pick;
     CTL.pick = null;
     return mutate((sc) => setPath(sc.steps[i], path, box.text.replace(/\d+/g, "N")));
@@ -145,6 +145,6 @@ function cancelPickText() {
 function setTextRegion(r) {
   setAnchorMode(false);
   const i = S.selected;
-  if (!S.flow?.steps[i]?.text_target) return;
+  if (!S.workflow?.steps[i]?.text_target) return;
   mutate((sc) => (sc.steps[i].text_target.region = { x: r.x, y: r.y, w: r.w, h: r.h }));
 }

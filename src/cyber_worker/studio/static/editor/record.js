@@ -1,4 +1,4 @@
-// 流程编辑页：录制：开始 / 停下、录制 ▾ 菜单（录制延迟、替换还是接在后面）、录完收结果
+// 工作流编辑页：录制：开始 / 停下、录制 ▾ 菜单（录制延迟、替换还是接在后面）、录完收结果
 "use strict";
 
 // 录制
@@ -36,7 +36,7 @@ async function startRecording() {
   // 先清空再发请求：录制线程推送的步骤可能比这个请求的响应先到
   S.recSteps = [];
   const ok = await attempt(() => api("POST", "/api/record/start",
-    { flow_id: S.id, record_delays: $("#opt-delays").checked, record_append: recordAppend }));
+    { workflow_id: S.id, record_delays: $("#opt-delays").checked, record_append: recordAppend }));
   // 推送的「开始录制」事件可能比响应先到，那边已经提示过了就不再重复
   if (ok && !S.recording) {
     S.recording = true;
@@ -70,10 +70,10 @@ async function handleRecordDone(d) {
   S.recording = false;
   S.stopping = false;
   S.recSteps = [];
-  if (d.id !== S.id) return render(); // 录的是别的流程（比如切走了）：不覆盖当前画面
+  if (d.id !== S.id) return render(); // 录的是别的工作流（比如切走了）：不覆盖当前画面
   // 替换掉了旧步骤：旧的放进撤销历史，Ctrl+Z 就回来
-  if (d.replaced && S.flow) {
-    S.undo.push(JSON.stringify(S.flow));
+  if (d.replaced && S.workflow) {
+    S.undo.push(JSON.stringify(S.workflow));
     S.redo = [];
   }
   applyDetail(d);
@@ -83,8 +83,8 @@ async function handleRecordDone(d) {
   if (d.auto_targets) done.push(`${d.auto_targets} 次点击会按图找`);
   if (d.auto_texts) done.push(`${d.auto_texts} 次会按文字找`);
   if (d.auto_send) {
-    const i = S.flow.steps.findIndex((s) => s.id === d.auto_send);
-    done.push(`第 ${actionNo(S.flow.steps, i)} 步标为「发送」`);
+    const i = S.workflow.steps.findIndex((s) => s.id === d.auto_send);
+    done.push(`第 ${actionNo(S.workflow.steps, i)} 步标为「发送」`);
   }
   if (d.auto_anchor) {
     const fresh = d.auto_anchor.pages.filter((p) => !(d.auto_anchor.reused || []).includes(p));
@@ -101,22 +101,22 @@ async function handleRecordDone(d) {
   }
   if (d.dropped_pages?.length) done.push(`收起了没有步骤再用的页面「${d.dropped_pages.join("、")}」`);
   toast(done.join(" · "));
-  const imeAt = S.flow.steps.findIndex((s) => s.typed_with_ime);
+  const imeAt = S.workflow.steps.findIndex((s) => s.typed_with_ime);
   if (imeAt >= 0) {
     select(imeAt);
-    toast(`第 ${actionNo(S.flow.steps, imeAt)} 步是用中文输入法打的，只录到了按键，请在右边填上实际要输入的文字`, true);
+    toast(`第 ${actionNo(S.workflow.steps, imeAt)} 步是用中文输入法打的，只录到了按键，请在右边填上实际要输入的文字`, true);
     setTimeout(() => $("#pane-step [data-f=text]")?.select(), 50);
   }
   // 没能自动选出锚点的输入 / 发送步骤：选中第一步，右边就是修复按钮
-  const missAt = S.flow.steps.findIndex((s) => d.auto_anchor?.missing?.includes(s.id) && !s.expected_page);
+  const missAt = S.workflow.steps.findIndex((s) => d.auto_anchor?.missing?.includes(s.id) && !s.expected_page);
   if (imeAt < 0 && missAt >= 0) {
     select(missAt);
-    toast(`第 ${actionNo(S.flow.steps, missAt)} 步没能自动设好「在哪个画面执行」：在右边点「自动选一个」，或「我自己框」`, true);
+    toast(`第 ${actionNo(S.workflow.steps, missAt)} 步没能自动设好「在哪个画面执行」：在右边点「自动选一个」，或「我自己框」`, true);
   }
   if (!Object.keys(localProblems()).length) toast("录好了，已自动保存。点上面的「空跑」先跑一遍看看");
 }
 Commands.on("editor.record", () => {
-  S.recording ? stopRecording() : S.flow ? startRecording() : quickStart();  // 新建要等你点窗口：不等它
+  S.recording ? stopRecording() : S.workflow ? startRecording() : quickStart();  // 新建要等你点窗口：不等它
   return "";
 });
 

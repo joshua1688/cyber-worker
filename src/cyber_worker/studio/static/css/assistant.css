@@ -16,6 +16,9 @@
 }
 @keyframes dock-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .dock-win { animation: none; } }
+.dock-win.still { animation: none; }  /* 换页、刷新恢复出来的：不放出现的动画 */
+.dock-win.under { visibility: hidden; }  /* 上一页的样子还摆在上面 */
+.assist-look .assist-jump { animation: none; }
 .dock-win[hidden], .assist-fab[hidden] { display: none; }
 .assist-win { right: 16px; bottom: 16px; width: 384px; height: min(410px, calc(100vh - 92px)); }
 .assist-win.has-me { height: min(450px, calc(100vh - 92px)); }
@@ -106,6 +109,12 @@
 .assist-toggle .stop { color: var(--text-3); font-size: 10px; }
 .assist-spin { display: inline-block; width: 18px; height: 18px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: assist-spin .8s linear infinite; }
 .assist-spin.sm { width: 14px; height: 14px; }
+/* 聊天记录顶上：正在取更早的、没取到、到头了；隔得久的两条之间的时间 */
+.assist-older { flex: none; display: grid; place-items: center; min-height: 32px; font-size: 12px; color: var(--text-2); }
+.assist-older[hidden] { display: none; }
+.assist-older button { padding: 4px 12px; border: 0; border-radius: 999px; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.assist-older button:hover { background: var(--hover); }
+.assist-time { flex: none; align-self: center; padding: 4px 0; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 @keyframes assist-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .assist-spin, .assist-wave, .assist-wave > i, .assist-dots b { animation: none; } .assist-wave > i { background: none; color: var(--text-2); } }
 .va-lb-grid .va-pic.on { outline: 3px solid var(--accent); outline-offset: -3px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }  /* 刚才看的那一格 */
@@ -117,6 +126,7 @@
 .assist-jump:hover { color: var(--text); background: var(--surface-2); }
 .assist-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .assist-jump.news { color: var(--accent); border-color: var(--accent); padding: 0 12px 0 10px; }
+.assist-jump.up .icon { transform: rotate(180deg); }
 .assist-jump span:empty { display: none; }
 @keyframes jump-in { from { opacity: 0; transform: translate(-50%, 6px); } }
 .assist-form { display: flex; gap: 10px; align-items: center; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 12px; padding: 7px 7px 7px 13px; }
@@ -128,7 +138,7 @@
 .assist-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 箭头和方块的外框一样大（约 10px）：实心方块看着更重，所以整个图标画小一点 */
 .assist-send .icon { width: 16px; height: 16px; stroke-width: 2.5; }
-.assist-send .icon.solid { width: 11px; height: 11px; fill: currentColor; stroke-width: 2; }
+.assist-send .icon.solid { width: 12px; height: 12px; fill: currentColor; stroke-width: 2; }
 .assist-fab { position: fixed; right: 16px; bottom: 16px; z-index: 150; height: 44px; min-width: 44px; box-sizing: border-box; padding: 0 16px; border-radius: 22px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); display: flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
 .assist-fab:hover { background: var(--hover); }
 /* 右下角的助手头像会压在右边面板的底角上：面板底下多留一截，滚到底时最后一行（比如「删除」）露在头像上面 */
@@ -137,8 +147,8 @@
 
 /* 建议的下一句：输入框里灰字 + 右边一个小小的 Tab 键帽（按 Tab 填进去） */
 .assist-form.suggesting { position: relative; }
-.assist-form.suggesting input:placeholder-shown { padding-right: 76px; }
-.assist-form.suggesting:has(input:placeholder-shown)::after { content: "Tab"; position: absolute; right: 46px; top: 50%; transform: translateY(-50%); padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 11px; line-height: 18px; color: var(--text-3); pointer-events: none; }
+.assist-form.suggesting input:placeholder-shown { padding-right: 42px; }
+.assist-form.suggesting:has(input:placeholder-shown)::after { content: "Tab"; position: absolute; right: 82px; top: 50%; transform: translateY(-50%); padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 11px; line-height: 18px; color: var(--text-3); pointer-events: none; }
 
 /* 几个帮手同时干活：看主助手时收起还在干的别的帮手，看另派的帮手时只留它自己这件事 */
 .assist-win .assist-body .wk-off { display: none; }  /* 比各种消息自己的 display 规则都具体 */
@@ -151,11 +161,11 @@
 
 /* 回答的出处：一行小字「N 个来源」，点开列表，点一条打开那个网站 */
 .ct { margin-top: 6px; white-space: normal; }  /* 气泡里的字保留换行：这块不跟着，不然模板里的空白成了空行 */
-.ct-fold { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: none;
+.ct-fold { display: inline-flex; align-items: center; gap: 2px; padding: 2px 0; border: 0; background: none;
   color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
 .ct-fold:hover, .ct.open .ct-fold { color: var(--accent); }
-.ct-arrow { display: inline-block; transition: transform .15s; }
-.ct.open .ct-arrow { transform: rotate(90deg); }
+.ct-fold .icon { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform .12s; }  /* 箭头同思考链的展开 / 收起 */
+.ct-fold[aria-expanded="true"] .icon { transform: none; }
 /* 列表里的网站图标：裁成圆圈，没有底色和外圈；取不到时是按网站名配色的圆点 */
 .ct-fav { flex: none; display: block; width: 16px; height: 16px; border-radius: 50%; object-fit: cover; }
 .ct-dot { background: hsl(var(--h) 55% 45%); }
@@ -218,6 +228,9 @@
 .wk-tx { flex: 1; min-width: 0; }
 .wk-tx b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wk-tx small { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--text-2); font-size: 12px; overflow: hidden; white-space: nowrap; }
+.wk-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wk-sec { flex: none; }
+.wk-dock .assist-step .mark { background: var(--surface-2); }
 .wk-go { flex: none; color: var(--text-3); font-size: 18px; }
 .wk-dock { flex: none; max-height: 40%; overflow: hidden; padding: 8px 12px 2px; border-top: 1px solid var(--border); background: var(--surface-2); }
 .wk-dock[hidden], .wk-sub[hidden] { display: none; }
@@ -236,3 +249,4 @@
 body.snap { margin: 0; background: var(--surface); }
 .snap-body { width: 384px; box-sizing: border-box; overflow: visible; flex: none; }
 .snap-body [data-command] { display: none !important; }  /* 页面上才能点的（撤销、确认发）：聊天软件里另有按钮 */
+.assist-form.suggesting:has(.assist-stop:not([hidden])):has(input:placeholder-shown)::after { right: 116px; }

@@ -6,6 +6,7 @@ import { body } from "./dom.js";
 import { over } from "./goal.js";
 import { refreshHead } from "./header.js";
 import { isRich, parse, plainOf } from "./markdown.js";
+import { pinTop } from "./scroll.js";
 import { STICKER_MARK, STICKER_WAIT, stickerAfter, stickerEl } from "./stickers.js";
 import { calmMotion } from "./window.js";
 // 像真人连着发几条：回答里空一行就是下一条，一条一个气泡，上一条打完停一下再发下一条（split）。
@@ -52,6 +53,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) fini
 // 一条开头几行「> 原话」：聊天里真有这句（你或它自己说过的）就是引用回复，照 QQ 画在气泡里上方，点了跳回原消息；
 // 找不到出处就是普通引文（网页、文档里的原话），画成一段引用，不写是谁说的
 const QUOTED = /^(?:>[^\n]*(?:\n|$))+/;
+const JUMP_MS = 1000;
 const flat = (t) => (t || "").replace(/\s+/g, "");
 function quoteOf(part) {
   const m = part.match(QUOTED);
@@ -59,10 +61,28 @@ function quoteOf(part) {
   return [m[0].split("\n").map((l) => l.replace(/^>\s?/, "")).join("\n").trim(), part.slice(m[0].length).trim()];
 }
 // 被引用的那条：从最近往前找你说的、它说的气泡里含这句的
-function quoted(q) {
-  const want = flat(q);
-  const all = [...body.querySelectorAll(".assist-you, .assist-result.bub")].reverse();
-  return want ? all.find((n) => flat(n.querySelector(".tx")?.textContent ?? n.textContent).includes(want)) : null;
+// before：只找这条前面的（它自己引着这句，不能找到自己）
+export function quoted(q, before = null) {
+  const want = flat(q.replace(/…$/, ""));
+  const all = [...body.querySelectorAll(".assist-you, .assist-result.bub")];
+  const list = before ? all.slice(0, all.indexOf(before))
+    : S.oldFrom ? all.filter((n) => S.oldFrom.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) : all;
+  return want ? list.reverse().find((n) => flat(saidIn(n)).includes(want)) : null;
+}
+// 这个气泡自己说的话，不算里面引用的那句
+export const saidIn = (n) => n.querySelector(".tx")?.textContent
+  ?? [...n.childNodes].filter((x) => !x.classList?.contains("assist-quote")).map((x) => x.textContent).join("");
+// far：刚从很早以前接上来的，直接到位，不一路滚过去
+export function jumpTo(src, far = false) {
+  if (!src?.isConnected) return;
+  src.scrollIntoView({ block: "center", behavior: far || calmMotion() ? "auto" : "smooth" });
+  // 滚到一半时上面又接上了更早的，滚动会断：接上以后（older.js）再对一次
+  S.jumping = src;
+  setTimeout(() => { if (S.jumping === src) S.jumping = null; }, JUMP_MS);
+  src.classList.remove("assist-flash");
+  void src.offsetWidth;  // 再点一次也重新闪
+  src.classList.add("assist-flash");
+  src.addEventListener("animationend", () => src.classList.remove("assist-flash"), { once: true });
 }
 function quoteEl(q) {
   const src = quoted(q);
@@ -75,23 +95,23 @@ function quoteEl(q) {
   const b = el(`<button type="button" class="assist-quote" data-ui="nav" title="跳到原消息"><b>${esc(who)}</b><span>${esc(q)}</span><i aria-hidden="true">⤒</i></button>`);
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!src.isConnected) return;
-    src.scrollIntoView({ block: "center", behavior: calmMotion() ? "auto" : "smooth" });
-    src.classList.remove("assist-flash");
-    void src.offsetWidth;  // 再点一次也重新闪
-    src.classList.add("assist-flash");
-    src.addEventListener("animationend", () => src.classList.remove("assist-flash"), { once: true });
+    jumpTo(src);
   });
   return b;
 }
 // stk：这句配的表情包。回答里单独一条 [表情包] 是放图的位置（模型看语境定：前、中、后），打字打到那里再放；
 // 没写位置就放在最后（stickerAfter）
+const AFTER_STICKER_MS = 1100;  // 甩完图，过一会儿才接着打下一句
+// 长结果已经全写好了，不让人等：不管多长，REVEAL_MS 左右一块块淡入完，停在第一行等人往下读。短的照旧一个字一个字打
+const REVEAL_MS = 2000, REVEAL_STEP = 220, LONG_RESULT = 300;
 export function note(text, cls = "", run = null, split = false, stk = null) {
   body.querySelector(".assist-empty")?.remove();
   // 干活的结果写了排版（小标题、列表、提示框、代码、表格）：整段一个气泡，照积木画，一块一块出来
   const rich = split === "all" && !cls && isRich(text);
   if (split === "all" && !cls && !rich) text = plainOf(text);  // 没排版的结果：零星的 **、# 去掉，不露符号
   const parts = rich ? [text] : split && !cls ? bubbles(text, split === "all" ? Infinity : BUBBLES) : [text];
+  const swift = split === "all" && !cls && (rich || [...text].length > LONG_RESULT);  // 整块整块地出
+  const pin = swift && !S.restoring ? pinTop() : null;
   const slotted = !!stk?.src && parts.includes(STICKER_MARK);
   const got = slotted && !S.restoring ? fetch(stk.src).then((r) => (r.ok ? r.blob() : null)).catch(() => null) : null;
   const asked = performance.now();
@@ -100,7 +120,7 @@ export function note(text, cls = "", run = null, split = false, stk = null) {
   const fill = (n) => {
     if (S.restoring) { n.replaceWith(stickerEl(stk.src, stk.alt, n.dataset.run)); return Promise.resolve(); }
     return Promise.race([got, new Promise((r) => setTimeout(() => r(null), STICKER_WAIT))]).then((blob) => {
-      if (blob && (S.spokeAt || 0) <= asked) n.replaceWith(stickerEl(URL.createObjectURL(blob), stk.alt, n.dataset.run));
+      if (blob && (S.spokeAt || 0) <= asked) n.replaceWith(stickerEl(URL.createObjectURL(blob), stk.alt, n.dataset.run, stk.src));
       else n.remove();
       body.scrollTop = body.scrollHeight;
     });
@@ -136,7 +156,11 @@ export function note(text, cls = "", run = null, split = false, stk = null) {
     else textOf(n).textContent = bodies[i];
   });
   const later = (over) => { if (stk && !slotted) stickerAfter(stk, run, over); return over; };  // 没写位置：放在最后
-  if (cls || S.restoring || calmMotion() || quiet() || [...text].length < 2) { all(); body.scrollTop = body.scrollHeight; return later(Promise.resolve()); }
+  if (cls || S.restoring || calmMotion() || quiet() || [...text].length < 2) {
+    all();
+    if (pin) pin.end(nodes[0]); else body.scrollTop = body.scrollHeight;
+    return later(Promise.resolve());
+  }
   let tick = 0, wait = 0, done = false, gap = false, keys = false, typed;
   const over = new Promise((r) => { typed = r; });  // 最后一条打完
   const gapOff = () => { if (gap) { gap = false; S.typeGap--; refreshHead(); } };
@@ -144,24 +168,33 @@ export function note(text, cls = "", run = null, split = false, stk = null) {
   const type = (i) => {
     gapOff();
     if (isSlot(i)) {  // 轮到放图的位置
-      fill(nodes[i]).then(() => { if (done) return; if (i + 1 < nodes.length) type(i + 1); else { done = true; typers.delete(finish); typed(); } });
+      fill(nodes[i]).then(() => { if (done) return; if (i + 1 < nodes.length) wait = setTimeout(type, AFTER_STICKER_MS, i + 1); else { done = true; typers.delete(finish); typed(); } });
       return;
     }
     const n = nodes[i], chars = [...bodies[i]];
     let shown = 0;
     n.hidden = false;
     keysOn(true);
-    if (rich) {  // 一块一块出来：每块停的时间看它有多少字（像打完这一块），不先露出半截标记
-      const left = pieces(n);
+    if (rich) {  // 一块一块出来，不先露出半截标记
+      const left = pieces(n), step = Math.min(REVEAL_STEP, REVEAL_MS / left.length);
       const next = () => {
         const b = left.shift();
-        if (!b) { keysOn(false); done = true; typers.delete(finish); typed(); return; }
-        const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+        if (!b) { keysOn(false); done = true; pin.end(nodes[0]); typers.delete(finish); typed(); return; }
         b.hidden = false;
-        if (keep) body.scrollTop = body.scrollHeight;
-        wait = setTimeout(next, left.length ? Math.min(1200, 120 + [...(left[0].textContent || "")].length * 12) : 0);
+        b.classList.add("ui-in");
+        pin.keep(nodes[0]);
+        wait = setTimeout(next, left.length ? step : 0);
       };
       next();
+      return;
+    }
+    if (swift) {  // 没排版的长结果：一条气泡一条气泡出来
+      textOf(n).textContent = bodies[i];
+      n.classList.add("ui-in");
+      keysOn(false);
+      pin.keep(nodes[0]);
+      if (i + 1 < nodes.length) wait = setTimeout(type, Math.min(REVEAL_STEP, REVEAL_MS / nodes.length), i + 1);
+      else { done = true; pin.end(nodes[0]); typers.delete(finish); typed(); }
       return;
     }
     tick = setInterval(() => {  // 25 毫秒一个字
@@ -183,7 +216,7 @@ export function note(text, cls = "", run = null, split = false, stk = null) {
     done = true; clearInterval(tick); clearTimeout(wait); gapOff(); keysOn(false);
     const keep = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     all();
-    if (keep) body.scrollTop = body.scrollHeight;
+    if (pin) pin.end(nodes[0]); else if (keep) body.scrollTop = body.scrollHeight;
     typers.delete(finish);
     typed();
   };
@@ -223,15 +256,17 @@ export function modelAsk(id) {
 // 图标直接从那个网站取（/favicon.ico，浏览器自己缓存），取不到换成按网站名配色的小圆点
 const siteIcon = (c) => `<img class="ct-fav" alt="" src="${esc(`${new URL(c.url).origin}/favicon.ico`)}" data-h="${hueOf(c.site)}" referrerpolicy="no-referrer">`;
 export function citeFold(cites, run, last) {
-  const box = el(`<div class="ct"><button type="button" data-ui="toggle" class="ct-fold">${cites.length} 个来源<span class="ct-arrow">›</span></button><div class="ct-list" hidden>${
+  const box = el(`<div class="ct"><button type="button" data-ui="toggle" class="ct-fold" aria-expanded="false">${cites.length} 个来源${icon("chevron")}</button><div class="ct-list" hidden>${
     cites.map((c) => `<a class="ct-item" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${siteIcon(c)}<span>${esc(c.title || c.site)}</span><small>${esc(c.site)}</small></a>`).join("")}</div></div>`);
   box.querySelectorAll("img.ct-fav").forEach((img) => img.addEventListener("error", () => {
     img.replaceWith(Object.assign(document.createElement("i"), { className: "ct-fav ct-dot", style: `--h:${img.dataset.h}` }));
   }, { once: true }));
   if (last?.isConnected && last.classList.contains("bub")) last.append(box); else place(box, run);
   const list = box.querySelector(".ct-list");
-  box.querySelector(".ct-fold").addEventListener("click", () => {
+  const fold = box.querySelector(".ct-fold");
+  fold.addEventListener("click", () => {
     list.hidden = !list.hidden;
     box.classList.toggle("open", !list.hidden);
+    fold.setAttribute("aria-expanded", String(!list.hidden));
   });
 }

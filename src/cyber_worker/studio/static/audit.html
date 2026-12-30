@@ -12,12 +12,13 @@
       document.documentElement.dataset.theme = dark ? "dark" : "light";
     } catch (e) { document.documentElement.dataset.theme = "dark"; }
   </script>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22 role=%22img%22 aria-label=%22cyber-worker%22%3E%3Ctext x=%2250%22 y=%2254%22 text-anchor=%22middle%22 dominant-baseline=%22central%22 font-size=%2286%22 font-family=%22'Segoe UI Emoji'%2C'Apple Color Emoji'%2C'Noto Color Emoji'%2Csans-serif%22%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="/static/logo-small.svg">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <script src="/static/assistant-look.js"></script>
   <header class="topbar">
-    <a class="logo" href="/persona" aria-label="赛博打工人 Studio"><span class="logo-mark" aria-hidden="true">🤖</span><span class="wordmark">赛博打工人</span><span class="brand-tag">Studio</span></a>
+    <a class="logo" href="/persona" aria-label="赛博打工人 Studio"><img class="logo-mark" src="/static/logo-small.svg" alt=""><span class="wordmark">赛博打工人</span><span class="brand-tag">Studio</span></a>
     <nav class="nav">
       <a href="/persona"><i data-icon="user"></i>人格</a>
       <a href="/apps"><i data-icon="layers"></i>应用</a>
@@ -33,7 +34,6 @@
 
   <main class="audit-layout">
     <section class="card">
-      <div class="stats" id="report"></div>
       <div class="filters" id="filters">
         <div class="filter-row">
           <div class="day-step dd" id="f-day">
@@ -43,22 +43,17 @@
             <button type="button" class="day-arrow next" id="day-next" data-ui="nav" aria-label="后一天" title="后一天"><i data-icon="chevron"></i></button>
             <div class="menu dd-pop day-cal" id="day-menu" role="dialog" aria-label="选日期" hidden></div>
           </div>
-          <div class="dd flow-dd" id="f-flow">
-            <button type="button" class="dd-trigger" id="flow-btn" data-ui="toggle" aria-haspopup="listbox" aria-expanded="false">
-              <span id="flow-label">全部流程</span><i data-icon="chevron"></i></button>
-            <div class="menu dd-pop" id="flow-menu" role="listbox" aria-label="流程" hidden></div>
-          </div>
-          <span class="grow"></span>
+          <label class="audit-search"><i data-icon="search"></i><input type="search" id="task-search" data-ui="input" placeholder="搜任务" aria-label="搜任务"></label>
           <span class="day-tools">
             <button class="icon-btn" id="btn-refresh" data-ui="nav" title="刷新"><i data-icon="refresh"></i></button>
-            <button class="icon-btn" id="btn-clear-day" data-command="audit.clear" data-confirm="确认清空" title="清空这一天（记录和截图一起删）" aria-label="清空这一天"><i data-icon="trash"></i></button>
+            <button class="icon-btn" id="btn-clear-day" data-command="audit.clear" data-confirm="确认清空" title="清空这一天（任务记录、工作流截图一起删）" aria-label="清空这一天"><i data-icon="trash"></i></button>
           </span>
         </div>
-        <div class="show-tabs" id="f-show" role="tablist" aria-label="显示哪些运行">
+        <div class="show-tabs" id="f-show" role="tablist" aria-label="显示哪些任务">
           <button type="button" role="tab" data-ui="nav" data-v="all" class="on">全部 <span class="n" data-n="all"></span></button>
-          <button type="button" role="tab" data-ui="nav" data-v="pending">待审 <span class="n warn" data-n="pending"></span></button>
-          <button type="button" role="tab" data-ui="nav" data-v="bad">失败 <span class="n bad" data-n="bad"></span></button>
-          <button type="button" role="tab" data-ui="nav" data-v="fix">要修 <span class="n" data-n="fix"></span></button>
+          <button type="button" role="tab" data-ui="nav" data-v="bad" hidden>失败 <span class="n bad" data-n="bad"></span></button>
+          <button type="button" role="tab" data-ui="nav" data-v="unmet" hidden>没办成 <span class="n warn" data-n="unmet"></span></button>
+          <button type="button" role="tab" data-ui="nav" data-v="stopped" hidden>停止 <span class="n" data-n="stopped"></span></button>
         </div>
       </div>
       <div class="scroller" id="list-scroll" style="flex:1">
@@ -66,8 +61,7 @@
         <div id="list-empty" class="empty" hidden>
           <div class="empty-ico"><i data-icon="audit" class="lg"></i></div>
           <h3>这一天还没有记录</h3>
-          <p>在流程设计页空跑或执行一次，每一步的截图都会出现在这里。</p>
-          <div class="actions"><a class="btn" href="/">去流程设计</a></div>
+          <p>让助手做一件事，或者跑一次工作流，都会记在这里。</p>
         </div>
       </div>
     </section>
@@ -88,6 +82,10 @@
   <script src="/static/settings-mobile.js"></script>
   <script src="/static/settings.js"></script>
   <script src="/static/assistant.js"></script>
+  <script src="/static/audit/workflow-run.js"></script>
+  <script src="/static/audit/tasks.js"></script>
+  <script src="/static/audit/redact-canvas.js"></script>
+  <script src="/static/audit/feedback.js"></script>
   <script src="/static/audit.js"></script>
 </body>
 </html>

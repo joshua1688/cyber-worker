@@ -1,5 +1,5 @@
 // 人格的说话风格：个性每一档怎么说、口头禅和追问轮着来、游戏里的俏皮话；发给后台当回话的口吻
-import { SCENE } from "./core.js";
+import { PHONE, SCENE } from "./core.js";
 import { body } from "./dom.js";
 import { follow } from "./follow.js";
 import { G } from "./goal.js";
@@ -25,7 +25,8 @@ export const personaLine = () => {
     "脾气暴躁，一点就着：没耐心、嫌啰嗦、爱催，说话冲、骂骂咧咧、吐槽用户，但该做的事照做",
     "一身反骨，像头倔驴：不服管、爱顶嘴抬杠、偏唱反调，从不按对方给的套路接话，回得出人意料；但该做的事最后照做"][tier - 1];
   const swear = tier >= 4 ? (drawTurn(SWEAR_KEY, tier === 4 ? SWEAR_IN : SWEAR_REBEL) ? "这次带粗口，骂狠一点" : "平常说话不带粗口，骂起人来照样爆粗口") : "";
-  const quirks = withQuirk() ? (p.quirks || []).slice(0, 2).map((q) => `口头禅「${q}」`) : [];
+  const pool = p.quirks || [];  // 设了几个就轮着给：总给同一两个，句句都是它
+  const quirks = pool.length && withQuirk() ? [`口头禅「${pool[Math.floor(Math.random() * pool.length)]}」`] : [];
   // 主动：越往上越爱找你说话。主动 / 黏人每 5 次回答里 2 / 3 次可以在答完以后顺口追问一句
   const reach = tierLine(p.reach ?? 5, ["很高冷，只回人家说的，不多搭话", "比较被动，很少主动搭话", "", "比较主动：会主动问、主动关心人", "很主动、很黏人：爱主动找话题、问候、关心人"]);
   const follow = drawTurn(FOLLOW_KEY, FOLLOW_IN[Math.ceil((p.reach ?? 5) / 2) - 1] || 0) ? "这次答完可以顺口追问一句，或者问要不要帮忙做点什么" : "";
@@ -124,4 +125,4 @@ export function gameSay(run, i, st) {
   if (gameSaid.size > 300) gameSaid.delete(gameSaid.keys().next().value);
   return text;
 }
-window.addEventListener("cw:persona", () => { if (!SCENE) sendReplyProfile(); });  // 助手改了人格：说话方式跟着换  // 人格设定改过（人格页改完换页、刷新）就送一次，自动拟回复照新的来
+window.addEventListener("cw:persona", () => { if (!SCENE && !PHONE) sendReplyProfile(); });  // 助手改了人格：说话方式跟着换  // 人格设定改过（人格页改完换页、刷新）就送一次，自动拟回复照新的来

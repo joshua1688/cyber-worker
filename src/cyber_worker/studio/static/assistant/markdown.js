@@ -1,6 +1,6 @@
 // 回答里的排版：模型写的 Markdown（CommonMark / GFM 常用的那一小部分）换成积木，用 blocks.js 画在气泡里。
 // 不认 HTML（照字显示），只认：# 小标题、单独一行的 **小标题**、1. / - 列表（条目下面的「> 原话」归这一条）、
-// > 引用、> [!WARNING] 提示框（GitHub 写法，也认中文「注意」「提示」）、``` 代码块、| 表格 |、行内 **加粗** `代码` [字](网址)。
+// > 引用、> [!WARNING] 提示框（GitHub 写法，也认中文「注意」「提示」）、``` 代码块、| 表格 |、行内 **加粗** `代码` [字](网址)、直接写出来的网址。
 import { note } from "./bubbles.js";
 import { esc } from "./core.js";
 
@@ -26,7 +26,7 @@ export function isRich(text) {
   const lines = String(text || "").split("\n");
   return lines.some((l, i) => HEADING.test(l) || BOLD_LINE.test(l) || FENCE.test(l) || ALERT.test(l)
     || (l.includes("|") && TABLE_SEP.test(lines[i + 1] || "")))
-    || lines.filter((l) => LIST.test(l)).length >= 2;
+    || lines.filter((l) => LIST.test(l)).length >= 2 || HAS_URL.test(text || "");  // 有网址：画成能点的链接
 }
 
 // 一条列表：「**名字**：说明」拆成名字 + 说明
@@ -116,13 +116,40 @@ export function parse(text) {
   return out;
 }
 
-// 行内：先转义，再认 `代码`、**加粗**、[字](网址)；代码里的星号不当加粗
+// [字](网址)，或直接写出来的网址（GFM autolink）：到空格、中文、引号、尖括号为止，末尾的标点和没配对的右括号不算
+const URL_CHARS = String.raw`(?:(?!&(?:lt|gt|quot|#39);|\*\*)[^\s<>"'${"`"}\u0000\u2000-\u206f\u3000-\u9fff\uff00-\uffef])`;
+// 没写 https:// 的网址（linkify 的 fuzzy link）：www. 开头，或结尾是常见的顶级域；文件名（main.py）不算。点开时补上 https://
+const BARE = String.raw`(?:www\.(?:[a-z0-9-]+\.)+[a-z]{2,}|(?:[a-z0-9-]+\.)+(?:com|cn|net|org|edu|gov))(?![a-z0-9-]|\.[a-z0-9])(?:[:/?#]${URL_CHARS}*)?`;
+const LINK = new RegExp(String.raw`\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/${URL_CHARS}+|${BARE}`, "gi");
+const HAS_URL = new RegExp(String.raw`https?:\/\/[a-z0-9]|(?:^|[^A-Za-z0-9_@./-])${BARE}`);
+const INSIDE = /[a-z0-9_@./-]/i;  // 前面紧挨着这些：是邮箱、文件路径的一部分
+const SHOWN = 40;  // 直接写出来的网址最多显示几个字
+const anchor = (url, text) => `<a href="${url}" title="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+
+// 给人看的网址：去掉 https://、www. 和末尾的斜杠，编码还原成字（点开的、复制的还是完整的）
+export function shownUrl(url) {
+  const name = String(url || "").replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "");
+  try { return decodeURIComponent(name); } catch { return name; }  // 编码写坏了：照原样显示
+}
+
+function autolink(raw, keep) {
+  let url = raw.replace(/(?:[.,;:!?*_~]|&amp;)+$/, "");
+  while (url.endsWith(")") && url.split(")").length > url.split("(").length) url = url.slice(0, -1);
+  const rest = raw.slice(url.length);
+  const to = /^https?:/i.test(url) ? url : `https://${url}`;
+  const chars = [...shownUrl(url.replace(/&amp;/g, "&"))];
+  return keep(anchor(to, esc(chars.length > SHOWN ? `${chars.slice(0, SHOWN).join("")}…` : chars.join("")))) + rest;
+}
+
+// 行内：先转义，再认 `代码`、链接、**加粗**；代码里的星号、网址不当排版
 export function inline(s) {
-  const codes = [];
-  let h = esc(s ?? "").replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
-  h = h.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  return h.replace(/\u0000(\d+)\u0000/g, (_, k) => `<code>${esc(codes[+k])}</code>`);
+  const kept = [];
+  const keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
+  const h = esc(s ?? "").replace(/`([^`\n]+)`/g, (_, c) => keep(`<code>${c}</code>`))
+    .replace(LINK, (raw, text, url, at, all) => (url ? anchor(url, /^https?:\/\/\S+$/i.test(text) ? esc(shownUrl(text.replace(/&amp;/g, "&"))) : text)
+      : !/^https?:/i.test(raw) && (INSIDE.test(all[at - 1] || "") || /\.[A-Z]+$/.test(raw)) ? raw : autolink(raw, keep)))
+    .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+  return h.replace(/\u0000(\d+)\u0000/g, (_, k) => kept[+k]);
 }
 
 // 发到别处、复制成纯文字时：标记去掉，提示框写成「注意：…」

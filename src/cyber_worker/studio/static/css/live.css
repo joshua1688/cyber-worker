@@ -5,6 +5,17 @@
 .live-head.dragging { cursor: grabbing; }
 .live-head .icon-btn { width: 26px; height: 26px; }
 .live-head .tools { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.live-voice { margin: 0 -2px 0 -4px; color: var(--text-3); }
+/* 挨着标题：不要底色，移上去只是图标变亮 */
+.live-head .live-voice, .live-head .live-voice:hover:not(:disabled) { background: none; }
+.live-head .live-voice:hover:not(:disabled) { color: var(--text); }
+.live-head .live-voice.on, .live-head .live-voice.on:hover:not(:disabled) { color: var(--accent); }
+.live-head .live-voice.on:hover:not(:disabled) { filter: brightness(1.25); }
+/* 正在念：两道声波从里往外依次亮起。没在念就停着 */
+.live-voice.speaking svg > path:nth-child(2) { animation: voice-wave 1.1s ease-in-out infinite; }
+.live-voice.speaking svg > path:nth-child(3) { animation: voice-wave 1.1s ease-in-out .22s infinite; }
+@keyframes voice-wave { 0%, 70%, 100% { opacity: .15; } 25%, 45% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .live-voice.speaking svg path { animation: none !important; } }
 .live-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
 .live-seg button { width: 26px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
 .live-seg button:hover { color: var(--text); }
@@ -49,12 +60,13 @@
 .go-start { margin-top: 12px; height: 38px; justify-content: center; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .go-pop { animation: none; } }
 .stream-dd { width: 240px; }
+.stream-dd .dd-pop { right: 0; min-width: 0; }  /* 和按钮一样宽 */
 .dd-trigger .plat-logo { flex: none; }
 /* 平台图标在下拉里也是固定 22px 的方块（不吃 .dd-item > span 的弹性布局），文字才对得齐 */
 .dd-item > .plat-logo, .dd-trigger > .plat-logo { display: grid; flex: none; width: 22px; height: 22px; overflow: hidden; gap: 0; }
 .dd-item > .plat-logo .icon, .dd-trigger > .plat-logo .icon { width: 14px; height: 14px; color: var(--text-2); }
 .stream-dd .dd-pop, .go-pop .dd-pop { max-height: 300px; overflow: auto; }
-.dd-pop.up { top: auto; bottom: calc(100% + 6px); }
+.menu.up { top: auto; bottom: calc(100% + 6px); }
 .set-label small a { color: var(--accent); text-decoration: none; }
 .set-label small a:hover { text-decoration: underline; }
 .stream-in { width: 240px; }
@@ -95,7 +107,7 @@ body.live-full { overflow: hidden; }
 .lv-over { position: absolute; z-index: 1; overflow: hidden; pointer-events: none; }
 .lv-over[hidden], .lv-over .ga[hidden], .lv-wm[hidden] { display: none; }
 .lv-wm { position: absolute; pointer-events: none; }
-.lv-stage { position: absolute; left: 0; top: 0; width: 1920px; transform-origin: 0 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+.lv-stage { position: absolute; left: 0; top: 0; width: 1920px; transform-origin: 0 0; font-family: "CW Ellipsis", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
 /* 画面标注：关键句涂荧光（拿不到一段字的位置就整块绿框），虚线连到旁边空地上的便签；留一会儿就淡出 */
 .lv-mark { position: absolute; inset: 0; animation: lv-in .35s ease-out; transition: opacity .4s; }
 .lv-mark.out { opacity: 0; }
@@ -107,3 +119,4 @@ body.live-full { overflow: hidden; }
   font: 13px sans-serif; color: #fff; white-space: pre; background: rgba(24, 24, 27, .88); border: 1px solid rgba(255, 255, 255, .24);
   transform: translate(-50%, -50%); pointer-events: none; opacity: 0; transition: opacity .3s; }
 .you-key.on { opacity: 1; transition: opacity .1s; }
+.live-screen.on-shot { cursor: pointer; }  /* 角上的长图：点一下看整张 */

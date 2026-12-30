@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>流程设计 · 赛博打工人</title>
+  <title>工作流设计 · 赛博打工人</title>
   <script>
     // 首帧前确定主题（默认深色），避免闪一下
     try {
@@ -12,12 +12,13 @@
       document.documentElement.dataset.theme = dark ? "dark" : "light";
     } catch (e) { document.documentElement.dataset.theme = "dark"; }
   </script>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22 role=%22img%22 aria-label=%22cyber-worker%22%3E%3Ctext x=%2250%22 y=%2254%22 text-anchor=%22middle%22 dominant-baseline=%22central%22 font-size=%2286%22 font-family=%22'Segoe UI Emoji'%2C'Apple Color Emoji'%2C'Noto Color Emoji'%2Csans-serif%22%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="/static/logo-small.svg">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <script src="/static/assistant-look.js"></script>
   <header class="topbar">
-    <a class="logo" href="/persona" aria-label="赛博打工人 Studio"><span class="logo-mark" aria-hidden="true">🤖</span><span class="wordmark">赛博打工人</span><span class="brand-tag">Studio</span></a>
+    <a class="logo" href="/persona" aria-label="赛博打工人 Studio"><img class="logo-mark" src="/static/logo-small.svg" alt=""><span class="wordmark">赛博打工人</span><span class="brand-tag">Studio</span></a>
     <nav class="nav">
       <a href="/persona"><i data-icon="user"></i>人格</a>
       <a href="/apps" class="active"><i data-icon="layers"></i>应用</a>
@@ -34,24 +35,24 @@
   </header>
 
   <div class="subbar">
-    <div class="flow-picker" id="flow-picker">
+    <div class="workflow-picker" id="workflow-picker">
       <a class="mp-back" id="mp-back" href="/apps" title="回到这个应用的首页" aria-label="回到这个应用的首页"><i data-icon="chevron"></i></a>
       <div class="mp" id="mp">
-        <button class="mp-trigger" data-ui="toggle" id="mp-trigger" aria-haspopup="listbox" aria-expanded="false" title="切换流程（Ctrl / ⌘ + K）">
+        <button class="mp-trigger" data-ui="toggle" id="mp-trigger" aria-haspopup="listbox" aria-expanded="false" title="切换工作流（Ctrl / ⌘ + K）">
           <span class="mp-avatar" id="mp-avatar"></span>
-          <span class="mp-text"><b id="mp-name">还没有流程</b><small id="mp-sub"></small></span>
+          <span class="mp-text"><b id="mp-name">还没有工作流</b><small id="mp-sub"></small></span>
           <span id="mp-badge"></span>
           <i data-icon="chevron" class="mp-chev"></i>
         </button>
         <div class="mp-pop" id="mp-pop" hidden>
           <div class="mp-search">
             <i data-icon="search"></i>
-            <input id="mp-q" placeholder="搜索流程…" autocomplete="off" aria-label="搜索流程">
+            <input id="mp-q" placeholder="搜索工作流…" autocomplete="off" aria-label="搜索工作流">
             <kbd>Esc</kbd>
           </div>
-          <div class="mp-list" id="mp-list" role="listbox" aria-label="流程"></div>
+          <div class="mp-list" id="mp-list" role="listbox" aria-label="工作流"></div>
           <div class="mp-foot">
-            <button type="button" data-ui="nav" id="mp-new"><i data-icon="plus"></i><span>新建流程</span></button>
+            <button type="button" data-ui="nav" id="mp-new"><i data-icon="plus"></i><span>新建工作流</span></button>
             <button type="button" data-ui="input" id="mp-import" title="选择 .cwpack 文件；也可以直接把文件拖进页面"><i data-icon="upload"></i><span>导入应用包</span></button>
           </div>
           <input type="file" id="pack-file" accept=".cwpack" hidden>
@@ -145,7 +146,7 @@
         <span class="muted frame-note" id="frame-note"></span>
         <span class="coord" id="coord"></span>
         <div class="split" id="capture-group">
-          <button class="btn sm" id="btn-capture" data-command="editor.capture" title="截一张窗口现在的样子（把目标窗口调到流程的尺寸再截）"><i data-icon="camera"></i>截图</button>
+          <button class="btn sm" id="btn-capture" data-command="editor.capture" title="截一张窗口现在的样子（把目标窗口调到工作流的尺寸再截）"><i data-icon="camera"></i>截图</button>
           <button class="btn sm" data-ui="toggle" id="btn-capture-menu" aria-label="截图选项"><i data-icon="chevron"></i></button>
           <div class="menu cap-menu" id="capture-menu" hidden>
             <button type="button" class="menu-row" id="cap-now" data-command="editor.capture">
@@ -184,12 +185,12 @@
     <section class="card panel" id="panel">
       <div class="tabs" role="tablist">
         <button data-ui="nav" data-tab="step" id="tab-step" class="on"><i data-icon="sliders"></i>步骤</button>
-        <button data-ui="nav" data-tab="flow" id="tab-flow"><i data-icon="page"></i>流程设置</button>
+        <button data-ui="nav" data-tab="workflow" id="tab-workflow"><i data-icon="page"></i>工作流设置</button>
         <button data-ui="nav" data-tab="run" id="tab-run"><i data-icon="play"></i>运行</button>
       </div>
       <div class="scroller" style="flex:1">
         <div class="tab-body" id="pane-step"></div>
-        <div class="tab-body" id="pane-flow" hidden></div>
+        <div class="tab-body" id="pane-workflow" hidden></div>
         <div class="tab-body" id="pane-run" hidden>
           <div class="auto-panel" id="auto-box" hidden></div>
           <div class="fields" id="run-vars"></div>
@@ -213,7 +214,7 @@
   <dialog id="new-dialog">
     <form method="dialog" id="new-form">
       <div class="dialog-head">
-        <h3>新建流程</h3>
+        <h3>新建工作流</h3>
         <p>告诉我要操作哪个窗口，其余的都会自动识别。</p>
       </div>
       <div class="dialog-body">
@@ -230,7 +231,7 @@
         <details class="advanced" id="nf-advanced">
           <summary>自定义名称、尺寸…</summary>
           <div class="fields">
-            <label for="nf-name">流程名</label>
+            <label for="nf-name">工作流名</label>
             <input type="text" class="input" id="nf-name" placeholder="自动：用窗口标题">
             <label for="nf-platform">应用</label>
             <input type="text" class="input" id="nf-platform" placeholder="自动">
@@ -283,16 +284,18 @@
   <script src="/static/editor/frames.js"></script>
   <script src="/static/editor/anchors.js"></script>
   <script src="/static/editor/step-list.js"></script>
+  <script src="/static/editor/pick-box.js"></script>
   <script src="/static/editor/step-pane.js"></script>
   <script src="/static/editor/key-capture.js"></script>
   <script src="/static/editor/monitor.js"></script>
-  <script src="/static/editor/flow-pane.js"></script>
+  <script src="/static/editor/workflow-pane.js"></script>
   <script src="/static/editor/run.js"></script>
   <script src="/static/editor/record.js"></script>
-  <script src="/static/editor/new-flow.js"></script>
+  <script src="/static/editor/new-workflow.js"></script>
   <script src="/static/editor/picker.js"></script>
   <script src="/static/editor/menus.js"></script>
   <script src="/static/editor/render.js"></script>
+  <script src="/static/editor/commands.js"></script>
   <script src="/static/editor/events.js"></script>
   <script src="/static/editor/boot.js"></script>
 </body>

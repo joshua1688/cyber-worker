@@ -1,14 +1,14 @@
-// 流程编辑页：改步骤：加、换、删、挪、复制、选中，撤销重做
+// 工作流编辑页：改步骤：加、换、删、挪、复制、选中，撤销重做
 "use strict";
 
 // ---------------- 编辑 ----------------
 
 function mutate(fn) {
-  if (!S.flow) return;
-  S.undo.push(JSON.stringify(S.flow));
+  if (!S.workflow) return;
+  S.undo.push(JSON.stringify(S.workflow));
   if (S.undo.length > 200) S.undo.shift();
   S.redo = [];
-  fn(S.flow);
+  fn(S.workflow);
   S.dirty = true;
   render();
   scheduleSave();
@@ -16,22 +16,22 @@ function mutate(fn) {
 
 function undo() {
   if (!S.undo.length) return;
-  S.redo.push(JSON.stringify(S.flow));
-  S.flow = JSON.parse(S.undo.pop());
+  S.redo.push(JSON.stringify(S.workflow));
+  S.workflow = JSON.parse(S.undo.pop());
   afterHistory();
 }
 
 function redo() {
   if (!S.redo.length) return;
-  S.undo.push(JSON.stringify(S.flow));
-  S.flow = JSON.parse(S.redo.pop());
+  S.undo.push(JSON.stringify(S.workflow));
+  S.workflow = JSON.parse(S.redo.pop());
   afterHistory();
 }
 
 function afterHistory() {
   S.dirty = true;
   S.checked.clear();
-  if (S.selected >= S.flow.steps.length) S.selected = S.flow.steps.length - 1;
+  if (S.selected >= S.workflow.steps.length) S.selected = S.workflow.steps.length - 1;
   render();
   scheduleSave();
 }
@@ -48,14 +48,14 @@ function lastPage(steps, before) {
 
 // 新步骤放在画布上正显示的那个窗口、那张画面上（在哪张图上点的「添加」，就加在哪张图上），
 // 默认位置是这个窗口的中心；前后挨着的不是延迟就各垫一个 1 秒延迟（加的本身就是延迟时不垫）
-function addStep(kind, at = S.flow?.steps.length ?? 0, place = {}) {
-  if (!S.flow) return toast("先新建或选择一个流程", true);
-  const shot = S.frame === "reference" && stepShot() ? S.flow.steps[S.selected].shot : undefined;
+function addStep(kind, at = S.workflow?.steps.length ?? 0, place = {}) {
+  if (!S.workflow) return toast("先新建或选择一个工作流", true);
+  const shot = S.frame === "reference" && stepShot() ? S.workflow.steps[S.selected].shot : undefined;
   const base = stepBase(kind, at, S.win || null);
   const ctrl = kind in CTRL;
   if (shot && kind !== "wait" && kind !== "wait_page" && !ctrl) base.shot = shot;
   // 新步骤前后各看一眼：挨着的不是延迟就垫 1 秒（在前面添加时，后面紧挨着的就是原来那一步）。控制步骤不用垫
-  const steps = S.flow.steps;
+  const steps = S.workflow.steps;
   const padBefore = !ctrl && kind !== "wait" && at > 0 && steps[at - 1]?.action !== "wait" && !isCtrl(steps[at - 1])
     && !!steps[at - 1].other === !!place.other;
   const padAfter = !ctrl && kind !== "wait" && at < steps.length && steps[at]?.action !== "wait" && !isCtrl(steps[at])
@@ -70,19 +70,19 @@ function addStep(kind, at = S.flow?.steps.length ?? 0, place = {}) {
 
 // 「在后面添加」：判断、展开的重复后面是放进里面；其他的和这一步同级，放在它整块后面
 function addAfter(kind, i) {
-  const s = S.flow.steps[i];
+  const s = S.workflow.steps[i];
   if (isBox(s) && s.open !== false) return addStep(kind, i + 1, { inside: s.id });
-  addStep(kind, blockEnd(S.flow.steps, i) + 1, s.inside ? { inside: s.inside, ...(s.other ? { other: true } : {}) } : {});
+  addStep(kind, blockEnd(S.workflow.steps, i) + 1, s.inside ? { inside: s.inside, ...(s.other ? { other: true } : {}) } : {});
 }
 function addBefore(kind, i) {
-  const s = S.flow.steps[i];
+  const s = S.workflow.steps[i];
   addStep(kind, i, s.inside ? { inside: s.inside, ...(s.other ? { other: true } : {}) } : {});
 }
 
 // 某种步骤的默认值：位置在窗口 win 的中心；「等待页面」的窗口取它要等的页面所在的窗口，延迟不带窗口
 function stepBase(kind, at, win) {
   if (kind in CTRL) return JSON.parse(JSON.stringify(CTRL_BASE[kind]));
-  const { width, height } = (win && S.flow.windows?.[win]) || S.flow.window;
+  const { width, height } = (win && S.workflow.windows?.[win]) || S.workflow.window;
   const base = {
     wait: { action: "wait", seconds: 1 },
     key: { action: "key", combo: "enter" },
@@ -91,8 +91,8 @@ function stepBase(kind, at, win) {
     hover: { action: "hover", x: Math.round(width / 2), y: Math.round(height / 2), seconds: 1, delay_after: 0 },
     drag: { action: "drag", x: Math.round(width / 2 - 80), y: Math.round(height / 2),
       x2: Math.round(width / 2 + 80), y2: Math.round(height / 2), duration: 0.5 },
-    type: { action: "type", text: "", expected_page: lastPage(S.flow.steps, at - 1) },
-    wait_page: { action: "wait_page", page: lastPage(S.flow.steps, at - 1) || Object.keys(S.detail?.pages || {})[0] || "",
+    type: { action: "type", text: "", expected_page: lastPage(S.workflow.steps, at - 1) },
+    wait_page: { action: "wait_page", page: lastPage(S.workflow.steps, at - 1) || Object.keys(S.detail?.pages || {})[0] || "",
       timeout: 10 },
     // 读取：默认框住窗口中间一大块，加好后提示在画面上重新框
     read: { action: "read", x: Math.round(width * 0.1), y: Math.round(height * 0.1),
@@ -107,7 +107,7 @@ function stepBase(kind, at, win) {
 // 位置、所在页面、「发送」标记新类型用得上就沿用（点击换成按键，「发送」还在；换成延迟就都不要了）
 const POSITIONED = new Set(["click", "scroll", "hover", "drag"]);
 function changeStep(i, kind) {
-  const old = S.flow.steps[i];
+  const old = S.workflow.steps[i];
   const base = stepBase(kind, i, old.win || null);
   if (kind !== "wait" && kind !== "wait_page") {
     if (old.shot) base.shot = old.shot;
@@ -121,16 +121,16 @@ function changeStep(i, kind) {
   if (old.note) base.note = old.note;
   mutate((sc) => (sc.steps[i] = { id: old.id, ...base }));
   select(i);
-  toast(`${actionNo(S.flow.steps, i) ? `第 ${actionNo(S.flow.steps, i)} 步` : "这一行"}换成了「${TYPE[kind].name}」，可以撤销`);
+  toast(`${actionNo(S.workflow.steps, i) ? `第 ${actionNo(S.workflow.steps, i)} 步` : "这一行"}换成了「${TYPE[kind].name}」，可以撤销`);
 }
 
 function deleteSteps() {
   const idx = S.checked.size ? [...S.checked] : S.selected >= 0 ? [S.selected] : [];
   if (!idx.length) return;
   const drop = new Set(idx);
-  for (const i of idx) for (let k = i; k <= blockEnd(S.flow.steps, i); k++) drop.add(k);  // 判断、重复连同里面的步骤
+  for (const i of idx) for (let k = i; k <= blockEnd(S.workflow.steps, i); k++) drop.add(k);  // 判断、重复连同里面的步骤
   // 延迟不算步（和「4 步 · 6.3 秒」一样）：勾上的延迟跟着删，提示里只数步骤；只删了延迟才说延迟
-  const steps = [...drop].filter((i) => S.flow.steps[i].action !== "wait").length;
+  const steps = [...drop].filter((i) => S.workflow.steps[i].action !== "wait").length;
   mutate((sc) => (sc.steps = sc.steps.filter((_, i) => !drop.has(i))));
   S.checked.clear();
   S.selected = -1;
@@ -139,7 +139,7 @@ function deleteSteps() {
 }
 
 function moveStep(from, to) {
-  const all = S.flow.steps;
+  const all = S.workflow.steps;
   const end = blockEnd(all, from);
   if (to >= from && to <= end) return;  // 不能拖进自己里面
   const down = to > end;
@@ -164,8 +164,8 @@ function select(i) {
   if (i !== S.selected) ctlClose();
   S.selected = i;
   if (i >= 0) S.tab = "step";
-  const step = S.flow?.steps[i];
-  if (step) for (const p of parentsOf(S.flow.steps, step)) p.open = true;  // 收起的重复里的步骤：选中时展开给人看
+  const step = S.workflow?.steps[i];
+  if (step) for (const p of parentsOf(S.workflow.steps, step)) p.open = true;  // 收起的重复里的步骤：选中时展开给人看
   // 画面跟着切到这一步所在的窗口；等待页面切到那个页面锚点所在的窗口；延迟不操作窗口，不切
   if (step?.action === "wait_page") setWin(pageWindow(step.page, step.win), false);
   else if (step && step.action !== "wait" && !isCtrl(step)) setWin(step.win, false);
@@ -176,10 +176,9 @@ function select(i) {
 }
 Commands.on("editor.undo", () => { undo(); return ""; });
 Commands.on("editor.redo", () => { redo(); return ""; });
-Commands.on("editor.delete_steps", () => { deleteSteps(); return ""; });
 function duplicateStep(i) {
-  const end = blockEnd(S.flow.steps, i);
-  const copies = JSON.parse(JSON.stringify(S.flow.steps.slice(i, end + 1)));
+  const end = blockEnd(S.workflow.steps, i);
+  const copies = JSON.parse(JSON.stringify(S.workflow.steps.slice(i, end + 1)));
   mutate((sc) => {
     const ids = {};
     const made = [];

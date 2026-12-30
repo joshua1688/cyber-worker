@@ -1,11 +1,10 @@
-// 流程编辑页：右边「步骤」标签页：这一步的参数怎么画、改了怎么提交
+// 工作流编辑页：右边「步骤」标签页：这一步的参数怎么画、改了怎么提交
 "use strict";
 
 function pageOptions(current) {
   const names = Object.keys(S.detail?.pages || {});
   if (current && !names.includes(current)) names.push(current);
-  return `<option value="">不校验</option>` + names.map((n) =>
-    `<option ${n === current ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
+  return [["", "不校验"], ...names.map((n) => [n, n])];
 }
 
 // 说明收进 ⓘ（鼠标停上去看），不占地方
@@ -15,8 +14,7 @@ function field(label, html, help) {
 }
 
 function buttonSelect(button) {
-  return `<select class="input" data-ui="input" data-f="button">${[["left", "左键"], ["right", "右键"], ["middle", "中键"]]
-    .map(([v, t]) => `<option value="${v}" ${button === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+  return pickBox("button", [["left", "左键"], ["right", "右键"], ["middle", "中键"]], button, "按键");
 }
 
 function modChips(mods = []) {
@@ -34,7 +32,7 @@ function toggle(name, checked, text) {
 
 function renderStepPane() {
   const pane = $("#pane-step");
-  const s = S.flow?.steps[S.selected];
+  const s = S.workflow?.steps[S.selected];
   if (!s) {
     pane.innerHTML = `<div class="empty" style="padding:16px">
       <div class="empty-ico">${icon("sliders", "lg")}</div>
@@ -47,7 +45,7 @@ function renderStepPane() {
   if (isCtrl(s)) {
     syncCond(s);
     const c = ctrlFields(s);
-    pane.innerHTML = `<div class="section-title"><span class="type-ico sm ${s.action}">${icon(t.icon)}</span>第 ${actionNo(S.flow.steps, S.selected)} 步 · ${t.name}</div>
+    pane.innerHTML = `<div class="section-title"><span class="type-ico sm ${s.action}">${icon(t.icon)}</span>第 ${actionNo(S.workflow.steps, S.selected)} 步 · ${t.name}</div>
       ${probs.map(problemHtml).join("")}${c.html}
       ${c.more.length ? `<details class="more" ${S.moreOpen ? "open" : ""}><summary>${icon("chevron")}更多：${c.more.map((m) => m[0]).join("、")}</summary>
         <div class="fields">${c.more.map((m) => field(...m)).join("")}</div></details>` : ""}`;
@@ -79,7 +77,7 @@ function renderStepPane() {
       + field("用时", `${num("duration", s.duration, 0.1)}<span class="muted">秒</span>`);
     more.push(["按键", buttonSelect(s.button)], ["同时按住", modChips(s.modifiers)]);
   } else if (s.action === "type") {
-    const vars = S.flow.variables.length ? S.flow.variables : ["评论内容"];
+    const vars = S.workflow.variables.length ? S.workflow.variables : ["评论内容"];
     body += field("内容", `<textarea class="input" data-f="text" rows="3" placeholder="直接写要输入的文字，或点下面插入变量">${escapeHtml(s.text)}</textarea>`)
       + `<div class="var-chips">${vars.map((v) =>
         `<button type="button" data-ui="input" data-insert-var="${escapeHtml(v)}" title="插入变量：每次执行时再填内容">+ {${escapeHtml(v)}}</button>`).join("")}</div>`
@@ -108,20 +106,18 @@ function renderStepPane() {
   } else if (s.action === "wait_page") {
     const names = Object.keys(S.detail?.pages || {});
     if (s.page && !names.includes(s.page)) names.push(s.page);
-    body += field("页面", `<select class="input" data-ui="input" data-f="page">${names.length ? names.map((n) =>
-        `<option ${n === s.page ? "selected" : ""}>${escapeHtml(n)}</option>`).join("") : `<option value="">还没有页面</option>`}</select>`,
+    body += field("页面", pickBox("page", names.length ? names.map((n) => [n, n]) : [["", "还没有页面"]], s.page, "页面"),
         names.length ? "等到这个页面的锚点对上了才往下走" : "先在画面上「框选锚点」建一个页面")
       + field("最多等", `${num("timeout", s.timeout, 1)}<span class="muted">秒，超时就中止</span>`,
         "比固定延迟靠谱：电脑卡的时候多等一会儿，页面出来了马上继续");
   }
-  const wins = Object.keys(S.flow.windows || {});
+  const wins = Object.keys(S.workflow.windows || {});
   if (wins.length && s.action !== "wait") {  // 延迟不操作窗口
-    body += field("窗口", `<select class="input" data-ui="input" data-f="win">${[null, ...wins].map((k) =>
-      `<option value="${k || ""}" ${(s.win || null) === k ? "selected" : ""}>${escapeHtml(windowLabel(k))}</option>`).join("")}</select>`,
+    body += field("窗口", pickBox("win", [null, ...wins].map((k) => [k || "", windowLabel(k)]), s.win || "", "窗口"),
       "执行时会先切到这个窗口；上一步才打开的窗口会等它出现");
   }
   if (s.action !== "wait" && s.action !== "wait_page") {
-    const page = [`<select class="input" data-ui="input" data-f="expected_page">${pageOptions(s.expected_page)}</select>`,
+    const page = [pickBox("expected_page", pageOptions(s.expected_page), s.expected_page || "", "所在页面"),
       NEEDS_PAGE(s) ? "输入和发送必须指定：执行前核对锚点，对不上就中止" : "可选：指定后执行前会核对"];
     // 输入、发送必须核对页面，放在外面；其他步骤可选，收进「更多」
     if (NEEDS_PAGE(s) || s.expected_page) body += field("所在页面", ...page);
@@ -132,7 +128,7 @@ function renderStepPane() {
   }
   pane.innerHTML = `
     <div class="section-title"><span class="type-ico sm ${s.action}">${icon(t.icon)}</span>${
-      actionNo(S.flow.steps, S.selected) ? `第 ${actionNo(S.flow.steps, S.selected)} 步 · ` : ""}${t.name}</div>
+      actionNo(S.workflow.steps, S.selected) ? `第 ${actionNo(S.workflow.steps, S.selected)} 步 · ` : ""}${t.name}</div>
     ${probs.map(problemHtml).join("")}
     ${focusNote(s, S.selected)}
     <div class="fields">${body}</div>
@@ -141,16 +137,17 @@ function renderStepPane() {
       <summary>${icon("chevron")}更多：${more.map((m) => m[0]).join("、")}</summary>
       <div class="fields">${more.map((m) => field(...m)).join("")}</div>
     </details>` : ""}`;
+  restorePickBox();
   if (s.action === "read" && S.tab === "step") maybeMonitorTour();
 }
 
 // 输入、按键打进哪里（画布上也标在那里）
 function focusNote(s, i) {
   if (s.action !== "type" && s.action !== "key") return "";
-  const k = focusClick(S.flow.steps, i);
+  const k = focusClick(S.workflow.steps, i);
   const what = s.action === "type" ? "打进" : "发到";
   return `<p class="focus-note">${icon("pointer")}${k >= 0
-    ? `${what}第 ${actionNo(S.flow.steps, k)} 步点中的地方（画面上圈出来了）`
+    ? `${what}第 ${actionNo(S.workflow.steps, k)} 步点中的地方（画面上圈出来了）`
     : `${what}当前有焦点的地方：前面没有点击`}</p>`;
 }
 
@@ -183,7 +180,7 @@ $("#pane-step").addEventListener("change", (e) => {
     }
     // 等待页面换了页面：窗口跟着换成新页面锚点所在的窗口
     if (name === "page" && step.action === "wait_page") step.win = pageWindow(v, step.win);
-    // 文本里用到的变量自动声明，不用再去「流程设置」里填
+    // 文本里用到的变量自动声明，不用再去「工作流设置」里填
     if (name === "text") {
       step.typed_with_ime = false; // 用户亲手改过了，不再是输入法的按键
       for (const x of varsIn(v)) if (!sc.variables.includes(x)) sc.variables.push(x);
@@ -240,9 +237,9 @@ $("#pane-step").addEventListener("click", (e) => {
   const loc = e.target.closest('[data-seg="locate"] button');
   if (loc && !loc.disabled) {
     const v = loc.dataset.v;
-    if (v === "text" && locateMode(S.flow.steps[S.selected]) === "text") return;
+    if (v === "text" && locateMode(S.workflow.steps[S.selected]) === "text") return;
     if (v === "text") useText();
-    else if (v === "image" && !S.flow.steps[S.selected].target) setAnchorMode(true, "target");
+    else if (v === "image" && !S.workflow.steps[S.selected].target) setAnchorMode(true, "target");
     else mutate((sc) => {
       const st = sc.steps[S.selected];
       delete st.locate;  // 按图 / 固定坐标照旧看 use_target；要找的字留着，切回来不用重新选
@@ -270,7 +267,7 @@ $("#pane-step").addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("[data-read-try]")) {
-    ensureSaved().then((ok) => ok && tryRead());  // 试读用存好的流程（画面按步骤取）
+    ensureSaved().then((ok) => ok && tryRead());  // 试读用存好的工作流（画面按步骤取）
     return;
   }
   if (e.target.closest("[data-text-region]")) {

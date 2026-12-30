@@ -1,4 +1,4 @@
-/* 流程编辑页：中间的画面、右边的参数面板、问题提示、步骤右键菜单、变量和按键框 */
+/* 工作流编辑页：中间的画面、右边的参数面板、问题提示、步骤右键菜单、变量和按键框 */
 
 .stage-card .card-head > .seg { flex: none; }
 .stage-card .canvas-wrap { flex: 1; min-height: 0; align-items: center; padding: 16px; background: var(--canvas-bg); border-bottom: none; }
@@ -75,6 +75,8 @@
 
 .fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 14px; align-items: center; }
 .fields > label { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.fields .pick-box { flex: 0 1 220px; min-width: 0; }
+.pick-box .dd-pop { right: 0; min-width: 0; }  /* 和按钮一样宽 */
 .fields .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .help { grid-column: 2; margin-top: -6px; font-size: 12px; color: var(--text-3); }
 /* 参数说明收进 ⓘ：鼠标停上去看 */
@@ -91,7 +93,7 @@ details.more > summary .icon { width: 14px; height: 14px; transform: rotate(-90d
 details.more[open] > summary .icon { transform: none; }
 details.more > summary:hover { color: var(--text); }
 details.more > .fields { margin-top: 10px; }
-/* 流程设置最下面：删除这个流程 */
+/* 工作流设置最下面：删除这个工作流 */
 .danger-zone {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-top: 24px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius);

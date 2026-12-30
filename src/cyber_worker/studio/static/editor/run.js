@@ -1,4 +1,4 @@
-// 流程编辑页：执行和空跑：变量、按钮区的等待倒计时、运行日志、急停
+// 工作流编辑页：执行和空跑：变量、按钮区的等待倒计时、运行日志、急停
 "use strict";
 
 function renderStatus() {
@@ -87,7 +87,7 @@ const fmtSec = (s) => (Number.isInteger(s) ? String(s) : s.toFixed(1));
 
 function renderVars() {
   const box = $("#run-vars");
-  const vars = S.flow?.variables || [];
+  const vars = S.workflow?.variables || [];
   const saved = savedVars();
   box.innerHTML = vars.map((v) => field(`{${escapeHtml(v)}}`,
     `<input type="text" class="input" data-var="${escapeHtml(v)}" value="${escapeHtml(saved[v] || "")}" style="flex:1">`)).join("");
@@ -97,7 +97,7 @@ function renderVars() {
 function savedVars() {
   try {
     return JSON.parse(localStorage.getItem(`cw.vars.${S.id}`)
-      || localStorage.getItem(`cw.vars.${S.id.replace("/flows/", "/templates/")}`) || "{}");
+      || ["flows", "templates"].map((d) => localStorage.getItem(`cw.vars.${S.id.replace("/workflows/", `/${d}/`)}`)).find(Boolean) || "{}");
   } catch { return {}; }
 }
 
@@ -109,9 +109,9 @@ $("#run-vars").addEventListener("change", (e) => {
 });
 
 // 录制、空跑、执行：按钮、快捷键、助手说的都走命令（docs/commands.md）
-const needFlow = () => { if (!S.flow) throw new Error("编辑器里还没打开流程"); };
-Commands.on("editor.dry_run", async () => { needFlow(); await run(true); return ""; });
-Commands.on("editor.run", async () => { needFlow(); await run(false); return ""; });
+const needWorkflow = () => { if (!S.workflow) throw new Error("编辑器里还没打开工作流"); };
+Commands.on("editor.dry_run", async () => { needWorkflow(); await run(true); return ""; });
+Commands.on("editor.run", async () => { needWorkflow(); await run(false); return ""; });
 
 let runStarting = false; // 写回、排队这一小段时间里再按一次（快捷键连按两下）不重复跑
 async function run(dryRun) {
@@ -121,12 +121,12 @@ async function run(dryRun) {
     if (!(await ensureSaved())) return;
     const variables = {};
     $$("[data-var]").forEach((el) => (variables[el.dataset.var] = el.value));
-    const missing = S.flow.variables.filter((v) => !variables[v]);
+    const missing = S.workflow.variables.filter((v) => !variables[v]);
     if (missing.length) {
       setTab("run");
       return toast(`先在右边「运行」里填变量：${missing.join("、")}`, true);
     }
-    await attempt(() => api("POST", `/api/flows/${S.id}/run`, { dry_run: dryRun, variables }));
+    await attempt(() => api("POST", `/api/workflows/${S.id}/run`, { dry_run: dryRun, variables }));
   } finally {
     runStarting = false;
   }
@@ -143,11 +143,11 @@ Commands.on("run.panic", async ({ cancel } = {}) => {
 $("#run-log").addEventListener("click", (e) => {
   const li = e.target.closest("li[data-url]");
   if (!li) return;
-  S.shot = { url: li.dataset.url, win: S.flow.steps.find((s) => s.id === li.dataset.step)?.win || null };
+  S.shot = { url: li.dataset.url, win: S.workflow.steps.find((s) => s.id === li.dataset.step)?.win || null };
   S.win = S.shot.win;
   S.frame = "shot";
   showFrame();
-  const i = S.flow.steps.findIndex((s) => s.id === li.dataset.step);
+  const i = S.workflow.steps.findIndex((s) => s.id === li.dataset.step);
   if (i >= 0) {
     S.selected = i;
     renderSteps();

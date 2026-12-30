@@ -1,10 +1,10 @@
-// 吃经验：做成一件事，做完那一行先冒出「+N 修为」（动画放完就淡掉，平时不占地方），经验珠从那儿飞到助手头像，头像一口吃掉，外圈金色进度环涨一截，
-// 头上飘「+N 修为」；窗口关着就飞到右下角的头像。涨满了头顶跳 LEVEL UP，接着放全屏突破（growth.js 等动画放完再放）
+// 吃经验：做成一件事，这件事「做完」那一行先冒出「+N 修为」（动画放完就淡掉，平时不占地方），经验珠从那儿飞到助手头像，头像一口吃掉，外圈金色进度环先亮出要涨的一截、再慢慢填实，
+// 头上飘「+N 修为」；那一行不在眼前就从头像旁边冒出来；窗口关着就飞到右下角的头像。涨满了头顶跳 LEVEL UP，接着放全屏突破（growth.js 等填满再放）
 import { S } from "./core.js";
-import { assist, fab } from "./dom.js";
+import { assist, body, fab } from "./dom.js";
 import { sync } from "./window.js";
 
-const FLY_MS = 700, RING_MS = 500, HOLD_MS = 500;
+const FLY_MS = 700, HOLD_MS = 500;
 const MIN_GAIN = 3;  // 环上至少涨这么多（百分比），不然一件小事只涨一两度，看不出来；动画完环就淡掉，顶栏是真实数值
 
 const add = (cls, html = "") => {
@@ -20,11 +20,17 @@ const centre = (el) => {
 };
 const shown = (el) => el && el.getClientRects().length && el.getBoundingClientRect().height > 0;
 
-// 做完那一行（最后一个 ✓）后面临时放「+N 修为」，第一次用这个程序做成的标「首次」
-function chipOn(points, first) {
-  const rows = [...assist.querySelectorAll(".assist-toggle")].filter((r) => shown(r) && r.querySelector(".tick"));
+const inView = (el) => {  // 在聊天里看得见，没被滚出去
+  const r = el.getBoundingClientRect(), box = body.getBoundingClientRect(), y = r.top + r.height / 2;
+  return y > box.top && y < box.bottom;
+};
+
+// 这件事「做完」那一行后面临时放「+N 修为」，第一次用这个程序做成的标「首次」
+function chipOn(points, first, run) {
+  if (!run) return null;
+  const rows = [...body.querySelectorAll(`[data-run="${CSS.escape(run)}"] .assist-toggle`)].filter((r) => shown(r) && r.querySelector(".tick"));
   const row = rows.at(-1);
-  if (!row) return null;
+  if (!row || !inView(row)) return null;
   const chip = document.createElement("span");
   chip.className = "xp-chip";
   chip.innerHTML = `+${points} 修为${first ? "<em>首次</em>" : ""}`;
@@ -36,12 +42,14 @@ function chipOn(points, first) {
 }
 const chipOff = (chip) => chip && (chip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).onfinish = () => chip.remove());
 
-// 从哪飞、飞到哪：窗口开着 = 做完那一行的「+N 修为」→ 窗口头上的头像；关着 = 头像左上方冒出来 → 右下角头像
-function ends(points, first) {
+// 从哪飞、飞到哪：窗口开着 = 这件事做完那一行的「+N 修为」（看不见就从头像右下方冒出来）→ 窗口头上的头像；关着 = 头像左上方冒出来 → 右下角头像
+function ends(points, first, run) {
   if (S.open && shown(assist)) {
     const me = assist.querySelector(".assist-me");
-    const chip = me && chipOn(points, first);
-    if (chip) return [centre(chip), me, chip];
+    if (shown(me)) {
+      const chip = chipOn(points, first, run), [x, y] = centre(me);
+      return [chip ? centre(chip) : [x + 110, y + 100], me, chip];
+    }
   }
   const face = fab.querySelector(".assist-face") || fab;
   if (!shown(face)) return null;
@@ -60,21 +68,22 @@ function fly(from, to, done) {
   orb.animate(frames, { duration: FLY_MS, easing: "cubic-bezier(.45,0,.75,1)" }).onfinish = () => { orb.remove(); done(); };
 }
 
-function ring(target, from, to, up) {
-  const [x, y, w] = centre(target), size = w + 18;
-  const r = add("xp-ring");
-  Object.assign(r.style, { left: `${x - size / 2}px`, top: `${y - size / 2}px`, width: `${size}px`, height: `${size}px` });
+// 头像外圈：先亮出这次要涨的一段，再照时间表（Growth.releasePill 给的）慢慢填实；线头是圆的
+function ring(target, from, to, up, fill, done) {
+  const [x, y, w] = centre(target), size = w + 18, r = size / 2 - 2.5;
   const a = from.levelPct, b = up ? 100 : Math.min(100, Math.max(to.levelPct, a + MIN_GAIN));
-  r.style.setProperty("--p", `${a}%`);
-  r.style.setProperty("--q", `${a}%`);
-  Growth.releasePill();  // 环一涨，顶栏和人格主页的修为条同时跟着涨（同样的时长）
-  const began = performance.now();
-  const step = (now) => {
-    const t = Math.min(1, (now - began) / RING_MS), q = a + (b - a) * (1 - (1 - t) ** 3);
-    r.style.setProperty("--q", `${q}%`);
-    if (t < 1) requestAnimationFrame(step);
-    else setTimeout(() => {
-      r.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400 }).onfinish = () => r.remove();
+  const arc = (cls, pct) => `<circle class="${cls}" cx="${size / 2}" cy="${size / 2}" r="${r}" pathLength="100" stroke-dasharray="${pct} 200"/>`;
+  const n = add("xp-ring", `<svg width="${size}" height="${size}">${arc("track", 100)}${arc("ghost", b)}${arc("now", a)}</svg>`);
+  Object.assign(n.style, { left: `${x - size / 2}px`, top: `${y - size / 2}px` });
+  n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150 });
+  const now = n.querySelector(".now"), began = performance.now();
+  const step = (at) => {
+    const t = at - began;
+    now.setAttribute("stroke-dasharray", `${a + (b - a) * Growth.fillAt(t, fill)} 200`);
+    if (t < fill.wait + fill.ms) { requestAnimationFrame(step); return; }
+    done();
+    setTimeout(() => {
+      n.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400 }).onfinish = () => n.remove();
     }, HOLD_MS);
   };
   requestAnimationFrame(step);
@@ -83,25 +92,29 @@ function ring(target, from, to, up) {
 function float(target, html, cls = "xp-plus", lift = 0) {
   const [x, y, w] = centre(target);
   const n = add(cls, html);
-  n.style.left = `${x}px`;
-  n.style.top = `${y - w / 2 - 6 - lift}px`;
+  const half = n.offsetWidth / 2 + 12;  // 右下角的头像上面放不下整行字：往里挪，不被屏幕边切掉
+  n.style.left = `${Math.max(half, Math.min(innerWidth - half, x))}px`;
+  const talk = document.querySelector(".greet-bubble")?.getBoundingClientRect();  // 头像正说着话：飘在气泡上面
+  n.style.top = `${Math.min(y - w / 2 - 6 - lift, talk?.height ? talk.top + 4 : Infinity)}px`;
   n.animate([{ transform: "translate(-50%, -100%)", opacity: 0 }, { transform: "translate(-50%, -130%)", opacity: 1, offset: 0.2 },
     { transform: "translate(-50%, -190%)", opacity: 1, offset: 0.75 }, { transform: "translate(-50%, -220%)", opacity: 0 }],
   { duration: 1100, easing: "ease-out" }).onfinish = () => n.remove();
 }
 
 window.addEventListener("cw:xp", (e) => {
-  const { points, first, from, to } = e.detail;
-  const got = points && ends(points, first);
+  const { points, first, run, from, to } = e.detail;
+  const got = points && ends(points, first, run);
   if (!got) { Growth.releasePill(); return; }
   const [start, target, chip] = got;
-  setTimeout(() => chipOff(chip), FLY_MS + RING_MS + HOLD_MS + 400);  // 头上的字飘完，这一行也收回去
   const up = to.i > from.i;
   setTimeout(() => fly(start, centre(target), () => {
     target.animate([{ transform: "scale(1)" }, { transform: "scale(1.22)" }, { transform: "scale(1)" }], { duration: 320, easing: "ease-out" });
-    ring(target, from, to, up);
-    sync();  // 头上的境界字跟着变
-    float(target, `+${points} 修为`);
-    if (up) setTimeout(() => float(target, `LEVEL UP<small>${from.name} → ${to.name}</small>`, "xp-up", 40), 250);
+    const onStage = document.querySelector(".pn-stage");  // 人格主页：「+N 修为」飘在角色头上（persona/gain.js），这里就不再飘一次
+    ring(target, from, to, up, Growth.releasePill(), () => {
+      sync();  // 头上的境界字跟着变
+      chipOff(chip);
+      if (up) float(target, `LEVEL UP<small>${from.name} → ${to.name}</small>`, "xp-up", 40);
+    });
+    if (!onStage) float(target, `+${points} 修为`);
   }), chip ? 250 : 0);  // 先让「+N 修为」冒出来看一眼，珠子再飞
 });

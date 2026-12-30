@@ -1,4 +1,4 @@
-// 流程编辑页：问题检查（和服务端规则一致）和问题上的一键修
+// 工作流编辑页：问题检查（和服务端规则一致）和问题上的一键修
 "use strict";
 
 // ---------------- 问题检查（与服务端 problems() 规则一致） ----------------
@@ -10,12 +10,12 @@ const PAGE_FIXES = [["自动选一个", "auto-page"], ["我自己框", "frame-an
 
 function localProblems() {
   const out = {};
-  if (!S.flow) return out;
+  if (!S.workflow) return out;
   const pages = new Set(Object.keys(S.detail?.pages || {}));
   const seen = new Set();
-  for (const s of S.flow.steps) {
+  for (const s of S.workflow.steps) {
     const add = (text, hint = "", fixes = []) => (out[s.id] ||= []).push({ text, hint, fixes });
-    if (isCtrl(s)) ctrlProblems(s, S.flow.steps, S.flow.steps.indexOf(s)).forEach((p) => add(...p));
+    if (isCtrl(s)) ctrlProblems(s, S.workflow.steps, S.workflow.steps.indexOf(s)).forEach((p) => add(...p));
     if (seen.has(s.id)) add("步骤编号重复", "保存一下就会重新编号");
     seen.add(s.id);
     const otherWin = (p) => add(`页面「${p}」是在别的窗口里框的`,
@@ -42,7 +42,7 @@ function localProblems() {
     if (offTarget(s)) add(...OFF_TARGET);
     if (s.action === "type") {
       for (const v of varsIn(s.text)) {
-        if (!S.flow.variables.includes(v)) {
+        if (!S.workflow.variables.includes(v)) {
           add(`{${v}} 还不是变量`, `现在会原样打出「{${v}}」这几个字。设为变量后，每次执行前填上这次要打的内容。`,
             [["设为变量", `declare-var:${v}`]]);
         }
@@ -64,22 +64,22 @@ function problemHtml(p) {
 // 问题上的修复按钮
 async function fixProblem(act, btn) {
   const i = S.selected;
-  const s = S.flow?.steps[i];
+  const s = S.workflow?.steps[i];
   if (!s) return;
   if (act === "auto-page") {
     if (!(await ensureSaved())) return;
     btn.disabled = true;
     btn.textContent = "正在选…";
-    const d = await attempt(() => api("POST", `/api/flows/${S.id}/auto-page`, { step_id: s.id }));
+    const d = await attempt(() => api("POST", `/api/workflows/${S.id}/auto-page`, { step_id: s.id }));
     if (!d) return render();
-    S.undo.push(JSON.stringify(S.flow));
+    S.undo.push(JSON.stringify(S.workflow));
     S.redo = [];
     applyDetail(d);
     S.selected = i;
     S.frame = "reference";  // 看录制画面：新框的锚点就在上面
     await showFrame();
     render();
-    const nos = d.auto_page.steps.map((id) => actionNo(S.flow.steps, S.flow.steps.findIndex((x) => x.id === id)));
+    const nos = d.auto_page.steps.map((id) => actionNo(S.workflow.steps, S.workflow.steps.findIndex((x) => x.id === id)));
     toast(`${d.auto_page.reused ? "沿用" : "自动选好了"}页面「${d.auto_page.page}」，第 ${nos.join("、")} 步执行前会先核对它（画面上的框就是锚点）`);
   } else if (act === "frame-anchor") {
     setWin(s.win, false);
@@ -89,7 +89,7 @@ async function fixProblem(act, btn) {
     $("#anchor-page").value = nextPageName();
     toast("在画面上拖一个框，框住一块不会变的地方（比如窗口顶部的名字、标题），再点确定", "info");
   } else if (act === "pick-page") {
-    $("#pane-step [data-f=page]")?.focus();
+    focusPickBox("page");
   } else if (act === "edit-text") {
     $("#pane-step [data-f=text]")?.select();
   } else if (act === "text-ok") {

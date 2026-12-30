@@ -1,14 +1,16 @@
 // 它整理出来给你看的：文件、挑视频、找到的片段、拼图 / 列表 / 表格
-import { blocksHtml, viewerPics } from "./blocks.js";
+import { lineOf, noteOpen, wasOpen } from "./resume.js";
+import { blocksHtml, hugs, viewerPics } from "./blocks.js";
 import { cardHtml } from "./chain.js";
 import { active, el, esc, HIT_ROWS, S } from "./core.js";
 import { body, head } from "./dom.js";
 import { follow } from "./follow.js";
 import { answersOf } from "./history.js";
 import { mine } from "./talk.js";
-import { briefUrl, clockOf } from "./video-cards.js";
+import { briefUrl, clockOf, LOADED } from "./video-cards.js";
 import { playAt, viewImages } from "./viewer.js";
 import { fresh } from "./voice.js";
+import { shownUrl } from "./markdown.js";
 
 // ---------------- 下载的文件（浏览器下的文件 + 助手下的视频，一行一个） ----------------
 // 在下的那一行整行就是进度条（灰底 = 全部，淡绿 = 已经下好的）；下好了：打开、在文件夹中显示；没下成：红字原因 + 再试一次
@@ -78,7 +80,7 @@ export function filesCard(c) {
     e.preventDefault();
     const r = rows.find((x) => x.id === b.closest("[data-id]")?.dataset.id);
     try {
-      if (b.dataset.f === "videos") location.href = "/videos?tab=dl";  // 下的视频在「下载的视频」标签
+      if (b.dataset.f === "videos") S.playHere ? S.playHere({}) : location.href = "/videos?tab=dl";  // 下的视频在「下载的视频」标签
       else if (b.dataset.f === "folder") await post("/api/files/folder");
       else if (b.dataset.f === "open" && r?.play) playAt(r.play, 0);
     } catch (err) {
@@ -91,6 +93,11 @@ export function filesCard(c) {
     const r = rows.find((x) => x.id === e.target.closest("[data-id]")?.dataset.id);
     if (r) { Object.assign(r, e.detail.data); draw(); follow(); }
   });
+  n.moved = (ev) => {
+    const hit = rows.filter((r) => r.play === ev.from);
+    for (const r of hit) Object.assign(r, { play: ev.to, name: ev.name });
+    if (hit.length) draw();
+  };
   n.update = (fresh) => {  // 任务还在做：后台给的是最新的
     const mine = new Map(rows.map((r) => [r.id, r]));
     rows = fileRows(fresh).map((r) => ({ ...(mine.get(r.id) || {}), ...r }));
@@ -127,13 +134,13 @@ export function pickCard(c, done) {
 // 在视频里找到的片段：每处一张分镜图（序号、时间角标同网格图）+ 时间段 + 画面里发生了什么 + 这段说的话；点图打开查看器
 export function momentsCard(c) {
   const n = el(`<div class="assist-result va"></div>`);
-  const tile = (h, k) => `<button type="button" class="va-pic" data-ui="view" data-hit="${k}" title="${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>`;
+  const tile = (h, k) => `<button type="button" class="va-pic load" data-ui="view" data-hit="${k}" title="${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}"><img ${LOADED} src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>`;
   // 找到的多（数几次、都找出来）：像网格图那样一格一格全排出来，点一格看那个镜头；少的照旧一处一行
   const many = c.hits.length > HIT_ROWS;
   n.innerHTML = `<div class="va-h">找到的片段<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span><span class="va-num">· ${c.total != null && c.total > c.hits.length ? `${c.hits.length} / 共 ${c.total} 处` : `${c.hits.length} 处`}</span></small></div>
     ${many ? `<div class="va-hits">${c.hits.filter((h) => h.image).map((h) => tile(h, c.hits.indexOf(h))).join("")}</div>` : ""}
     ${(many ? [] : c.hits).map((h, k) => `<div class="va-hit">
-      ${h.image ? `<button type="button" class="va-pic" data-ui="view" data-hit="${k}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : ""}
+      ${h.image ? `<button type="button" class="va-pic load" data-ui="view" data-hit="${k}"><img ${LOADED} src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : ""}
       <div class="va-hit-t"><b>${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}</b>${h.what ? ` ${esc(h.what)}` : ""}</div>
       ${h.said ? `<div class="va-hit-said">「${esc(h.said)}」</div>` : ""}</div>`).join("")}`;
   n.addEventListener("click", (e) => {
@@ -148,10 +155,10 @@ export function momentsCard(c) {
 // 把找到的东西给你看（模型用 show 挑的方式）：拼图按出场分段 / 列表左图右字（没图就只有文字）/ 表格 / 一两张大图。
 // 图都是分析过的视频里的镜头：点一张打开大图查看器，前后翻得到
 export function showCard(c) {
-  const n = el(`<div class="assist-result va sh sh-${esc(c.view)}"></div>`);
+  const n = el(`<div class="assist-result va sh sh-${esc(c.view)}${c.view === "blocks" && hugs(c) ? " hug" : ""}"></div>`);
   // 缺画面（这一集没有、这一行没图）放空图，和真图一样大小
   const none = (label) => `<span class="va-pic no-pic">${emptyPic(label)}</span>`;
-  const pic = (h, cls = "va-pic") => h?.image ? `<button type="button" class="${cls}" data-ui="view" data-n="${esc(h.n)}" data-set="${esc(h.set ?? "")}"><img src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : "";
+  const pic = (h, cls = "va-pic") => h?.image ? `<button type="button" class="${cls} load" data-ui="view" data-n="${esc(h.n)}" data-set="${esc(h.set ?? "")}"><img ${LOADED} src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : "";
   const count = (c.groups || []).reduce((k, g) => k + g.items.length, 0);  // 几个视频放在一张卡片里：title 是「N 个视频」
   const head = c.title ? `<div class="va-h">${esc(c.heading || "找到的片段")}<small><span class="va-name" title="${esc(c.title)}">${esc(c.title)}</span>${count ? `<span class="va-num">· ${count} 处</span>` : ""}</small></div>`
     : c.heading ? `<div class="va-h">${esc(c.heading)}</div>` : "";
@@ -162,7 +169,7 @@ export function showCard(c) {
   } else if (c.view === "list") {
     const imgs = (c.rows || []).some((r) => r.image || r.cover);
     // 下载的视频：整行都能点（悬停整行变浅、封面上出播放键），点哪里都在视频页的播放器里放；行里的网址照旧自己打开
-    const cover = (r) => r.cover ? `<span class="va-pic sh-play"><img src="/api/videos/thumb/${r.cover.split("/").map(encodeURIComponent).join("/")}" alt="" loading="lazy">${
+    const cover = (r) => r.cover ? `<span class="va-pic sh-play load"><img ${LOADED} src="/api/videos/thumb/${r.cover.split("/").map(encodeURIComponent).join("/")}" alt="" loading="lazy">${
       r.length ? `<span class="va-tm">${esc(r.length)}</span>` : ""}<span class="sh-play-ic">${icon("play")}</span></span>` : "";
     const row = (tag, cls, r) => `<${tag} class="${cls}${r.cover ? " sh-hit" : ""}"${r.cover ? ` data-ui="nav" role="button" tabindex="0" data-play-video="${esc(r.cover)}" aria-label="播放 ${esc(r.title || r.text || "")}"` : ""}>`;
     // 视频时长：有封面就标在图右下角（同视频页），没图才跟在名字后面
@@ -170,7 +177,7 @@ export function showCard(c) {
     // 上面标题、下面说明；镜头图右下角已经标了开始时间，时间只是那个时就不再写一遍
     const tm = (r) => r.time && !(r.image && r.time.trim() === clockOf(r.start || 0)) ? r.time : "";
     // 带网址的一行：标题是字，下面一行小字是网址本身，只有它能点（新标签页打开）；没有标题就只放这行网址
-    const url = (r) => r.url ? `<a class="sh-url" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>` : "";
+    const url = (r) => r.url ? `<a class="sh-url" href="${esc(r.url)}" target="_blank" title="${esc(r.url)}" rel="noopener noreferrer">${esc(shownUrl(r.url))}</a>` : "";
     const words = (r) => `${r.title ? `<b class="sh-tt">${esc(r.title)}</b>` : ""}${url(r)}${tm(r) ? `<b>${esc(tm(r))}</b>` : ""}${r.text || len(r) ? `<p>${esc(r.text || "")}${len(r)}</p>` : ""}${r.small ? `<small>${esc(r.small)}</small>` : ""}`;
     // 怎么排是模型挑的（layout）：大图卡片 / 表格 / 一行一条（没写就一行一条）
     const rs = c.rows || [];
@@ -210,10 +217,11 @@ export function showCard(c) {
   return n;
 }
 export function cardOf(card, data) {
-  const run = { id: data.id, card, tail: card, data, open: false, secAt: performance.now(), answered: answersOf(data).length };
+  const run = { id: data.id, card, tail: card, data, open: wasOpen(data.id), line: lineOf(data.id), secAt: performance.now(), answered: answersOf(data).length };
   card.addEventListener("click", (e) => {  // 每张卡片管自己的展开，回看旧任务也行
     if (!e.target.closest("[data-toggle]")) return;
     run.open = !run.open;
+    noteOpen(run.id, run.open);
     card.innerHTML = cardHtml(run);
   });
   card.innerHTML = cardHtml(run);
@@ -221,6 +229,7 @@ export function cardOf(card, data) {
 }
 // 放一个下载的视频：在视频页就地打开播放器，别的页跳过去打开（助手窗开着跟过去）
 function playVideo(id) {
+  if (S.playHere) return S.playHere({ id });
   if (location.pathname === "/videos") dispatchEvent(new CustomEvent("cw:play-video", { detail: { id } }));
   else location.href = `/videos?tab=dl&open=${encodeURIComponent(id)}`;
 }

@@ -1,4 +1,4 @@
-// 流程编辑页：快捷键、服务端推来的事件、断线重连后对一次、离开页面
+// 工作流编辑页：快捷键、服务端推来的事件、断线重连后对一次、离开页面
 "use strict";
 
 // 快捷键
@@ -8,7 +8,7 @@ document.addEventListener("keydown", (e) => {
     closeStepMenus();
     return;
   }
-  // 「＋」「录制 ▾」「截图 ▾」下拉开着：Esc 先关它（和右键菜单、流程选择器一样），不去动选中的步骤
+  // 「＋」「录制 ▾」「截图 ▾」下拉开着：Esc 先关它（和右键菜单、工作流选择器一样），不去动选中的步骤
   const drops = ["#add-menu", "#record-menu", "#capture-menu"].filter((m) => !$(m).hidden);
   if (e.key === "Escape" && drops.length) {
     drops.forEach((m) => { $(m).hidden = true; });
@@ -19,7 +19,7 @@ document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "s") {
     e.preventDefault();
-    if (S.flow) ensureSaved().then((ok) => ok && toast("已保存"));
+    if (S.workflow) ensureSaved().then((ok) => ok && toast("已保存"));
     return;
   }
   if (mod && e.key === "Enter") {
@@ -34,8 +34,8 @@ document.addEventListener("keydown", (e) => {
   else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
   else if (mod && e.key.toLowerCase() === "d" && S.selected >= 0) { e.preventDefault(); duplicateStep(S.selected); }
   else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSteps(); }
-  else if (e.key === "ArrowDown" && S.flow) { e.preventDefault(); select(Math.min(S.selected + 1, S.flow.steps.length - 1)); }
-  else if (e.key === "ArrowUp" && S.flow) { e.preventDefault(); select(Math.max(S.selected - 1, 0)); }
+  else if (e.key === "ArrowDown" && S.workflow) { e.preventDefault(); select(Math.min(S.selected + 1, S.workflow.steps.length - 1)); }
+  else if (e.key === "ArrowUp" && S.workflow) { e.preventDefault(); select(Math.max(S.selected - 1, 0)); }
   else if (e.key === "Escape") { if (S.anchorMode) setAnchorMode(false); else if (!cancelPickText()) select(-1); }
 });
 
@@ -62,7 +62,7 @@ connectEvents((ev) => {
     S.stopping = !!ev.stopping;  // 按了快捷键停止：在保存录到的步骤
     if (started) {
       S.recSteps = [];
-      if (ev.flow_id === S.id) toast(recStartHint(), "info");
+      if (ev.workflow_id === S.id) toast(recStartHint(), "info");
     }
     render();
   } else if (ev.type === "record_done") {
@@ -73,18 +73,18 @@ connectEvents((ev) => {
     applyHotkeys(ev.items);
   } else if (ev.type === "settings") {
     Settings.applyRemote(ev);
-  } else if (ev.type === "monitor_run" && ofThisFlow(ev.key)) {
+  } else if (ev.type === "monitor_run" && ofThisWorkflow(ev.key)) {
     loadAuto();
-  } else if (ev.type === "monitor_state" && ofThisFlow(ev.key) && S.auto) {
+  } else if (ev.type === "monitor_state" && ofThisWorkflow(ev.key) && S.auto) {
     const t = ev.key.split("#")[1] || "";
     if (ev.state) S.auto.states = { ...S.auto.states, [t]: ev.state };
     else delete S.auto.states?.[t];
     renderAuto();
-  } else if (ev.type === "run_wait" && ev.flow_id === S.id) {
+  } else if (ev.type === "run_wait" && ev.workflow_id === S.id) {
     if (S.running === "waiting") onRunWait(ev);
-  } else if (ev.type === "dry_run_request" && ev.page === PAGE_ID && ev.flow_id === S.id) {
+  } else if (ev.type === "dry_run_request" && ev.page === PAGE_ID && ev.workflow_id === S.id) {
     run(true); // 按了空跑快捷键、这里有没保存的修改：和点「空跑」一样，先写回再跑
-  } else if (ev.type === "run_state" && ev.flow_id === S.id) {
+  } else if (ev.type === "run_state" && ev.workflow_id === S.id) {
     if (ev.state === "queued") {
       S.running = "waiting";
       S.idleSec = ev.idle_sec ?? 2;
@@ -109,9 +109,9 @@ connectEvents((ev) => {
       pickUpLearnedLooks();
     }
     render();
-  } else if (ev.type === "run_entry" && ev.flow_id === S.id) {
+  } else if (ev.type === "run_entry" && ev.workflow_id === S.id) {
     const en = ev.entry;
-    // 你动了鼠标或键盘被打断：记成「中止」，但流程没毛病，和急停一样显示成灰色的「已停下」
+    // 你动了鼠标或键盘被打断：记成「中止」，但工作流没毛病，和急停一样显示成灰色的「已停下」
     const st = userStop(en) ? "stop" : en.status;
     S.runMarks[en.step_id] = st;
     if (en.status === "failed" || en.status === "aborted") S.runBad = en;
@@ -132,14 +132,14 @@ connectEvents((ev) => {
 Build.canReload = () => !S.dirty && !S.undo.length && !S.redo.length && !S.recording && !S.running && !S.anchorMode;
 Build.beforeReload = () => ensureSaved();
 
-// 执行时可能自动记住了按钮的新样子（写进了流程文件的 target.alt）：页面上的流程跟着更新，
+// 执行时可能自动记住了按钮的新样子（写进了工作流文件的 target.alt）：页面上的工作流跟着更新，
 // 不然下次自动保存会用页面上的旧内容把它盖掉。有没保存的修改就只把 alt 合进来，修改照样留着
 async function pickUpLearnedLooks() {
   const id = S.id;
-  const d = await api("GET", `/api/flows/${id}/detail`).catch(() => null);
+  const d = await api("GET", `/api/workflows/${id}/detail`).catch(() => null);
   if (!d || id !== S.id) return;
-  const fresh = new Map(d.flow.steps.map((s) => [s.id, s.target]));
-  const changed = S.flow.steps.filter((s) => {
+  const fresh = new Map(d.workflow.steps.map((s) => [s.id, s.target]));
+  const changed = S.workflow.steps.filter((s) => {
     const t = fresh.get(s.id);
     return s.target && t && t.image === s.target.image && t.alt !== s.target.alt;
   });
@@ -147,7 +147,7 @@ async function pickUpLearnedLooks() {
   if (!S.dirty) {
     const keep = S.selected;
     applyDetail(d);
-    S.selected = keep < S.flow.steps.length ? keep : -1;
+    S.selected = keep < S.workflow.steps.length ? keep : -1;
     render();
   } else {
     changed.forEach((s) => (s.target.alt = fresh.get(s.id).alt));
@@ -155,11 +155,11 @@ async function pickUpLearnedLooks() {
   }
 }
 
-// 连上（包括 studio 重启后自动重连）：断线期间的事件都丢了，跟服务端对一次，屏幕上的流程以文件为准
+// 连上（包括 studio 重启后自动重连）：断线期间的事件都丢了，跟服务端对一次，屏幕上的工作流以文件为准
 async function onReconnect() {
   await syncStatus();
   if (!S.id || S.dirty || S.recording) return;  // 有没保存的修改就不覆盖
-  const d = await api("GET", `/api/flows/${S.id}/detail`).catch(() => null);
+  const d = await api("GET", `/api/workflows/${S.id}/detail`).catch(() => null);
   if (d && !S.dirty) applyDetail(d);
 }
 

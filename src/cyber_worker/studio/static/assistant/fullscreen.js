@@ -2,16 +2,15 @@
 import { watchCover } from "./bubbles.js";
 import { cap, renderCap } from "./caption.js";
 import { start, syncSend } from "./composer.js";
-import { COVER, S, SCENE } from "./core.js";
+import { COVER, PHONE, S, SCENE } from "./core.js";
 import { body, canvas, fsBar, fsInput, fsSend, input } from "./dom.js";
 import { keepOpen, saveView, sync } from "./window.js";
-import { stopBody } from "./workers.js";
 
 // ---------- 全屏 ----------
 export const fsAva = fsBar.querySelector(".fs-ava");
 export const DRAFT_KEY = "cw.cover.draft";
 export async function goFull() {
-  if (!COVER && /Mac/.test(navigator.platform)) {
+  if (!COVER && !PHONE && /Mac/.test(navigator.platform)) {
     const storage = {};
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -39,7 +38,7 @@ export function setFull(on) {
     saveView();
     fsInput.value = input.value;  // 没打完的字带过去
     input.value = "";
-    if (!COVER && !SCENE) document.documentElement.requestFullscreen?.().catch(() => { /* 浏览器不让：照样铺满这一页 */ });
+    if (!COVER && !SCENE && !PHONE) document.documentElement.requestFullscreen?.().catch(() => { /* 浏览器不让：照样铺满这一页 */ });
   } else {  // 退出全屏回到全屏之前的大小（并排还是居中），像看视频那样
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     input.value = fsInput.value || input.value;
@@ -50,7 +49,7 @@ export function setFull(on) {
   }
   sync();
   renderCap();
-  (on ? fsInput : input).focus();  // 全屏时在底下的输入框，退出后在聊天窗的输入框，打字不用先点
+  if (!PHONE) (on ? fsInput : input).focus();  // 全屏时在底下的输入框，退出后在聊天窗的输入框，打字不用先点
 }
 // 聊天窗从右边推出来，画面往左让；收回时画面再铺满
 export function setChat(on) {
@@ -66,12 +65,12 @@ export function setChat(on) {
   renderCap();
   if (on) { body.scrollTop = body.scrollHeight; input.focus(); } else fsInput.focus();
 }
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.full) setFull(false); });
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && S.full && !PHONE) setFull(false); });  // 手机上全屏只管横过来，退了回到竖着看（phone/index.js）
 addEventListener("keydown", (e) => { if (e.key === "Escape" && S.full) setFull(false); });
 canvas.addEventListener("click", () => setChat(false));
 // 双击画面切换大小，像看视频：全屏时退回原来的大小，不是全屏就进全屏
 canvas.addEventListener("dblclick", (e) => {
-  if (SCENE) return;
+  if (SCENE || PHONE) return;
   e.preventDefault();
   if (S.full) setFull(false); else goFull();
 });
@@ -80,10 +79,7 @@ fsBar.addEventListener("submit", (e) => {
   e.preventDefault();
   if (SCENE) return;
   const text = fsInput.value.trim();
-  if (!text) {
-    if (fsSend.dataset.kind === "stop") { fsSend.disabled = true; fetch("/api/assistant/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: stopBody() }).catch(() => {}); }
-    return;
-  }
+  if (!text) return;
   fsInput.value = "";
   syncSend();
   start(text);

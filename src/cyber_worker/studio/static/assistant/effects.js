@@ -1,13 +1,15 @@
 // 直播画面上的操作效果和音效：点击涟漪、长按圈、拖动、按键和打字的标签
 import { quiet } from "./bubbles.js";
-import { esc, S, SCENE } from "./core.js";
+import { audible, esc, S, SCENE } from "./core.js";
 import { cursorNow } from "./cursor.js";
 import { body } from "./dom.js";
 import { wake } from "./live-view.js";
+import { addShot, shotAlive } from "./shot-frame.js";
 import { held } from "./takeover.js";
+import { addTouch, moveTouch, touchAlive } from "./touch-points.js";
 import { fresh } from "./voice.js";
 function sound(event) {
-  if (SCENE || !S.liveOpen || quiet() || mediaPlaying()) return;  // 场景页不出声：声音由你看的那一页放，录像里的由后台按帮手合成  // 音效只在直播窗开着时响；全屏窗口开着时由它响，这一页不再响一遍
+  if (SCENE || !audible() || quiet() || mediaPlaying()) return;  // 场景页不出声：声音由你看的那一页放，录像里的由后台按帮手合成
   fetch("/api/assistant/sound", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(event),
@@ -15,7 +17,7 @@ function sound(event) {
 }
 // 声音按每一个真实操作出（点一下、按一个键、打一个字、滚轮一下），不按步骤：后台每做一下记一条（d.ops，编号递增）
 const opSound = (o) => (o.kind === "type" ? { kind: "type", text: o.text } : o.kind === "key" ? { kind: "key", label: o.label }
-  : o.kind === "scroll" ? { kind: "scroll", dy: o.dy || (o.dx ? 0 : 3), dx: o.dx || 0 }
+  : o.kind === "shutter" ? { kind: "shutter" } : o.kind === "scroll" ? { kind: "scroll", dy: o.dy || (o.dx ? 0 : 3), dx: o.dx || 0 }
   : { kind: o.kind || "click", button: o.button || "left", count: o.count || 1 });
 const OPS_FRESH_S = 2;  // 页面刚接上这件事（后台派的、刷新后）：这么多秒内做的操作照样出声，更早的不补放
 export function opsEffect(run, d) {
@@ -28,19 +30,21 @@ export function opsEffect(run, d) {
   for (const o of fresh) {
     if (o.you) continue;  // 你自己在输入框里打的字：只进录像和直播的声音，这一页不响、不画
     // 带上哪件事的第几下：几个页面（全屏窗口和原页面）同时在看，后台同一下只放一次
-    const at = k * 45, go = () => { if (o.kind !== "move") sound({ ...opSound(o), run: d.id || run.id || "", n: o.n }); opFx(o); wake(); };
-    if (o.kind !== "move") k++;
+    const quietly = ["move", "touch", "frame"].includes(o.kind);
+    // 快门排在后面一点（框要亮够久，age 是负的）：到那一刻再闪、再响
+    const at = o.kind === "shutter" ? Math.max(0, -o.age * 1000) : k * 45, go = () => { if (!quietly) sound({ ...opSound(o), run: d.id || run.id || "", n: o.n }); opFx(o); wake(); };
+    if (!quietly && o.kind !== "shutter") k++;
     if (at) setTimeout(go, at); else go();
   }
 }
-// 操作特效，和「执行」时真实屏幕上的一样（flow/io/effects.py 的 EffectBoard）：画在光标那里，一个真实操作一个。
+// 操作特效，和「执行」时真实屏幕上的一样（automation/io/effects.py 的 EffectBoard）：画在光标那里，一个真实操作一个。
 // 颜色：左键绿、右键橙、中键蓝；标签在光标右下方，第一行是鼠标的（双击、右键、长按、拖动、滚动、悬停），第二行是键盘的
 const BUTTON_COLOR = { left: "rgb(33,196,94)", right: "rgb(245,158,10)", middle: "rgb(56,189,247)" };
 const BUTTON_TEXT = { right: "右键", middle: "中键" };
 const HOVER_COLOR = BUTTON_COLOR.middle;
 export const DRAG_SLOP = 8, PRESS_FADE_MS = 600, HOVER_MS = 1000, KBD_MS = 1200, WHEEL_MS = 800;
 export function resetFx() {
-  S.ripples = []; S.press = null; S.presses = []; S.tags = []; S.wheel = null; S.kbd = null; S.hovers = [];
+  S.ripples = []; S.press = null; S.presses = []; S.tags = []; S.wheel = null; S.kbd = null; S.hovers = []; S.touches = []; S.focus = null; S.shot = null;
 }
 export function tag(text, x, y, ms, accent, row = 0) {  // 鼠标旁的小标签：ms 之后 0.3 秒淡出
   const t = performance.now();
@@ -52,6 +56,14 @@ export function tag(text, x, y, ms, accent, row = 0) {  // 鼠标旁的小标签
 const HAND_MS = 60;  // 按着挪时光标从上一个位置走到新位置用多久
 export const TURN_MIN = 5;  // 光标挪了这么多（点，按画布缩放）才转朝向
 function opFx(o) {
+  if (o.kind === "frame" || o.kind === "shutter") { addShot(o); return; }  // 截图：光标移过去、拉出框（shot-frame.js）
+  if (o.kind === "type") S.focus = S.typed;  // 活动区域：打字、按键时是输入光标，一用鼠标、手指就换成它们
+  else if (o.kind !== "key") S.focus = null;
+  if (o.kind === "touch" || o.touch) {  // 触屏：照手指的真实轨迹画，不画鼠标的波纹和滚动标签
+    addTouch(o);
+    if (o.kind !== "key" && o.kind !== "type") return;
+  }
+  if (o.kind === "move") moveTouch(o);
   if (o.kind === "move") {  // 按着挪：光标照真实位置走；这一步的光标不再照步骤的位置摆（S.hand）。按着的路线在 drawLive 里跟着光标记
     const c = S.cursor, from = c ? cursorNow(performance.now()) : { x: o.x, y: o.y };
     const now = performance.now(), born = c ? c.born : now;
@@ -88,7 +100,7 @@ function opFx(o) {
   } else if (o.kind === "key") {
     const k = S.kbd && now < S.kbd.tag.until + 1000 ? S.kbd : { items: [], tag: tag("", x, y, KBD_MS, "rgb(230,230,230)", 1) };
     k.items = [...k.items, keyName(o.label || "")].slice(-3);
-    Object.assign(k.tag, { text: `按键  ${k.items.join(" → ")}`, x, y, until: now + KBD_MS });
+    Object.assign(k.tag, { text: `按键  ${k.items.join(" → ")}`, x, y, until: now + KBD_MS, caret: S.focus?.caret, touch: S.focus?.touch });
     if (!S.tags.includes(k.tag)) S.tags.push(k.tag);
     S.kbd = k;
     S.typed = null;  // 键盘那一行换成按键
@@ -101,9 +113,9 @@ function opFx(o) {
 const keyName = (k) => String(k).split("+").map((p) => (p.length === 1 ? p.toUpperCase()
   : { cmd: "⌘", command: "⌘", ctrl: "Ctrl", control: "Ctrl", alt: "Alt", option: "⌥", shift: "Shift", enter: "Enter", return: "Enter",
     esc: "Esc", escape: "Esc", space: "空格", tab: "Tab", backspace: "Backspace", delete: "Delete" }[p.toLowerCase()] || p)).join(" + ");
-export const fxAlive = (now) => S.ripples.length || S.press || S.presses.length || S.hovers.length
+export const fxAlive = (now) => S.ripples.length || S.press || S.presses.length || S.hovers.length || touchAlive(now) || shotAlive(now)
   || S.tags.some((g) => now < g.until + 300);
-// 打字效果，和真实执行时屏幕上的一样（flow/io/effects.py）：每个字一声青轴，鼠标右下方的标签逐字变长
+// 打字效果，和真实执行时屏幕上的一样（automation/io/effects.py）：每个字一声青轴，鼠标右下方的标签逐字变长
 export const TYPED_MS = 1200, TYPED_FADE = 300, TYPED_MAX = 16;
 // 底部的步骤名：出现后停 2 秒再淡出，和系统「短提示」（Android Toast.LENGTH_SHORT）一样长，淡出 200ms
 export const LABEL_MS = 2000, LABEL_FADE = 200;
@@ -112,13 +124,14 @@ export function typedEffect(steps, before) {
   steps.forEach((step, i) => {
     const had = before?.steps[i]?.typed || "", now = step.typed || "";
     if (now.length <= had.length) return;
-    S.typed = { text: now, t: S.typed?.step === i ? S.typed.t : performance.now(), last: performance.now(), step: i };
+    S.typed = { text: now, t: S.typed?.step === i ? S.typed.t : performance.now(), last: performance.now(), step: i, caret: step.caret, touch: step.touch };
+    S.focus = S.typed;
     S.tags = S.tags.filter((g) => g.row !== 1); S.kbd = null;  // 键盘那一行换成打的字
   });
 }
 export const typedText = (t) => `输入  ${t.length <= TYPED_MAX ? t : `…${t.slice(1 - TYPED_MAX)}`}`.replaceAll("\n", "⏎");
 export const typedAlive = (now) => S.typed && now - S.typed.last < TYPED_MS + TYPED_FADE;
-// 点击效果，和真实执行时屏幕上的一样（flow/io/effects.py 的 _Click、_ring、_dot）：白描边的绿圈向外扩 + 中心一个点
+// 点击效果，和真实执行时屏幕上的一样（automation/io/effects.py 的 _Click、_ring、_dot）：白描边的绿圈向外扩 + 中心一个点
 export const CLICK_MS = 500;
 const CLICK_COLOR = "rgb(33,196,94)";
 export function drawClick(ctx, x, y, t, s, color = CLICK_COLOR, double = false) {

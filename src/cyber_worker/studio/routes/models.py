@@ -6,8 +6,9 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, HTTPException, Request
 
-from cyber_worker.flow.io.android.adb import device_labels
+from cyber_worker.automation.io.android.adb import device_labels
 from cyber_worker.infra.resources import merge
+from cyber_worker.infra.speech.voice_service import supported
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter(prefix="/api/models")
@@ -33,6 +34,7 @@ class Feature:
 FEATURES = (  # 从上到下按用得多少（重要程度）排
     Feature("video", "🎬", "视频分析", "切分镜头、转文字、分出谁在说话", ("shots", "speakers"), needs=("speech",)),
     Feature("speech", "🎙️", "语音识别", "把语音消息、录音里说的话转成文字", ("speech",)),
+    Feature("voice", "🔊", "语音播报", "把助手的想法念出来", ("voice",)),
     Feature("whole", "✂️", "认整体", "认出画面上一样东西的完整轮廓", ("sam3",)),
     Feature("see", "🖼️", "以图搜图", "看出两张图是不是同样的内容", ("dino",)),
     Feature("look", "🔍", "文字搜图", "在分析过的视频里，用一句话描述找画面", ("clip",)),
@@ -93,7 +95,7 @@ def _row(source, f: Feature, packs=None) -> dict:
 def list_models(request: Request):
     shelf, packs, kit = _shelf(request), _packs(request), getattr(studio(request), "mobile", None)
     rows = [_connected(_row(kit, f), request) if f.source == "mobile" else _row(shelf, f, packs) for f in FEATURES
-            if f.source != "mobile" or kit is not None]
+            if (f.source != "mobile" or kit is not None) and (f.id != "voice" or supported())]
     used = shelf.used() + (packs.used() if packs is not None else 0) + (kit.used() if kit is not None else 0)
     return {"features": rows, "used": used}
 
@@ -126,6 +128,8 @@ def remove(fid: str, request: Request):
         kit.remove(f.keys)
         return _row(kit, f)
     shelf = _shelf(request)
+    if f.id == "voice":  # 正在用的合成进程先关掉
+        studio(request).voice.close()
     shelf.remove(f.keys)  # 只删自己的；依赖（视频分析要的语音识别）在它自己那一行删，删了视频分析变回「下载」
     packs = _packs(request)
     if f.packs and packs is not None:

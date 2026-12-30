@@ -8,8 +8,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from cyber_worker.flow import live
-from cyber_worker.flow.io import mac_live
+from cyber_worker.automation import live
+from cyber_worker.automation.io import mac_live
 from cyber_worker.studio.routes.recordings import open_default, reveal
 from cyber_worker.studio.routes.videos import queue_for
 

@@ -1,8 +1,10 @@
 // 选择题：选项、一次问几道、删除确认、「其他」自己说，答过就收起
 import { secretForm } from "./cards.js";
+import { diffHtml } from "./diff-view.js";
 import { clearSuggest, start } from "./composer.js";
 import { el, esc, S } from "./core.js";
 import { body, fsInput, input } from "./dom.js";
+import { publishCard, settle as settlePublish } from "./publish-card.js";
 import { takeOver } from "./takeover.js";
 // 删东西前的确认：红色「删除」和「算了」，点了就当你说了那一句
 function deleteBlock(question, options) {
@@ -40,11 +42,15 @@ export function syncQr(n, q) {
   if (old.dataset.n === String(q.n) && !!old.querySelector(".aq-over") === (q.state === "scanned")) return;
   old.replaceWith(el(qrHtml(q)));
 }
+// 动手改文件前问你：把要改的几行放在问题下面，看清楚再点
+const askDiff = (files) => files.map((f) => `<div class="ask-diff">${files.length > 1 ? `<b>${esc(f.path.split(/[\\/]/).pop())}</b>` : ""}${diffHtml(f.path, f.lines)}${
+  f.cut > 0 ? `<p class="ag-cut">还有 ${f.cut} 行没列</p>` : ""}</div>`).join("");
 export function choiceBlock(question, options, qr = null) {
   if (options[0]?.danger) return deleteBlock(question, options);
+  if (options[0]?.publish) { const c = publishCard(options[0].publish, { asking: true }); c.dataset.q = question; return c; }
   const n = el(`<div class="assist-result ask-opts"></div>`);
   n.dataset.q = question;
-  n.innerHTML = `<p>${esc(question)}</p>${qr ? qrHtml(qr) : ""}<div class="ao-opts">${options.map((o, i) => `
+  n.innerHTML = `<p>${esc(question)}</p>${qr ? qrHtml(qr) : ""}${askDiff(options[0]?.diff || [])}<div class="ao-opts">${options.map((o, i) => `
     <button type="button" class="ao-opt" data-ui="pick" data-pick="${i}"><b>${i + 1}</b><span>${esc(o.title)}${o.recommend ? `<i class="ao-rec">推荐</i>` : ""}${o.detail ? `<small>${esc(o.detail)}</small>` : ""}${o.changes?.length ? `<span class="ao-chips">${o.changes.map((x) => `<em>${esc(x)}</em>`).join("")}</span>` : ""}${
       o.preview ? layoutSketch(o.preview) : ""}</span>${icon("chevron")}</button>`).join("")}
     <button type="button" class="ao-opt ao-other" data-ui="input" data-other><b>${icon("edit")}</b><span>其他<small>不是上面这些：直接打字说你想怎么做</small></span></button></div>`;
@@ -143,6 +149,7 @@ function sayOther() {
 export function settleChoice(n) {
   const q = n.dataset.q;
   if (q == null) return;  // 已经收起过了（点了一下收一次，状态变了又来一次）
+  if (n.classList.contains("assist-publish")) return settlePublish(n);  // 发布的那张：内容留着，只收按钮
   delete n.dataset.q;
   n.className = "assist-result bub";
   n.textContent = q;

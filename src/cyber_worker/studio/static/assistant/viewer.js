@@ -1,6 +1,6 @@
 // 看图：分镜、截图的大图查看器（网格 / 单张、复制、看是在哪截的）
 import { imageUrl, sourceTag } from "./blocks.js";
-import { el, esc } from "./core.js";
+import { el, esc, S } from "./core.js";
 import { body } from "./dom.js";
 import { inline } from "./markdown.js";
 import { panZoom } from "./pan-zoom.js";
@@ -13,7 +13,7 @@ function viewerItems(c, mode, r) {
   const items = mode === "one" ? [
     c.folder && ["play", "play", "从这里开始播放"], null,
     ["copy-img", "copy", "复制图片", COPY_KEY], r.text && ["copy-text", "page", "复制这段话"], null,
-    c.folder && ["cover", "image", "设为视频封面", "", { file: r.image }], ["save", "download", "存到下载文件夹"], null,
+    c.folder && ["cover", "image", "设为视频封面", "", { file: r.frame || r.image }], ["save", "download", "存到下载文件夹"], null,
     ["open", "window", "用默认程序打开"], ["reveal", "folder", "在文件夹中显示"],
   ] : [
     said.length && ["copy-all", "page", "复制全部文字稿"], c.grids?.length && ["save-grids", "download", c.grids.length > 1 ? `存 ${c.grids.length} 张网格图到下载文件夹` : "存网格图到下载文件夹"], null,
@@ -27,11 +27,12 @@ function viewerItems(c, mode, r) {
 function picItems(mode, r, where) {
   if (mode !== "one") return [];
   const video = r.store === "videos";
+  const kept = !!r.image;  // 图片库、视频文件夹里的才能另存、打开；只给了网址的（审计截图、配图）只能复制
   const items = [
     video && ["play", "play", "从这里开始播放"], video && null,
     ["copy-img", "copy", "复制图片", COPY_KEY], video && r.text && ["copy-text", "page", "复制这段话"], null,
-    video && ["cover", "image", "设为视频封面", "", { file: r.image }], ["save", "download", "存到下载文件夹"], null,
-    ["open", "window", "用默认程序打开"], ["reveal", "folder", "在文件夹中显示"],
+    video && ["cover", "image", "设为视频封面", "", { file: r.frame || r.image }], kept && ["save", "download", "存到下载文件夹"], null,
+    kept && ["open", "window", "用默认程序打开"], kept && ["reveal", "folder", "在文件夹中显示"],
     r.from && null, r.from && ["where", "search", where ? "回到这张图" : "看是在哪截的"],
   ];
   const out = items.filter((x) => x !== false && x !== undefined && x !== "" && x !== 0);
@@ -41,7 +42,7 @@ const viewerMenu = (items) => `<div class="va-lb-menu" role="menu">${items.map((
   ? `<button type="button" role="menuitem" ${x[4] ? `data-command="video.${x[0]}" data-args="${esc(JSON.stringify(x[4]))}" data-toast` : `data-ui="view" data-act="${x[0]}"`}>${icon(x[1])}<span>${x[2]}</span>${x[3] ? `<kbd>${x[3]}</kbd>` : ""}</button>`
   : "<hr>").join("")}</div>`;
 // 复制图片：剪贴板只认 PNG，JPEG 先画到画布上转一下；ClipboardItem 收 Promise，点击的那一下还算数（Safari 也行）
-function copyImage(url) {
+export function copyImage(url, refused = "这个浏览器不让复制图片：用「存到下载文件夹」吧") {
   const png = (async () => {
     const img = new Image();
     img.src = url;
@@ -51,18 +52,20 @@ function copyImage(url) {
     return new Promise((ok) => cv.toBlob(ok, "image/png"));
   })();
   return navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
-    .then(() => toast("图片已复制"), () => toast("这个浏览器不让复制图片：用「存到下载文件夹」吧", true));
+    .then(() => toast("图片已复制"), () => toast(refused, true));
 }
-const copyWords = (text, done) => navigator.clipboard.writeText(text)
+export const copyWords = (text, done) => navigator.clipboard.writeText(text)
   .then(() => toast(done, "info"), () => toast("复制没成功：浏览器不让写剪贴板", true));
 // 从某个时间开始放这个视频：在视频页就直接打开播放器，别的页面跳到视频页再打开
 export function playAt(folder, at) {
+  if (S.playHere) return S.playHere({ folder, at });  // 手机：就在手机上放
   if (location.pathname === "/videos") dispatchEvent(new CustomEvent("cw:play", { detail: { folder, at } }));
   else location.href = `/videos?play=${encodeURIComponent(folder)}&t=${Math.floor(at)}`;
 }
 // 图片查看器：铺满整个页面、盖在助手窗上。单个分镜 = 大图 + 说的话 + 底下一排小图；网格图 = 所有分镜排成网格，点一格看它。
 // 右上角 ⋯ 是更多操作（viewerItems）
 export function viewImages(c, mode, at) {
+  if (S.viewHere) return S.viewHere(c, mode, at);  // 手机：自己的看图页（phone/viewer.js）
   // 只放不重复的分镜（和生成的网格图一样）：画面又回到之前某个镜头的那几段不再摆一格，序号 1、2、3……一直数下去
   // pics：show 积木卡片里的图（视频镜头、截图、本机图片混着），序号按卡片里的顺序 1、2、3……
   const generic = !!c.pics;
@@ -73,6 +76,11 @@ export function viewImages(c, mode, at) {
   const tagOf = (r) => generic ? sourceTag(r) : clockOf(r.start || 0);
   const box = el(`<div class="va-lb" role="dialog" aria-modal="true" aria-label="${generic ? "看图" : "视频分析"}：${esc(c.title)}"></div>`);
   document.body.append(box);
+  const stacked = !generic && shots.some((r) => r.quotes?.length);  // 口播的分镜：图上叠着台词，网格里按图自己的比例放
+  if (stacked) box.addEventListener("load", (e) => {  // 各格一样高，量到一张就够
+    const { naturalWidth: w, naturalHeight: h } = e.target;
+    if (w && h && !box.style.getPropertyValue("--ar")) box.style.setProperty("--ar", `${w} / ${h}`);
+  }, true);
   let i = Math.max(0, Math.min(at, shots.length - 1));
   // 回到网格图：停在离开时滚到的地方，标出刚才看的那一格（翻到看不见的地方就滚到它在中间）；只在这次打开期间记着
   let gridTop = null, viewed = mode === "one";
@@ -94,7 +102,7 @@ export function viewImages(c, mode, at) {
       `<button type="button" class="${m === mode ? "on" : ""}" data-ui="view" data-mode="${m}">${t}</button>`).join("")}</span>`;
     // 网格图：所有分镜排成一格一格（角标和网格图文件里的一样），点一格看那个分镜
     const main = mode === "grid"
-      ? `<div class="va-lb-grid" style="--cols:${Math.min(6, Math.ceil(Math.sqrt(shots.length)))}">${shots.map((x, k) => thumb(x, k, "")).join("")}</div>`
+      ? `<div class="va-lb-grid ${stacked ? "whole" : ""}" style="--cols:${Math.min(6, Math.ceil(Math.sqrt(shots.length)))}">${shots.map((x, k) => thumb(x, k, "")).join("")}</div>`
       : `<button type="button" class="va-lb-arrow l" data-ui="view" data-step="-1" ${i ? "" : "disabled"} aria-label="上一个">${icon("chevron")}</button>
          <div class="va-lb-shot">${where && r.from
            ? `<span class="va-pic big"><span class="va-zin"><img src="${fromUrl(r)}" alt="" draggable="false">${boxAt(r.box)}</span></span><div class="va-lb-say"><p>在这截的：绿框就是这张图。</p></div>`

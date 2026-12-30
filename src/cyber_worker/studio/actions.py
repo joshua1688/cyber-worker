@@ -17,7 +17,6 @@ from cyber_worker.studio.commands import Action
 from cyber_worker.studio.commands.bridge import NoPage, PageBridge
 
 RISK = commands.RISK
-OPEN_WAITS = (1.5, 1.5, 2.0, 3.0)  # 刚跳过去的页面在加载：隔一会儿再发一遍（同一个编号）
 
 
 class PersonaBook:
@@ -39,12 +38,12 @@ class PersonaBook:
 
 # 改完以后聊天里那张卡片的标题：按改的是什么（动作名的前半）和是不是删除
 _CARD_WHAT = {"persona": "人格", "setting": "设置", "memory": "记忆", "schedule": "定时任务", "review": "审核",
-              "video": "视频", "monitor": "监控", "flow": "流程", "app": "应用", "audit": "运行记录"}
+              "video": "视频", "monitor": "监控", "workflow": "工作流", "app": "应用", "audit": "运行记录"}
 
 
 # 卡片图标和导航栏、设置里的一致：人格是面具（个性），记忆是模型服务那个脑子；删除的一律垃圾桶
 _CARD_ICON = {"persona": "mask", "setting": "gear", "memory": "brain", "schedule": "clock", "review": "check",
-              "video": "video", "monitor": "eye", "flow": "flow", "app": "layers", "audit": "audit"}
+              "video": "video", "monitor": "eye", "workflow": "workflow", "app": "layers", "audit": "audit"}
 
 
 def card_icon(name: str, risk: str) -> str:
@@ -67,7 +66,8 @@ class Registry:
     st: object
     persona: PersonaBook
     actions: dict[str, Action] = field(default_factory=dict)
-    changes: dict[str, Callable[[], None]] = field(default_factory=dict)
+    changes: dict[str, Callable[[], None]] = field(default_factory=dict)  # 按先后，最近改的在最后
+    changed: dict[str, str] = field(default_factory=dict)  # 撤销编号 → 改了什么（撤销时说清楚撤的是哪一处）
 
     said: str = ""  # 这次用户说过的话（往外发的要核对用户点了名）
     clicked: bool = False  # 这次是页面上点的按钮：点了就是确认
@@ -82,18 +82,21 @@ class Registry:
         return commands.Shim(self.st)
 
     def page(self, cid: str, args: dict) -> str:
-        """页面命令：发给打开着的页面，等它做完回执。不在那一页就先让开着的页面跳过去，再发（同一个编号，只做一次）。"""
+        """页面命令：发给打开着的页面，等它做完回执。指定了哪一页的由用户正看着的标签页做，不在那一页就跳过去再做；
+        stay 的（管着那一页现在的样子）只给开着它的标签页，不跳。"""
         from cyber_worker.studio.commands.nav import PAGES
-        home = self.actions[cid].page if cid in self.actions else ""
+        action = self.actions.get(cid)
+        home, stay = (action.page, action.stay) if action else ("", "")
+        if home in PAGES and not stay:
+            return self.bridge.send(cid, args, home=home)
         try:
             return self.bridge.send(cid, args)
         except NoPage:
-            if home not in PAGES:
-                if home == "editor":
-                    raise ValueError("这个要在流程编辑器里做：先打开那个流程（应用页上点它）再说一次") from None
-                raise
-        self.bridge.send("page.open", {"page": home})  # 没有页面开着：照样抛 NoPage
-        return self.bridge.send(cid, args, waits=OPEN_WAITS)
+            if home == "editor":
+                raise ValueError("这个要在工作流编辑器里做：先用 workflow.open 打开那个工作流再做") from None
+            if stay:
+                raise ValueError(stay) from None
+            raise
 
     # ---------- 查 / 做 / 撤销 ----------
     def catalog(self) -> str:
@@ -121,28 +124,52 @@ class Registry:
         if action.params:
             args = commands.check_args(action.params, args or {})
         done = action.run(args or {})
-        card = None
+        card = done.card
         if done.rows:
             cid = uuid.uuid4().hex[:12]
             if done.undo is not None:
-                self.changes[cid] = done.undo
+                self.remember(cid, "；".join(map(_undone, done.rows)), done.undo)
             card = {"kind": "settings", "id": cid, "rows": done.rows, "undo": done.undo is not None, "undone": False,
                     "title": card_title(name, action.risk), "icon": card_icon(name, action.risk)}
         return {"say": done.say, "card": card, "data": done.data}
+
+    def remember(self, cid: str, what: str, undo: Callable[[], object]) -> None:
+        """记一处能撤销的改动（cid 已经有的换成新的，排到最后）。"""
+        self.changes.pop(cid, None)
+        self.changes[cid], self.changed[cid] = undo, what
+
+    def latest(self) -> tuple[str, str]:
+        """最近一处还能撤销的：（编号, 改了什么）；没有是两个空字符串。"""
+        cid = next(reversed(self.changes), "")
+        return cid, self.changed.get(cid, "")
 
     def merge(self, first: str, then: str) -> None:
         """同一次回答里接着改的：并进前一张卡片，撤销时一起撤（后改的先撤）。"""
         a, b = self.changes.pop(first, None), self.changes.pop(then, None)
         steps = [f for f in (b, a) if f is not None]
         if steps:
-            self.changes[first] = lambda: [f() for f in steps]
+            what = "；".join(dict.fromkeys(x for x in (self.changed.get(first), self.changed.pop(then, "")) if x))
+            self.remember(first, what, lambda: [f() for f in steps])
 
     def undo(self, cid: str) -> bool:
         fn = self.changes.pop(cid, None)
         if fn is None:
             return False
+        self.changed.pop(cid, None)
         fn()
         return True
+
+
+def _undone(row: dict) -> str:
+    """撤销以后这一处是什么样：「操作音效现在是开」；加减一项的说那一项「兴趣里的「露营」去掉了」。"""
+    label, before, after = (str(row.get(k) or "").strip() for k in ("label", "before", "after"))
+    if before:
+        return f"{label}现在是「{before}」"
+    if after.startswith("+ "):
+        return f"{label}里的「{after[2:]}」去掉了"
+    if after.startswith("− "):
+        return f"{label}里的「{after[2:]}」加回来了"
+    return label
 
 
 def only_named(text: str, name: str) -> str:
