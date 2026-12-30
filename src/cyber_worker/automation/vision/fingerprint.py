@@ -14,7 +14,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, PrivateAttr
 
-from cyber_worker.flow.screenshot.storage import read_image
+from cyber_worker.automation.screenshot.storage import read_image
 
 
 class Anchor(BaseModel):
@@ -26,7 +26,7 @@ class Anchor(BaseModel):
     scale: float = 1.0  # 参考图截取时的缩放倍率
     threshold: float = 0.85
     margin: float = 10  # 搜索时向外扩的点数，容忍轻微偏移
-    win: str | None = None  # 截自哪个窗口（Flow.windows 的键；None = 主窗口），画布上按窗口显示
+    win: str | None = None  # 截自哪个窗口（Workflow.windows 的键；None = 主窗口），画布上按窗口显示
 
 
 class PageFingerprint(BaseModel):

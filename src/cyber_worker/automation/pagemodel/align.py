@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from cyber_worker.flow.pagemodel.model import Node, PageModel, Value
+from cyber_worker.automation.pagemodel.model import Node, PageModel, Value
 
 HEAD = 16
 HEAD_MIN = 4
@@ -36,7 +36,7 @@ def _match(screen: dict, rec: dict) -> bool:
 
 def build(screen: list[dict], records: list[dict], *, url: str = "", site: str = "", title: str = "") -> PageModel:
     """screen：画面读到的（read_all 的 run.feed：who / text / time / parent 序号 / depth）；
-    records：抓包认出的（flow/netcap/records：kind / id / parent / who / text / … / path）。"""
+    records：抓包认出的（automation/netcap/records：kind / id / parent / who / text / … / path）。"""
     model = PageModel(url=url, site=site, title=title)
     used: set[int] = set()
     by_id: dict[str, int] = {}

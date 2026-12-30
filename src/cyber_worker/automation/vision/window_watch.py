@@ -14,7 +14,7 @@ from typing import Protocol
 
 import numpy as np
 
-from cyber_worker.flow.vision.change import Box, PixelChanges, overlaps
+from cyber_worker.automation.vision.change import Box, PixelChanges, overlaps
 
 OnFrame = Callable[[np.ndarray, float], None]  # 一帧（BGR，窗口自己的像素）和它到的时刻
 

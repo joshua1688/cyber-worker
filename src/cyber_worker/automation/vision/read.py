@@ -17,22 +17,24 @@ import functools
 import itertools
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import replace
 
 import cv2
 import numpy as np
 
-from cyber_worker.flow.vision.ocr import TextBox
+from cyber_worker.automation.vision import text_lines, voice_notes
+from cyber_worker.automation.vision.avatars import AVATAR_REACH, FACE_LINE, PART_NEAR, Block, avatar_column, find_avatars
+from cyber_worker.automation.vision.beside import IMAGE, SMALL_TEXT, caption, legible, outermost, picture_beside
+from cyber_worker.automation.vision.beside import inside as in_box
+from cyber_worker.automation.vision.ocr import TextBox
+from cyber_worker.automation.vision.panes import separators
 
 MIN_IMAGE = 60  # 图片至少这么宽、这么高（点）：头像、表情小图标不算
-IMAGE = "[图片]"
 MERGE_GAP = 0.8  # 上下两行间距不到这么多个字高，又左边对齐：同一段（人名和他的话、折行）
 NAME_GAP = 1.6  # 底板上的人名到他的气泡里的第一行：深色主题下隔得远一点（QQ 隔了 0.9 个字高）
 BUBBLE_GAP = 2.5  # 同一个气泡里（中间一直是气泡色）：引用框和正文之间隔得再远也是一条消息
 ALIGN = 1.5  # 左边差不到这么多个字高算对齐
-SEPARATOR = 0.8  # 一条竖线在这么多行上都是明显的边（面板边框、底色交界）：算分栏线。
-# 面板边框从上贯穿到下（QQ 实测 85%–94%）；占满大半个区域的长气泡，它的左边也有七成（不能把头像和消息切开）
+PRINT_SURE = 0.8  # 图里印的字认得没这么准的不写：截图缩小后的字、花纹会认成一串碎字（实测准的都在 0.95 以上，碎字 0.7 以下）
 COLON_SAID = re.compile(r"^([^\s:：]{1,16})\s*[:：]\s*(\S.*)$")  # 一行「名字：内容」：朋友圈评论、楼中楼回复
 CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$"
                     r"|^(共|查看)\s*\d+\s*条回复")  # 浮着的按钮、评论区「共 8 条回复，点击查看」：不是谁说的话。
@@ -41,25 +43,10 @@ CHROME = re.compile(r"^[\d,]+\+?\s*条新消息$|^有新消息$|^回到底部$"
 META = re.compile(r"^\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}|^\d+\s*(秒|分钟|小时|天|周)前"
                   r"|^(昨天|前天|今天|刚刚)(?=\s|\d|$)|^\d{1,2}\s*月\s*\d{1,2}\s*日|^\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}")
 # 「今天」「昨天」后面跟着空格、钟点或什么也没有才是时间：「今天去爬山」是正文
-MIN_COLUMN = 40  # 分出来的一栏至少这么宽（点），太窄的是滚动条、细边框，不算一栏
-
-
-@dataclass(frozen=True)
-class Block:
-    """读到的一条：有头像的地方是「谁说了什么」（who + text），没有头像的地方（群公告）是一段字，who 为空。"""
-
-    kind: Literal["text", "image"]
-    text: str  # 说了什么（几行用换行连起来）；图片是「[图片]」，图片上印着字就跟在后面
-    x: float  # 窗口内，点
-    y: float
-    w: float
-    h: float
-    who: str | None = None  # 谁说的：名字；自己发的是「我」，私聊里没写名字的是「对方」
-    pics: tuple[tuple[float, float, float, float], ...] = ()  # 这一条里的图（x, y, w, h，和上面同一套坐标）：动态的配图
-    when: str = ""  # 这一条写的时间（「2小时前」「昨天 18:20」）：不算内容，读到哪停、什么时候发的要用
 
 
 RULE_SHARE = 0.8  # 一行（一列）这么多都是边：是一条贯穿的线
+RIM = 3  # 贴着左右两边这么几点是窗口的边框，不拿来找图
 
 
 def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float]], scale: float) -> list[tuple]:
@@ -76,6 +63,8 @@ def find_images(crop: np.ndarray, text_px: list[tuple[float, float, float, float
     # 贯穿整块的长直线（窗口边框、一条条动态之间的分隔线）不是哪张图的边：挨着它的图会和它连成一整块被丢掉
     edges[(edges > 0).mean(axis=1) > RULE_SHARE] = 0
     edges[:, (edges > 0).mean(axis=0) > RULE_SHARE] = 0
+    rim = max(1, round(RIM * scale))  # 窗口自己的边：半透明，明暗跟着背后的画面变，断断续续的不到 RULE_SHARE，也会把图连成一片
+    edges[:, :rim] = edges[:, -rim:] = 0
     edges = cv2.dilate(edges, np.ones((5, 5), np.uint8))
     contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     side, area = MIN_IMAGE * scale, crop.shape[0] * crop.shape[1]
@@ -226,27 +215,7 @@ def small_print(boxes: list, line: float, images: list[tuple], crop: np.ndarray 
     return [(x0, y0, x1 - x0, y1 - y0) for x0, y0, x1, y1 in merged]
 
 
-def separators(crop: np.ndarray, scale: float) -> list[int]:
-    """分栏线的 x（像素）：这一列和左边一列在大半行上都差得明显（面板边框、两块底色的交界）。
-    气泡、头像的边只占几行，不算。挨着的几列算一条。"""
-    if crop.shape[1] < 3:
-        return []
-    g = (cv2.cvtColor(crop[:, :, :3], cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop).astype(np.int16)
-    edge = (np.abs(np.diff(g, axis=1)) > 8).mean(axis=0)  # 每条竖线上有明显的边的行占多少
-    xs = [int(x) + 1 for x in np.flatnonzero(edge >= SEPARATOR)]
-    out: list[int] = []
-    for x in xs:
-        if out and x - out[-1] <= 3 * scale:
-            continue
-        out.append(x)
-    edges, wide = [0, *out, crop.shape[1]], MIN_COLUMN * scale
-    return [x for x, a, b in zip(out, edges, edges[2:], strict=False) if x - a >= wide and b - x >= wide]
-
-
-AVATAR_MIN, AVATAR_MAX = 1.1, 4.5  # 头像边长是一行字高的几倍：各家、各种分辨率的截图都按字的大小比
-# （QQ 群成员 1.25 倍、聊天 2.1 倍、会话列表 2.6 倍，朋友圈 2.7 倍）；行内表情靠「排成一列、旁边有字」排除
 INK = 24  # 和底板差这么多色阶：是东西（头像、名字的笔画），不是底板
-AVATAR_REACH = 3  # 一条消息的字、图离它的头像不超过这么多个字高（横向）：居中的系统提示、时间不算谁的消息
 CJK = re.compile(r"[\u4e00-\u9fff]")  # 汉字
 FRAMED = 0.75  # 小方块最外面一圈这么多是满的：有底色或边框的头衔、等级
 BADGE_CHARS = 3  # 等级图标单独认出来最多这么几个字符（LV5、Lv12 认成「LV1」）
@@ -255,82 +224,6 @@ STICKER_MAX = 5  # 名字下面画着的东西没认出字时按大小分：不�
 TIME_TAIL = re.compile(r"[\s\d/:年月日-]*\d{1,2}:\d{2}(:\d{2})?$")  # 名字末尾的日期、时间
 ME = "我"  # 右边头像发的消息（自己发的）前面写这个
 THEM = "对方"  # 左边头像旁边没有名字（私聊不显示名字）时写这个：每条消息都有名字
-
-
-def find_avatars(crop: np.ndarray, line: float) -> list[tuple]:
-    """可能是头像的块（像素框）：差不多正方形、头像大小。头像里可以有字（群头像上的「杰科」）；
-    短消息的方气泡（「好」）也会混进来，要再看位置（avatar_column）才算头像。"""
-    g = cv2.cvtColor(crop[:, :, :3], cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-    edges = cv2.dilate(cv2.Canny(g, 40, 120), np.ones((3, 3), np.uint8))
-    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)  # 不只要最外层：整块被框住时头像在里层
-    lo, hi = AVATAR_MIN * line, AVATAR_MAX * line  # line：一行字高（像素）
-    found = []
-    for c in contours:
-        x, y, w, h = cv2.boundingRect(c)
-        cut = x <= 1 or x + w >= crop.shape[1] - 1  # 贴着左右边、被框（截图）切掉一截的头像：高度对就算
-        square = lo <= w <= hi and 0.8 <= w / h <= 1.25
-        if lo <= h <= hi and (square or (cut and 0.4 * h <= w <= 1.25 * h)):
-            found.append((x, y, w, h))
-
-    def within(a: tuple, b: tuple) -> bool:
-        return a != b and b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
-
-    found = [a for a in dict.fromkeys(found) if not any(within(a, b) for b in found)]  # 圆框的内圈、头像里的花纹不要
-
-    def twin(a: tuple, b: tuple) -> bool:  # 左右紧挨着一个一样大的方块：九宫格里的照片，头像旁边不会这样
-        return (a != b and abs(a[1] - b[1]) <= 0.1 * a[3] and abs(a[2] - b[2]) <= 0.1 * a[2]
-                and min(abs(b[0] - (a[0] + a[2])), abs(a[0] - (b[0] + b[2]))) <= 0.3 * a[2])
-
-    return [a for a in found if not any(twin(a, b) for b in found)]
-
-
-def avatar_column(cands: list[Block], blocks: list[Block], lo: float, hi: float, lh: float) -> list[tuple[Block, str]]:
-    """一栏里真正的头像和它在哪边（left / right）：旁边紧挨着有字或图（它的名字、消息），
-    同一边的头像左边（右边的看右边）排成一列；排得最齐的那一列才是，别的方块（行内表情、图标）不算。"""
-    mid = (lo + hi) / 2
-
-    def beside(a: Block, side: str) -> bool:
-        for b in blocks:
-            if b.y > a.y + a.h + lh or b.y + b.h < a.y - lh:
-                continue
-            if side == "left" and a.x + a.w - lh / 2 <= b.x <= a.x + a.w + AVATAR_REACH * lh:
-                return True
-            if side == "right" and a.x - AVATAR_REACH * lh <= b.x + b.w <= a.x + lh / 2:
-                return True
-        return False
-
-    out: list[tuple[Block, str]] = []
-    main: list[tuple[Block, str]] = []  # 主头像列（不算楼中楼的小头像）：两边比大小只拿它们比
-    for side in ("left", "right"):
-        group = [a for a in cands if (a.x + a.w / 2 < mid) == (side == "left") and beside(a, side)]
-        edge = (lambda a: a.x) if side == "left" else (lambda a: a.x + a.w)
-        # 头像总在最外侧：左边的在最左、右边的在最右。九宫格里的照片也是一列列正方形、还更多，不能按多少挑
-        # 被区域边切掉一截的方块只在这一边没有完整头像时才算（截图边上的头像）；不然区域边上的一条窄缝会成了「最外侧」
-        whole = [a for a in group if a.h <= a.w * 1.25]
-        pool = whole or group
-        outermost = None if not pool else min(pool, key=edge) if side == "left" else max(pool, key=edge)
-        best = [b for b in group if abs(edge(b) - edge(outermost)) <= lh / 2] if outermost else []
-        if not best:
-            continue
-        size = float(np.median([a.h for a in best]))  # 按高度比：贴边被切掉一截的头像，宽度变了、高度没变
-        # 同一列里旁边没认出字的头像（名字只有一个「*」）也是头像：它上面的字不能漏出来。
-        # 大小要和这一列的头像差不多：输入框上的小图标、未读数的小圆块不算
-        col = [a for a in cands if (a.x + a.w / 2 < mid) == (side == "left") and abs(edge(a) - edge(best[0])) <= lh / 2
-               and 0.75 <= a.h / size <= 1.33]
-        out += [(a, side) for a in col]
-        main += [(a, side) for a in col]
-        # 缩进一级的小头像：评论区的楼中楼回复，头像对着主评论名字的起点，比主头像小
-        inner = edge(best[0]) + size if side == "left" else edge(best[0]) - size
-        nested = [a for a in group if a not in col and 0.3 * size <= a.h <= 0.85 * size
-                  and (0 <= edge(a) - inner <= 1.5 * lh if side == "left" else 0 <= inner - edge(a) <= 1.5 * lh)]
-        if nested:
-            ref = min(nested, key=edge) if side == "left" else max(nested, key=edge)
-            out += [(a, side) for a in nested if abs(edge(a) - edge(ref)) <= lh / 2]
-    sizes = {side: float(np.median([a.h for a, s in main if s == side])) for side in ("left", "right")
-             if any(s == side for _, s in main)}
-    if len(sizes) == 2 and not 0.75 <= sizes["right"] / sizes["left"] <= 1.33:  # 两边的头像一样大；对不上的那边是别的东西
-        out = [t for t in out if t[1] == max(sizes, key=lambda k: sum(s == k for _, s in main))]
-    return sorted(out, key=lambda t: t[0].y)
 
 
 def name_slot(b: Block, a: Block, side: str, lh: float) -> bool:
@@ -359,8 +252,9 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
         i = max((k for k, (a, _) in enumerate(avatars) if a.y - lh <= b.y), default=None)
         if i is not None:
             a, side = avatars[i]
-            ok = (a.x + a.w - lh / 2 <= b.x <= a.x + a.w + AVATAR_REACH * lh if side == "left"
-                  else a.x - AVATAR_REACH * lh <= b.x + b.w <= a.x + lh / 2)
+            reach = AVATAR_REACH * max(lh, FACE_LINE * a.h)  # 画面上图多时，图里的小字会把行高拉低：再按头像大小量一次
+            ok = (a.x + a.w - lh / 2 <= b.x <= a.x + a.w + reach if side == "left"
+                  else a.x - reach <= b.x + b.w <= a.x + lh / 2)
             # 动态、评论的版式：名字在头像右边，正文和图片在头像正下方、和头像左边（右边的头像看右边）对齐
             below = b.y >= a.y + a.h - lh / 2
             ok = ok or (below and (abs(b.x - a.x) <= lh if side == "left" else abs(b.x + b.w - a.x - a.w) <= lh))
@@ -386,6 +280,18 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
                 owned[i].append(b)
                 loose.remove(b)
                 break
+    # 截图只认出里面一小块、够不着头像的：这个头像旁边什么都没有，到下一个头像之前的图就是它发的，框补到头像边上
+    for i, (a, side) in enumerate(avatars):
+        end = avatars[i + 1][0].y if i + 1 < len(avatars) else float("inf")
+        part = [b for b in loose if b.kind == "image" and a.y - lh <= b.y < end and b.y <= a.y + a.h * PART_NEAR]
+        if owned[i] or not part:
+            continue
+        x, y = min(b.x for b in part), min(a.y, *(b.y for b in part))
+        right, bottom = max(b.x + b.w for b in part), max(b.y + b.h for b in part)
+        x, right = (min(x, a.x + a.w), right) if side == "left" else (x, max(right, a.x))
+        words = " ".join(w for b in part if (w := b.text.removeprefix(IMAGE).strip()))
+        owned[i].append(Block("image", f"{IMAGE} {words}".strip(), x, y, round(right - x, 1), round(bottom - y, 1)))
+        loose = [b for b in loose if b not in part]
     out = []
     for i, (a, side) in enumerate(avatars):
         parts = reading_order(owned[i])
@@ -434,6 +340,13 @@ def messages(blocks: list[Block], avatars: list[tuple[Block, str]], lh: float,
                 big = tall >= STICKER_MAX * lh
                 body = [Block("image", IMAGE if big else STICKER, row[0].x, round(top, 1),
                               round((tall if big else 2 * lh), 1), round((tall if big else 2 * lh), 1))]
+        small = [p for p in body if p.kind == "text" and p.h < SMALL_TEXT * a.h]
+        if len(small) >= SMALL_LINES and len(small) > sum(p.kind == "text" for p in body) / 2:
+            # 大半是比聊天小得多的字：是一张截图、信息图（底色和聊天的底一样，找不出边）。只留认得出的大字
+            x, y = min(p.x for p in body), min(p.y for p in body)
+            right, bottom = max(p.x + p.w for p in body), max(p.y + p.h for p in body)
+            words = caption([(p.text, p.y) for p in body if p.kind == "text" and p not in small])
+            body = [Block("image", words, x, y, round(right - x, 1), round(bottom - y, 1))]
         if not body:  # 只有名字、没有内容（消息被区域边切掉了）：不成一条
             continue
         who = ME if side == "right" else " ".join(p.text for p in sorted(names, key=lambda p: p.x)) if named else THEM
@@ -471,19 +384,38 @@ def lone_icon(b: TextBox, boxes: list[TextBox], line: float) -> bool:
     return True
 
 
+def clear(boxes: list[TextBox]) -> list[TextBox]:
+    """认得准的字；一个都没有就全要。"""
+    return [b for b in boxes if b.score >= PRINT_SURE] or boxes
+
+
+def words_in(crop: np.ndarray, scale: float, read: Callable[[np.ndarray], list[TextBox]],
+             read_line: Callable[[np.ndarray], str] | None) -> list[TextBox]:
+    """区域里的字：整屏认一遍，漏掉的语音时长补上。"""
+    boxes = read(crop)
+    if read_line is None:
+        return boxes
+    line = float(np.median([b.h for b in clear(boxes)])) if clear(boxes) else 16 * scale
+    return voice_notes.recover(crop, boxes, find_avatars(crop, line), line, read_line)
+
+
 def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, float, float],
                 read: Callable[[np.ndarray], list[TextBox]], skip: Callable[[str], bool] | None = None,
-                read_line: Callable[[np.ndarray], str] | None = None) -> list[Block]:
+                read_line: Callable[[np.ndarray], str] | None = None,
+                stamp: Callable[[str], bool] | None = None) -> list[Block]:
     """region：窗口内的区域（点）。read：认字（Ocr.read）。skip：不要的字（会变的时间，合段之前去掉：
-    「3 分钟前」变了不能把整段变成新的）。返回分栏、合段以后的段：一栏读完再读下一栏，栏里从上到下。"""
+    「3 分钟前」变了不能把整段变成新的）。stamp：哪些字是时间标签（聊天里单独占一行的时间），
+    给了就作为 kind「time」的段一起返回。返回分栏、合段以后的段：一栏读完再读下一栏，栏里从上到下。"""
     rx, ry, rw, rh = region
     x0, y0 = max(0, int(rx * scale)), max(0, int(ry * scale))
     crop = shot[y0:int((ry + rh) * scale), x0:int((rx + rw) * scale)]
     if crop.size == 0:
         return []
-    boxes = read(crop)
+    crop, boxes = voice_notes.settle(crop, words_in(crop, scale, read, read_line))
+    boxes = text_lines.joined(crop, boxes)
     # 只有一个字、又比一般的字行高出一大截的：多半是头像、图标被认成了字（圆角头像常认成「0」）
-    line = float(np.median([b.h for b in boxes])) if boxes else 0
+    # 行高只按认得准的字量：缩小的截图里一堆碎字会把它拉低，头像就显得太大、整段消息都读不出来
+    line = float(np.median([b.h for b in clear(boxes)])) if boxes else 0
     boxes = [b for b in boxes if not (len(b.text.strip()) <= 1 and b.h > 1.5 * line)]
     # 「153条新消息」这种浮着的按钮不是消息。先去掉它再看单字：按钮前面的箭头图标（认成「人」）挨着它，会被当成字留下
     boxes = [b for b in boxes if not CHROME.match(b.text.strip())]
@@ -496,6 +428,11 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     text_px = [(b.x, b.y, b.w, b.h) for b in boxes]
     images = find_images(crop, text_px + [(b.x, b.y, b.w, b.h) for b in lone], scale)  # 时间也不算图片里的字之前先找
     found = list(images)  # 按边找到的：行高照以前一样算（文字截图里的小字也算进去）
+    # 居中、单独占一行的时间标签先留出来：上下挨着截图时会被并进图里，这一段是哪天就不知道了
+    centred = [] if stamp is None else [
+        b for b in boxes if stamp(b.text) and abs(b.x + b.w / 2 - crop.shape[1] / 2) <= line
+        and not any(o is not b and o.y < b.y + b.h and b.y < o.y + o.h for o in boxes)]
+    boxes = [b for b in boxes if b not in centred]
     images += small_print(boxes, line, images, crop)  # 文字截图：找不出边，但字小、或者分成左右几列
 
     def in_image(a: tuple) -> bool:
@@ -510,20 +447,24 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
         x, y, w, h = img
         return x - 2 <= b.x and b.x + b.w <= x + w + 2 and y - 2 <= b.y and b.y + b.h <= y + h + 2
 
+    unsure = {b.text for b in boxes if b.score < PRINT_SURE}
     # 图片里印着的字（表情包上的「哈哈哈」）是图片的一部分：跟在「[图片]」后面，不单独算一段
     blocks = [Block("text", b.text, round((x0 + b.x) / scale, 1), round((y0 + b.y) / scale, 1),
                     round(b.w / scale, 1), round(b.h / scale, 1)) for b in boxes if not any(inside(b, i) for i in images)]
     for img in images:
         x, y, w, h = img
-        words = " ".join(b.text.strip() for b in boxes if inside(b, img))
-        blocks.append(Block("image", f"{IMAGE} {words}" if words else IMAGE, round((x0 + x) / scale, 1),
+        words = caption(legible([b for b in boxes if inside(b, img)], unsure))
+        blocks.append(Block("image", words, round((x0 + x) / scale, 1),
                             round((y0 + y) / scale, 1), round(w / scale, 1), round(h / scale, 1)))
     cuts = [(x0 + x) / scale for x in separators(crop, scale)]
     # 切出来的一栏一个字都没有（只剩一列头像）：这条不是分栏线，是长气泡的边。头像和它的名字、消息不能分开
+    # 头像上印的字不算：靠右对齐的几张图右边缘连成一条线，哪次认出了头像上的字，哪次就会把头像那一列切走
+    outside = [t for t in boxes if not any(in_box(((x0 + t.x) / scale, (y0 + t.y) / scale, t.w / scale, t.h / scale),
+                                                  (f.x, f.y, f.w, f.h)) for f in faces)]
     while True:
         edges_pt = [rx, *cuts, rx + rw]
         empty = [k for k, (a, b) in enumerate(itertools.pairwise(edges_pt))
-                 if not any(a <= (x0 + t.x + t.w / 2) / scale < b for t in boxes)]
+                 if not any(a <= (x0 + t.x + t.w / 2) / scale < b for t in outside)]
         if not empty or not cuts:
             break
         k = empty[0]
@@ -539,7 +480,7 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     bounds = list(itertools.pairwise([rx, *cuts, rx + rw]))
     # 一行字多高：文字截图里的字也算（收进图片以前就是这么算的）。只拿掉它们，行高变大，名字、表情的尺子跟着变，
     # 别处的消息会读成另一个样子（拍屏幕的照片从「[图片]」变成了一行字）
-    heights = [b.h / scale for b in boxes if not any(inside(b, i) for i in found)]
+    heights = [b.h / scale for b in clear([b for b in boxes if not any(inside(b, i) for i in found)])]
     lh = float(np.median(heights)) if heights else 20.0
 
     def ground(b: Block) -> np.ndarray:  # 字背后的底色：字框里的中位色（笔画只占一小部分）；气泡里是气泡色，名字是底板色
@@ -740,6 +681,8 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
             end += 1
         if end < 1.5 * lh * scale or end > len(pill) - lh * scale:  # 太窄不是标签；占了整行就没有名字了
             return b
+        if pill[end:].mean() > 0.5:  # 后面的字也不在底板上：整行都在气泡里（没有名字的私聊），不是标签加名字
+            return b
         piece = crop[py:py + area.shape[0], px + end:px + area.shape[1]]
         f = max(1, round(48 / max(piece.shape[0], 1)))
         piece = cv2.copyMakeBorder(cv2.resize(piece, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC),
@@ -792,18 +735,50 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
             bottom += 1
         return (bottom - top) / scale <= 1.35 * b.h
 
+    def with_pictures(col: list[Block], mine: list[Block], panel: np.ndarray, lo: float,
+                      hi: float) -> tuple[list[Block], list[Block]]:
+        """头像旁边没认出来的图片补上，里面认出的碎字收进图片里。返回这一栏的块，和去掉了图片里那些的头像。"""
+        column = outermost([a for a in mine if a.h >= 1.2 * lh], (lo + hi) / 2, lh)
+        texts = [b for b in col if b.kind == "text"]
+        found: list[tuple[Block, tuple]] = []  # 头像, 它旁边的图片框（点）
+        for a, side in column:
+            later = min((f.y for f, s in column if s == side and f.y >= a.y + a.h), default=None)
+            box = picture_beside(crop, panel, ((a.x * scale) - x0, (a.y * scale) - y0, a.w * scale, a.h * scale), side,
+                                 (lo * scale - x0, hi * scale - x0),
+                                 [(b.x * scale - x0, b.y * scale - y0, b.w * scale, b.h * scale) for b in texts],
+                                 None if later is None else later * scale - y0)
+            if box is not None:
+                found.append((a, ((box[0] + x0) / scale, (box[1] + y0) / scale, box[2] / scale, box[3] / scale)))
+        # 截图里的小图标也像头像：落在别的头像那张图里的不算，它「旁边的图」也不要
+        printed = [a for a in mine if any(a is not f and in_box((a.x, a.y, a.w, a.h), box) for f, box in found)]
+        for a, (px, py, pw, ph) in found:
+            if a in printed:
+                continue
+            over = [b for b in col if b.kind == "image" and b.x < px + pw and px < b.x + b.w and b.y < py + ph and py < b.y + b.h]
+            if any(b.w * b.h >= 0.5 * pw * ph or not in_box((b.x, b.y, b.w, b.h), (px, py, pw, ph)) for b in over):
+                continue  # 这张图已经找到了；只找到里面一小条的，换成整张
+            inner = [b for b in texts if in_box((b.x, b.y, b.w, b.h), (px, py, pw, ph))]
+            words = caption(legible(inner, unsure, SMALL_TEXT * a.h))
+            picture = Block("image", words, round(px, 1), round(py, 1), round(pw, 1), round(ph, 1))
+            col = [*(b for b in col if b not in inner and b not in over), picture]
+        return col, [a for a in mine if a not in printed]
+
     said_all: list[Block] = []
     plain: list[Block] = []
+    stamps = [Block("time", b.text, round((x0 + b.x) / scale, 1), round((y0 + b.y) / scale, 1),
+                    round(b.w / scale, 1), round(b.h / scale, 1)) for b in centred]
     for col, panel, mine, (lo, hi) in zip(columns, panels, column_faces, bounds, strict=True):
         # 以头像为准：先找头像，再在头像旁边找名字，再找名字下面的内容。
         # 没有头像的（群公告、居中的系统提示）按字的位置合段
+        col, mine = with_pictures(col, mine, panel, lo, hi)
         avatars = more_faces(avatar_column(mine, col, lo, hi, lh), panel)
         col = col + [b for b in singles if lo <= b.x + b.w / 2 < hi and any(name_slot(b, a, side, lh) for a, side in avatars)]
         for a, side in avatars:
             if read_line is not None and not any(name_slot(b, a, side, lh) for b in col):
                 name = read_name(a, side, panel)
-                if name is not None:
-                    col.append(name)
+                if name is not None and not any(b.kind == "image" and in_box((name.x, name.y, name.w, name.h),
+                                                                             (b.x, b.y, b.w, b.h)) for b in col):
+                    col.append(name)  # 落在图片里的是图上的花纹，不是名字
         col = [drop_title(b, panel) if b.kind == "text" and any(name_slot(b, a, side, lh) for a, side in avatars) else b
                for b in col]
         col = [p for b in col for p in (split_row(b) if b.kind == "text" and any(name_slot(b, a, side, lh)
@@ -811,6 +786,12 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
         said, loose = messages(col, avatars, lh, bare, functools.partial(drawn, panel=panel),
                                functools.partial(tag, panel=panel))
         said_all += said
+        if stamp is not None:  # 一个头像都没认出来时，只有居中的才是聊天的时间标签（动态、评论的时间靠左跟着内容）
+            loose = text_lines.whole_labels(loose, stamp, lh)
+            times = [b for b in loose if b.kind == "text" and stamp(b.text)
+                     and (avatars or abs(b.x + b.w / 2 - (lo + hi) / 2) <= lh)]
+            stamps += [replace(b, kind="time") for b in times]
+            loose = [b for b in loose if b not in times]  # 「昨天12:23」不是「昨天12」说了「23」
         plain += paragraphs(reading_order(loose), ground, panel, filled)
     # 区域里有头像（聊天、评论、会话列表）：只要「谁说了什么」，名字、内容缺一样就不成一条，
     # 不归任何人的（按钮、图标认成的「人」「V」「不」、撤回提示、时间）都不要。
@@ -818,12 +799,15 @@ def read_region(shot: np.ndarray, scale: float, region: tuple[float, float, floa
     # 没有头像、一行写成「名字：内容」的（朋友圈评论区）也是谁说了什么
     for b in plain:
         m = COLON_SAID.match(b.text.strip()) if b.kind == "text" and "\n" not in b.text.strip() else None
+        if m and stamp is not None and stamp(b.text):  # 「星期六20:56」是时间
+            continue
         if m and re.search(r"[^\W\d_]", m.group(1)):  # 名字里至少有一个字母或汉字：「5:48 PM」是时间
             said_all.append(Block("text", m.group(2).strip(), b.x, b.y, b.w, b.h, m.group(1)))
     if said_all:
-        return sorted(said_all, key=lambda b: (b.y, b.x))
+        return sorted(said_all + stamps, key=lambda b: (b.y, b.x))
     # 没有头像时只要字：只有图片、没有字的块（盖在聊天上的表情面板）既不知道是谁、也没有内容
-    return [b for b in plain if b.kind == "text" and len(b.text.strip()) > 1]
+    words = [b for b in plain if b.kind == "text" and len(b.text.strip()) > 1]
+    return sorted(words + stamps, key=lambda b: (b.y, b.x)) if stamps else words
 
 
 SAME_GROUND = 5  # 两行字的底色差不到这么多：同一块底（同一个气泡）。浅色的气泡和底板只差十来个色阶

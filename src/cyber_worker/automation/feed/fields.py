@@ -10,9 +10,9 @@ import re
 from collections import Counter
 from dataclasses import replace
 
-from cyber_worker.flow.feed import when
-from cyber_worker.flow.feed.model import Record
-from cyber_worker.flow.feed.records import Leaf, Nest, Run, Segment, norm
+from cyber_worker.automation.feed import when
+from cyber_worker.automation.feed.model import Record
+from cyber_worker.automation.feed.records import Leaf, Nest, Run, Segment, norm
 
 WHO_MAX = 40
 SAME_TEXT = 60  # 比这么多个字（开头），一样就可能是同一条

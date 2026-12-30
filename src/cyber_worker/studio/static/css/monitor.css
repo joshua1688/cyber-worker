@@ -2,14 +2,11 @@
 
 /* ---------------- 选项卡片、示意小图（「监控」步骤和它下面的自动运行） ---------------- */
 
-/* 顶部「在盯 N 个」 */
-.watch-pill {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; margin-right: 6px;
-  border: 0; border-radius: 14px; background: var(--teal-soft); color: var(--teal); font: inherit; font-size: 12px; cursor: pointer;
-}
-.watch-pill .icon { width: 14px; height: 14px; }
-.watch-pill.paused { background: var(--surface-2); color: var(--text-3); }
-.watch-pill[hidden] { display: none; }
+/* 顶部的小眼睛：正在自动盯着才有，右上角一个小绿点 */
+.watch-now { position: relative; color: var(--teal); }
+.watch-now::after { content: ""; position: absolute; top: 6px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--teal);
+  box-shadow: 0 0 0 2px var(--surface); }
+.watch-now[hidden] { display: none; }
 .chip-x { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
   background: transparent; color: var(--text-2); cursor: pointer; }
 .chip-x:hover { background: var(--hover); color: var(--text); }
@@ -23,7 +20,7 @@
 
 
 
-/* ---------------- 自动运行（流程设置、运行页） ---------------- */
+/* ---------------- 自动运行（工作流设置、运行页） ---------------- */
 .warn-text { color: var(--orange); }
 .auto-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
 .auto-status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }

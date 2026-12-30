@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from cyber_worker.flow.pagemodel.model import Node, PageModel
+from cyber_worker.automation.pagemodel.model import Node, PageModel
 
 VIEWS = ("thread", "table", "article", "images", "timeline")
 SORTS = ("page", "likes", "time")

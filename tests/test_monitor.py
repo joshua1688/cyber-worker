@@ -7,13 +7,13 @@ import pytest
 from fakes import FakeIO
 from helpers import screen_with
 
-from cyber_worker.adapters.monitors import ScreenWatch, all_specs, flow_specs, parse_key
+from cyber_worker.adapters.monitors import ScreenWatch, all_specs, parse_key, workflow_specs
+from cyber_worker.automation.runner import ReadResult, RunResult, RunStatus
+from cyber_worker.automation.schema import AutoRun, Click, Read, Region, Wait, Window, Workflow
+from cyber_worker.automation.vision.ocr import TextBox
+from cyber_worker.automation.vision.read import Block
 from cyber_worker.engine.monitor import FAIL_GAP, MIN_GAP, MonitorLoop, align
 from cyber_worker.engine.ports.monitor import MonitorRun, MonitorSpec, Piece, Reading
-from cyber_worker.flow.runner import ReadResult, RunResult, RunStatus
-from cyber_worker.flow.schema import AutoRun, Click, Flow, Read, Region, Wait, Window
-from cyber_worker.flow.vision.ocr import TextBox
-from cyber_worker.flow.vision.read import Block
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.infra.sqlite.monitor_store import SqliteMonitorStore
 
@@ -207,6 +207,9 @@ class FakeWatch:
     def signal_changed(self, m):
         return self.changed
 
+    def blocked(self, m):
+        return getattr(self, "why", "")
+
     def idle_wait(self, m):
         return self.idle
 
@@ -227,6 +230,29 @@ def loop_with(*specs):
     seen = []
     loop = MonitorLoop(watch, store, now=clock, on_run=lambda k, r: seen.append((k, r)))
     return loop, watch, store, clock, seen
+
+
+def test_a_blocked_monitor_waits_with_the_reason_and_records_no_failure():
+    m = spec()
+    loop, watch, store, _, seen = loop_with(m)
+    watch.why = "手机锁着屏，解开以后接着看"
+    assert loop.tick() == [] and seen == [] and store.last(m.key) is None
+    assert loop.states[m.key]["blocked"] == watch.why
+    watch.why, watch.readings = "", [reading("a")]
+    assert len(loop.tick()) == 1 and m.key not in loop.states
+
+
+def test_reading_afresh_does_not_wait_for_a_change():
+    m = spec()
+    loop, watch, _, _, _ = loop_with(m)
+    watch.readings = [reading("a"), reading("a")]
+    loop.tick()
+    assert loop.tick() == []
+    loop.read_afresh(m.key)
+    watch.why = "锁着屏"
+    assert loop.tick() == []   # 读不了：记着，能读了再读
+    watch.why = ""
+    assert loop.tick()[0][1].first and loop.tick() == []
 
 
 def test_signal_monitor_reads_when_the_signal_changes():
@@ -308,64 +334,64 @@ def test_sqlite_store():
 
 # ---- 监控设置和落地 ----
 
-def make_read_flow(platforms, stem="read", sends=False, auto=None):
-    path = platforms / "qq" / "flows" / f"{stem}.yaml"
+def make_read_workflow(platforms, stem="read", sends=False, auto=None):
+    path = platforms / "qq" / "workflows" / f"{stem}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     steps = [Read(id="s01", x=0, y=40, w=400, h=200)]
     if sends:
         steps.append(Click(id="s02", x=1, y=1, sends=True))
-    Flow(name="读群消息", window=Window(app="QQ", width=400, height=300), variables=["群名"], steps=steps,
+    Workflow(name="读群消息", window=Window(app="QQ", width=400, height=300), variables=["群名"], steps=steps,
          auto=auto).dump(path)
 
 
-def test_flows_with_auto_run_are_monitors(tmp_path):
-    """开了自动运行、带「监控」步骤、不会发送的流程才是监控；盯几个群就几个，各有各的编号和变量。"""
+def test_workflows_with_auto_run_are_monitors(tmp_path):
+    """开了自动运行、带「监控」步骤、不会发送的工作流才是监控；盯几个群就几个，各有各的编号和变量。"""
     platforms = tmp_path / "platforms"
-    make_read_flow(platforms, auto=AutoRun(when="signal", signal=Region(x=10, y=100, w=40, h=30), var="群名",
+    make_read_workflow(platforms, auto=AutoRun(when="signal", signal=Region(x=10, y=100, w=40, h=30), var="群名",
                                            targets=["徒步群", "家人群"]))
-    make_read_flow(platforms, stem="off")  # 没开自动运行
-    make_read_flow(platforms, stem="send", sends=True, auto=AutoRun())  # 会发送：不能自动跑
-    (platforms / "qq" / "flows" / "坏的.yaml").write_text("name: [\n", encoding="utf-8")
+    make_read_workflow(platforms, stem="off")  # 没开自动运行
+    make_read_workflow(platforms, stem="send", sends=True, auto=AutoRun())  # 会发送：不能自动跑
+    (platforms / "qq" / "workflows" / "坏的.yaml").write_text("name: [\n", encoding="utf-8")
     specs = all_specs(platforms)
     assert [(m.key, m.inputs, m.signal, m.paused) for m in specs] == [
         ("qq/read#徒步群", {"群名": "徒步群"}, True, False), ("qq/read#家人群", {"群名": "家人群"}, True, False)]
     assert parse_key("qq/read#家人群") == ("qq", "read", "家人群") and parse_key("qq/read") == ("qq", "read", None)
 
 
-def test_live_only_for_flows_that_dont_move_the_mouse():
+def test_live_only_for_workflows_that_dont_move_the_mouse():
     w = Window(app="QQ", width=400, height=300)
-    read = Flow(name="r", window=w, steps=[Wait(id="d01", seconds=1), Read(id="s01", x=0, y=0, w=9, h=9)],
+    read = Workflow(name="r", window=w, steps=[Wait(id="d01", seconds=1), Read(id="s01", x=0, y=0, w=9, h=9)],
                 auto=AutoRun(when="live", every_seconds=20, on=False))
-    [m] = flow_specs("qq", "r", read)
+    [m] = workflow_specs("qq", "r", read)
     assert (m.key, m.every_seconds, m.paused, m.inputs) == ("qq/r", 20, True, {})
     opens = read.model_copy(update={"steps": [Click(id="s01", x=1, y=1), *read.steps]})
-    assert flow_specs("qq", "r", opens)[0].every_seconds is None  # 要先点开的：不能一直跑，按定时
+    assert workflow_specs("qq", "r", opens)[0].every_seconds is None  # 要先点开的：不能一直跑，按定时
 
 
 def watch_on(tmp_path, run_result, sends=False, signal=None, screen=None):
     platforms = tmp_path / "platforms"
-    make_read_flow(platforms, auto=AutoRun(when="signal" if signal else "every", signal=signal, var="群名",
+    make_read_workflow(platforms, auto=AutoRun(when="signal" if signal else "every", signal=signal, var="群名",
                                            targets=["徒步群"]))
     calls = []
 
-    def run(app, flow, inputs, dry, idle=None, on_wait=None):
-        calls.append((app, flow.name, inputs, dry))
+    def run(app, workflow, inputs, dry, idle=None, on_wait=None):
+        calls.append((app, workflow.name, inputs, dry))
         return run_result
 
     io = FakeIO(screen or (lambda: screen_with(None)))
     watch = ScreenWatch(platforms, io, run, tmp_path / "signals")
     m = watch.monitors()[0]
     if sends:  # 加好以后又加了一步「发送」：读之前再看一眼，不跑
-        make_read_flow(platforms, sends=True, auto=AutoRun())
+        make_read_workflow(platforms, sends=True, auto=AutoRun())
     return watch, m, calls
 
 
-def test_watch_reads_with_the_flow(tmp_path):
+def test_watch_reads_with_the_workflow(tmp_path):
     blocks = [Block("text", "10:32", 0, 0, 1, 1), Block("text", "阿紫：路线有吗", 0, 10, 1, 1),
               Block("image", "[图片]", 0, 20, 1, 1), Block("text", "昨天 21:30", 0, 30, 1, 1)]
     result = RunResult("r9", RunStatus.OK, 1, reads=[ReadResult("s01", blocks)])
     watch, m, calls = watch_on(tmp_path, result)
-    assert (m.key, m.flow, m.signal) == ("qq/read#徒步群", "read", False)
+    assert (m.key, m.workflow, m.signal) == ("qq/read#徒步群", "read", False)
     r = watch.read(m)
     assert calls == [("qq", "读群消息", {"群名": "徒步群"}, False)]
     assert r.ok and r.run_id == "r9" and [p.text for p in r.pieces] == ["阿紫：路线有吗", "[图片]"]  # 时间去掉了
@@ -382,12 +408,12 @@ def test_watch_refuses_or_reports(tmp_path, case, expect):
     watch, m, calls = watch_on(tmp_path, result, sends=case == "sends")
     r = watch.read(m)
     assert not r.ok and expect in r.reason
-    assert (calls == []) == (case == "sends")  # 会发送的流程根本不跑
+    assert (calls == []) == (case == "sends")  # 会发送的工作流根本不跑
 
 
-def test_watch_missing_flow(tmp_path):
+def test_watch_missing_workflow(tmp_path):
     watch, m, _ = watch_on(tmp_path, RunResult("r", RunStatus.OK, 1))
-    (tmp_path / "platforms" / "qq" / "flows" / "read.yaml").unlink()
+    (tmp_path / "platforms" / "qq" / "workflows" / "read.yaml").unlink()
     assert "已经不在了" in watch.read(m).reason
 
 
@@ -462,9 +488,9 @@ class RowOcr:
 def test_hint_follows_the_name_up_and_down(tmp_path):
     """群在列表里上下跳：比的是名字那一行的样子，挪了位置不算变；那一行冒出红点才算。"""
     platforms = tmp_path / "platforms"
-    path = platforms / "qq" / "flows" / "read.yaml"
+    path = platforms / "qq" / "workflows" / "read.yaml"
     path.parent.mkdir(parents=True)
-    Flow(name="盯家庭群", window=Window(app="QQ", width=400, height=300),
+    Workflow(name="盯家庭群", window=Window(app="QQ", width=400, height=300),
          steps=[Read(id="s01", x=200, y=100, w=190, h=190, find="家庭群")], auto=AutoRun()).dump(path)
     ocr, frame = RowOcr(), {}
 
@@ -490,7 +516,7 @@ def test_hint_follows_the_name_up_and_down(tmp_path):
 
 def test_signal_by_subscription_skips_screenshots_until_the_region_changes(tmp_path):
     """按区域订阅：关心的那块没变就不截图比（窗口别处变了也不算）；变了才截图确认，并叫醒监控循环。"""
-    from cyber_worker.flow.vision.window_watch import WindowWatch
+    from cyber_worker.automation.vision.window_watch import WindowWatch
     frames = {"img": screen_with(None)}
     streams = []
 

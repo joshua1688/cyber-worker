@@ -1,9 +1,9 @@
-// 流程编辑页：「监控」步骤和它的自动运行：框区域、试读、触发方式，「运行」里每次读到了什么
+// 工作流编辑页：「监控」步骤和它的自动运行：框区域、试读、触发方式，「运行」里每次读到了什么
 "use strict";
 
 let monitorTourChecked = false;
 function maybeMonitorTour() {
-  if (monitorTourChecked || S.flow?.steps[S.selected]?.action !== "read") return;
+  if (monitorTourChecked || S.workflow?.steps[S.selected]?.action !== "read") return;
   monitorTourChecked = true;
   if (!Tour.seen("cw.tour.monitor")) requestAnimationFrame(startMonitorTour);
 }
@@ -23,14 +23,14 @@ function readFields(s) {
       ? `<ol class="read-blocks">${tried.blocks.map(readItem).join("")}</ol>`
       : `<span class="loc-status warn">这一块里没认出东西：换一张画面，或者重新框</span>`)
     : tried ? `<span class="loc-status muted">正在读…</span>` : "";
-  const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
+  const a = autoOf(S.workflow.auto) || AUTO_DEFAULT;
   const seg = (key, items) => `<div class="seg">${items.map(([v, t, off]) => `<button type="button" data-ui="input" data-auto-when="${v}"
       class="${a.when === v ? "on" : ""}" ${off ? `disabled title="${off}"` : ""}>${t}</button>`).join("")}</div>`;
   return field("监控区域", `<span class="state-chip area" title="画面上青色虚线框">${icon("scan")}已设置</span>
         <button type="button" class="btn sm" data-ui="input" data-read-region>${icon("scan")}重新框选</button>`,
       "框住会出新内容的地方，比如聊天区、动态列表、评论区")
     + field("触发方式", seg("when", [["signal", "画面变化"], ["every", "定时"],
-        ["live", "实时", readOnlyFlow() ? "" : "需要先点开的流程会动鼠标，不能实时"]]),
+        ["live", "实时", readOnlyWorkflow() ? "" : "需要先点开的工作流会动鼠标，不能实时"]]),
       "画面变化：监控区域有变化时识别；定时：按间隔识别；实时：每隔几秒识别一次")
     + field("", `<button type="button" class="btn sm" data-ui="view" data-read-try>${icon("eye")}测试识别</button>
         ${tried?.blocks ? `<span class="muted">读到 ${tried.blocks.length} ${tried.blocks.some((b) => b.who) ? "条消息" : "段"}</span>` : ""}`)
@@ -39,7 +39,7 @@ function readFields(s) {
 
 // 「更多」里的：检查间隔（定时 / 实时）或保底检查（画面变化）、触发区域
 function readMore() {
-  const a = autoOf(S.flow.auto) || AUTO_DEFAULT;
+  const a = autoOf(S.workflow.auto) || AUTO_DEFAULT;
   const minutes = `<input type="number" class="input num" data-auto="every_minutes" min="5" max="1440" value="${a.every_minutes}">`;
   return [
     a.when === "live" ? ["检查间隔", `每 <input type="number" class="input num" data-auto="every_seconds" min="10" max="600" value="${a.every_seconds}"> 秒`]
@@ -55,11 +55,11 @@ function readMore() {
 
 // 试读：用画布上正显示的画面读一遍框出的那块
 async function tryRead() {
-  const s = S.flow.steps[S.selected];
+  const s = S.workflow.steps[S.selected];
   S.readPreview = { id: s.id };
   render();
   try {
-    const d = await api("POST", `/api/flows/${S.id}/read-preview`, { ...frameParams(), x: s.x, y: s.y, w: s.w, h: s.h });
+    const d = await api("POST", `/api/workflows/${S.id}/read-preview`, { ...frameParams(), x: s.x, y: s.y, w: s.w, h: s.h });
     if (S.readPreview?.id === s.id) S.readPreview = { id: s.id, blocks: d.blocks };
   } catch (e) {
     if (S.readPreview?.id === s.id) S.readPreview = { id: s.id, error: e.message };
@@ -70,46 +70,46 @@ async function tryRead() {
 function setReadRegion(r) {
   setAnchorMode(false);
   const i = S.selected;
-  if (S.flow?.steps[i]?.action !== "read") return;
+  if (S.workflow?.steps[i]?.action !== "read") return;
   S.readPreview = null;
   mutate((sc) => Object.assign(sc.steps[i], { x: r.x, y: r.y, w: r.w, h: r.h }));
 }
 
 // ---------------- 自动运行（「监控」这一步下面的卡片；「运行」里看每次读到了什么） ----------------
-// 带「监控」步骤、不会发送的流程可以自己隔一阵去看一次：读到的和上次比，多出来的就是新的。
+// 带「监控」步骤、不会发送的工作流可以自己隔一阵去看一次：读到的和上次比，多出来的就是新的。
 // 盯几个群：把「点开它」那一步按的字换成变量，每个群各跑各的、各记各读到哪
 
 const TAP_W = 44, TAP_H = 32;  // 在画面上点一下红点：以点的地方为中心框这么大一块
 const AUTO_DEFAULT = { on: true, when: "signal", every_minutes: 30, every_seconds: 30, signal: null, signal_win: null, var: null, targets: [] };
 const autoOf = (a) => (a ? { ...AUTO_DEFAULT, ...a } : null);
-const hasRead = () => !!S.flow?.steps.some((s) => s.action === "read");
-const readOnlyFlow = () => !!S.flow?.steps.length && S.flow.steps.every((s) => s.action === "read" || s.action === "wait");
-// 后台用的编号前缀：「应用/流程文件名」（监控事件的 key 是它，盯几个群的后面再接「#群名」）
+const hasRead = () => !!S.workflow?.steps.some((s) => s.action === "read");
+const readOnlyWorkflow = () => !!S.workflow?.steps.length && S.workflow.steps.every((s) => s.action === "read" || s.action === "wait");
+// 后台用的编号前缀：「应用/工作流文件名」（监控事件的 key 是它，盯几个群的后面再接「#群名」）
 const autoKey = () => {
   const [platform, , ...rest] = (S.id || "").split("/");
   return `${platform}/${rest.join("/").replace(/\.yaml$/, "")}`;
 };
-const ofThisFlow = (key) => !!S.id && (key === autoKey() || key.startsWith(`${autoKey()}#`));
+const ofThisWorkflow = (key) => !!S.id && (key === autoKey() || key.startsWith(`${autoKey()}#`));
 
 // 「点开它」那一步：「监控」前面最后一个按文字找的点击 / 悬停（点开哪个群）
 function openStep() {
-  const r = S.flow.steps.findIndex((s) => s.action === "read");
+  const r = S.workflow.steps.findIndex((s) => s.action === "read");
   for (let i = r - 1; i >= 0; i--) {
-    const s = S.flow.steps[i];
+    const s = S.workflow.steps[i];
     if ((s.action === "click" || s.action === "hover") && locateMode(s) === "text" && s.text_target?.text) return i;
   }
   return -1;
 }
 
-// 盯的是谁（只用来给「监控」这一步起名字）：老流程里盯几个的是自动运行里的名字；只盯一个的，是「监控」这一步
-// 按名字点开的那个（老流程），或者前面那一步点开的。界面上已经不填「盯谁」了：一个群开一个窗口，框住聊天区就行
+// 盯的是谁（只用来给「监控」这一步起名字）：老工作流里盯几个的是自动运行里的名字；只盯一个的，是「监控」这一步
+// 按名字点开的那个（老工作流），或者前面那一步点开的。界面上已经不填「盯谁」了：一个群开一个窗口，框住聊天区就行
 function whoList() {
-  const a = autoOf(S.flow?.auto);
+  const a = autoOf(S.workflow?.auto);
   if (a?.var) return a.targets;
-  const read = S.flow?.steps.find((s) => s.action === "read");
+  const read = S.workflow?.steps.find((s) => s.action === "read");
   if (read?.find && !HAS_VAR.test(read.find)) return [read.find];
-  const i = S.flow ? openStep() : -1;
-  return i >= 0 && !HAS_VAR.test(S.flow.steps[i].text_target.text) ? [S.flow.steps[i].text_target.text] : [];
+  const i = S.workflow ? openStep() : -1;
+  return i >= 0 && !HAS_VAR.test(S.workflow.steps[i].text_target.text) ? [S.workflow.steps[i].text_target.text] : [];
 }
 
 // 「监控」步骤叫什么：盯的那个（几个的写「等 N 个」），没有就写窗口名
@@ -121,10 +121,10 @@ function readSummary(s) {
 // 「监控」步骤下面的自动运行开关：一行，图标、名字、现在的情况、开关
 function autoSection() {
   if (!hasRead()) return "";
-  const a = autoOf(S.flow.auto);
-  const sends = S.flow.steps.some((s) => s.sends);
+  const a = autoOf(S.workflow.auto);
+  const sends = S.workflow.steps.some((s) => s.sends);
   const last = S.auto?.summary?.last;
-  const status = sends ? "会发送东西的流程不能自动运行"
+  const status = sends ? "会发送东西的工作流不能自动运行"
     : a?.on ? `开着${last ? ` · ${atText(last.at)} 看过` : " · 还没看过"}` : a ? "暂停中" : "关着：只在你点「执行」时跑";
   return `<div class="auto-bar ${a?.on ? "on" : ""}">
       <span class="auto-ico">${icon("auto")}</span>
@@ -155,7 +155,7 @@ $("#pane-step").addEventListener("change", (e) => {
   if (!el) return;
   const k = el.dataset.auto;
   if (k === "on") {
-    if (!S.flow.auto) {
+    if (!S.workflow.auto) {
       mutate((sc) => { sc.auto = { ...AUTO_DEFAULT }; });
       toast("自动运行打开了：第一次只记下现在的内容，以后多出来的才算新的", "info");
     } else setAuto((a) => { a.on = el.checked; });
@@ -184,12 +184,12 @@ const atText = (at) => {
 };
 
 async function loadAuto() {
-  if (!S.id || !S.flow?.auto || !hasRead() || S.id.startsWith("_draft/")) {
+  if (!S.id || !S.workflow?.auto || !hasRead() || S.id.startsWith("_draft/")) {
     S.auto = null;
     return renderAuto();
   }
   const id = S.id;
-  const d = await api("GET", `/api/monitors/flow/${id}`).catch(() => null);
+  const d = await api("GET", `/api/monitors/workflow/${id}`).catch(() => null);
   if (S.id !== id) return;
   S.auto = d;
   renderAuto();
@@ -197,13 +197,13 @@ async function loadAuto() {
 
 function renderAuto() {
   const box = $("#auto-box");
-  const a = autoOf(S.flow?.auto), d = S.auto;
+  const a = autoOf(S.workflow?.auto), d = S.auto;
   box.hidden = !a || !d;
-  $("#run-hint").hidden = !box.hidden;  // 「先空跑再执行」是给会发送的流程说的；自动运行的只读不发
+  $("#run-hint").hidden = !box.hidden;  // 「先空跑再执行」是给会发送的工作流说的；自动运行的只读不发
   if (box.hidden) return;
   const st = Object.values(d.states || {})[0];
-  const status = st?.wait ? `等你停手再读（还要 ${st.wait} 秒）` : st ? "正在读…"
-    : !a.on ? "自动运行暂停中" : d.paused_all ? "自动运行已全部暂停（点顶部「在盯」继续）"
+  const status = st?.blocked ? st.blocked : st?.wait ? `等你停手再读（还要 ${st.wait} 秒）` : st ? "正在读…"
+    : !a.on ? "自动运行暂停中" : d.paused_all ? "自动运行已全部暂停"
     : `自动运行中${d.summary?.last ? ` · ${atText(d.summary.last.at)} 读过` : ""}`;
   const many = a.var && a.targets.length > 1;
   const show = many && a.targets.includes(S.autoShow) ? S.autoShow : null;
@@ -222,8 +222,9 @@ function renderAuto() {
   };
   box.innerHTML = `
     <div class="auto-status"><span class="dot ${st ? "busy" : a.on && !d.paused_all ? "on" : ""}"></span><span class="grow">${status}</span>
-      ${st ? `<button type="button" class="btn sm" data-command="monitor.cancel" data-args="${escapeHtml(JSON.stringify({ flow: S.id }))}">${icon("x")}取消这次</button>`
-        : `<button type="button" class="btn sm" data-command="monitor.read" data-args="${escapeHtml(JSON.stringify({ flow: S.id }))}">${icon("eye")}现在读一次</button>`}</div>
+      ${a.on && d.paused_all && !st ? `<button type="button" class="btn sm" data-command="monitor.pause_all" data-args='{"paused":false}'>${icon("play")}继续</button>` : ""}
+      ${st ? `<button type="button" class="btn sm" data-command="monitor.cancel" data-args="${escapeHtml(JSON.stringify({ workflow: S.id }))}">${icon("x")}取消这次</button>`
+        : `<button type="button" class="btn sm" data-command="monitor.read" data-args="${escapeHtml(JSON.stringify({ workflow: S.id }))}">${icon("eye")}现在读一次</button>`}</div>
     ${many ? `<div class="seg auto-filter">${[null, ...a.targets].map((t) => `<button type="button" data-ui="view" data-auto-show="${escapeHtml(t ?? "")}" class="${show === t ? "on" : ""}">${
       t ? `${escapeHtml(t)}${counts[t] ? ` <span class="ok-text">${counts[t]}</span>` : ""}` : "全部"}</button>`).join("")}</div>` : ""}
     ${runs.length ? `<ol class="auto-runs">${runs.map(row).join("")}</ol>`
@@ -240,7 +241,7 @@ $("#auto-box").addEventListener("click", async (e) => {
   }
   const li = e.target.closest("li[data-shot]");
   if (li) {
-    S.shot = { url: li.dataset.shot, win: S.flow.steps.find((s) => s.action === "read")?.win || null };
+    S.shot = { url: li.dataset.shot, win: S.workflow.steps.find((s) => s.action === "read")?.win || null };
     S.win = S.shot.win;
     S.frame = "shot";
     showFrame();
@@ -248,14 +249,14 @@ $("#auto-box").addEventListener("click", async (e) => {
 });
 
 
-// 现在读一次 / 取消这次：编辑器里点的先存好再读（读的是存下来的流程）
+// 现在读一次 / 取消这次：编辑器里点的先存好再读（读的是存下来的工作流）
 Commands.on("monitor.read", async (args) => {
   if (!(await ensureSaved())) return "";
-  toast(await Commands.server("monitor.read", { flow: args.flow || S.id }), "info");
+  toast(await Commands.server("monitor.read", { workflow: args.workflow || S.id }), "info");
   return "";
 });
 Commands.on("monitor.cancel", async (args) => {
-  await Commands.server("monitor.cancel", { flow: args.flow || S.id });
+  await Commands.server("monitor.cancel", { workflow: args.workflow || S.id });
   loadAuto();
   return "";
 });
@@ -267,3 +268,4 @@ function startMonitorTour() {
     { el: '#pane-step [data-auto-when="signal"]', title: "触发方式", body: "选「画面变化」就行", pic: Pics.when() },
   ], "cw.tour.monitor");
 }
+document.addEventListener("watch-change", () => S.id && loadAuto());  // 全部暂停 / 继续了

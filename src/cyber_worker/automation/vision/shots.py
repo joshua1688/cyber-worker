@@ -216,6 +216,7 @@ class TransNet:
         from concurrent.futures import ThreadPoolExecutor
 
         import onnxruntime as ort
+        ort.disable_telemetry_events()  # 不往外传使用统计
         cores = os.cpu_count() or 4
         self.workers = workers or max(1, min(6, cores // 2))
         opts = ort.SessionOptions()

@@ -12,12 +12,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cyber_worker.flow.io.base import ScreenIO, WindowInfo, pick_window
-from cyber_worker.flow.schema import AutoRun, Flow, Read, Window
-from cyber_worker.flow.vision.read import suggest_region
+from cyber_worker.automation.io.base import ScreenIO, WindowInfo, pick_window
+from cyber_worker.automation.schema import AutoRun, Read, Window, Workflow
+from cyber_worker.automation.vision.read import suggest_region
 
 TITLE_BAR = 28  # 标题栏大概这么高（点）：不读
 HEADER = 32  # 聊天区上面那条写着对方名字的栏：框从它下面开始，不贴着现在最上面那句（聊天少时新消息会往上长）
+INPUT_AREA = 150  # 聊天窗口最下面写字的那一块大约多高：不框进来
+HEAD_SHARE = 0.16  # 手机上应用的标题栏在屏幕最上面这一截里（状态栏也算在内）
+UNDER_TITLE = 12  # 名字下面留这么多 dp 才开始读
+ABOVE_NAV = 0.95  # 读到这里为止，下面是系统导航栏
 ALIASES = {"微信": "wechat", "企业微信": "wecom", "钉钉": "dingtalk", "飞书": "lark", "qq": "qq"}  # 说的名字 → 进程名
 
 
@@ -27,7 +31,7 @@ class SetupError(ValueError):
 
 @dataclass(frozen=True)
 class Built:
-    flow: Flow
+    workflow: Workflow
     shot: np.ndarray  # 建的时候那一帧：存成参考图，编辑器里能看到框在哪
     own_window: bool  # 单独的聊天窗口（读的时候不动鼠标）
     saw_her: bool  # 建的时候画面上就是和她的聊天（不是的话框的位置是照别的页面估的）
@@ -54,6 +58,28 @@ def pick(wins: list[WindowInfo], who: str, app: str) -> tuple[WindowInfo, bool]:
     return chosen, False  # type: ignore[return-value]
 
 
+def build_on_device(locate: Callable, capture: Callable, read: Callable[[np.ndarray], list], target, who: str,
+                    name: str) -> Built:
+    """手机 / 平板上的聊天：target 是哪个应用（android.screen.DeviceApp）。画面上要正开着和她的聊天：
+    名字在最上面那条，从它下面到屏幕底都读。"""
+    window = Window(app=target.name, device=target.serial, package=target.package, width=1, height=1)
+    geo = locate(window)
+    shot = capture(geo)
+    top = int(shot.shape[0] * HEAD_SHARE)
+    title = next((b for b in read(shot[:top]) if who in b.text), None)
+    if title is None:
+        raise SetupError(f"{target.kind}的「{target.name}」里现在开着的不是和「{who}」的聊天："
+                         f"先用 open（borrow: true）借来{target.kind}，"
+                         f"在「{target.name}」里点开和对方的聊天，再做一次 wingman.start")
+    y = round((title.y + title.h) / geo.scale + UNDER_TITLE, 1)
+    step = Read(id="s01", x=0, y=y, w=round(geo.width, 1), h=round(geo.height * ABOVE_NAV - y, 1), find=who)
+    window = window.model_copy(update={"width": round(geo.width), "height": round(geo.height), "scale": geo.scale})
+    workflow = Workflow(name=name, description=f"盯着{target.kind}上和{who}的聊天，有新消息就拿去代聊", window=window,
+                        steps=[step],
+                auto=AutoRun(when="signal", every_minutes=30, every_seconds=30))
+    return Built(workflow, shot, True, True)
+
+
 def build(io: ScreenIO, read: Callable[[np.ndarray], list], app: str, who: str, name: str) -> Built:
     wins = windows_of(io, app)
     if not wins:
@@ -72,8 +98,9 @@ def build(io: ScreenIO, read: Callable[[np.ndarray], list], app: str, who: str, 
     top = TITLE_BAR + HEADER
     if y > top:
         y, h = top, h + (y - top)
+    h = max(h, geo.height - INPUT_AREA - y)  # 聊得还少、下面空着：新消息会往下长，一直框到输入框上面
     saw = own or any(who in b.text for b in boxes)
     step = Read(id="s01", x=x, y=y, w=w, h=h, find=None if own else who)
-    flow = Flow(name=name, description=f"盯着和{who}的聊天，有新消息就拿去代聊", window=window, steps=[step],
+    workflow = Workflow(name=name, description=f"盯着和{who}的聊天，有新消息就拿去代聊", window=window, steps=[step],
                 auto=AutoRun(when="signal", every_minutes=30, every_seconds=30))
-    return Built(flow, shot, own, saw)
+    return Built(workflow, shot, own, saw)

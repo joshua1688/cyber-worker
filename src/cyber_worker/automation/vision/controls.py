@@ -40,6 +40,7 @@ class ControlDetector:
     def _load(self):
         if self._session is None:
             import onnxruntime as ort
+            ort.disable_telemetry_events()  # 不往外传使用统计
             opts = ort.SessionOptions()
             opts.log_severity_level = 3
             self._session = ort.InferenceSession(str(self.model), opts, providers=["CPUExecutionProvider"])

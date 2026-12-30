@@ -10,9 +10,9 @@ from collections.abc import Callable
 
 import numpy as np
 
-from cyber_worker.flow.locator.icon import Located
-from cyber_worker.flow.schema import Click, Hover, Region, TextTarget
-from cyber_worker.flow.vision.ocr import TextBox
+from cyber_worker.automation.locator.icon import Located
+from cyber_worker.automation.schema import Click, Hover, Region, TextTarget
+from cyber_worker.automation.vision.ocr import TextBox
 
 NEAR_X, NEAR_Y = 160, 120  # 执行时先在录制位置周围这么大一圈里认字（点）：小块认得快，找不到再认整个窗口
 ROW_REACH = 120  # 录制时点在同一行、离字这么近（点）也算点的是这段字：点头像、点这一行的空白处

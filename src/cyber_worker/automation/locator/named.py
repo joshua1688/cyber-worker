@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from cyber_worker.flow.locator.text import ELLIPSIS, normalize
-from cyber_worker.flow.vision.ocr import TextBox
+from cyber_worker.automation.locator.text import ELLIPSIS, normalize
+from cyber_worker.automation.vision.ocr import TextBox
 
 TITLE_H = 64  # 监控区域上面这么高（点）一条当标题看
 ROW_UP = 0.6  # 名字那一行往上包这么多个字高（头像比字高）

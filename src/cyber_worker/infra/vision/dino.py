@@ -39,6 +39,7 @@ class Dino:
                     import onnxruntime as ort
                 except ImportError as e:
                     raise EmbedUnavailable("缺 onnxruntime：运行 uv sync") from e
+                ort.disable_telemetry_events()  # 不往外传使用统计
                 opts = ort.SessionOptions()
                 opts.intra_op_num_threads = self.threads
                 opts.log_severity_level = 3

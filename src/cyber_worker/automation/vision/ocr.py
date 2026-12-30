@@ -37,8 +37,10 @@ class TextBox:
 
 
 def _rapidocr():
+    import onnxruntime as ort
     from rapidocr import RapidOCR
 
+    ort.disable_telemetry_events()  # 不往外传使用统计
     return RapidOCR(params={"Global.use_cls": False, "Global.text_score": MIN_SCORE, "Global.log_level": "error"})
 
 

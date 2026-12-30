@@ -8,8 +8,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from cyber_worker.flow.schema import Click, Hover
-from cyber_worker.flow.vision.template import find_all
+from cyber_worker.automation.schema import Click, Hover
+from cyber_worker.automation.vision.template import find_all
 
 
 @dataclass(frozen=True)

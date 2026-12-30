@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 SAME_ROW = 1.5  # 两张图同一行的灰度平均差在这以内算没变（标题栏、输入框这类不跟着滚的）
+RIM, BAR_MIN = 6, 24  # 窗口最外面这么多行是边框；后面至少这么多行没变才算固定栏
 STEPS = 8  # 贴边那条找不到时最多往里挪几次（每次半条）
 BANDS = (96, 48, 24)  # 拿上一张贴边的这么高一条去下一张里找
 FLAT = 4.0  # 这条的灰度起伏比这还小就是空白，认不出位置，换一条
@@ -34,9 +35,15 @@ def fixed_edges(a: np.ndarray, b: np.ndarray) -> tuple[int, int]:
     same = np.abs(a - b).mean(axis=1) <= SAME_ROW
     if same.all():
         return len(same), 0
-    head = int(np.argmin(same))
-    foot = int(np.argmin(same[::-1]))
-    return head, foot
+    return _fixed(same), _fixed(same[::-1])
+
+
+def _fixed(same: np.ndarray) -> int:
+    """从边上数起有多少行没变。窗口最外面几行是半透明的边，明暗跟着背后的画面变：紧接着一大截没变的，它也算没变。"""
+    if not same[:RIM].all() and same[RIM:RIM + BAR_MIN].all():
+        same = same.copy()
+        same[:RIM] = True
+    return len(same) if same.all() else int(np.argmin(same))
 
 
 def _odd_rows(prev: np.ndarray, new: np.ndarray, shift: int, down: bool) -> float:
@@ -114,27 +121,40 @@ def moving_columns(a: np.ndarray, b: np.ndarray) -> tuple[int, int] | None:
     moving = np.flatnonzero(col > SAME_ROW)
     if not len(moving) or moving[-1] - moving[0] < a.shape[1] * PANE_MIN:  # 只有一小块在变（动图、光标）：不是在滚
         return None
-    return max(0, int(moving[0]) - PANE_PAD), min(a.shape[1], int(moving[-1]) + 1 + PANE_PAD)
+    rows = np.flatnonzero(np.abs(a - b).mean(axis=1) > SAME_ROW)
+    body = slice(int(rows[0]), int(rows[-1]) + 1) if len(rows) else slice(None)
+    blank = (a[body].std(axis=0) < FLAT) & (b[body].std(axis=0) < FLAT)
+    x0, x1 = int(moving[0]), int(moving[-1]) + 1
+    while x0 > 0 and blank[x0 - 1]:  # 两边空着的也是这一栏：这一屏都是短消息，后面的长消息、居中的时间会用到那里
+        x0 -= 1
+    while x1 < a.shape[1] and blank[x1]:
+        x1 += 1
+    return max(0, x0 - PANE_PAD), min(a.shape[1], x1 + PANE_PAD)
 
 
 class Long:
     """攒起来的长图。add 一张一张喂，返回这张带来了多少行新内容。"""
 
-    def __init__(self, down: bool = True) -> None:
-        self.down = down
+    def __init__(self, down: bool = True, whole: bool = False) -> None:
+        """whole：给进来的已经只有在滚的那一栏了，不再找、不再裁。"""
+        self.down, self.whole = down, whole
         self.gaps = 0  # 有几处没对上（中间可能漏了或重了一小段）
         self.unsure = 0  # 有几处内容重复、接的位置拿不准（条数可能不准）
         self._shifts: list[int] = []  # 拿得准的那几次各滚了多少：滚动量平时差不多，拿不准时照它来
         self._last: np.ndarray | None = None
         self._head: np.ndarray | None = None  # 顶上不动的那一条，只留一份
         self._parts: list[np.ndarray] = []
+        self._edge = 0  # 拼好的内容接到了上一张截图的第几行：空白行会让每次量出的顶栏、底栏差几行，按它接才不重不漏
         self.shift: int | None = None  # 上一张比再上一张滚过去多少行（像素）；没对上是 None
         self.body = 0  # 滚动的那块有多高（像素，去掉顶上、底下不动的栏）
+        self.lost = False  # 上一张没对上、没收
         self.fresh: np.ndarray | None = None  # 上一张新露出来的那一条
         self.span: tuple[int, int] | None = None  # 在滚的那一栏（列的范围）：左右不动的栏（导航、侧边栏）不拼进来
 
-    def add(self, frame: np.ndarray, expect: int | None = None) -> int:
-        """expect：估计这次滚过去多少行（像素），对不上图样时在那附近核对。"""
+    def add(self, frame: np.ndarray, expect: int | None = None, force: bool = True) -> int:
+        """expect：估计这次滚过去多少行（像素），对不上图样时在那附近核对。
+        force=False：对不上就不收这一屏（lost 是 True），滚回去一点重截；True 是硬接上，记一处没接上。"""
+        self.lost = False
         if self._last is None:
             self._last = frame
             return frame.shape[0]
@@ -144,7 +164,10 @@ class Long:
             self._start(prev, 0, 0)
             self.gaps += 1
             return self._put(frame)
+        before, begun, known = prev, bool(self._parts), self.span
         a, b = gray(prev), gray(frame)
+        if self.span is None and self.whole:
+            self.span = (0, frame.shape[1])
         if self.span is None:
             self.span = moving_columns(a, b)
             if self.span is None:  # 哪一列都没变：没滚动
@@ -160,6 +183,12 @@ class Long:
         usual = int(np.median(self._shifts)) if self._shifts else None
         got = scrolled(a[head:end], b[head:end], self.down, usual, expect)
         body = frame[head:end]
+        edge, self._edge = self._edge, end if self.down else head
+        if got is None and not force:
+            self.lost, self._last, self._edge, self.span = True, before, edge, known
+            if not begun:
+                self._parts, self._head = [], None
+            return 0
         if got is None:
             self.gaps += 1
             return self._put(body)
@@ -170,14 +199,16 @@ class Long:
         else:
             self.unsure += 1
         if shift < MIN_NEW:
+            self._edge = edge - shift if self.down else edge + shift
             return 0
-        shift = min(shift, len(body))
-        return self._put(body[len(body) - shift:] if self.down else body[:shift])
+        rows = frame[max(head, edge - shift):end] if self.down else frame[head:min(end, edge + shift)]
+        return self._put(rows) if len(rows) else 0
 
     def _start(self, first: np.ndarray, head: int, foot: int) -> None:
         if self._parts:
             return
         self._head = first[:head]
+        self._edge = first.shape[0] - foot if self.down else head
         self._parts.append(first[head:first.shape[0] - foot])
 
     def _put(self, rows: np.ndarray) -> int:

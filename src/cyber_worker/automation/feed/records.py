@@ -16,8 +16,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from cyber_worker.flow.feed import when
-from cyber_worker.flow.feed.model import BUTTON, IMAGE, INPUT, LINK, TEXT, Node, Rect, Snapshot
+from cyber_worker.automation.feed import when
+from cyber_worker.automation.feed.model import BUTTON, IMAGE, INPUT, LINK, TEXT, Node, Rect, Snapshot
 
 HOLDERS = {LINK: "lnk", BUTTON: "btn", INPUT: "inp"}
 SQUARE = (14, 130)  # 头像这种方形小图的边长范围（点）

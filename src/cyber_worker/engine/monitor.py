@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -26,12 +27,14 @@ from cyber_worker.engine.ports.monitor import (
     Piece,
     ReadCancelled,
     Reading,
+    VoiceUnheard,
     WatchPort,
 )
 
 SEEN = 300  # 记住这么多条见过的「谁：说了什么」（按画面顺序）：没见过的才算新的
 SIMILAR = 0.8  # 认错一两个字（「阿紫」认成「可紫」）：这么像、又在该在的位置上，就算同一段
 MIN_GAP = timedelta(minutes=1)  # 有信号的两次读取至少隔这么久
+LIVELY_GAP = timedelta(seconds=10)  # 正和对方一来一回聊着的：看得勤，不让人干等
 FAIL_GAP = timedelta(minutes=10)  # 读失败了隔这么久再试
 TICK = 5.0  # 后台多久看一遍（秒）：「一直读」最快也就这么快
 
@@ -53,6 +56,9 @@ def similar(a: str, b: str) -> bool:
 REORDER = 6  # 说的话至少这么多个字：换了位置（按热度排的评论）也认得出是同一条；短的（「好的」）只按顺序认
 
 
+VOICE_NOTE_TOKEN = re.compile(r"：\[语音\d+秒\]$")
+
+
 def said_len(t: str) -> int:
     return len(t.split("：", 1)[-1])
 
@@ -70,17 +76,18 @@ def align(memory: list[str] | None, reading: Reading, at: str) -> MonitorRun:
     pieces = list(reading.pieces)
     tokens = [token(p) for p in pieces]
     if not memory:
-        return MonitorRun(at, True, run_id=reading.run_id, first=True, tail=tokens[-SEEN:])
+        return MonitorRun(at, True, run_id=reading.run_id, first=True, screen=pieces, tail=tokens[-SEEN:])
     if not tokens:  # 什么都没读到（窗口还没画出来）：不算新的，也别把记住的冲掉
         return MonitorRun(at, True, run_id=reading.run_id, tail=memory)
-    sm = SequenceMatcher(None, memory, tokens, autojunk=False)
+    # 语音只看得见几秒：不单独对，跟着挨着的话一起对上
+    sm = SequenceMatcher(lambda t: bool(VOICE_NOTE_TOKEN.search(t)), memory, tokens, autojunk=False)
     seen, used = [False] * len(tokens), [False] * len(memory)
     for b in sm.get_matching_blocks():
         for k in range(b.size):
             seen[b.b + k] = used[b.a + k] = True
     # 没按顺序对上的：认错一两个字（「阿紫」认成「可紫」），或者够长、只是换了位置的，算记住的那一条
     for j, t in enumerate(tokens):
-        if seen[j]:
+        if seen[j] or VOICE_NOTE_TOKEN.search(t):  # 语音只看得见几秒：两条不一样的长得一样，只按顺序认
             continue
         for i, m in enumerate(memory):
             if not used[i] and (similar(t, m) and min(len(t), len(m)) >= 4) and (t != m or said_len(t) >= REORDER):
@@ -103,7 +110,7 @@ def align(memory: list[str] | None, reading: Reading, at: str) -> MonitorRun:
             if hi < len(merged) and hi - lo < SEEN:
                 hi += 1
         merged = merged[lo:hi]
-    return MonitorRun(at, True, run_id=reading.run_id, new=new, gap=not any(seen), tail=[t for t, _ in merged])
+    return MonitorRun(at, True, run_id=reading.run_id, new=new, gap=not any(seen), screen=pieces, tail=[t for t, _ in merged])
 
 
 class MonitorLoop:
@@ -115,7 +122,9 @@ class MonitorLoop:
         self.store = store
         self.now = now
         self.on_run = on_run
+        self._afresh: set[str] = set()  # 要从头看一遍的：不等画面变化，能读了就读
         self.paused = False  # 「全部暂停」
+        self.lively: Callable[[MonitorSpec], bool] = lambda m: False  # 这段聊天正聊得来：看得勤一点（代聊接上）
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()  # 同一时刻只读一个（「现在读一次」和后台不会撞上）
@@ -135,11 +144,16 @@ class MonitorLoop:
         if self.on_state:
             self.on_state(key, state)
 
+    def read_afresh(self, key: str) -> None:
+        """忘掉读到哪了，尽快从头看一遍（这时候读不了就等能读了再读）。"""
+        self.store.forget(key)
+        self._afresh.add(key)
+
     def due(self, m: MonitorSpec, now: datetime) -> bool:
         if m.paused or self.paused or now < self._snooze.get(m.key, now):
             return False
         last = self.store.last(m.key)
-        if last is None:
+        if last is None or (last.ok and m.key in self._afresh):
             return True
         elapsed = now - datetime.fromisoformat(last.at)
         if not last.ok:
@@ -147,7 +161,8 @@ class MonitorLoop:
         if m.every_seconds:  # 「一直读」：只截图不动鼠标，可以读得很勤
             return elapsed >= timedelta(seconds=m.every_seconds)
         if m.signal:  # 有变化时：变了就去；一直没看出变化，every_minutes 到了也去看一次（保底）
-            return elapsed >= MIN_GAP and (elapsed >= timedelta(minutes=m.every_minutes) or self.watch.signal_changed(m))
+            gap = LIVELY_GAP if self.lively(m) else MIN_GAP
+            return elapsed >= gap and (elapsed >= timedelta(minutes=m.every_minutes) or self.watch.signal_changed(m))
         return elapsed >= timedelta(minutes=m.every_minutes)
 
     def tick(self) -> list[tuple[str, MonitorRun]]:
@@ -160,6 +175,9 @@ class MonitorLoop:
                 if not self.due(m, self.now()):
                     if self.states.get(m.key, {}).get("mine") is False:  # 不该读了（暂停了…）：别再显示在等
                         self._set(m.key, None)
+                    continue
+                if why := self.watch.blocked(m):
+                    self._set(m.key, {"blocked": why, "mine": False})
                     continue
                 wait = self.watch.idle_wait(m)
                 if wait > 0:  # 要动鼠标，你还在用电脑：这一轮先不读，下一轮再看
@@ -202,9 +220,20 @@ class MonitorLoop:
             if self._cancel.get(m.key) is cancel:
                 del self._cancel[m.key]
             self._set(m.key, None)
+        if run.ok:
+            self._afresh.discard(m.key)
         if self.on_run:
             self.on_run(m.key, run)
         return run
+
+    def hear(self, m: MonitorSpec, lengths: tuple[int, ...], aloud: bool = False) -> list[str]:
+        """听这段聊天里对方发来的语音（WatchPort.hear）。和读画面排着来：一边读一边点会乱。"""
+        with self._lock:
+            if why := self.watch.blocked(m):
+                raise VoiceUnheard(why)
+            got = self.watch.hear(m, lengths, aloud)
+            self.watch.settle(m)  # 听过以后红点没了：不算画面变了
+            return got
 
     def cancel(self, key: str) -> str | None:
         """取消这次：你点的、还在等的那次不读了（"read"）；后台在等你停手的，FAIL_GAP 以内不再自动读（"snoozed"）。

@@ -26,7 +26,7 @@ class SqliteMonitorStore:
                 "INSERT INTO monitor_runs (key, at, ok, reason, run_id, first, new, matched, gap, tail) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (key, run.at, int(run.ok), run.reason, run.run_id, int(run.first),
-                 json.dumps([p.__dict__ for p in run.new], ensure_ascii=False), run.matched, int(run.gap),
+                 json.dumps([p.shown() for p in run.new], ensure_ascii=False), run.matched, int(run.gap),
                  json.dumps(run.tail, ensure_ascii=False)))
             if run.ok:
                 self.conn.execute("INSERT INTO monitor_state (key, tail) VALUES (?, ?) "

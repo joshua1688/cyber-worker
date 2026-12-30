@@ -1,6 +1,6 @@
 """扫一遍挑最对的（parameter sweep + pick）：一个滑块调着一块画面（转图、对圈、调颜色……），按住从头滑到尾，
 一路截下这块画面，拼成一张带编号的小图（contact sheet）交给看图的模型挑最对的一格；再在它前后细扫一遍。
-这里只管位置怎么取、图怎么拼；按住拖、截图、问模型在 flow/agent/tools/sweep.py。
+这里只管位置怎么取、图怎么拼；按住拖、截图、问模型在 automation/agent/tools/sweep.py。
 """
 
 from __future__ import annotations
