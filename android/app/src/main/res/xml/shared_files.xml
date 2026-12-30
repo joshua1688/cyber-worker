@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 拍照时交给相机写的临时文件；老系统上存下来的视频，打开时交给播放器 -->
+<paths><cache-path name="camera" path="camera/" /><external-files-path name="saved" path="." />    <cache-path name="notices" path="notices/" />
+</paths>

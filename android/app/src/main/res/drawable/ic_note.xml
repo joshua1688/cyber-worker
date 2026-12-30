@@ -1,0 +1,8 @@
+<!-- 由 studio/cover/icons/make_icons.py 写出，不要手改 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.03125" android:scaleY="0.03125" android:translateX="-4.000" android:translateY="-3.156">
+        <path android:fillColor="#FFFFFF" android:pathData="M492,250h40a0,0 0 0 1 0,0v80a0,0 0 0 1 0,0h-40a0,0 0 0 1 0,0v-80a0,0 0 0 1 0,0zM512,172h0a54,54 0 0 1 54,54v0a54,54 0 0 1 -54,54h0a54,54 0 0 1 -54,-54v0a54,54 0 0 1 54,-54zM188,470h24a28,28 0 0 1 28,28v104a28,28 0 0 1 -28,28h-24a28,28 0 0 1 -28,-28v-104a28,28 0 0 1 28,-28zM812,470h24a28,28 0 0 1 28,28v104a28,28 0 0 1 -28,28h-24a28,28 0 0 1 -28,-28v-104a28,28 0 0 1 28,-28z" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M316,312h392a100,100 0 0 1 100,100v286a100,100 0 0 1 -100,100h-392a100,100 0 0 1 -100,-100v-286a100,100 0 0 1 100,-100zM399,436h0a53,53 0 0 1 53,53v40a53,53 0 0 1 -53,53h0a53,53 0 0 1 -53,-53v-40a53,53 0 0 1 53,-53zM625,436h0a53,53 0 0 1 53,53v40a53,53 0 0 1 -53,53h0a53,53 0 0 1 -53,-53v-40a53,53 0 0 1 53,-53zM440,640h144a23,23 0 0 1 23,23v0a23,23 0 0 1 -23,23h-144a23,23 0 0 1 -23,-23v0a23,23 0 0 1 23,-23z" />
+    </group>
+</vector>

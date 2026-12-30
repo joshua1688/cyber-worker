@@ -1,0 +1,29 @@
+/* 连手机：助手窗 ⋯ 里打开的弹窗（标题栏、圆角、边距和「新建定时」一样） */
+dialog.phl { width: min(540px, calc(100vw - 32px)); border-radius: 16px; }
+.phl-h { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 6px; }
+.phl-h b { font-size: 17px; font-weight: 600; }
+.phl-b { display: flex; align-items: center; gap: 28px; padding: 14px 22px 26px; }
+/* 四周留白至少 4 格（二维码标准 ISO/IEC 18004 的静区），少了有的相机认不出 */
+.phl-qr { --qr-paper: #fff; position: relative; flex: none; width: 220px; height: 220px; box-sizing: border-box; padding: 22px; display: grid; place-items: center; border-radius: 16px; background: var(--qr-paper); }  /* 深浅主题都是白底：反色的码很多相机认不出 */
+.phl-qr:empty { background: var(--surface-2); }
+.phl-qr > svg:not(.icon) { width: 100%; height: 100%; display: block; }
+.phl-qr img { position: absolute; width: 34px; height: 34px; border-radius: 9px; }
+.phl-qr.ok { background: var(--accent-soft); color: var(--accent); }
+.phl-qr.off { background: var(--surface-2); color: var(--text-3); }
+.phl-qr > .icon { width: 64px; height: 64px; }
+.phl-side { min-width: 0; display: grid; justify-items: start; gap: 8px; }
+.phl-side h4 { margin: 0; font-size: 16px; font-weight: 600; }
+.phl-side p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.phl-side small { margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--text-3); }
+.phl-side .btn { margin-top: 8px; }
+.phl-side ol { margin: 10px 0 0; padding: 0; display: grid; gap: 12px; list-style: none; font-size: 14px; }
+.phl-side li { display: flex; align-items: center; gap: 12px; }
+.phl-side i { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-style: normal; font-weight: 600; }
+.phl-list { padding: 14px 22px 16px; border-top: 1px solid var(--border); }
+.phl-list:empty { display: none; }
+.phl-list small { font-size: 12.5px; color: var(--text-2); }
+.phl-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 14px; }
+.phl-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.phl-row em { margin-left: auto; flex: none; font-size: 12.5px; font-style: normal; color: var(--text-3); }
+.phl-ico { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--surface-2); color: var(--text-2); }
+@media (max-width: 520px) { .phl-b { flex-direction: column; } }

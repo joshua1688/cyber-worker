@@ -1,0 +1,29 @@
+/* 按住说话：输入框上方暗下来，液体球浮在正中间，手指、鼠标挡不住；话筒还在原处 */
+.hold-talk { position: absolute; z-index: 5; left: 0; right: 0; bottom: 100%; height: min(440px, 62dvh); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 28px; background: linear-gradient(transparent, var(--phone-fog, color-mix(in srgb, var(--surface) 80%, transparent)) 38%, var(--phone-bg, var(--surface)) 70%); pointer-events: none; transition: opacity .25s ease-out, visibility .25s; }
+.hold-talk[data-state=""] { opacity: 0; visibility: hidden; }
+.hold-talk .orb { position: relative; flex: 0 1 330px; min-height: 0; aspect-ratio: 1; margin-bottom: -28px; transition: transform .3s cubic-bezier(.2, .8, .3, 1); }
+.hold-talk:is([data-state="cancel"], [data-state="read"]) .orb { transform: scale(.78); }
+.hold-talk[data-state=""] .orb { transform: scale(.6); }
+.hold-talk .orb::before { content: ""; position: absolute; inset: 5%; border-radius: 50%; background: radial-gradient(closest-side, rgba(47, 201, 142, .5) 20%, transparent); opacity: calc(.6 + .4 * var(--loud, 0)); }
+.hold-talk[data-state="cancel"] .orb::before { background: radial-gradient(closest-side, rgba(239, 90, 82, .5) 20%, transparent); }
+.hold-talk canvas { position: relative; display: block; width: 100%; height: 100%; }
+.hold-talk b { flex: none; position: relative; height: 24px; font-size: 17px; line-height: 24px; font-weight: 600; color: var(--phone-text, var(--text)); }
+.hold-talk small { flex: none; position: relative; height: 20px; margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--phone-text-2, var(--text-2)); }
+.hold-talk[data-state="cancel"] b { color: #ff8a82; }
+[data-theme="light"] .hold-talk[data-state="cancel"] b { color: var(--phone-bad, #c93d35); }
+.assist-stop { background: #ef5a52; color: #fff; }
+.assist-stop:hover:not(:disabled) { background: #e04b43; }
+.assist-stop[hidden] { display: none; }
+/* 电脑上：球小一点，话筒和左边的声波一样大小、一样粗细 */
+body:not(.phone) .hold-talk { height: min(300px, 48dvh); padding-bottom: 18px; }
+body:not(.phone) .hold-talk .orb { flex-basis: 200px; }
+body:not(.phone) .hold-talk b { font-size: 15px; }
+body:not(.phone) .hold-talk small { margin-top: 2px; font-size: 13px; }
+body:not(.phone) .assist-send[data-kind="mic"] { background: none; color: var(--text-2); user-select: none; -webkit-user-select: none; }
+body:not(.phone) .assist-send[data-kind="mic"]:hover { background: var(--hover); color: var(--text); }
+body:not(.phone) .assist-send[data-kind="mic"] .icon { width: 18px; height: 18px; stroke-width: 2; }
+body:not(.phone) [data-talk="on"] .assist-send[data-kind="mic"] { background: var(--accent); color: var(--accent-fg); }
+body:not(.phone) [data-talk="cancel"] .assist-send[data-kind="mic"] { background: var(--border-strong); color: var(--text-2); }
+body:not(.phone):has(.fs-bar .hold-talk:not([data-state=""])) .fs-cap { visibility: hidden; }
+body:not(.phone) .fs-bar .hold-talk { background: none; text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
+body:not(.phone) .fs-bar .hold-talk:not([data-state="cancel"]) b, body:not(.phone) .fs-bar .hold-talk small { color: #fff; }  /* 压在直播画面上，深浅主题都用白字 */

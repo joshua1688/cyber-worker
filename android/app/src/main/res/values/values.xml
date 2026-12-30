@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">赛博打工人</string>
+    <color name="bg">#000000</color>
+    <color name="card">#141416</color>
+    <color name="card2">#1E1E21</color>
+    <color name="line">#2A2A2E</color>
+    <color name="text">#EDEDF0</color>
+    <color name="text2">#A1A1AA</color>
+    <color name="text3">#8A8A93</color>
+    <color name="accent">#2FC98E</color>
+    <color name="on_accent">#06130E</color>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,41 @@
+/* 手机上看图（phone/viewer.js）：和手机相册一样全黑，字和按钮浮在图上，点一下收起 */
+.pv { --veil: 1; position: fixed; inset: 0; z-index: 500; overflow: hidden; background: rgba(0, 0, 0, var(--veil)); color: #fff; font-size: 16px; animation: pv-in .18s ease-out; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+@keyframes pv-in { from { opacity: 0; } }
+.pv.out { opacity: 0; transition: opacity .16s; }
+.pv [hidden] { display: none !important; }
+.pv button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.pv-stage { position: absolute; inset: 0; touch-action: none; animation: pv-grow .2s cubic-bezier(.2, .8, .2, 1); }
+@keyframes pv-grow { from { transform: scale(.94); } }
+.pv-track, .pv-slide { position: absolute; inset: 0; }
+.pv-slide { right: auto; width: 100%; }
+.pv-slide > img, .pv-framed { position: absolute; left: 50%; top: 50%; max-width: none; transform: translate(-50%, -50%); }
+.pv-slide > img:not([style*="width"]) { visibility: hidden; }
+.pv-slide.bad::after { content: "这张图打不开了"; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, .68); }
+.pv-framed { overflow: hidden; }
+.pv-framed img { display: block; width: 100%; height: 100%; }
+.pv-framed i { position: absolute; box-sizing: border-box; border: 2px solid var(--phone-accent); border-radius: 4px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .4); }
+.pv > header { position: absolute; inset: 0 0 auto; display: grid; grid-template-columns: 96px 1fr 96px; padding: calc(4px + env(safe-area-inset-top)) 4px 28px; background: linear-gradient(rgba(0, 0, 0, .6), transparent); pointer-events: none; }
+.pv > header button { width: 48px; height: 48px; display: grid; place-items: center; pointer-events: auto; }
+.pv > header button:active { opacity: .6; }
+.pv > header .icon { width: 24px; height: 24px; }
+.pv > header [data-more] .icon { fill: currentColor; }
+.pv > header b { font-weight: 600; line-height: 48px; text-align: center; font-variant-numeric: tabular-nums; }
+.pv > header span { display: flex; justify-content: flex-end; }
+.pv > footer { position: absolute; inset: auto 0 0; max-height: 34vh; box-sizing: border-box; overflow-y: auto; padding: 40px 20px calc(20px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0, 0, 0, .75) 40px); line-height: 1.5; scrollbar-width: none; overscroll-behavior: contain; }
+.pv > footer p { margin: 0 0 2px; }
+.pv > footer small { display: block; color: rgba(255, 255, 255, .7); font-size: 13px; }
+.pv > :is(header, footer) { transition: opacity .18s; }
+.pv:is(.bare, .zoomed, .dropping) > :is(header, footer) { opacity: 0; pointer-events: none; }
+.pv:is(.bare, .zoomed, .dropping) > header button { pointer-events: none; }
+.pv.all .pv-stage { display: none; }
+.pv-all { position: absolute; inset: calc(56px + env(safe-area-inset-top)) 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; grid-auto-rows: max-content; align-content: start; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
+.pv-all button { position: relative; aspect-ratio: var(--ar, 1); overflow: hidden; background: #141416; }
+.pv-all button:active { opacity: .7; }
+.pv-all img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pv-all i { position: absolute; right: 6px; bottom: 4px; font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+.pv-all.whole i { inset: 4px auto auto 6px; }  /* 台词在下半边：时间放左上角，不压字 */
+.pv-veil { position: absolute; inset: 0; }  /* 菜单开着时盖住图：点别处只收起菜单 */
+.pv .ph-acts { --phone-card-2: #1e1e21; --phone-line: #2a2a2e; --phone-text: #ededf0; --phone-text-2: #a1a1aa; }  /* 看图总是黑底，菜单也总是深色 */
+.pv .ph-acts button { padding: 0 12px; color: var(--phone-text); font-size: 15px; }
+.pv .ph-acts .going { background: linear-gradient(90deg, rgba(47, 201, 142, .3) var(--p), transparent var(--p)); }
+@media (prefers-reduced-motion: reduce) { .pv, .pv-stage { animation: none; } }

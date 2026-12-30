@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 浅色：取值和网页 css/phone.css 的浅色一样 -->
+<resources>
+    <color name="bg">#F8F6F1</color>
+    <color name="card">#FFFDF9</color>
+    <color name="card2">#ECE8DF</color>
+    <color name="line">#E2DCCF</color>
+    <color name="text">#211D16</color>
+    <color name="text2">#5F584B</color>
+    <color name="text3">#7D7566</color>
+    <color name="accent">#0F9F77</color>
+    <color name="on_accent">#FFFFFF</color>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
