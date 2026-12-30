@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from cyber_worker.studio.commands import Done, command
+from cyber_worker.studio.commands.services import pick
 
-SERVER = {"type": "string", "description": "MCP 服务器的编号（设置 › MCP 里列着的）"}
+SERVER = {"type": "string", "description": "MCP 服务器的名字（先查 services）"}
 
 
 def _hub(ctx):
@@ -22,6 +23,10 @@ def _title(hub, key: str) -> str:
     return str((hub.servers.get(key) or {}).get("title") or key)
 
 
+def _key(hub, given: str) -> str:
+    return pick([{"id": k, "name": _title(hub, k)} for k in hub.servers], given, "MCP")
+
+
 @command("mcp.add", "接上一个 MCP（从常用的里选一个填密钥，或粘贴配置、命令、网址）", agent=False, params={"properties": {
     "catalog": {"type": "string", "description": "常用清单里的编号"},
     "values": {"type": "object", "description": "这一项要填的几样"},
@@ -38,7 +43,8 @@ def mcp_add(ctx, a: dict) -> Done:
     "tool": {"type": "string", "description": "只开关这一个工具时写工具名；不写 = 整个服务器"}},
     "required": ["server", "on"]})
 def mcp_set(ctx, a: dict) -> Done:
-    hub, key, on = _hub(ctx), a["server"], bool(a["on"])
+    hub, on = _hub(ctx), bool(a["on"])
+    key = _key(hub, a["server"])
     if a.get("tool"):
         hub.set_tool(key, a["tool"], on)
         undo = lambda: hub.set_tool(key, a["tool"], not on)  # noqa: E731
@@ -55,15 +61,17 @@ def mcp_set(ctx, a: dict) -> Done:
                                                                 "required": ["server"]})
 def mcp_retry(ctx, a: dict) -> Done:
     hub = _hub(ctx)
-    hub.retry(a["server"])
-    st: dict = next((s for s in hub.status() if s["key"] == a["server"]), {})
+    key = _key(hub, a["server"])
+    hub.retry(key)
+    st: dict = next((s for s in hub.status() if s["key"] == key), {})
     say = "连上了" if st.get("state") == "ok" else st.get("error") or "还在连"
     return Done([], say, data=_data(ctx))
 
 
 @command("mcp.delete", "删掉一个 MCP", risk="delete", params={"properties": {"server": SERVER}, "required": ["server"]})
 def mcp_delete(ctx, a: dict) -> Done:
-    hub, key = _hub(ctx), a["server"]
+    hub = _hub(ctx)
+    key = _key(hub, a["server"])
     title = _title(hub, key)
     spec = hub.remove(key)
     return Done([{"label": "删掉 MCP", "before": title, "after": ""}], "删掉了",

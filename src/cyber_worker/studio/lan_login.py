@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import base64
 import html
 import ipaddress
 import secrets
@@ -96,7 +97,7 @@ body{margin:0;background:var(--bg);color:var(--text);
 font:16px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
 .m{max-width:480px;margin:0 auto;padding:22px 20px 28px;display:flex;flex-direction:column;gap:16px;min-height:100vh}
 .brand{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--text2)}
-.brand span{font-size:20px}
+.brand img{width:24px;height:24px}
 .site{display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;background:var(--surface);
 border:1px solid var(--border)}
 .site .ic{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:#3b82f6;color:#fff;
@@ -116,7 +117,8 @@ font-weight:800;margin-top:4px}
 .big b{font-size:19px}
 .big p{margin:0;color:var(--text2);font-size:14px;line-height:1.7}
 """
-BRAND = '<div class="brand"><span>🤖</span>赛博打工人 · 帮助手登录</div>'
+LOGO = base64.b64encode((Path(__file__).parent / "static/logo-small.svg").read_bytes()).decode()
+BRAND = f'<div class="brand"><img src="data:image/svg+xml;base64,{LOGO}" alt="">赛博打工人 · 帮助手登录</div>'
 TYPES = {"密码": "password", "验证码": "text"}
 AUTOFILL = {"账号": "username", "密码": "current-password", "验证码": "one-time-code"}
 

@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from cyber_worker.automation.live import LiveRunner
 from cyber_worker.engine.planner import Rejected, Situation, check
 from cyber_worker.engine.planner.prompt import mcp_lines
 from cyber_worker.engine.ports.mcp import McpUnavailable, ToolInfo, ToolOutcome
-from cyber_worker.flow.live import LiveRunner
 from cyber_worker.infra.mcp import catalog, paste
 from cyber_worker.infra.mcp.hub import McpHub
 from cyber_worker.infra.mcp.link import plain

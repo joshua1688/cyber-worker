@@ -11,8 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-from cyber_worker.flow.netcap.model import Captured, Row, WsMessage, header
-from cyber_worker.flow.netcap.query import Query
+from cyber_worker.automation.netcap.model import Captured, Row, WsMessage, header
+from cyber_worker.automation.netcap.query import Query
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS exchanges (

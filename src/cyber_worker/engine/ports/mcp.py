@@ -1,6 +1,6 @@
 """MCP（Model Context Protocol）客户端的接口：接上的服务器各有一批工具，助手按名字调用。
 
-具体实现在 infra/mcp（官方 Python SDK）；规划器只看到工具清单，调用经 flow/agent/tools/mcp 走这个接口。"""
+具体实现在 infra/mcp（官方 Python SDK）；规划器只看到工具清单，调用经 automation/agent/tools/mcp 走这个接口。"""
 
 from __future__ import annotations
 

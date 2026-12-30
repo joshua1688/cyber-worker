@@ -6,12 +6,13 @@ import urllib.request
 
 import cv2
 import numpy as np
+import pytest
 
+from cyber_worker.automation.agent.tools import qr_login
+from cyber_worker.automation.vision import qr
 from cyber_worker.engine import notify_login
 from cyber_worker.engine.notify import Bot, Notifier, asked
 from cyber_worker.engine.ports.notify import Inbound
-from cyber_worker.flow.agent.tools import qr_login
-from cyber_worker.flow.vision import qr
 from cyber_worker.studio import lan_login
 
 
@@ -81,9 +82,12 @@ class _Rt:
     def _emit(self, kind, **payload):
         self.events.append((kind, payload))
 
+    def _op(self, run, kind, info, at=None):
+        self.events.append(("op", {"kind": kind, **info}))
+
 
 class _Run:
-    id, qr = "r1", None
+    id, qr, screen = "r1", None, None
 
 
 def _watch(tmp_path, frames, texts):
@@ -106,9 +110,17 @@ def test_watching_the_login_page(tmp_path):
     assert login.rt.events[-1][0] == "qr" and login.rt.events[-1][1]["state"] == "new"
     login.driver.frames, login.driver.texts = [_page()], [["扫描成功，请在手机上确认"]]
     assert _tick(login) is None and login.run.qr["state"] == "scanned"
-    login.driver.texts = [["我的收藏夹"]]  # 码不见了、没写过期：连着几次才算登录进去了
+    login.driver.texts = [["我的收藏夹"]]  # 看到过「扫描成功」，那页字没了、码也没了：就是登录进去了
+    assert _tick(login) == qr_login.DONE_REPLY
+
+
+def test_a_code_gone_without_a_word_needs_a_few_looks(tmp_path):
+    login = _watch(tmp_path, [_page(_code("one"))], [["扫码登录"]])
+    assert login.start()
+    login.rt.locate = lambda png, ask: pytest.fail("码不见了还去问模型码在哪：一问几十秒，登录好了也看不到")
+    login.driver.frames = [_page()]
     got = [_tick(login) for _ in range(qr_login.GONE_TICKS)]
-    assert got[:-1] == [None] * (qr_login.GONE_TICKS - 1) and got[-1] == qr_login.DONE_REPLY
+    assert got == [None] * (qr_login.GONE_TICKS - 1) + [qr_login.DONE_REPLY]
 
 
 def test_expired_code_is_clicked_to_refresh(tmp_path):
@@ -242,7 +254,7 @@ def test_status_clears_the_login_question():
     n, said, _, held = _notifier(_Chan())
     n.event("status", {"run_id": "r1", "phase": "think"})
     n.heard("b", Inbound("2", "c"))
-    assert said == ["2"] and not held
+    assert not said and not held  # 那一问过去了：说一声，不当成新的一句话
 
 
 def test_phone_page_takes_the_password_once(monkeypatch, tmp_path):
@@ -335,7 +347,7 @@ def test_a_login_code_the_multi_detector_misses_is_still_found():
 
     import cv2
 
-    from cyber_worker.flow.vision import qr
+    from cyber_worker.automation.vision import qr
     img = cv2.imread(str(Path(__file__).parent / "fixtures" / "qr" / "login_card_dark.png"))
     x0, y0, x1, _y1 = qr.find(img)
     assert 100 < x0 < 130 and 140 < y0 < 170 and 140 < x1 - x0 < 170
@@ -345,13 +357,14 @@ def test_asks_the_model_where_the_code_is_only_when_the_page_says_scan():
     """程序一个码都没认出、画面上又写着「扫码」：问模型码在哪，框回来的地方像码才用。"""
     import numpy as np
 
-    from cyber_worker.flow.agent.tools import qr_login
+    from cyber_worker.automation.agent.tools import qr_login
     page = _page(_code())
     asked = []
 
     class Rt:
         capture_dir = ""
         qr_judge = None
+        _op = None
 
         def locate(self, png, ask):
             asked.append(ask)
@@ -364,3 +377,48 @@ def test_asks_the_model_where_the_code_is_only_when_the_page_says_scan():
     assert scan._ask_where(page)  # 指的地方是码
     scan._texts = lambda: "账号 密码 登录"
     assert scan._ask_where(page) == [] and len(asked) == 2  # 没说要扫码：不问
+
+
+def test_waiting_for_the_phone_is_not_taken_for_logged_in(tmp_path):
+    """微信扫完以后码收走了，写着「需在手机上完成登录」：还在等，不能当成登录好了把二维码收掉。"""
+    login = _watch(tmp_path, [_page(_code("one"))], [["在手机上打开微信扫码登录"]])
+    assert login.start() and _tick(login) is None and login.run.qr["state"] == "show"
+    login.driver.frames, login.driver.texts = [_page()], [["需在手机上完成登录", "取消"]]
+    assert [_tick(login) for _ in range(qr_login.GONE_TICKS + 3)] == [None] * (qr_login.GONE_TICKS + 3)
+    assert login.run.qr["state"] == "scanned"
+    login.driver.texts = [["搜索"]]
+    assert [_tick(login) for _ in range(qr_login.GONE_TICKS)][-1] == qr_login.DONE_REPLY
+
+
+@pytest.mark.parametrize("works", ["text", "icon", "none"])
+def test_the_code_behind_the_login_form_is_opened_first(tmp_path, monkeypatch, works):
+    """先给的是账号密码：点「扫码登录」那行字，没反应再点模型指的小图标；都不行就不带码。"""
+    monkeypatch.setattr(qr_login, "OPEN_WAIT", 0)
+    login = _watch(tmp_path, [_page()], [["扫码登录更安全", "输入框：请输入登录密码"]])
+    login.rt.locate = lambda png, what: (0.6, 0.1, 0.64, 0.16) if what == qr_login.ASK_ENTRY else None
+    driver, shown = login.driver, _page(_code())
+    driver.capture = lambda: shown if ((driver.clicks == ["e1"] and works == "text")
+                                       or (len(driver.clicks) == 2 and works == "icon")) else _page()
+    assert login.start() is (works != "none")
+    assert driver.clicks[0] == "e1" and len(driver.clicks) == (1 if works == "text" else 2)
+
+
+def test_the_login_code_is_taken_like_any_other_screenshot(tmp_path, monkeypatch):
+    """框住、快门响过，码才放到问题下面；网站换了新码再截一次，再响一次。"""
+    waits = []
+    monkeypatch.setattr(qr_login.time, "sleep", waits.append)
+    login = _watch(tmp_path, [_page(_code("one"))], [["扫码登录"]])
+    login.run.screen = (0, 0, 900, 600)
+    assert login.start() and max(waits) > 1
+    ops = [p["kind"] for k, p in login.rt.events if k == "op"]
+    assert ops == ["frame", "shutter"]
+    login.driver.frames = [_page(_code("two"))]
+    _tick(login)
+    assert [p["kind"] for k, p in login.rt.events if k == "op"] == ops * 2
+
+
+def test_a_closed_login_window_does_not_break_the_task(tmp_path):
+    from cyber_worker.automation.live import LiveError
+    login = _watch(tmp_path, [_page()], [[]])
+    login.driver.capture = lambda: (_ for _ in ()).throw(LiveError("找不到这个程序的窗口"))
+    assert not login.start() and login.gone
