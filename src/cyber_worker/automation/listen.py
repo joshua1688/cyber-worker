@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-RATE = 48_000         # 按应用抓到的声音（flow/io/mac_audio）
+RATE = 48_000         # 按应用抓到的声音（automation/io/mac_audio）
 LOUD = 0.01           # 一小段的音量（均方根，满幅 = 1）到这么大算有声音
 WAIT_START = 4.0      # 动作做完这么久还没声音：算没听到
 QUIET = 1.2           # 有过声音后安静这么久：算放完了（说话中间的停顿短于它）
@@ -74,6 +74,57 @@ class Recording:
         a = max(0, int((first - PAD - start) * self.rate))
         b = min(len(whole), int((last + PAD - start) * self.rate))
         return Heard(np.ascontiguousarray(whole[a:b]), self.rate, True, cut)
+
+
+AUTOPLAY = 1.6         # 听完一条，很多聊天软件自己接着放下一条没听过的：等这么久，没自己放才去点
+SPARE = 0.6            # 知道有多长的：到点再多录这么久
+
+
+def record_each(start_tap: Callable[[Callable[[float, np.ndarray], None]], object],
+                notes: list[tuple[Callable[[], None], float]], *, check: Callable[[], None] = lambda: None,
+                clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                rate: int = RATE) -> list[Heard]:
+    """挨着的几条语音，一次听完（一直抓着声音）：notes = [(点它, 它有几秒)]，返回每条的声音。
+    知道有多长，所以按时长收，说话中间停一两秒不会被当成放完了；上一条完了自己接着放的不再点（再点就停了）。"""
+    now_on = Recording(rate)
+    lock = threading.Lock()
+
+    def push(at: float, pcm: np.ndarray) -> None:
+        with lock:
+            rec = now_on
+        rec.push(at, pcm)
+
+    tap, out = start_tap(push), []
+    try:
+        for i, (press, seconds) in enumerate(notes):
+            rec = Recording(rate)
+            with lock:
+                now_on = rec
+            began, pressed = clock(), i == 0
+            if pressed:
+                press()
+                began = clock()
+            limit = min(MAX_SECONDS, seconds + SPARE)
+            while True:
+                check()
+                sleep(TICK)
+                now = clock()
+                if rec.first_loud is None:
+                    if not pressed and now - began > AUTOPLAY:
+                        pressed = True
+                        press()
+                        began = clock()
+                    elif pressed and now - began > WAIT_START:
+                        break
+                    continue
+                if now - rec.first_loud >= limit:
+                    break
+            out.append(rec.heard(cut=seconds > MAX_SECONDS))
+        return out
+    finally:
+        stop = getattr(tap, "stop", None)
+        if stop is not None:
+            stop()
 
 
 def record(start_tap: Callable[[Callable[[float, np.ndarray], None]], object], act: Callable[[], None], *,

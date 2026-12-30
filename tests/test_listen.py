@@ -1,9 +1,9 @@
-"""听语音：录到声音停（flow/listen）、重采样（infra/speech/service）、助手的 listen 工具。"""
+"""听语音：录到声音停（automation/listen）、重采样（infra/speech/service）、助手的 listen 工具。"""
 import numpy as np
 
+from cyber_worker.automation.listen import RATE, record
 from cyber_worker.engine.planner.situation import Decision
 from cyber_worker.engine.ports.speech import Segment
-from cyber_worker.flow.listen import RATE, record
 from cyber_worker.infra.speech.service import resample
 
 TONE = (np.sin(np.arange(RATE // 10) / 10) * 0.3).astype(np.float32)  # 0.1 秒的声音
@@ -96,12 +96,12 @@ class FakeDriver:
 
 
 def _runner(speech, sound):
-    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.automation.live import LiveRunner, Run
     r, run = LiveRunner(None), Run("r1", "听一下妈妈的语音")
     r.speech = speech
     tap, sleep, clock, _ = play(sound)
     r.audio_tap = lambda pid, cb: tap(cb)
-    import cyber_worker.flow.agent.tools.listen as mod
+    import cyber_worker.automation.agent.tools.listen as mod
     real = mod.record
     mod.record = lambda start, act, check: real(start, act, check=check, clock=clock, sleep=sleep)
     return r, run, mod, real

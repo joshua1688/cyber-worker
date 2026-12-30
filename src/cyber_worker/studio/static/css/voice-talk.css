@@ -1,0 +1,46 @@
+/* 语音对话：输入框里的按钮、通话条、还没进聊天记录的那一来一回 */
+.vt-start { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); cursor: pointer; }
+.vt-start:hover { background: var(--hover); color: var(--text); }
+.vt-start:focus-visible, .vt-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vt-start[hidden] { display: none; }
+.vt-start .icon { width: 18px; height: 18px; }
+.assist-form:has(.vt-start:not([hidden])) { gap: 6px; }
+:root[data-talking="in"] .assist-form { display: none; }
+.vt { --loud: 0; display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 6px 0 16px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: 22px; background: var(--surface-2); color: var(--text); font-size: 13px; }
+.vt[hidden] { display: none; }
+.vt b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-key { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); cursor: pointer; }
+.vt-key:hover { background: var(--hover); color: var(--text); }
+.vt-key[aria-pressed="true"] { color: var(--danger); }
+.vt-key .icon { width: 18px; height: 18px; }
+.vt-end, .vt-end:hover { background: var(--danger); color: #fff; }
+.vt-end:hover { filter: brightness(1.1); }
+.vt-wave { flex: none; display: flex; align-items: center; gap: 3px; height: 22px; }
+.vt-wave i { width: 3px; height: 22px; border-radius: 2px; background: var(--accent); transform: scaleY(calc(.2 + .8 * var(--loud) * var(--k, 1))); transition: transform .09s linear; }
+.vt-wave i:nth-child(1) { --k: .5; } .vt-wave i:nth-child(2) { --k: .8; } .vt-wave i:nth-child(4) { --k: .7; } .vt-wave i:nth-child(5) { --k: .45; }
+.vt:is([data-state="join"], [data-state="muted"]) .vt-wave i { background: var(--text-3); transform: scaleY(.2); }
+.vt[data-state="think"] .vt-wave i { transform: scaleY(.2); animation: vt-think 1.1s ease-in-out infinite; }
+.vt[data-state="say"] .vt-wave i { animation: vt-say .8s ease-in-out infinite alternate; }
+.vt-wave i:nth-child(2) { animation-delay: -.35s !important; } .vt-wave i:nth-child(3) { animation-delay: -.6s !important; } .vt-wave i:nth-child(4) { animation-delay: -.15s !important; } .vt-wave i:nth-child(5) { animation-delay: -.5s !important; }
+@keyframes vt-think { 50% { transform: scaleY(.45); opacity: .6; } }
+@keyframes vt-say { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+/* 助手窗收起后：右下角一条，头像让开 */
+body > .vt { position: fixed; right: 16px; bottom: 16px; z-index: 150; width: 320px; background: var(--surface); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); }
+:root[data-talking="out"] .assist-fab { bottom: 72px; }
+.vt-now { display: flex; flex-direction: column; gap: 12px; }
+.vt-you, .vt-ai { max-width: 80%; box-sizing: border-box; padding: 8px 13px; border: 1px solid transparent; border-radius: 18px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.vt-you { align-self: flex-end; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text-2); }
+.vt-now.sure .vt-you { border-color: transparent; background: var(--accent); color: var(--accent-fg); }
+.vt-ai { align-self: flex-start; background: color-mix(in srgb, var(--surface-2) 70%, var(--text) 9%); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .vt .vt-wave i { animation: none; transition: none; } }
+
+body.phone .vt-start { width: 40px; height: 40px; color: var(--phone-text); }
+body.phone .vt-start .icon { width: 22px; height: 22px; }
+body.phone .vt { height: 54px; padding: 0 8px 0 20px; border-radius: 27px; background: var(--phone-card); border-color: var(--phone-line); color: var(--phone-text); font-size: 15px; }
+body.phone .vt-key { width: 40px; height: 40px; color: var(--phone-text); }
+body.phone .vt-key[aria-pressed="true"] { color: var(--phone-bad); }
+body.phone .vt-end { background: #ef5a52; color: #fff; }
+body.phone .vt-key .icon { width: 20px; height: 20px; }
+body.phone :is(.vt-you, .vt-ai) { padding: 10px 14px; border-radius: 16px; font-size: 16px; }
+body.phone .vt-ai { background: var(--phone-card-2); color: var(--phone-text); }
+body.phone > .vt { left: 12px; right: 12px; bottom: 84px; width: auto; }

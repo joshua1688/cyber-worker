@@ -5,6 +5,8 @@
 .greet-bubble.greet-tease, .greet-bubble.assist-mine { border-radius: 10px; }  /* 圆角收小：一个字时不像一滴水 */
 .greet-bubble.greet-tease::after, .greet-bubble.assist-mine::after { right: var(--tip, 22px); width: var(--tip-size, 10px); height: var(--tip-size, 10px); bottom: calc(var(--tip-size, 10px) * -.6); }  /* 小气泡配小尖角 */
 /* 干活时插话：你的话冒在输入框上方（几秒后收走），它的回答冒在头像上；链里记一行灰字 */
+.greet-bubble.greet-tease.greet-below { --pop-y: -10px; --bye-y: -26px; transform-origin: calc(100% - var(--tip, 22px)) 0; }  /* 冒在头像下面：从头像那头长出来，尖角朝上 */
+.greet-bubble.greet-tease.greet-below::after { bottom: auto; top: calc(var(--tip-size, 10px) * -.6); border: solid var(--border-strong); border-width: 1px 0 0 1px; }
 .greet-bubble.assist-mine { z-index: 170; right: auto; cursor: default; transform-origin: calc(100% - var(--tip, 22px)) 100%; background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .greet-bubble.assist-mine::after { right: var(--tip, 22px); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .assist-node.talk .assist-step { color: var(--text-3); font-size: 12px; }
@@ -17,7 +19,7 @@
 /* 它还在想怎么回上一句时你又说的话：照常是你的气泡，下面写「排队中」，轮到了就去掉 */
 .assist-queued { align-self: flex-end; margin: -4px 2px 4px; color: var(--text-3); font-size: 12px; }
 
-/* 思考链里照流程做的那一行：前面一个回放小图标 */
+/* 思考链里照工作流做的那一行：前面一个回放小图标 */
 .assist-think .think-ic { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; }
 .assist-node.talk .assist-talk-stk { display: block; max-width: 64px; max-height: 64px; margin: 4px 0; border-radius: 4px; }  /* 插话回话里配的表情包 */
 
@@ -26,10 +28,9 @@
 .assist-head [data-more].on { background: var(--hover); color: var(--text); }
 .assist-menu { position: absolute; right: 44px; top: 42px; z-index: 40; min-width: 180px; padding: 5px; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow); }
 .assist-menu[hidden] { display: none; }
-.assist-menu button { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.assist-menu button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .assist-menu button:hover { background: var(--hover); }
-.assist-menu .icon { width: 15px; height: 15px; color: var(--text-3); }
-.assist-menu .sep { height: 1px; margin: 4px 6px; background: var(--border); }
+.assist-menu .icon { width: 16px; height: 16px; color: var(--text-3); }
 .assist-menu .danger, .assist-menu .danger .icon { color: var(--danger); }
 .assist-menu [aria-disabled="true"], .assist-menu [aria-disabled="true"] .icon { color: var(--text-3); cursor: default; }
 .assist-menu [aria-disabled="true"]:hover { background: none; }
