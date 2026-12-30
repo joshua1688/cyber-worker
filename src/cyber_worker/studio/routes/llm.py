@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from cyber_worker.config import save_env, save_value
 from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable
-from cyber_worker.infra.llm import providers, subscription
+from cyber_worker.infra.llm import allowance, providers, subscription, token_usage
 from cyber_worker.infra.llm.build import from_config
 from cyber_worker.infra.llm.client import OpenAICompatLLM, api_key
 from cyber_worker.studio.routes.edit import studio
@@ -68,6 +68,10 @@ def _save(app, key: str, value: str) -> None:
         save_value(app.config_path, "llm", key, value)
 
 
+def _usage_file(app) -> Path:
+    return app.config.paths.user_data / "state.db"
+
+
 def payload(app) -> dict:
     cfg = app.config.llm
     key = _key(app)
@@ -78,6 +82,7 @@ def payload(app) -> dict:
         "model": cfg.model,
         "has_key": bool(key),
         "key_tail": key[-4:] if key and len(key) > 8 else "",
+        "used": token_usage.totals(_usage_file(app)),
     }
 
 
@@ -155,6 +160,19 @@ def _account(st, p) -> dict:
             "model": app.config.llm.model}
 
 
+@router.get("/usage")
+def usage() -> dict[str, list[dict]]:
+    """每家订阅还剩多少用量；没登录、读不到的是空的。"""
+    return allowance.every()
+
+
+@router.get("/balance")
+def balance(request: Request) -> dict:
+    """选中的那家云端账户的余额：官方给查的才有。"""
+    app = studio(request).app
+    return {"balance": token_usage.balance(providers.get(app.config.llm.provider).id, _key(app))}
+
+
 @router.post("/login")
 def login(request: Request):
     """开始登录选中的那家订阅：官方程序打开浏览器，页面隔一会儿查一次 /check。"""
@@ -164,6 +182,7 @@ def login(request: Request):
         raise HTTPException(400, "先在服务商里选一家订阅")
     try:
         subscription.login(p.id)
+        allowance.forget(p.id)
     except RuntimeError as e:
         raise HTTPException(400, str(e)) from e
     return {"ok": True}
@@ -176,6 +195,7 @@ def logout(request: Request):
     if p.kind != "subscription":
         raise HTTPException(400, "现在选的不是订阅")
     subscription.logout(p.id)
+    allowance.forget(p.id)
     return _account(st, p)
 
 
@@ -194,7 +214,7 @@ def check(request: Request):
     client = OpenAICompatLLM(cfg.base_url, cfg.model, api_key=key, timeout=CHECK_TIMEOUT)
     start = time.monotonic()
     try:
-        models = client.models()
+        models = providers.usable(p, client.models())
     except (LLMUnavailable, LLMError) as e:
         known = isinstance(e, LLMError) and e.status not in (401, 403) and p.models
         if not known:

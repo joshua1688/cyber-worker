@@ -8,20 +8,25 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import time
 from pathlib import Path
 
-from cyber_worker.engine.ports.llm import LLMError, LLMUnavailable, Message, exchange_sink
+from cyber_worker.engine.ports.llm import LLMBusy, LLMError, LLMQuota, LLMUnavailable, Message, exchange_sink
+from cyber_worker.infra.llm import allowance, token_usage
 from cyber_worker.infra.llm.client import MAX_THINK, strip_think
-from cyber_worker.infra.llm.subscription import codex_cli, flatten, mime_of, run_process
+from cyber_worker.infra.llm.stats import ThreadStats
+from cyber_worker.infra.llm.subscription import CHATGPT, codex_cli, codex_plan, flatten, mime_of, run_process
 
 DEFAULT = "auto"  # 不指定模型：用 Codex 自己的默认
 OFF = ("shell_tool", "apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "js_repl",
-       "plugins", "multi_agent", "standalone_web_search", "remote_plugin", "goals")
+       "plugins", "multi_agent", "standalone_web_search", "remote_plugin", "goals", "code_mode_host", "in_app_browser",
+       "hooks", "shell_snapshot")
 QUICK_LIMIT = 120.0
 PICK = """# 怎么回答
 这一步只挑一个工具。回答只写一个 JSON：tool = 工具名，args = 这个工具的参数（一个 JSON 对象写成字符串）。
+第一句就是这个 JSON：不要先说「我来……」，不要用你自带的工具，工具由程序去执行。
 # 工具（名字、说明、参数格式）
 """
 
@@ -45,6 +50,35 @@ def _pick_schema(tools: list[dict]) -> dict:
             "properties": {"tool": {"type": "string", "enum": names}, "args": {"type": "string"}}}
 
 
+def _picked(text: str) -> bool:
+    """这一段就是挑好的工具（不是先说的一句「我来打开……」）。"""
+    try:
+        got = json.loads(text)
+        return isinstance(got, dict) and bool(got.get("tool")) and isinstance(json.loads(got.get("args") or "{}"), dict)
+    except (ValueError, TypeError):
+        return False
+
+
+_LIMIT = re.compile(r"usage limit|rate limit|limit reached|hit your .*limit|quota|\b429\b", re.I)
+_BUSY = re.compile(r"capacity|overload|high demand|stream (?:disconnected|closed)|reconnect|timed? ?out"
+                   r"|\b50[0234]\b|unavailable", re.I)
+_LOGIN = re.compile(r"log ?in|\bauth|\b401\b|unauthorized", re.I)
+
+
+def _failure(said: str, code: int) -> LLMError | LLMUnavailable:
+    """没拿到回答：是没登录、额度用完，还是那边一时忙（等一会儿再问就行）。"""
+    if _LIMIT.search(said):
+        allowance.forget(CHATGPT)  # 刚用完：前一会儿查到的不算数
+        left = min(allowance.windows(CHATGPT), key=lambda w: w["left"], default={})
+        when = f"，{left['resets']} 恢复" if left.get("resets") else ""
+        return LLMQuota(f"ChatGPT {codex_plan() or '订阅'}的额度用完了{when}", "到 ⚙ 设置 › 模型服务 换一家先用着。")
+    if _BUSY.search(said):
+        return LLMBusy(f"ChatGPT 这会儿忙不过来：{said[:200]}")
+    if _LOGIN.search(said):
+        return LLMError("ChatGPT 订阅没登录：去 设置 › 模型服务 登录", 401)
+    return LLMError(f"ChatGPT 订阅没回答（{code}）：{said[:200] or '原因不明'}")
+
+
 def installed_models() -> list[str]:
     """这个账号能用的模型：Codex 自己记下的那份清单里标着列出来的。读不到就只有「默认」。"""
     try:
@@ -55,7 +89,7 @@ def installed_models() -> list[str]:
         return [DEFAULT]
 
 
-class CodexSubscription:
+class CodexSubscription(ThreadStats):
     provider = "chatgpt_sub"
     base_url = ""
     api_key = None
@@ -64,12 +98,12 @@ class CodexSubscription:
         self.model = model or DEFAULT
         self.timeout = timeout
         self.tools_ok = True
-        self.stats: dict = {}
+        ThreadStats.__init__(self)
 
     def models(self) -> list[str]:
         return installed_models()
 
-    def warm(self, messages: list[Message], tools: list[dict]) -> bool:
+    def warm(self, messages: list[Message], tools: list[dict], wanted: object = None, eager: bool = False) -> bool:
         return False
 
     def chat(self, messages: list[Message], *, max_tokens: int | None = None, temperature: float | None = None,
@@ -77,8 +111,9 @@ class CodexSubscription:
         return strip_think(self._ask(messages, None, think, max_seconds))
 
     def chat_tool(self, messages: list[Message], tools: list[dict], *, temperature: float | None = None,
-                  think: bool = False) -> tuple[str, dict] | None:
-        text = self._ask(messages, tools, think, None)
+                  think: bool = False, max_seconds: float | None = None,
+                  deep: bool = False) -> tuple[str, dict] | None:
+        text = self._ask(messages, tools, think, max_seconds)
         try:
             got = json.loads(text)
             args = json.loads(got.get("args") or "{}")
@@ -126,35 +161,35 @@ class CodexSubscription:
         errors: list[str] = []
         began = time.monotonic()
         self.stats = {}
+        stats: dict = {}  # on_line 在读输出的那条线程里跑，self.stats 是各线程各记各的：写在这里再交回来
 
-        def on_line(line: str) -> None:
+        def on_line(line: str) -> bool:
+            """返回 True = 要的已经拿到，不用等它收尾（它有时答完还接着再跑一轮，白用一份额度）。"""
             try:
                 ev = json.loads(line)
             except ValueError:
-                return
+                return False
             kind = ev.get("type", "")
             item = ev.get("item") or {}
             if kind == "item.completed" and item.get("type") == "agent_message":
-                self.stats.setdefault("first", round(time.monotonic() - began, 2))
+                stats.setdefault("first", round(time.monotonic() - began, 2))
                 answer.append(item.get("text", ""))
+                return bool(n_tools) and _picked(answer[-1])
             elif kind == "turn.completed":
                 u = ev.get("usage") or {}
-                self.stats.update({"prompt": int(u.get("input_tokens") or 0), "cached": int(u.get("cached_input_tokens") or 0),
-                                   "out": int(u.get("output_tokens") or 0)})
+                stats.update({"prompt": int(u.get("input_tokens") or 0), "cached": int(u.get("cached_input_tokens") or 0),
+                              "out": int(u.get("output_tokens") or 0)})
             elif kind in ("error", "turn.failed"):
                 errors.append(str(ev.get("message") or (ev.get("error") or {}).get("message") or ""))
+            return False
 
-        code = run_process(cmd, stdin, limit, on_line)
-        self.stats["all"] = round(time.monotonic() - began, 2)
+        code = run_process(cmd, stdin, limit, on_line, linger=lambda: "out" in stats)
+        stats["all"] = round(time.monotonic() - began, 2)
+        self.stats = stats
+        token_usage.record(self.provider, self.model, stats)
         text = (answer[-1] if answer else "").strip()
         if not text:
-            said = " ".join(errors)
-            low = said.lower()
-            if "login" in low or "auth" in low or "401" in low:
-                raise LLMError("ChatGPT 订阅没登录：去 设置 › 模型服务 登录", 401)
-            if "limit" in low or "429" in low:
-                raise LLMError("ChatGPT 订阅这段时间的额度用完了：等额度恢复，或在 设置 › 模型服务 换一家", 429)
-            raise LLMError(f"ChatGPT 订阅没回答（{code}）：{said[:200] or '原因不明'}")
+            raise _failure(" ".join(errors), code)
         if (sink := exchange_sink()) is not None:
             sink.append({"messages": [{"role": "system", "content": system[:2000]}], "tools": n_tools,
                          "reply": text, "calls": [], "stats": dict(self.stats)})

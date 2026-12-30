@@ -1,3 +1,4 @@
+import pytest
 
 
 def test_a_complete_answer_followed_by_repetition_is_kept():
@@ -31,18 +32,20 @@ def test_a_reply_stuck_repeating_one_bit_is_spotted():
     assert not looping(" " * 500)                                   # 空白不算
 
 
-def test_a_request_is_hung_up_as_soon_as_it_is_cancelled():
+@pytest.mark.parametrize("headers_first", [True, False])  # 看图时响应头也要等很久才来
+def test_a_request_is_hung_up_as_soon_as_it_is_cancelled(headers_first):
     import threading
     import time
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-    import pytest
 
     from cyber_worker.engine.ports.llm import LLMCancelled, Message, cancel_on
     from cyber_worker.infra.llm.client import OpenAICompatLLM
 
     class Slow(BaseHTTPRequestHandler):  # 像 llama.cpp：响应头马上回，读提示词读了很久，一个字都还没出来
         def do_POST(self):
+            if not headers_first:
+                time.sleep(5)
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -97,7 +100,7 @@ def test_prefill_speed_comes_from_progress_or_the_finished_request():
 
 
 def test_the_card_keeps_both_speeds_and_lights_the_one_in_progress():
-    from cyber_worker.flow.live import LiveRunner, Run
+    from cyber_worker.automation.live import LiveRunner, Run
     r, run = LiveRunner(None), Run("r1", "x")
     r._speed(run, "read", None)
     assert run.speed == {"state": "read"}                                                    # 还没有数
@@ -158,6 +161,46 @@ def test_progress_that_never_moves_counts_as_a_dead_server():
         assert time.monotonic() - began < 2
     finally:
         server.shutdown()
+
+
+def test_a_queued_request_that_only_gets_keep_alives_gives_up_and_frees_its_place():
+    """服务忙、请求排着队时只发保活空行：到时间就断开，后面的请求接着能问。"""
+    import time
+    from http.server import BaseHTTPRequestHandler
+
+    import pytest
+
+    from cyber_worker.engine.ports.llm import LLMBusy, Message
+    from cyber_worker.infra.llm.client import OpenAICompatLLM, first_wait
+    from cyber_worker.infra.llm.gate import gate_for
+
+    class Queued(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            try:
+                for _ in range(40):
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(Queued)
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        began = time.monotonic()
+        with pytest.raises(LLMBusy, match="没有进展"):
+            OpenAICompatLLM(url, "m", timeout=0.5).chat([Message("user", "你好")], think=True)
+        assert time.monotonic() - began < 2
+        assert gate_for(url).active == 0
+    finally:
+        server.shutdown()
+    assert first_wait(b"x" * 300_000, 60, 1.0) == 300  # 速度测得离谱也不会等几十分钟
 
 
 def test_a_server_loading_its_model_is_unavailable_not_an_answer():

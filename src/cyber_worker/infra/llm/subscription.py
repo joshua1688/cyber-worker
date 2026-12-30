@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from cyber_worker.engine.ports.llm import LLMCancelled, LLMTooLong, Message, cancel_event
@@ -21,6 +22,7 @@ from cyber_worker.engine.ports.llm import LLMCancelled, LLMTooLong, Message, can
 CLAUDE, CHATGPT = "claude_sub", "chatgpt_sub"
 SUBSCRIPTIONS = (CLAUDE, CHATGPT)
 STATUS_TIMEOUT = 15  # 查一次登录状态最多等多久
+LINGER = 0.5  # 回答齐了以后，等用量那一行最多多久
 DRAIN = 5.0  # 叫停后给官方程序收尾（关掉子进程）的时间
 PLANS = {"free": "免费版", "plus": "Plus", "pro": "Pro", "max": "Max", "team": "Team", "business": "Business",
          "enterprise": "Enterprise", "edu": "Edu"}
@@ -118,16 +120,27 @@ def run_async(make, limit: float | None):
         runner.join(2)
 
 
-def run_process(cmd: list[str], stdin: str, limit: float | None, on_line) -> int:
-    """跑官方程序：一行行交给 on_line；停下信号或超时就整组结束。返回退出码。"""
+def run_process(cmd: list[str], stdin: str, limit: float | None, on_line, *, keep_open: bool = False,
+                env: dict | None = None, linger: Callable[[], bool] | None = None) -> int:
+    """跑官方程序：一行行交给 on_line，它返回 True 就不等了；停下信号或超时就整组结束。返回退出码。
+    linger：不等了以后，再多等一下（最多 LINGER 秒）直到它为真，收紧跟在后面的那几行（用量）。"""
+    enough = threading.Event()
+
+    def read() -> None:
+        for line in proc.stdout or ():
+            if on_line(line):
+                enough.set()
+
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            text=True, encoding="utf-8", start_new_session=True)
-    reader = threading.Thread(target=lambda: [on_line(line) for line in proc.stdout or ()], daemon=True)
+                            text=True, encoding="utf-8", start_new_session=True, env=env)
+    reader = threading.Thread(target=read, daemon=True)
     reader.start()
     try:
         assert proc.stdin is not None
         proc.stdin.write(stdin)
-        proc.stdin.close()
+        proc.stdin.flush()
+        if not keep_open:  # 一问一答的服务：输入一关它就退出，来不及回
+            proc.stdin.close()
     except OSError:
         pass
     stop, began = cancel_event(), time.monotonic()
@@ -137,7 +150,11 @@ def run_process(cmd: list[str], stdin: str, limit: float | None, on_line) -> int
                 raise LLMCancelled("叫停了")
             if limit and time.monotonic() - began > limit:
                 raise LLMTooLong(f"模型 {limit:.0f} 秒还没答完")
-            time.sleep(0.1)
+            if enough.wait(0.1):
+                until = time.monotonic() + LINGER
+                while linger is not None and not linger() and time.monotonic() < until:
+                    time.sleep(0.02)
+                return 0
         reader.join(5)
         return proc.returncode
     finally:
@@ -169,7 +186,7 @@ def _plan(name: str) -> str:
     return PLANS.get((name or "").lower(), name or "")
 
 
-def _codex_plan() -> str:
+def codex_plan() -> str:
     """ChatGPT 套餐：只读登录凭据里的套餐字段，别的不看、不存。"""
     try:
         tokens = json.loads((Path.home() / ".codex" / "auth.json").read_text()).get("tokens") or {}
@@ -205,7 +222,7 @@ def account(provider: str) -> dict:
         return {"state": "out", "plan": "", "note": ""}
     said = (done.stdout + done.stderr).lower()
     if "chatgpt" in said and "logged in" in said:
-        return {"state": "in", "plan": _codex_plan(), "note": ""}
+        return {"state": "in", "plan": codex_plan(), "note": ""}
     if "api key" in said and "logged in" in said:
         return {"state": "api", "plan": "", "note": "这台电脑上 Codex 登的是 API 密钥：退出后用 ChatGPT 账号登录"}
     return {"state": "out", "plan": "", "note": ""}

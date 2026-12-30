@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -22,11 +22,13 @@ class Message:
 
 
 class LLMTooLong(Exception):
-    """连得上，也一直在写，就是想得太久还没写完。partial：已经写出来的最后一段（查它在哪打转）。"""
+    """连得上，也一直在写，就是想得太久还没写完。partial：已经写出来的最后一段（查它在哪打转）。
+    thought：想到一半的最后一段，再问时接着用。looped：停下是因为在复读；written：复读之前已经写好的那部分回答。"""
 
-    def __init__(self, message: str = "", partial: str = "") -> None:
+    def __init__(self, message: str = "", partial: str = "", thought: str = "", looped: bool = False,
+                 written: str = "") -> None:
         super().__init__(message)
-        self.partial = partial
+        self.partial, self.thought, self.looped, self.written = partial, thought, looped, written
 
 
 class LLMUnavailable(RuntimeError):
@@ -43,6 +45,19 @@ class LLMError(RuntimeError):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+class LLMOverflow(LLMError):
+    """上下文装不下：同时算的几个加起来（或这一个自己）超过了服务的上下文长度。"""
+
+
+class LLMQuota(LLMError):
+    """服务说额度不够（429 / 402）。话是给用户看的：hint = 怎么办；wait = 等这么多秒再问就行（None = 等也没用）。"""
+
+    def __init__(self, message: str, hint: str = "", wait: float | None = None, status: int | None = 429) -> None:
+        super().__init__(message, status)
+        self.hint = hint
+        self.wait = wait
 
 
 class LLMCancelled(LLMError):
@@ -84,6 +99,43 @@ def meter_on(report) -> Iterator[None]:
         _meter.report = before
 
 
+_reader = threading.local()
+
+
+@contextmanager
+def stream_to(on_text: Callable[[str], None]) -> Iterator[None]:
+    """这条线程上的模型请求，写出一段就交一段（语音对话边写边念）。不会边写边给的服务一段也不交，照旧等整段。"""
+    before = getattr(_reader, "on_text", None)
+    _reader.on_text = on_text
+    try:
+        yield
+    finally:
+        _reader.on_text = before
+
+
+def text_reader() -> Callable[[str], None] | None:
+    """这条线程上等着收字的（没有就是 None）。"""
+    return getattr(_reader, "on_text", None)
+
+
+_kept = threading.local()
+
+
+@contextmanager
+def keep_prompt() -> Iterator[None]:
+    """这条线程上的模型请求，开头每次都一样、马上还会再问（语音对话）：让服务留着读过的开头，下一句早点出第一个字。"""
+    before = getattr(_kept, "on", False)
+    _kept.on = True
+    try:
+        yield
+    finally:
+        _kept.on = before
+
+
+def keeps_prompt() -> bool:
+    return getattr(_kept, "on", False)
+
+
 _record = threading.local()
 
 
@@ -101,6 +153,25 @@ def record_on(sink: list) -> Iterator[None]:
 def exchange_sink() -> list | None:
     """这条线程挂着的提示词记录（没有就是 None）。"""
     return getattr(_record, "sink", None)
+
+
+_owner = threading.local()
+
+
+@contextmanager
+def asking_for(owner: str) -> Iterator[None]:
+    """这条线程上的模型请求是替哪件事问的：几件事一起问、服务装不下时，按事轮流（infra/llm/gate）。"""
+    before = getattr(_owner, "name", "")
+    _owner.name = owner
+    try:
+        yield
+    finally:
+        _owner.name = before
+
+
+def request_owner() -> str:
+    """这条线程的请求替哪件事问的；没说是空。"""
+    return getattr(_owner, "name", "")
 
 
 def token_meter():

@@ -7,19 +7,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 import tempfile
 import time
 from contextlib import aclosing
 
-from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message, exchange_sink
+from cyber_worker.engine.ports.llm import LLMError, LLMQuota, LLMTooLong, LLMUnavailable, Message, exchange_sink
+from cyber_worker.infra.llm import token_usage
 from cyber_worker.infra.llm.client import MAX_THINK, strip_think
+from cyber_worker.infra.llm.stats import ThreadStats
 from cyber_worker.infra.llm.subscription import flatten, mime_of, run_async
 
 MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 SERVER = "cw"
 PREFIX = f"mcp__{SERVER}__"
+COUNT_WAIT = 1.0  # 挑好工具以后，等收尾那条（准确的 Token 数）最多多久
 QUICK_LIMIT = 120.0  # 不要想的一问整段最多等多久（含启动官方程序的一两秒）
 ONE_TOOL = "这一步只调用一个工具。"
 # 我们每个工具都有 think（给用户看的一句「这一步在做什么」）。参数名叫 think 会被 Claude 的安全检查当成套取思考过程拦下（实测），
@@ -62,7 +66,7 @@ def _back(args: dict) -> dict:
     return args
 
 
-class ClaudeSubscription:
+class ClaudeSubscription(ThreadStats):
     provider = "claude_sub"
     base_url = ""
     api_key = None
@@ -71,12 +75,12 @@ class ClaudeSubscription:
         self.model = model or MODELS[0]
         self.timeout = timeout
         self.tools_ok = True
-        self.stats: dict = {}
+        ThreadStats.__init__(self)
 
     def models(self) -> list[str]:
         return list(MODELS)
 
-    def warm(self, messages: list[Message], tools: list[dict]) -> bool:
+    def warm(self, messages: list[Message], tools: list[dict], wanted: object = None, eager: bool = False) -> bool:
         return False  # 缓存在官方那边，问过一次自然有
 
     def chat(self, messages: list[Message], *, max_tokens: int | None = None, temperature: float | None = None,
@@ -85,8 +89,9 @@ class ClaudeSubscription:
         return strip_think(_HIDDEN.sub("", text)).strip()
 
     def chat_tool(self, messages: list[Message], tools: list[dict], *, temperature: float | None = None,
-                  think: bool = False) -> tuple[str, dict] | None:
-        _, call = self._ask(messages, tools, think, None)
+                  think: bool = False, max_seconds: float | None = None,
+                  deep: bool = False) -> tuple[str, dict] | None:
+        _, call = self._ask(messages, tools, think, max_seconds)
         return (call[0], _back(call[1])) if call else None
 
     def _ask(self, messages: list[Message], tools: list[dict] | None, think: bool,
@@ -104,14 +109,10 @@ class ClaudeSubscription:
             raise
         except Exception as e:  # 官方程序自己退出了（被安全检查拦下、没登录、网络断）：说成模型出错，别让上面崩
             raise LLMError(f"Claude 订阅出错：{str(e)[:200]}") from e
-        text, call, result = got
+        text, call, result, stats = got
+        self.stats = stats  # _query 在另一条线程里跑，self.stats 是各线程各记各的：交回来再记
         self.stats["all"] = round(time.monotonic() - began, 2)
-        if result is not None and getattr(result, "usage", None):
-            u = result.usage
-            cached = int(u.get("cache_read_input_tokens") or 0)
-            self.stats.update({"prompt": int(u.get("input_tokens") or 0) + cached
-                               + int(u.get("cache_creation_input_tokens") or 0),
-                               "cached": cached, "out": int(u.get("output_tokens") or 0)})
+        token_usage.record(self.provider, self.model, self.stats)
         if call is None and not text:
             raise _failure(result)
         if (sink := exchange_sink()) is not None:
@@ -161,21 +162,31 @@ class ClaudeSubscription:
                    "session_id": "default"}
 
         texts: list[str] = []
-        result = None
+        result, seen = None, None
+        stats: dict = {}
         async with aclosing(query(prompt=prompt(), options=options)) as stream:  # type: ignore[type-var]
-            async for msg in stream:
+            while True:
+                try:  # 挑好了就不等它往下走，只多等一下收尾那条：准确的 Token 数在里面
+                    msg = await asyncio.wait_for(anext(stream), COUNT_WAIT if picked else None)
+                except (StopAsyncIteration, TimeoutError):
+                    break
                 if isinstance(msg, AssistantMessage):
-                    self.stats.setdefault("first", round(time.monotonic() - began, 2))
+                    seen = msg.usage or seen
+                    stats.setdefault("first", round(time.monotonic() - began, 2))
                     for b in msg.content:
                         if isinstance(b, TextBlock):
                             texts.append(b.text)
                         elif isinstance(b, ToolUseBlock) and tools and not picked:
                             picked.append((b.name.removeprefix(PREFIX), dict(b.input)))
-                    if picked:
-                        break  # 挑好了：不等它往下走
                 elif isinstance(msg, ResultMessage):
                     result = msg
-        return "\n".join(t for t in texts if t).strip(), (picked[0] if picked else None), result
+                    break
+        if usage := (getattr(result, "usage", None) or seen):
+            cached = int(usage.get("cache_read_input_tokens") or 0)
+            stats.update({"prompt": int(usage.get("input_tokens") or 0) + cached
+                          + int(usage.get("cache_creation_input_tokens") or 0),
+                          "cached": cached, "out": int(usage.get("output_tokens") or 0)})
+        return "\n".join(t for t in texts if t).strip(), (picked[0] if picked else None), result, stats
 
 
 def _failure(result) -> Exception:
@@ -185,5 +196,5 @@ def _failure(result) -> Exception:
     if "login" in said.lower() or status in (401, 403):
         return LLMError("Claude 订阅没登录：去 设置 › 模型服务 登录", 401)
     if status == 429 or "limit" in said.lower():
-        return LLMError("Claude 订阅这段时间的额度用完了：等额度恢复，或在 设置 › 模型服务 换一家", 429)
+        return LLMQuota("Claude 订阅这段时间的额度用完了", "等额度恢复，或者到 ⚙ 设置 › 模型服务 换一家先用着。")
     return LLMError(f"Claude 订阅没回答：{said[:200] or '原因不明'}", status)

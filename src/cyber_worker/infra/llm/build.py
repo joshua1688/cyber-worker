@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 
+from cyber_worker.infra.llm import providers, token_usage
 from cyber_worker.infra.llm.client import OpenAICompatLLM, api_key
 from cyber_worker.infra.llm.subscription import CHATGPT, CLAUDE, is_subscription
 
@@ -20,7 +21,8 @@ def make(provider: str, base_url: str, model: str, *, key: str | None = None, ti
         from cyber_worker.infra.llm.codex_sub import CodexSubscription
         return CodexSubscription(model, timeout)
     llm = OpenAICompatLLM(base_url, model, api_key=key, timeout=timeout, effort=effort)
-    llm.provider = provider  # type: ignore[attr-defined]
+    llm.provider = provider
+    llm.suggest = next(iter(providers.get(provider).prefer), "")
     return llm
 
 
@@ -36,7 +38,7 @@ def env_of(llm, provider: str) -> dict | None:
     if llm is None or not llm.model:
         return None
     return {"CW_LLM_PROVIDER": provider, "CW_LLM_URL": llm.base_url, "CW_LLM_MODEL": llm.model,
-            "CW_LLM_KEY": llm.api_key or ""}
+            "CW_LLM_KEY": llm.api_key or "", **token_usage.file_for_child()}
 
 
 def from_env():
@@ -46,4 +48,5 @@ def from_env():
     url = os.environ.get("CW_LLM_URL", "")
     if not model or (not url and not is_subscription(provider)):
         return None
+    token_usage.write_to_parents()
     return make(provider, url, model, key=os.environ.get("CW_LLM_KEY") or None)

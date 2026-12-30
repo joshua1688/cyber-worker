@@ -15,27 +15,48 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from contextlib import suppress
 
+from cyber_worker.engine import repetition
+from cyber_worker.engine.llm import call_args
 from cyber_worker.engine.ports.llm import (
     LLMBusy,
     LLMCancelled,
     LLMError,
+    LLMOverflow,
+    LLMQuota,
     LLMTooLong,
     LLMUnavailable,
     Message,
     cancel_event,
     exchange_sink,
+    request_owner,
+    text_reader,
     token_meter,
 )
-from cyber_worker.infra.llm.gate import MIN_OUT, gate_for, pinned, probe
+from cyber_worker.infra.llm import request_log, token_usage
+from cyber_worker.infra.llm.gate import MIN_OUT, free_idle, gate_for, probe, probe_now, step_aside
+from cyber_worker.infra.llm.gate import quick as quick_ask
 from cyber_worker.infra.llm.gate import small as small_ask
+from cyber_worker.infra.llm.quota import explain
+from cyber_worker.infra.llm.stats import ThreadStats
 
+# 一步最多想多少词元：到了就收住，照想到的直接做（llama.cpp 支持按请求限）。多半是在脑子里把资料、回答先抄一遍；
+# 不限的话常常想满 MAX_THINK 被掐断，再从头问一次
+THINK_TOKENS = 1500
+THINK_ENOUGH = "\n想得够多了，按上面想到的直接做。\n"
 MAX_THINK = 150.0  # 一次回答从第一个字出来起最多写多久（50 token/秒 约 7500 个）：再久多半是想绕了
+THINK_LIMIT = 90.0  # 限了 THINK_TOKENS 的（慢的时候也就一分钟），这么久还一个字没写：没照限额停下，不用等满 MAX_THINK
 MAX_QUICK = 40.0  # 不写思考时的回答只有几百字（实测 3 秒），从第一个字起写这么久多半是在原地打转，停下重问
+WARM_TRIES = 5  # 预热被打断后最多补几次
+WARM_IDLE = 5.0  # 这么久没有别的请求才补预热
 METER_EVERY = 0.5  # 出字速度隔这么多秒报一次（录像、直播左上角的数字）
 PREFILL_MIN = 64  # 读提示少于这么多个词元（几乎全命中缓存）：太快，算不出像样的速度，不报
+WRITE_MORE = 60.0  # 想完开始写了，再多给这么久
+THOUGHT_KEPT = 3000  # 想超时的，留最后这么多字给下一问接着用
 LOOP_SPAN, LOOP_UNIT = 400, 24  # 最后这么多字是同一小段（不超过这么长）一遍遍重复：复读卡住了（degenerate repetition）
+ALIVE_IDLE, ALIVE_EVERY, ALIVE_TRIES = 10, 5, 3  # 连接安静这么多秒就探一下对方还在不在、隔几秒再探、几次没回应算断
 CONNECT_TIMEOUT = 5.0  # 连上服务最多等多久：机器关了时，连接要等满读超时（60 秒）才失败，还会再问一次
 
 # 千问等会先写一段思考：<think>…</think>。有的服务把开头的 <think> 放进了提示词模板，回答里只剩结尾的 </think>
@@ -45,6 +66,20 @@ _THINK_TAIL = re.compile(r"^.*?</think>", re.S | re.I)
 
 class _NoConnect(ConnectionError):
     """连接在 CONNECT_TIMEOUT 内没建立：和「连上了但模型半天没动静」分开说。"""
+
+
+def _keep_alive(sock: socket.socket) -> None:
+    """TCP 保活：模型那台机器断电、睡着时不会通知这边，光等读超时要好几分钟；探活由对方的系统回应，模型想得慢不受影响。"""
+    options = ((("TCP_KEEPIDLE", "TCP_KEEPALIVE"), ALIVE_IDLE), (("TCP_KEEPINTVL",), ALIVE_EVERY),  # macOS 上叫 TCP_KEEPALIVE
+               (("TCP_KEEPCNT",), ALIVE_TRIES))
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for names, value in options:
+            code = next((getattr(socket, n) for n in names if hasattr(socket, n)), None)
+            if code is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, code, value)
+    except OSError:
+        pass  # 系统不让设：照旧等读超时
 
 
 def _short_connect(conn: http.client.HTTPConnection, connect) -> None:
@@ -58,6 +93,17 @@ def _short_connect(conn: http.client.HTTPConnection, connect) -> None:
     finally:
         conn.timeout = read
     conn.sock.settimeout(read if isinstance(read, (int, float)) else None)
+    _keep_alive(conn.sock)
+    if (line := getattr(_dialing, "line", None)) is not None:
+        line.sock = conn.sock
+
+
+class _Line:
+    """一次请求用的连接：叫停时另一个线程拿它断开。"""
+    sock: socket.socket | None = None
+
+
+_dialing = threading.local()  # 这条线程正在发的请求（连上以后把连接记在上面）
 
 
 class _HTTP(http.client.HTTPConnection):
@@ -118,13 +164,14 @@ _PREFILL: dict[str, float] = {}  # 每个服务上一次实测的读提示速度
 CHARS_PER_TOKEN = 1.5  # 估提示有多少词元：中文约一个半字一个词元，往多里估
 PREFILL_GUESS = 400.0  # 还没量过读提示速度时按这么慢算
 FIRST_MARGIN = 2.0  # 读提示的预计用时乘这么多，才算「没有动静」
+FIRST_MAX = 300.0  # 放宽也有上限：测到的速度偶尔低得离谱（和别的请求挤在一起），照它算会等上几十分钟
 
 
 def first_wait(data: bytes, base: float, speed: float | None) -> float:
     """等第一段回来最多多久：缓存没命中时，大提示要读很久，读的时候一个字都不回；
     按提示长短和测过的读提示速度放宽，不然读到一半就被当成断线挂掉，重问又得从头读。"""
     tokens = len(data.decode("utf-8", "replace")) / CHARS_PER_TOKEN
-    return max(base, tokens / (speed or PREFILL_GUESS) * FIRST_MARGIN)
+    return max(base, min(tokens / (speed or PREFILL_GUESS) * FIRST_MARGIN, FIRST_MAX))
 
 
 def prefill_speed(stats: dict) -> float | None:
@@ -227,6 +274,26 @@ def _reasoning(payload: bytes) -> str:
         return ""
 
 
+_OVERFLOW = re.compile(r"context[ _](?:size|length|window)|exceeds? the (?:available )?context|maximum context", re.I)
+
+
+def _raise_streamed(payload: bytes) -> None:
+    """已经开始回（HTTP 200）才出的错，服务写在流里：{"error": {code, message}}。不认出来就成了空回答。"""
+    try:
+        got = json.loads(payload)
+    except ValueError:
+        return
+    error = got.get("error") if isinstance(got, dict) else None
+    if not error or got.get("choices"):
+        return
+    words = str(error.get("message") or error) if isinstance(error, dict) else str(error)
+    if _OVERFLOW.search(words):
+        raise LLMOverflow(f"内容太长，模型一次装不下：{words[:200]}")
+    if isinstance(error, dict) and error.get("code") == UNAVAILABLE:
+        raise LLMBusy(f"模型服务暂时不可用：{words[:200]}")
+    raise LLMError(f"模型服务报错：{words[:200]}")
+
+
 def _delta(payload: bytes, calls: dict[int, dict] | None = None) -> str:
     try:
         delta = json.loads(payload)["choices"][0]["delta"]
@@ -245,29 +312,38 @@ WRITTEN_END = "</tool_call>"
 
 
 def _written_call(text: str) -> tuple[str, dict] | None:
-    """回答里写着的第一段 {"tool": …, "args": {…}}：变成（工具名, 参数），think / note 放进参数里，和原生调用一样。"""
+    """回答里写着的第一段 {"tool": …, "args": {…}}：变成（工具名, 参数），think 这些外层的字段也放进参数里，和原生调用一样。"""
     start = text.find("{")
     while start != -1:
         try:
             got, _ = json.JSONDecoder().raw_decode(text[start:])
-        except ValueError:
+        except json.JSONDecodeError as e:
+            if e.pos >= len(text[start:].rstrip()) or e.msg.startswith("Unterminated"):
+                return None  # 外层还没写完：不把里面的某一步当成整个调用
             start = text.find("{", start + 1)
             continue
         if isinstance(got, dict) and isinstance(got.get("tool"), str):
-            args = got.get("args") if isinstance(got.get("args"), dict) else {}
-            extra = {k: got[k] for k in ("think", "note") if k in got}
-            return got["tool"], {**args, **extra}
+            return got["tool"], call_args(got)
         start = text.find("{", start + 1)
     return None
 
 
-def _wire(m: Message) -> dict:
+QUOTA_WAITS = 3       # 每分钟的额度用完了，自动等几次再问
+GOOGLE = "generativelanguage.googleapis.com"
+# Gemini 的每次工具调用带一段「思考签名」，接着问时要原样带回，不带就报 400。我们的历史里存的是整理过的参数，
+# 和它当时写的不一定一样，所以用谷歌给的这个占位值（表示不核对签名）
+GOOGLE_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+GOOGLE_EFFORTS = {"minimal", "low", "medium", "high"}
+
+
+def _wire(m: Message, google: bool = False) -> dict:
     """一条消息的线上格式；带图片时按 OpenAI 多模态写法拆成文字段 + 图片段（data URL）。
     工具调用照 OpenAI 的写法：assistant 带 tool_calls，回它的是 role 为 tool、带 tool_call_id 的消息。"""
     if m.tool_call is not None:
         name, args = m.tool_call
         return {"role": "assistant", "content": m.content, "tool_calls": [
-            {"id": m.call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}
+            {"id": m.call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+             **({"extra_content": GOOGLE_SIGNATURE} if google else {})}]}
     if m.role == "tool":
         return {"role": "tool", "tool_call_id": m.call_id, "content": m.content}
     if not m.images:
@@ -279,18 +355,22 @@ def _wire(m: Message) -> dict:
     return {"role": m.role, "content": parts}
 
 
-class OpenAICompatLLM:
+class OpenAICompatLLM(ThreadStats):
     def __init__(self, base_url: str, model: str, *, api_key: str | None = None, timeout: float = 60,
                  effort: str = "") -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
+        self.google = GOOGLE in base_url
+        self.suggest = ""  # 额度不够时建议换成哪个模型
+        self.provider = "custom"  # 哪一家（设置 › 模型服务 里的编号）：用量按它记
+        self.usage_ok = True  # 服务认「写完顺带报用量」；不认时第一次报错就记下来
         self.timeout = timeout  # 多久没有一点动静算断线：模型还在写就一直等，只受 MAX_THINK 限制
         self.quick = True  # 不写思考过程
         self.tools_ok = True  # 服务支持原生 tool calling；不支持时第一次报错就记下来
         self.effort = effort  # 要想时想多深（reasoning_effort）；服务不认就清空，以后不再带
         # 上一次回答的用时：first = 第一段回来前等了几秒（大半是读提示）；服务给了就带上读了几个词、几个是缓存里的
-        self.stats: dict = {}
+        ThreadStats.__init__(self)
 
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         url = f"{self.base_url}{path}"
@@ -319,7 +399,7 @@ class OpenAICompatLLM:
              temperature: float | None = None, think: bool = False, max_seconds: float | None = None) -> str:
         if not self.model:
             raise LLMError("还没选模型：在 config.toml 的 [llm] 里填 model")
-        body: dict = {"model": self.model, "messages": [_wire(m) for m in messages]}
+        body: dict = {"model": self.model, "messages": [_wire(m, self.google) for m in messages]}
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         if temperature is not None:
@@ -331,12 +411,16 @@ class OpenAICompatLLM:
         if think or not self.quick:
             return self._thinking(body)  # 要想，或服务不认「别想」：可能会想很久
         try:
-            return self._stream({**body, "chat_template_kwargs": {"enable_thinking": False}}, limit=max_seconds or MAX_QUICK)
+            return self._stream({**body, **self._no_think()}, limit=max_seconds or MAX_QUICK)
         except LLMError as e:
             if e.status not in (400, 422):
                 raise
             self.quick = False
             return self._thinking(body)
+
+    def _no_think(self) -> dict:
+        """请模型别写思考过程的字段：谷歌只认 reasoning_effort，别的（本地服务）用 chat template 的开关。"""
+        return {"reasoning_effort": "none"} if self.google else {"chat_template_kwargs": {"enable_thinking": False}}
 
     def _thinking(self, body: dict, calls: dict[int, dict] | None = None, limit: float | None = None) -> str:
         """要想的一问：带上想多深（effort）。服务不认这个字段（400 / 422）就记下来，去掉再问。"""
@@ -344,46 +428,70 @@ class OpenAICompatLLM:
             return self._stream(b, calls, limit) if calls is not None else self._stream(b, limit=limit)
         if not self.effort:
             return ask(body)
-        kw = {**(body.get("chat_template_kwargs") or {}), "reasoning_effort": self.effort}
+        if self.google:
+            deep = {"reasoning_effort": self.effort if self.effort in GOOGLE_EFFORTS else "high"}
+        else:
+            deep = {"chat_template_kwargs": {**(body.get("chat_template_kwargs") or {}), "reasoning_effort": self.effort}}
         try:
-            return ask({**body, "chat_template_kwargs": kw})
+            return ask({**body, **deep})
         except LLMError as e:
             if e.status not in (400, 422):
                 raise
             self.effort = ""
             return ask(body)
 
-    def warm(self, messages: list[Message], tools: list[dict]) -> bool:
-        """只为让服务把这段前缀读进缓存：和真问一样带工具、一样的想法设置，只要一个字，回答不要。"""
+    def warm(self, messages: list[Message], tools: list[dict], wanted: Callable[[], bool] = lambda: True,
+             eager: bool = False) -> bool:
+        """只为让服务把这段前缀读进缓存：和真问一样带工具、一样的想法设置，只要一个字，回答不要。
+        wanted：还要不要预热。两步之间没在问模型不等于空闲：这时插进来，正在做的那件的缓存会被挤掉。
+        eager：一件事刚交差时用：不等小请求，只试一次——让了路就说明下一件已经来了，再补只会冲掉它的。"""
         if not self.model:
             return False
-        body: dict = {"model": self.model, "messages": [_wire(m) for m in messages], "tools": tools,
+        body: dict = {"model": self.model, "messages": [_wire(m, self.google) for m in messages], "tools": tools,
                       "tool_choice": "required", "max_tokens": 1}
-        try:
-            self._thinking(body, {}, limit=MAX_THINK)
-        except (LLMError, LLMTooLong, OSError):
-            return False
-        return True
+        gate = gate_for(self.base_url)
+        probe_now(gate, self.base_url)
+        for _ in range(1 if eager else WARM_TRIES):  # 还没开始读时别的请求一来就让路，空下来再补
+            if not wanted():
+                return False
+            try:
+                with step_aside(threading.Event(), eager):
+                    self._thinking(body, {}, limit=MAX_THINK)
+                return True
+            except LLMCancelled:
+                if not eager:
+                    gate.wait_idle(WARM_IDLE)
+            except (LLMError, LLMTooLong, OSError):
+                return False
+        return False
 
     def chat_tool(self, messages: list[Message], tools: list[dict], *, temperature: float | None = None,
-                  think: bool = False) -> tuple[str, dict] | None:
+                  think: bool = False, max_seconds: float | None = None, deep: bool = False) -> tuple[str, dict] | None:
         """原生 tool calling：tools 是 OpenAI 格式的工具定义，模型必须调一个。返回（工具名, 参数）；没调工具返回 None。
-        服务不支持（报 400 / 422 / 500）就记下来，以后不再试，调用方退回让模型写 JSON。"""
+        服务不支持（报 400 / 422 / 500）就记下来，以后不再试，调用方退回让模型写 JSON。
+        deep：这一步要往深里想（下棋这类），不限 THINK_TOKENS。"""
         if not self.model:
             raise LLMError("还没选模型：在 config.toml 的 [llm] 里填 model")
         if not self.tools_ok:
             return None
-        body: dict = {"model": self.model, "messages": [_wire(m) for m in messages],
+        body: dict = {"model": self.model, "messages": [_wire(m, self.google) for m in messages],
                       "tools": tools, "tool_choice": "required"}
         if temperature is not None:
             body["temperature"] = temperature
-        if not think and self.quick:
-            body["chat_template_kwargs"] = {"enable_thinking": False}
         calls: dict[int, dict] = {}
         try:
-            quick = not think and self.quick
-            text = (self._stream(body, calls, limit=MAX_QUICK) if quick
-                    else self._thinking(body, calls, limit=MAX_THINK))
+            text = None
+            if not think and self.quick:
+                try:
+                    text = self._stream({**body, **self._no_think()}, calls, limit=max_seconds or MAX_QUICK)
+                except LLMError as e:
+                    if e.status not in (400, 422):
+                        raise
+                    self.quick = False  # 服务不认「别想」这个字段：以后不带，工具照样能用
+            if text is None:
+                brief = {} if deep or not gate_for(self.base_url).slots else \
+                    {"reasoning_budget_tokens": THINK_TOKENS, "reasoning_budget_message": THINK_ENOUGH}
+                text = self._thinking({**body, **brief}, calls, limit=THINK_LIMIT if brief else MAX_THINK)
         except LLMError as e:
             if e.status in (400, 422, 500, 501):
                 self.tools_ok = False
@@ -402,13 +510,69 @@ class OpenAICompatLLM:
         """过闸门再问（几个帮手同时问同一个服务时，一次放几个由实测定，infra/llm/gate）；问完报出字速度。
         超时（limit / MAX_THINK）在拿到名额以后才开始算：排队的时间不算想太久。"""
         gate = gate_for(self.base_url)
-        with gate.slot(small_ask(body)) as together, pinned(body, gate) as sent:
-            text = self._send(sent, calls, limit)
+        tokens, began, crowded, waited = gate.sizer.tokens(body), time.monotonic(), False, 0
+        pause = 0.0
+        while True:
+            with gate.slot(small_ask(body), tokens, request_owner(), alone=crowded,
+                           quick=quick_ask(body)) as together:
+                if crowded:  # 闲着的槽位里上一件事的内容也占地方：先腾掉，不然单独问还是装不下
+                    free_idle(self.base_url)
+                queued = time.monotonic() - began
+                try:
+                    with gate.lane(body) as sent:
+                        text = self._timed_send(sent, calls, limit, began, queued)
+                except LLMOverflow:
+                    if crowded or small_ask(body):
+                        raise
+                    crowded = True  # 和别的一起算装不下：等别的算完，单独再问一次
+                    if calls is not None:
+                        calls.clear()
+                except LLMQuota as e:
+                    if e.wait is None or waited >= QUOTA_WAITS:
+                        raise
+                    waited += 1
+                    pause = e.wait
+                else:
+                    break
+            if pause:  # 名额先还回去再等：每分钟的额度过一会儿就有了
+                _sleep(pause)
+                pause = 0.0
+        if crowded:
+            self.stats["crowded"] = True
+        read = (self.stats.get("prompt") or 0) + ((self.stats.get("cached") or 0) if self.stats.get("prompt_ms") else 0)
+        gate.sizer.learn(body, read)
         probe(gate, self.base_url)  # 连得上：后台问一次它能同时处理几个
         out, first, spent = self.stats.get("out") or 0, self.stats.get("first") or 0.0, self.stats.get("all") or 0.0
+        gate.reread(request_owner(), first)
         if together and out >= MIN_OUT and spent - first > 0.2:
             gate.report(out / (spent - first), together)
         return text
+
+    def _timed_send(self, body: dict, calls: dict[int, dict] | None, limit: float | None, began: float,
+                    queued: float) -> str:
+        """问一次，把排队多久、没问成的是为什么也记下来：慢在排队、重问还是慢在算，记录里要看得出。"""
+        sink, error = exchange_sink(), ""
+        had = len(sink) if sink is not None else 0
+        try:
+            try:
+                return self._send(body, calls, limit)
+            except LLMError as e:
+                if not self.usage_ok or e.status not in (400, 422) or "stream_options" not in str(e):
+                    raise
+                self.usage_ok = False  # 老服务不认「顺带报用量」：不要了，再问一次
+                return self._send(body, calls, limit)
+        except (LLMError, LLMTooLong, LLMCancelled) as e:
+            error = type(e).__name__
+            raise
+        finally:
+            self.stats.update({"queued": round(queued, 2), **({"error": error} if error else {})})
+            request_log.record(body, self.stats, time.monotonic() - began)
+            token_usage.record(self.provider, str(body.get("model") or self.model), self.stats)
+            if sink is not None:
+                if len(sink) == had:  # 没问成：也占一条
+                    sink.append({"messages": _lean(body.get("messages") or []), "tools": len(body.get("tools") or []),
+                                 "reply": "", "calls": []})
+                sink[-1].update(stats=dict(self.stats), began=began)
 
     def _send(self, body: dict, calls: dict[int, dict] | None = None, limit: float | None = None) -> str:
         """边写边收：本地模型想得久是常事，只要还在写就不算断线。服务不支持流式就按整段读。
@@ -417,7 +581,8 @@ class OpenAICompatLLM:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         progress = gate_for(self.base_url).slots > 0  # llama.cpp：读提示时让它报进度，读的速度边读边显示
-        data = json.dumps({**body, "stream": True, **({"return_progress": True} if progress else {})},
+        data = json.dumps({**body, "stream": True, **({"return_progress": True} if progress else {}),
+                           **({"stream_options": {"include_usage": True}} if self.usage_ok else {})},
                           ensure_ascii=False).encode()
         req = urllib.request.Request(f"{self.base_url}/chat/completions", data=data, headers=headers, method="POST")
         wait = first_wait(data, self.timeout, _PREFILL.get(self.base_url))
@@ -429,18 +594,24 @@ class OpenAICompatLLM:
         meter = Meter(token_meter(), _PREFILL.get(self.base_url))
         hang_up: threading.Event | None = None
         moved, read_so_far = began, -1  # 最近一次有进展（出字，或读提示的进度往前走了）
+        line_out = _dialing.line = _Line()
         try:
+            hang_up = _hang_up_on_cancel(line_out)  # 叫停了：连接马上断开；看图时响应头也要等很久，从连上就开始盯
             with _opener.open(req, timeout=wait) as resp:
-                hang_up = _hang_up_on_cancel(resp)  # 叫停了：连接马上断开，不等模型把这一步想完
                 if "event-stream" not in resp.headers.get("Content-Type", ""):
                     return _whole_answer(resp.read(), calls)
                 for line in resp:
                     cap = MAX_THINK if limit is None else limit
+                    if limit in (MAX_THINK, THINK_LIMIT) and (calls or any(parts)):  # 想完了、正在写：写到一半掐断就全白写了
+                        cap = MAX_THINK + WRITE_MORE
                     # 从第一个字出来才算：读提示词（缓存没命中、别的帮手也在用模型）慢是正常的，不算想太久
                     if first is not None and time.monotonic() - began - first > cap:
                         tail = "".join(parts)[-600:] + "".join(c.get("arguments", "") for c in (calls or {}).values())[-600:]
-                        raise LLMTooLong(f"模型想了 {cap:.0f} 秒还没想完", tail)
+                        raise LLMTooLong(f"模型想了 {cap:.0f} 秒还没想完", tail, thought[-THOUGHT_KEPT:])
                     if not line.startswith(b"data:"):
+                        # 排着队时服务只发保活的空行：连接一直有字节，套接字的读超时不会触发，要自己看有没有进展
+                        if first is None and time.monotonic() - moved > wait:
+                            raise LLMBusy(f"模型 {wait:.0f} 秒没有进展（{self.base_url}）")
                         continue
                     payload = line[5:].strip()
                     if payload == b"[DONE]":
@@ -454,6 +625,8 @@ class OpenAICompatLLM:
                         elif now - moved > self.timeout:  # 一直报进度、进度却不动：服务卡住了，按断线算
                             raise LLMBusy(f"模型 {self.timeout:.0f} 秒读提示没有进展（{self.base_url}）")
                         continue
+                    if b'"error"' in payload:
+                        _raise_streamed(payload)
                     moved = time.monotonic()
                     if first is None:
                         first = time.monotonic() - began
@@ -461,20 +634,33 @@ class OpenAICompatLLM:
                     if b'"timings"' in payload or b'"usage"' in payload:
                         self.stats.update(_timings(payload))
                     parts.append(_delta(payload, calls))
+                    if parts[-1] and (reader := text_reader()) is not None:
+                        reader(parts[-1])
                     if b"reasoning_content" in payload:
-                        thought = (thought + _reasoning(payload))[-2 * LOOP_SPAN:]
+                        thought = (thought + _reasoning(payload))[-max(THOUGHT_KEPT, 2 * LOOP_SPAN):]
                     checked += 1
-                    if checked % 20 == 0 and (looping("".join(parts[-LOOP_SPAN:])) or looping(thought)):
+                    if checked % 20 == 0 and (looping("".join(parts[-LOOP_SPAN:])) or looping(thought[-2 * LOOP_SPAN:])):
                         tail = ("".join(parts) or thought)[-600:]  # 卡在复读：不等满时限，马上停下重问（省下最多一两分钟）
-                        raise LLMTooLong(f"模型在复读，第 {time.monotonic() - began:.0f} 秒停下", tail)
+                        raise LLMTooLong(f"模型在复读，第 {time.monotonic() - began:.0f} 秒停下", tail, looped=True)
+                    if checked % 40 == 0:  # 变着说法来回说同样的话：回答装在工具参数里时也查
+                        reply = calls[max(calls)]["arguments"] if calls else "".join(parts)
+                        if looping(reply) or repetition.stuck_at(reply) >= 0:
+                            raise LLMTooLong(f"模型在复读，第 {time.monotonic() - began:.0f} 秒停下", reply[-600:], looped=True,
+                                             written=repetition.written(reply))
                     if calls is not None and not calls and WRITTEN_END in parts[-1] and _written_call("".join(parts)):
                         break  # 把调用写成了字，写完一遍还会接着重复写：读到一遍就够了
                     if not calls and "}" in parts[-1] and _answered_then_more("".join(parts)):
                         break  # 回答写完了还在接着写（复读同一段、一直写「}」）：收下写完的那一个
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
+            raw = e.read().decode("utf-8", "replace")
+            if e.code in (402, 429):
+                raise explain(raw, self.model, gate_for(self.base_url).sizer.tokens(body), suggest=self.suggest,
+                              retry_after=e.headers.get("Retry-After"), status=e.code) from e
+            detail = raw[:300]
             if e.code == UNAVAILABLE:
                 raise LLMBusy(f"模型服务暂时不可用（{self.base_url}）：{detail}") from e
+            if _OVERFLOW.search(detail):
+                raise LLMOverflow(f"内容太长，模型一次装不下：{detail}") from e
             raise LLMError(f"模型服务报错（{e.code}）：{detail}", e.code) from e
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, AttributeError) as e:
             if (stop := cancel_event()) is not None and stop.is_set():
@@ -482,10 +668,11 @@ class OpenAICompatLLM:
             if isinstance(e, (ValueError, AttributeError)):
                 raise
             reason = getattr(e, "reason", e)
-            if isinstance(reason, TimeoutError):  # socket.timeout 也是它
+            if isinstance(reason, TimeoutError) and reason.errno is None:  # 读超时；带 errno 的是探活没回应、连接断了
                 raise LLMUnavailable(f"模型 {wait:.0f} 秒没有动静（{self.base_url}）") from e
             raise LLMUnavailable(f"连不上模型（{self.base_url}）：{reason}") from e
         finally:
+            _dialing.line = None
             if hang_up is not None:
                 hang_up.set()
             self.stats.update({"first": round(first or 0.0, 2), "all": round(time.monotonic() - began, 2)})
@@ -510,7 +697,16 @@ class OpenAICompatLLM:
             raise LLMError(f"模型列表读不懂：{str(data)[:200]}") from e
 
 
-def _hang_up_on_cancel(resp) -> threading.Event | None:
+def _sleep(seconds: float) -> None:
+    """等一会儿；叫停了马上不等。"""
+    stop = cancel_event()
+    if stop is None:
+        time.sleep(seconds)
+    elif stop.wait(seconds):
+        raise LLMCancelled("叫停了")
+
+
+def _hang_up_on_cancel(line: _Line) -> threading.Event | None:
     """这条线程挂着停止信号时，起一个小线程盯着：一叫停就关掉连接（读提示词那几十秒一个字都不来，读的地方停不下来）。
     返回「这次读完了」的信号，读完置位，小线程就走。"""
     stop = cancel_event()
@@ -520,13 +716,12 @@ def _hang_up_on_cancel(resp) -> threading.Event | None:
 
     def watch() -> None:
         while not done.is_set():
-            if stop.wait(0.2):
-                sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
-                with suppress(Exception):
-                    sock.shutdown(socket.SHUT_RDWR)  # 只关文件对象叫不醒另一个线程里卡着的读
-                with suppress(Exception):
-                    resp.close()
+            if stop.wait(0.2) and line.sock is not None:  # 还没连上：等连上再断（连接本身很快就会超时）
+                with suppress(OSError):
+                    line.sock.shutdown(socket.SHUT_RDWR)  # 只关文件对象叫不醒另一个线程里卡着的读
                 return
+            if stop.is_set():
+                time.sleep(0.05)
 
     threading.Thread(target=watch, daemon=True, name="llm-hang-up").start()
     return done

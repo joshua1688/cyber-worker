@@ -7,18 +7,19 @@ import random
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
 from fakes import FakeHotkeys, FakeIO
 from fastapi.testclient import TestClient
 
+from cyber_worker.automation.executor import Executor
+from cyber_worker.automation.io.hotkeys import HotkeyManager
+from cyber_worker.automation.runner import Runner
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, PathsConfig, save_env
-from cyber_worker.flow.executor import Executor
-from cyber_worker.flow.io.hotkeys import HotkeyManager
-from cyber_worker.flow.runner import Runner
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
 from cyber_worker.studio.server import create_app
@@ -205,3 +206,30 @@ def test_save_env_keeps_other_lines(tmp_path):
 def test_default_is_ollama():
     cfg = Config().llm
     assert cfg.provider == "ollama" and cfg.base_url == "http://localhost:11434/v1"
+
+
+def test_usage_lists_every_subscription(env, monkeypatch):
+    from cyber_worker.infra.llm import allowance
+    left = {"claude_sub": [{"name": "每周", "left": 66, "resets": "02:10"}], "chatgpt_sub": []}
+    monkeypatch.setattr(allowance, "windows", lambda p: left[p])
+    assert env[0].get("/api/llm/usage").json() == left
+    assert allowance.spoken(left["claude_sub"]) == "每周剩余 66%（02:10 恢复）"
+
+
+def test_the_assistant_can_ask_how_much_is_used(env, monkeypatch):
+    from cyber_worker.infra.llm import allowance, token_usage
+    from cyber_worker.studio.commands import services
+    c, app, tmp = env
+    monkeypatch.setattr(allowance, "windows",
+                        lambda p: [{"name": "每周", "left": 66, "resets": ""}] if p == "claude_sub" else [])
+    token_usage.write_to(tmp / "user_data" / "state.db")
+    try:
+        token_usage.record("llamacpp", "m", {"prompt": 12345, "out": 10})
+    finally:
+        token_usage.write_to(None)
+    assert c.get("/api/llm").json()["used"]["llamacpp"]["today"]["input"] == 12345
+    st = SimpleNamespace(app=app)
+    monkeypatch.setattr("cyber_worker.studio.routes.llm.studio", lambda request: st)
+    told = services.model_usage(SimpleNamespace(st=st, request=None))
+    assert "Claude 订阅：每周剩余 66%" in told and "ChatGPT 订阅：没登录" in told
+    assert "llama.cpp（本软件用掉的）：今天请求 1 次，输入 1.2 万 Token" in told

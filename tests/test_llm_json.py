@@ -53,3 +53,20 @@ def test_ask_json_gives_up_as_none():
 def test_ask_json_unreachable_raises():
     with pytest.raises(LLMUnavailable):
         ask_json(FakeLLM(LLMUnavailable("连不上")), [Message("user", "q")])
+
+
+def test_a_failed_clean_up_keeps_the_answer_but_a_cancel_still_stops():
+    import pytest
+
+    from cyber_worker.engine.llm import best_effort
+    from cyber_worker.engine.ports.llm import LLMCancelled, LLMError, LLMTooLong, LLMUnavailable
+
+    def fails(e):
+        def improve(_):
+            raise e
+        return improve
+    for e in (LLMTooLong("慢"), LLMUnavailable("断"), LLMError("错")):
+        assert best_effort(fails(e), "写好的回答") == "写好的回答"
+    assert best_effort(str.strip, " 好 ") == "好"
+    with pytest.raises(LLMCancelled):
+        best_effort(fails(LLMCancelled("停")), "写好的回答")

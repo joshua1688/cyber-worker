@@ -11,7 +11,7 @@ from typing import ClassVar
 
 import pytest
 
-from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable, Message, record_on
 from cyber_worker.infra.llm import client as client_module
 from cyber_worker.infra.llm.client import OpenAICompatLLM, api_key, strip_think
 
@@ -120,6 +120,16 @@ def test_reading_keeps_the_long_timeout(server, monkeypatch):
     assert socks[0][1].gettimeout() == 60
 
 
+def test_a_machine_that_vanished_is_noticed_by_the_system():
+    """机器断电不会通知这边：连上以后由系统隔几秒探一下，不用等满读超时。"""
+    import socket
+    with socket.socket() as sock:
+        client_module._keep_alive(sock)
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+        assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == client_module.ALIVE_TRIES
+        assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL) == client_module.ALIVE_EVERY
+
+
 @pytest.mark.parametrize("raw, want", [
     ("<think>a\nb</think>答案", "答案"),
     ("开头的 think 在模板里\n</think>\n答案", "答案"),
@@ -222,8 +232,123 @@ def test_a_reply_stuck_repeating_is_stopped_at_once(streaming):
         assert time.monotonic() - began < 5   # 不等满 MAX_THINK
 
 
+def test_an_answer_dithering_inside_tool_arguments_is_stopped_with_what_was_written(streaming):
+    head = "".join(f"{i}. 名字{c}：{c * 2}的来历写在这里，和别的不一样\n" for i, c in enumerate("甲乙丙丁戊己庚辛", 1))
+    turns = ("9. 名字丙不行重复了，我换个\n", "9. 名字丙算了，我直接给最终版\n", "9. 名字丙不行，我直接写最终答案\n")
+    body = json.dumps({"result": head + "".join(turns[i % 3] for i in range(300))}, ensure_ascii=False)
+    call = [{"tool_calls": [{"index": 0, "function": {"name": "finish", "arguments": ""}}]}]
+    _Streaming.chunks = call + [{"tool_calls": [{"index": 0, "function": {"arguments": body[i:i + 4]}}]}
+                                for i in range(0, len(body), 4)]
+    _Streaming.gap = 0.0
+    with pytest.raises(LLMTooLong) as e:
+        OpenAICompatLLM(streaming, "m").chat_tool([Message("user", "问")], [])
+    assert e.value.looped and "名字辛" in e.value.written and len(e.value.written) < 2 * len(head)
+
+
+def test_a_long_answer_is_still_recorded_with_what_was_asked(streaming):
+    text = "".join(chr(0x4E00 + i) for i in range(900))
+    _Streaming.chunks, _Streaming.gap = [{"content": text[i:i + 3]} for i in range(0, 900, 3)], 0.0
+    sink: list = []
+    with record_on(sink):
+        assert OpenAICompatLLM(streaming, "m").chat([Message("user", "问")]) == text
+    assert sink[0]["messages"][-1]["content"] == "问"
+
+
 def test_timings_are_kept_for_the_run_log(streaming):
     _Streaming.chunks, _Streaming.gap = [{"content": "好"}], 0.0
     llm = OpenAICompatLLM(streaming, "m")
     assert llm.chat([Message("user", "问")], think=True) == "好"
     assert set(llm.stats) >= {"first", "all"}
+
+
+class _Crowded(BaseHTTPRequestHandler):
+    """开始回了才说装不下（llama.cpp 几个槽位共用上下文时）；前 bad 次这样，之后正常。"""
+    bad, asked, words = 1, 0, "Context size has been exceeded."
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        type(self).asked += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if type(self).asked <= type(self).bad:
+            row = {"error": {"code": 500, "message": type(self).words, "type": "server_error"}}
+        else:
+            row = {"choices": [{"delta": {"content": "好"}}]}
+        self.wfile.write(b"data: " + json.dumps(row).encode() + b"\n\n")
+
+
+@pytest.fixture
+def crowded():
+    _Crowded.bad, _Crowded.asked, _Crowded.words = 1, 0, "Context size has been exceeded."
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Crowded)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/v1"
+    srv.shutdown()
+
+
+def test_a_crowded_out_request_is_asked_again_on_its_own(crowded):
+    llm = OpenAICompatLLM(crowded, "m")
+    assert llm.chat([Message("user", "在吗")], think=True) == "好"
+    assert _Crowded.asked == 2 and llm.stats["crowded"] and "queued" in llm.stats
+
+
+def test_idle_slots_are_emptied_before_asking_on_its_own(crowded, monkeypatch):
+    from cyber_worker.infra.llm import client
+    freed = []
+    monkeypatch.setattr(client, "free_idle", freed.append)
+    OpenAICompatLLM(crowded, "m").chat([Message("user", "在吗")], think=True)
+    assert freed == [crowded]                             # 只在装不下、单独再问之前腾
+
+
+def test_only_idle_slots_holding_a_lot_are_emptied(monkeypatch):
+    import io
+
+    from cyber_worker.infra.llm import gate
+    slots = [{"id": 0, "is_processing": False, "n_prompt_tokens": 54000},
+             {"id": 1, "is_processing": True, "n_prompt_tokens": 9000},
+             {"id": 2, "is_processing": False, "n_prompt_tokens": 12}]
+    asked = []
+
+    def urlopen(req, timeout=0):
+        if isinstance(req, str):
+            return io.BytesIO(json.dumps(slots).encode())
+        asked.append(json.loads(req.data))
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(gate.urllib.request, "urlopen", urlopen)
+    assert gate.free_idle("http://x/v1") == 54000
+    assert [a["id_slot"] for a in asked] == [0] and asked[0]["cache_prompt"] is False
+
+
+def test_an_error_inside_the_stream_is_an_error_not_an_empty_answer(crowded):
+    from cyber_worker.engine.ports.llm import LLMOverflow
+    _Crowded.bad = 99
+    llm = OpenAICompatLLM(crowded, "m")
+    with pytest.raises(LLMOverflow):
+        llm.chat_tool([Message("user", "在吗")], [{"type": "function"}], think=True)
+    assert llm.tools_ok                                   # 装不下不等于不支持工具
+    _Crowded.words = "something broke"
+    with pytest.raises(LLMError, match="something broke"):
+        llm.chat([Message("user", "在吗")], think=True)
+
+
+def test_a_step_thinks_only_so_much_unless_it_needs_depth(monkeypatch):
+    """llama.cpp 上每一步限想多少；下棋这类要往深里想的、别的服务都不带这个字段。"""
+    sent = []
+
+    def fake(self, body, calls=None, limit=None):
+        sent.append(body)
+        calls[0] = {"name": "finish", "arguments": "{}"}
+        return ""
+    monkeypatch.setattr(OpenAICompatLLM, "_stream", fake)
+    llm = OpenAICompatLLM("http://127.0.0.1:1/budget", "m")
+    ask = [Message("user", "问")]
+    llm.chat_tool(ask, [], think=True)
+    client_module.gate_for(llm.base_url).set_cap(4)  # 认出是 llama.cpp
+    llm.chat_tool(ask, [], think=True)
+    llm.chat_tool(ask, [], think=True, deep=True)
+    assert [b.get("reasoning_budget_tokens") for b in sent] == [None, client_module.THINK_TOKENS, None]

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cyber_worker.engine.units import file_size
+from cyber_worker.infra.speech import runtime_files
 
 HOSTS = ("https://huggingface.co", "https://hf-mirror.com")  # 国外、国内各一个：先探一下哪个快，快的先用，另一个备用
 TIMEOUT = 60
@@ -60,13 +61,16 @@ _CLIP = "Xenova/clip-vit-base-patch32"
 _BGE = "Xenova/bge-small-zh-v1.5"
 _VOICE = "csukuangfj/speaker-embedding-models"
 _SAM = "jetjodh/sam3"  # 和官方 facebook/sam3 同一份文件，不用申请
+TURN_END = "smart-turn-v3.2-cpu.onnx"  # 听语气判断说完没有
 _DINO = "onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX"
+_TTS = "mlx-community/Ming-3.0-tts-0.5B-8bit"
 MODELS = {m.key: m for m in (
     Model("speech", "语音识别", "把视频里说的话转成文字", (
         File("model.int8.onnx", 239_233_841, _hf(_SENSE, "model.int8.onnx")),
         File("tokens.txt", 315_894, _hf(_SENSE, "tokens.txt")),
         File("silero_vad.onnx", 643_854, ("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
-                                          *_hf("csukuangfj/vad", "silero_vad.onnx"))))),
+                                          *_hf("csukuangfj/vad", "silero_vad.onnx"))),
+        File(TURN_END, 8_679_182, _hf("pipecat-ai/smart-turn-v3", TURN_END)))),
     Model("speakers", "分出谁在说话", "听音色分出视频里谁在说话", (
         File("campplus.onnx", 28_281_139,
              _hf(_VOICE, "campplus.onnx", path="3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx")),)),
@@ -88,6 +92,13 @@ MODELS = {m.key: m for m in (
     Model("dino", "以图搜图", "看出两张图是不是同样的内容", (
         File("onnx/model.onnx", 137_969, _ms(_DINO, "onnx/model.onnx")),
         File("onnx/model.onnx_data", 86_347_776, _ms(_DINO, "onnx/model.onnx_data")))),
+    Model("voice", "语音播报", "把助手的想法念出来", (
+        *(File(n, size, _ms(_TTS, n)) for n, size in (
+            ("config.json", 6_087), ("tokenizer.json", 11_431_389), ("tokenizer_config.json", 16_260),
+            ("added_tokens.json", 1_785), ("special_tokens_map.json", 2_726), ("vocab.json", 2_776_833),
+            ("merges.txt", 1_671_853), ("model.safetensors.index.json", 201_850), ("model.safetensors", 1_573_366_591))),
+        *(File(f"runtime/{name}", size, tuple(f"{h}/{path}/{name}" for h in runtime_files.HOSTS))
+          for path, name, size, _ in runtime_files.WHEELS))),
 )}
 
 
@@ -112,7 +123,7 @@ def mb(size: int) -> str:
 def download(root: Path, key: str, progress: Callable[[int, int], None] = lambda got, total: None,
              stop: Callable[[], bool] = lambda: False) -> Path:
     """把这个模型缺的文件下下来；progress(已下字节, 一共字节)。几个地址都不行就 ModelUnavailable。"""
-    from cyber_worker.flow.media import segmented
+    from cyber_worker.automation.media import segmented
     model, d = MODELS[key], folder(root, key)
     total = model.size
     done = sum(f.size for f in model.files if (d / f.name).is_file() and (d / f.name).stat().st_size == f.size)
@@ -183,7 +194,7 @@ def fastest(urls) -> list[str]:
 
 def _single(url: str, part: Path, progress: Callable[[int], None], stop=lambda: False) -> None:
     """服务器不支持分段：一条连接从头下。"""
-    from cyber_worker.flow.media import segmented
+    from cyber_worker.automation.media import segmented
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     got = 0
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r, open(part, "wb") as out:

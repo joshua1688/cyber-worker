@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
@@ -20,6 +21,8 @@ class Provider:
     logo: str | None = None  # studio/static/providers/<logo>.svg
     key_url: str | None = None  # 去哪儿拿 API 密钥
     models: list[str] = field(default_factory=list)  # 列不出模型时（有的云端不给列）用这几个
+    prefer: list[str] = field(default_factory=list)  # 没选过模型时先用这几个（靠前的优先）：免费额度够助手用的
+    skip: str = ""  # 列出来但不能聊天、干活的（画图、配音、转文字……）：名字对上这条正则的不给选
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -42,11 +45,22 @@ PROVIDERS: list[Provider] = [
     Provider("claude", "Claude", "cloud", "https://api.anthropic.com/v1", "claude",
              "https://console.anthropic.com/settings/keys", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]),
     Provider("gemini", "Gemini", "cloud", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini",
-             "https://aistudio.google.com/apikey"),
+             "https://aistudio.google.com/apikey",
+             prefer=["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+             skip=r"tts|image|nano-banana|omni|transcribe|lyria|robotics|embedding|veo|imagen|live|aqa|computer-use"
+                  r"|antigravity|deep-research"),
     Provider("custom", "自定义", "custom", "http://localhost:8000/v1"),
 ]
 
 BY_ID = {p.id: p for p in PROVIDERS}
+
+
+def usable(p: Provider, models: list[str]) -> list[str]:
+    """能给助手用的模型，推荐的排最前。"""
+    def rank(m: str) -> int:
+        name = m.removeprefix("models/")
+        return p.prefer.index(name) if name in p.prefer else len(p.prefer)
+    return sorted((m for m in models if not (p.skip and re.search(p.skip, m))), key=rank)
 
 
 # 模型名里看得出是哪家的：用那家的图标（本地服务上跑千问，图标是千问，不是 llama.cpp）

@@ -6,10 +6,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from collections.abc import Callable
+from typing import TypeVar
 
-from cyber_worker.engine.ports.llm import LLM, LLMError, Message
+from cyber_worker.engine.ports.llm import LLM, LLMCancelled, LLMError, LLMTooLong, LLMUnavailable, Message
 
+log = logging.getLogger(__name__)
+T = TypeVar("T")
 RETRIES = 1  # 格式不对再问几次
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S | re.I)
 
@@ -40,15 +45,31 @@ def parse_json(text: str) -> dict | None:
     return None
 
 
-def ask_json(llm: LLM, messages: list[Message], *, retries: int = RETRIES, **kw) -> dict | None:
+def best_effort(improve: Callable[[T], T], value: T) -> T:
+    """可有可无的后处理（润色、换词）：模型超时、连不上、出错就用原来的 value，不连累已经写好的内容。用户叫停照常抛出。"""
+    try:
+        return improve(value)
+    except LLMCancelled:
+        raise
+    except (LLMTooLong, LLMUnavailable, LLMError) as e:
+        log.warning("post-processing skipped: %s", e)
+        return value
+
+
+def ask_json(llm: LLM, messages: list[Message], *, retries: int = RETRIES, tell_errors: bool = False,
+             **kw) -> dict | None:
     """问一个要 JSON 回答的问题。读不懂就带上原回答重问；最后还不行返回 None。
-    连不上（LLMUnavailable）照常抛出：调用方要稍后重试，而不是当成「没有结论」。"""
+    连不上（LLMUnavailable）照常抛出：调用方要稍后重试，而不是当成「没有结论」。
+    tell_errors：服务报错（密钥不对、没有这个模型）也抛出来，让调用方跟用户说清原因；默认当成没有结论。"""
     history = list(messages)
     for attempt in range(retries + 1):
         try:
             text = llm.chat(history, **kw)
-        except LLMError:
+        except LLMError as e:
+            log.warning("问模型出错（第 %d 次）：%s", attempt + 1, e)
             if attempt == retries:
+                if tell_errors:
+                    raise
                 return None
             continue
         value = parse_json(text)
@@ -56,3 +77,21 @@ def ask_json(llm: LLM, messages: list[Message], *, retries: int = RETRIES, **kw)
             return value
         history = [*history, Message("assistant", text), Message("user", FIX)]
     return None
+
+
+def call_args(got: dict) -> dict:
+    """模型写成字的工具调用 {"tool": …, "args": {…}} 里的参数。位置写偏了也认：args 写成 JSON 字符串、
+    直接写成一串步骤，或者参数和 tool 并排写在外层。"""
+    args = got.get("args")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = None
+    if isinstance(args, list):
+        args = {"list": args}
+    out = dict(args) if isinstance(args, dict) else {}
+    for k, v in got.items():
+        if k not in ("tool", "args"):
+            out.setdefault(k, v)
+    return out
