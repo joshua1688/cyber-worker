@@ -1,0 +1,104 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>赛博打工人 · 宣传片</title>
+<!-- 宣传视频和宣传图的画面。每一幕是时间的函数：window.seek(幕, 秒) 画出那一刻，render.py 一帧帧截下来。
+     直接用浏览器打开就会循环播放；改字改这里，再跑一次 render.py。 -->
+<style>
+@font-face{font-family:Cover;src:url(../../src/cyber_worker/automation/media/fonts/CoverBlack.otf)}
+:root{--bg:#0a0e0d;--card:#141a18;--up:#1c2422;--line:#29332f;--text:#f1f6f4;--dim:#94a39d;--on:#2fcd90;--soft:#123a2b;--gold:#e8b84a}
+*{box-sizing:border-box;margin:0}body{background:#000;color:var(--text);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
+#stage{position:relative;width:1280px;height:720px;background:var(--bg);overflow:hidden}
+section{position:absolute;inset:0;display:none}section.on{display:block}
+.say{position:absolute;left:84px;top:0;height:100%;width:410px;display:flex;flex-direction:column;justify-content:center;gap:22px}
+h2{font-size:56px;line-height:1.2;font-weight:700;letter-spacing:-.5px}.say p{text-wrap:balance;font-size:23px;line-height:1.6;color:var(--dim)}
+.view{position:absolute;left:556px;top:84px;width:640px;height:552px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:20px}
+.me{background:var(--on);color:#06281b;border-radius:20px;padding:13px 20px;font-size:20px;width:max-content;max-width:100%}
+.it{background:var(--up);border-radius:20px;padding:13px 20px;font-size:20px;width:max-content;max-width:100%;line-height:1.5}
+.abs{position:absolute}.mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px}
+.pill{border-radius:99px;padding:7px 16px;font-size:17px;background:var(--soft);color:var(--on)}
+.step{display:flex;gap:12px;font-size:19px;color:var(--dim);align-items:center}.step b{color:var(--on);width:20px}
+.key{border-radius:14px;background:#343b3a;display:grid;place-items:center;font-size:25px}.key.op{background:#1d4a38;color:#6fe3b4}
+table{border-collapse:collapse;width:100%;font-size:20px}td,th{padding:19px 24px;text-align:left;border-top:1px solid var(--line)}th{color:var(--dim);font-weight:400;border:0;font-size:18px}
+.best td{color:var(--on);background:#102c21}
+.btn{border-radius:12px;padding:12px 26px;font-size:20px;background:var(--on);color:#06281b;font-weight:600}.btn.no{background:var(--up);color:var(--text);font-weight:400}
+.tile{padding:26px 26px;display:flex;flex-direction:column;gap:10px}.tile i{font-style:normal;font-size:34px}.tile b{font-size:23px}.tile span{font-size:17px;color:var(--dim)}
+</style>
+<div id="stage">
+<section data-len="3.2"><div class="mid"><img src="../assets/logo.svg" width="190" data-in="0" data-zoom>
+  <h2 style="font-size:92px" data-in=".5">你动嘴，它动手。</h2><p style="font-size:28px;color:var(--dim)" data-in="1.1">赛博打工人：说一句话，电脑和手机上的活它替你做完</p></div></section>
+
+<section data-len="6" data-name="computer"><div class="say"><h2 data-in="0">真的动手<br>不是光说</h2><p data-in=".3">自己看屏幕、点鼠标、打字，每一步你都看得见</p></div>
+ <div class="view"><div class="me abs" style="right:0;top:0" data-in=".5">打开计算器，算一下 128 × 36</div>
+  <div class="box abs" style="left:0;top:84px;width:270px;padding:24px;display:grid;gap:18px"><b style="font-size:20px" data-in="1">算 128 × 36</b>
+   <div class="step" data-in="1.3"><b>✓</b>打开计算器</div><div class="step" data-in="3.6"><b>✓</b>输入 128 × 36</div><div class="step" data-in="4.4"><b>✓</b>看结果</div></div>
+  <div class="it abs" style="left:0;top:330px" data-in="4.8">算好了，是 4608</div>
+  <div class="box abs" id="calc" style="right:0;top:84px;width:340px;height:468px;padding:22px" data-in="1.3" data-zoom>
+   <div id="num" style="height:88px;font-size:62px;text-align:right;font-weight:300"></div><div id="keys" style="display:grid;grid-template-columns:repeat(4,1fr);gap:11px;grid-auto-rows:58px"></div></div>
+  <svg id="cur" class="abs" width="44" height="44" viewBox="0 0 24 24"><path d="M4 2l16 9.5-7 1.8L9.5 21z" fill="#2fcd90" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div></section>
+
+<section data-len="5" data-name="search"><div class="say"><h2 data-in="0">帮你查<br>帮你挑</h2><p data-in=".3">上网找最新的，比好了直接给你结论</p></div>
+ <div class="view"><div class="me abs" style="right:0;top:0" data-in=".5">3000 块以内的手机，帮我挑三个</div>
+  <div class="it abs" style="left:0;top:80px" id="find" data-in="1"></div>
+  <div class="box abs" style="left:0;right:0;top:160px;overflow:hidden" data-in="2.2"><table><tr><th>型号<th>价格<th>续航<th>适合谁</tr>
+   <tr class="best" data-in="2.5"><td>手机 A<td>2699<td>两天<td>最均衡，推荐</tr><tr data-in="2.8"><td>手机 B<td>2399<td>一天半<td>爱拍照</tr><tr data-in="3.1"><td>手机 C<td>1999<td>两天<td>预算紧</tr></table></div>
+  <div class="it abs" style="left:0;top:490px" data-in="3.7">不玩大型游戏的话，选 A 就行</div></div></section>
+
+<section data-len="5.4" data-name="phone"><div class="say"><h2 data-in="0">手机<br>它也会用</h2><p data-in=".3">安卓手机插上线，它替你刷、替你点；躺着用手机也能叫它干活</p></div>
+ <div class="view"><div class="abs" style="left:20px;top:-24px;width:290px;height:600px;border-radius:44px;border:9px solid #2a3330;background:#000;overflow:hidden" data-in=".3"><div id="feed"></div></div>
+  <div class="me abs" style="left:350px;top:20px;max-width:290px" data-in=".6">帮我刷 10 分钟抖音，好笑的留给我</div>
+  <div class="abs" style="left:350px;top:150px;width:290px;display:grid;gap:14px"><div class="it" data-in="1.1">😂 猫把主人关在门外</div><div class="it" data-in="2.1">🤣 狗装瘸不想洗澡</div><div class="it" data-in="3.1">😆 鹦鹉学会了催下班</div><span class="pill" style="width:max-content" data-in="4.3">挑了 3 条好笑的</span></div></div></section>
+
+<section data-len="6.4" data-name="video"><div class="say"><h2 data-in="0">视频剪好<br>封面也配好</h2><p data-in=".3">去掉停顿和废话，标题起得让人想点</p></div>
+ <div class="view"><div class="me abs" style="right:0;top:0" data-in=".4">这个视频太长，剪短点</div>
+  <div class="box abs" style="left:0;right:0;top:78px;height:150px;padding:24px" data-in=".9"><div style="display:flex;justify-content:space-between;font-size:20px;margin-bottom:20px"><span id="clip"></span><span style="color:var(--on)" data-in="3">省下 7 分 42 秒</span></div><div id="line" style="display:flex;gap:4px;height:54px"></div></div>
+  <div class="abs" style="left:0;top:252px;width:400px;height:300px;border-radius:18px;overflow:hidden" data-in="3.3" data-zoom><svg width="400" height="300" viewBox="0 0 800 600" preserveAspectRatio="none"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#16324f"/><stop offset=".55" stop-color="#3f7f8c"/><stop offset=".8" stop-color="#f0b98a"/></linearGradient></defs><rect width="800" height="600" fill="url(#s)"/><circle cx="600" cy="330" r="46" fill="#fff3d6"/><path d="M0 420Q170 300 330 400T640 380T800 400V600H0Z" fill="#2f6a70"/><path d="M0 500Q200 420 400 500T800 480V600H0Z" fill="#0f343a"/></svg><div class="cv" style="left:22px;top:28px;font-size:84px">凌晨四点</div><div class="cv" style="left:22px;top:150px;font-size:98px;color:#ffe100">等到了！</div></div>
+  <div class="abs" style="left:424px;top:252px;width:216px;height:300px;border-radius:18px;overflow:hidden;background:linear-gradient(#16324f,#3f7f8c 55%,#f0b98a 80%,#0f343a 80%)" data-in="3.7" data-zoom><div class="cv" style="left:15px;top:44px;font-size:45px">凌晨四点</div><div class="cv" style="left:15px;top:108px;font-size:45px;color:#ffe100">等到了！</div></div></div></section>
+<style>.cv{position:absolute;font-family:Cover;white-space:nowrap;line-height:1.2;paint-order:stroke;-webkit-text-stroke:14px #0b0b0b}</style>
+
+<section data-len="5.4" data-name="voice"><div class="say"><h2 data-in="0">直接开口<br>随时打断</h2><p data-in=".3">像打电话一样聊，你一出声它就停下来听</p></div>
+ <div class="view" style="display:grid;align-content:center;gap:18px"><div class="me" style="justify-self:end" data-in=".5">周末去哪儿玩好？</div><div class="it" id="cut" data-in="1.3"></div><div class="me" style="justify-self:end" data-in="2.6">等下，我膝盖不太好</div><div class="it" data-in="3.4">那挑个缓坡，带根登山杖，下山慢点走</div>
+  <div class="box" id="wave" style="height:88px;display:flex;align-items:center;gap:6px;padding:0 30px;margin-top:14px" data-in=".2"></div></div></section>
+
+<section data-len="5.6" data-name="persona"><div class="say"><h2 data-in="0">有脾气<br>会成长</h2><p data-in=".3">性格、口头禅、长相你来定，活干得越多等级越高</p></div>
+ <div class="view"><div id="role" class="box abs" style="left:120px;top:0;width:400px;height:552px;display:flex;flex-direction:column;align-items:center;padding:44px 34px;gap:18px" data-in=".2" data-zoom><div id="halo" style="width:210px;height:210px;border-radius:50%;display:grid;place-items:center"><img src="../assets/logo.svg" width="140"></div><b style="font-size:34px">小打工</b><span class="pill" id="rank" style="font-size:21px"></span><p style="font-size:20px;color:var(--dim)">「活我干，锅你背，公平」</p><div style="width:100%;height:12px;border-radius:9px;background:var(--up);margin-top:auto"><div id="xp" style="height:100%;border-radius:9px"></div></div><span id="xpt" style="font-size:17px;color:var(--dim)"></span></div></div></section>
+
+<section data-len="5" data-name="post"><div class="say"><h2 data-in="0">写好了<br>你点头才发</h2><p data-in=".3">评论和回复按你的语气拟好，发之前先核对是不是那个人</p></div>
+ <div class="view"><div class="box abs" style="left:0;right:0;top:50px;padding:34px;display:grid;gap:22px" data-in=".5"><div style="display:flex;gap:14px;align-items:center;font-size:21px"><span style="width:46px;height:46px;border-radius:50%;background:#35506b;display:grid;place-items:center">张</span>张三<span style="color:var(--dim)">周末一起爬山吗？</span></div>
+   <div style="background:var(--up);border-radius:16px;padding:22px;font-size:23px;line-height:1.6;min-height:118px" id="draft"></div><div style="display:flex;gap:14px" data-in="2.9"><span class="btn" id="send">现在发</span><span class="btn no">改一改</span><span class="btn no">先不发</span></div></div>
+  <div class="abs" style="left:0;top:456px;display:flex;gap:12px" data-in="4"><span class="pill">✓ 确认过，是张三</span><span class="pill">✓ 发好了</span></div></div></section>
+
+<section data-len="4.6" data-name="daily"><div class="say"><h2 data-in="0">说一次<br>天天帮你盯</h2><p data-in=".3">到点自动做，结果发到你常用的聊天软件</p></div>
+ <div class="view" style="display:grid;align-content:center;gap:16px"><div class="box tile" style="flex-direction:row;align-items:center;gap:20px" data-in=".6"><i>⛅️</i><div><b>早上 9:00</b><br><span>今天 12 度，下午有雨，带把伞</span></div></div><div class="box tile" style="flex-direction:row;align-items:center;gap:20px" data-in="1.4"><i>💬</i><div><b>下午 2:10</b><br><span>家庭群有人找你，回复拟好了，等你看一眼</span></div></div><div class="box tile" style="flex-direction:row;align-items:center;gap:20px" data-in="2.2"><i>💡</i><div><b>晚上 8:00</b><br><span>该交电费了</span></div></div><div style="display:flex;gap:10px" data-in="3"><span class="pill">飞书</span><span class="pill">钉钉</span><span class="pill">QQ</span><span class="pill">企业微信</span><span class="pill">Telegram</span></div></div></section>
+
+<section data-len="5" data-name="more"><div class="say"><h2 data-in="0">还会<br>这么多</h2><p data-in=".3">内容可以全留在自己电脑上，不用交账号密码</p></div>
+ <div class="view" style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><div class="box tile" data-in=".5"><i>🎮</i><b>玩游戏、开直播</b><span>自己看画面自己玩，全程录下来</span></div><div class="box tile" data-in=".8"><i>🔁</i><b>录一遍，反复用</b><span>重复的活一键搞定，能分享</span></div><div class="box tile" data-in="1.1"><i>🤝</i><b>指挥别的 AI</b><span>写代码派给 Claude Code、Codex</span></div><div class="box tile" data-in="1.4"><i>🔌</i><b>接各种工具</b><span>支持 MCP，常用的都列好了</span></div><div class="box tile" data-in="1.7"><i>🏠</i><b>能用本地模型</b><span>聊天内容留在自己家</span></div><div class="box tile" data-in="2"><i>✋</i><b>随时叫停</b><span>你一动鼠标，它就让开</span></div></div></section>
+
+<section data-len="3.6"><div class="mid"><img src="../assets/logo.svg" width="150" data-in="0" data-zoom><h2 style="font-size:72px" data-in=".3">今天的活，让它上</h2><p style="font-size:26px;color:var(--dim)" data-in=".8">免费开源 · macOS 和 Windows</p><span class="pill" style="font-size:24px;padding:12px 26px" data-in="1.2">github.com/joshua1688/cyber-worker</span></div></section>
+</div>
+<script>
+const $=(s)=>document.querySelector(s),S=[...document.querySelectorAll("section")],ease=(x)=>1-(1-Math.min(1,Math.max(0,x)))**3,part=(t,a,b)=>Math.min(1,Math.max(0,(t-a)/(b-a)));
+const type=(s,t,a,cps=16)=>s.slice(0,Math.max(0,Math.floor((t-a)*cps)));
+const KEYS="AC,±,%,÷,7,8,9,×,4,5,6,−,1,2,3,+,0,00,.,=".split(",");
+$("#keys").innerHTML=KEYS.map((k)=>`<span class="key ${"÷×−+=".includes(k)?"op":""}" data-k="${k}">${k}</span>`).join("");
+const PRESS=[["1",2,"1"],["2",2.25,"12"],["8",2.5,"128"],["×",2.8,"128 ×"],["3",3.1,"3"],["6",3.35,"36"],["=",4,"4608"]];
+const FEED=[["#35506b","🐱","猫把主人关在门外"],["#6b4a35","🐶","狗装瘸不想洗澡"],["#35664f","🦜","鹦鹉学会了催下班"],["#5a3f6b","🐹","仓鼠囤了一床粮"]];
+$("#feed").innerHTML=FEED.map(([c,e,t])=>`<div style="height:582px;background:linear-gradient(${c},#0b0f0e);display:grid;place-items:center;position:relative"><span style="font-size:130px">${e}</span><b style="position:absolute;left:20px;bottom:44px;font-size:19px">${t}</b></div>`).join("");
+const CUTS=[1,0,1,1,0,1,0,0,1,1,0,1,0,1,0,0,1,0,1,1];
+$("#line").innerHTML=CUTS.map((k,i)=>`<i data-keep="${k}" style="border-radius:6px;background:${k?"var(--on)":"#b3524c"}"></i>`).join("");
+$("#wave").innerHTML=Array.from({length:44},()=>`<i style="flex:1;border-radius:9px"></i>`).join("");
+const DRAW={
+ computer(t){const hit=PRESS.filter((p)=>t>=p[1]).pop();$("#num").textContent=hit?hit[2]:"0";
+  let i=PRESS.findIndex((p)=>t<p[1]);if(i<0)i=PRESS.length-1;const at=(p)=>{const k=$(`[data-k="${p[0]}"]`),r=k.getBoundingClientRect(),v=$("#calc").parentNode.getBoundingClientRect();return[r.left-v.left+r.width*.66,r.top-v.top+r.height*.6]};
+  const to=at(PRESS[i]),from=i?at(PRESS[i-1]):[200,500],a=i?PRESS[i-1][1]:1.4,m=ease(part(t,a,PRESS[i][1])),c=$("#cur");c.style.left=from[0]+(to[0]-from[0])*m+"px";c.style.top=from[1]+(to[1]-from[1])*m+"px";c.style.opacity=part(t,1.4,1.6);
+  document.querySelectorAll(".key").forEach((k)=>{const p=PRESS.find((p)=>p[0]===k.dataset.k),d=p?t-p[1]:-1;k.style.boxShadow=d>=0&&d<.22?"0 0 0 4px #2fcd90aa":"none"})},
+ search(t){$("#find").textContent=t<2.1?`正在比价，看了 ${Math.floor(part(t,1,2.1)*12)} 个网页…`:"看了 12 个网页，挑好了"},
+ phone(t){let y=0;[1.6,2.6,3.6].forEach((a)=>{y+=ease((t-a)/.45)});$("#feed").style.transform=`translateY(${-582*y}px)`},
+ video(t){const g=ease(part(t,1.6,2.9));document.querySelectorAll("#line i").forEach((i)=>{const k=+i.dataset.keep;i.style.flex=k?"1 1 0":`${1-g} 1 0`;i.style.opacity=k?1:1-g;i.style.marginRight=k?0:-4*g+"px"});const s=Math.round(760-462*g);$("#clip").textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`},
+ voice(t){$("#cut").textContent=type("想动就去爬山，山顶能看日落，早点出发的话还能",Math.min(t,2.6),1.3,17)+(t>2.6?"——":"");const me=(t>.4&&t<1.2)||(t>2.5&&t<3.3);document.querySelectorAll("#wave i").forEach((e,i)=>{const h=.18+.82*Math.abs(Math.sin(t*7+i*.55)*Math.sin(t*3.1+i*.23));e.style.height=8+h*50+"px";e.style.background=me?"var(--on)":"#5d6d67"})},
+ persona(t){const R=[["炼气 · 初期","#2fcd90"],["筑基 · 中期","#41b7e6"],["金丹 · 后期","#e8b84a"],["元婴 · 后期","#b07cf2"],["飞升","#ff8f6b"]],p=part(t,.8,4.8)*4.999,i=Math.min(4,Math.floor(p)),[n,c]=R[i];$("#rank").textContent=n;$("#rank").style.cssText=`font-size:21px;color:${c};background:color-mix(in srgb,${c} 20%,transparent)`;$("#halo").style.background=`radial-gradient(circle,color-mix(in srgb,${c} ${25+i*9}%,transparent),transparent 70%)`;$("#role").style.borderColor=c;$("#xp").style.cssText=`height:100%;border-radius:9px;background:${c};width:${i===4?100:(p-i)*100}%`;$("#xpt").textContent=i<4?"再干几件就升级":"满级了"},
+ post(t){$("#draft").textContent=type("走啊，周六早上八点老地方见，这次我带水你带吃的",t,1,15);$("#send").style.boxShadow=t>3.5&&t<3.9?"0 0 0 6px #2fcd9066":"none"}};
+window.LENS=S.map((s)=>+s.dataset.len);window.NAMES=S.map((s)=>s.dataset.name||"");
+window.seek=(n,t,still)=>{S.forEach((s,i)=>s.classList.toggle("on",i===n));const s=S[n],len=LENS[n];
+ s.querySelectorAll("[data-in]").forEach((e)=>{const k=ease((t-+e.dataset.in)/.45);e.style.opacity=k;e.style.transform=k===1||e.tagName==="TR"?"none":"zoom" in e.dataset?`scale(${.92+.08*k})`:`translateY(${(1-k)*18}px)`});
+ s.style.opacity=still?1:Math.min(1,(len-t)/.25,t/.15+.0001);DRAW[s.dataset.name]?.(t)};
+if(!location.hash){const all=LENS.reduce((a,b)=>a+b);const t0=performance.now();(function f(){let t=((performance.now()-t0)/1000)%all,n=0;while(t>=LENS[n])t-=LENS[n++];seek(n,t);requestAnimationFrame(f)})()}
+</script></html>

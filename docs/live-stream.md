@@ -3,7 +3,7 @@
 > 状态：**录像（第 1、2 步）、直播场景页（第 4 步，macOS）、推流（第 5 步）的代码已写，待实测；声音（第 6 步）未做。** 定稿汇总：https://claude.ai/artifact/MUNkXwD12vz8zJp9iLtTfP
 > 顶部导航（第 6 轮选定）：人格 应用 审核 定时 录像 审计（按重要程度排，不加角标、不加竖线；推送放在设置里，见 docs/notifications.md）。各界面最终选定（用户截图为准）：开播弹窗 = 改前（一句说明 + 平台 + 推流码 + 清晰度，第一次开播时弹出）；直播中 = 改前（红色按钮「● 直播中 12:34」）；设置 › 录像与直播 = 改前（保留天数 / 最多占用 / 存放位置各一行）；录像页 = 改前（说明 + 游戏筛选 + 卡片下两行字）；播放器 = 第 4 轮改后（只「分享」+「⋯」收在文件夹中显示 / 删除，自绘进度条带得分 / 输了标记）；分享 = 改前（片段 + 清晰度）。
 > 选定：开播 = 方案 A（直播窗口头部「开播」，第一次点弹出平台 / 推流码 / 清晰度，以后一点就开，直播中变红显示时长）；设置 › 录像与直播；录像 = 顶部导航单独「录像」页（按日期分组、按游戏筛选）；水印 = B 站式右上角半透明「🤖 赛博打工人」，直播、录像、导出一律自带，不给选项；分享只选片段和清晰度；界面文字 Mac / Windows 通用（「打开文件夹」「在文件夹中显示」）。
-> 用户定的：直播画面 = 直播窗口里看到的样子（带输入框、字幕、头像）；先做 B站 + 自定义 RTMP；先只录游戏；用兼容性最好的 FFmpeg 配置。
+> 直播画面 = 直播窗口里看到的样子（带输入框、字幕、头像）；先做 B站 + 自定义 RTMP；先只录游戏；用兼容性最好的 FFmpeg 配置。
 
 ## 目标
 
@@ -24,7 +24,7 @@
 ```
 
 - **所见即所得**：直播和录像里看到的就是全屏直播窗口的样子；改样式只改网页。
-- **互动原样搬进直播和录像**（用户定的）：用户的发言、插话、助手的回复与气泡、提问、思考链、多助手切换条、输入框里正在打的字，全部实时出现在场景页里。
+- **互动原样搬进直播和录像**：用户的发言、插话、助手的回复与气泡、提问、思考链、多助手切换条、输入框里正在打的字，全部实时出现在场景页里。
   - 场景页与用户的直播窗口订阅同一套实时数据（同一 WebSocket 事件、`/api/assistant/transcript`、运行状态），内容一致；
   - 输入框草稿：用户页面打字时节流（约 100 ms）上报草稿事件，场景页照着显示（含打错、删掉的过程；隐私已告知用户）；
   - 不直接抓用户的浏览器窗口：用户切页面 / 关窗口时直播不受影响，场景页在后台独立渲染。
@@ -32,7 +32,7 @@
 - **每路一个编码器**（同 OBS 的「录像与推流用不同编码器」）：录像质量优先、推流固定码率，参数本来就不同；两路可各自随时开关。实测：一份编码手工复制给两路时，中途加入的一路解码出错（关键帧与时间戳对齐问题），而两个独立编码器两路全部可解码，720p 两路同时约 5 ms/帧。
 - **独立进程**：编码 / 推流在子进程里跑，崩了不影响玩游戏和助手。
 
-## 兼容性（用户要求：兼容性最好）
+## 兼容性
 
 | 项 | 选择 | 原因 |
 |---|---|---|
@@ -66,8 +66,8 @@
 
 ## 跨平台（Mac / Windows）
 
-- 编码、录像、推流、清理（`flow/broadcast/`）只依赖 PyAV，两边一样；编码器按平台回退（见「兼容性」）。
-- 场景渲染与抓帧按平台各一个实现，接口相同：Mac = 独立虚拟显示器 + ScreenCaptureKit（`flow/io/mac_scene.py`）；Windows = 屏幕外窗口 + Windows.Graphics.Capture（`flow/io/win_scene.py`）⬜。
+- 编码、录像、推流、清理（`automation/broadcast/`）只依赖 PyAV，两边一样；编码器按平台回退（见「兼容性」）。
+- 场景渲染与抓帧按平台各一个实现，接口相同：Mac = 独立虚拟显示器 + ScreenCaptureKit（`automation/io/mac_scene.py`）；Windows = 屏幕外窗口 + Windows.Graphics.Capture（`automation/io/win_scene.py`）⬜。
 - 界面文字不出现平台专有名词（访达 / 资源管理器）；「打开文件夹」由后端按平台调用（Mac `open`，Windows `explorer /select,`）。
 
 ## 声音 ⬜（第二阶段）
@@ -82,12 +82,12 @@ ScreenCaptureKit 只抓游戏程序的声音（按应用过滤，排除本进程
 ## 代码放哪
 
 ```
-flow/broadcast/            平台无关（PyAV）
+automation/broadcast/            平台无关（PyAV）
   encoder.py               编码器选择与回退、H.264 / AAC 参数
   outputs.py               录像（fragmented MP4）与推流（RTMP）两路输出、重连
   recorder.py              按局切分、侧边 json、缩略图
   retention.py             按天数 + 总空间清理
-flow/io/mac_scene.py       直播场景：独立虚拟显示器 + 场景页窗口 + ScreenCaptureKit 抓帧
+automation/io/mac_scene.py       直播场景：独立虚拟显示器 + 场景页窗口 + ScreenCaptureKit 抓帧
 studio/routes/broadcast.py 开播 / 停播 / 状态 / 录像列表 / 设置
 studio/static/…            直播场景页（复用全屏直播布局）
 config: [recording] enabled / keep_days / max_gb；[stream] platform / url / quality；.env STREAM_KEY
@@ -98,6 +98,6 @@ config: [recording] enabled / keep_days / max_gb；[stream] platform / url / qua
 1. ✅ **编码与输出**（不碰界面）：`encoder.py` + `outputs.py` + `retention.py`，用合成画面测：MP4 能播、按天清理正确、RTMP 连本地测试服务器能推。
 2. ✅ **按局录像**：接游戏子进程的局事件，先用游戏所在虚拟显示器的帧（无叠加层）录。
 3. ✅ **设计板**：已选定（见开头）。
-4. ✅ **直播场景页 + 场景抓帧**（macOS）：`/scene`（`scene.html` + `assistant.js` 场景模式：永远是全屏直播的排版、只读，跟着你页面上的聊天开合和输入框里的字：页面 `POST /api/assistant/view` 节流 100 ms，`scene_view` 事件）；`studio/cover/scene.swift`（场景窗口：铺满指定虚拟屏、不抢焦点、不接鼠标、关 App Nap、父进程没了自己退出）；`flow/io/mac_scene.MacSceneSource`（16:9 1920×1080 专用虚拟屏 + 场景窗口，ScreenCaptureKit 抓帧）；`flow/broadcast/scene.SceneFeed`（录像和推流共用、引用计数、最后一个使用者走后 `LINGER` 秒再关）。录像每局开始时先拿场景，拿不到就录游戏所在的虚拟屏；推流先推帮手画面，场景起来后换成场景。水印仍由编码子进程叠加（一个地方画，场景源和原画面切换时不会画两次）。Windows ⬜。
-5. ✅ **推流**：`flow/broadcast/stream.py`（平台 / 清晰度预设、推流 URL、父进程一侧的 `LiveStream`）+ `stream_worker.py`（编码子进程：16:9 画布 letterbox、H.264 CBR + FLV、首次连接失败 3 次判定失败、断线指数退避重连、每秒码率 / 丢帧统计）；`studio/routes/stream.py`（`GET/PATCH /api/stream`、`POST /api/stream/start|stop`，stream key 只存 `.env` 的 `STREAM_KEY`）；帧源暂为当前聚焦 worker 的直播帧，换成场景页等第 4 步。
-6. 🚧 **声音**：录像已带游戏声音（`flow/io/mac_audio.AppAudioTap`：ScreenCaptureKit 只包含游戏程序、只要声音、排除本进程；EpisodeCapture `A` 消息 → RoundRecorder 按时间戳放上时间线，缺的补静音、结束补齐到画面长度；AAC 48 kHz 立体声；导出片段截同一段声音）。推流的声音轨、助手音效混音 ⬜（助手音效由页面播放，场景页再放一遍会在扬声器里响两次，要另想办法）。
+4. ✅ **直播场景页 + 场景抓帧**（macOS）：`/scene`（`scene.html` + `assistant.js` 场景模式：永远是全屏直播的排版、只读，跟着你页面上的聊天开合和输入框里的字：页面 `POST /api/assistant/view` 节流 100 ms，`scene_view` 事件）；`studio/cover/scene.swift`（场景窗口：铺满指定虚拟屏、不抢焦点、不接鼠标、关 App Nap、父进程没了自己退出）；`automation/io/mac_scene.MacSceneSource`（16:9 1920×1080 专用虚拟屏 + 场景窗口，ScreenCaptureKit 抓帧）；`automation/broadcast/scene.SceneFeed`（录像和推流共用、引用计数、最后一个使用者走后 `LINGER` 秒再关）。录像每局开始时先拿场景，拿不到就录游戏所在的虚拟屏；推流先推帮手画面，场景起来后换成场景。水印仍由编码子进程叠加（一个地方画，场景源和原画面切换时不会画两次）。Windows ⬜。
+5. ✅ **推流**：`automation/broadcast/stream.py`（平台 / 清晰度预设、推流 URL、父进程一侧的 `LiveStream`）+ `stream_worker.py`（编码子进程：16:9 画布 letterbox、H.264 CBR + FLV、首次连接失败 3 次判定失败、断线指数退避重连、每秒码率 / 丢帧统计）；`studio/routes/stream.py`（`GET/PATCH /api/stream`、`POST /api/stream/start|stop`，stream key 只存 `.env` 的 `STREAM_KEY`）；帧源暂为当前聚焦 worker 的直播帧，换成场景页等第 4 步。
+6. 🚧 **声音**：录像已带游戏声音（`automation/io/mac_audio.AppAudioTap`：ScreenCaptureKit 只包含游戏程序、只要声音、排除本进程；EpisodeCapture `A` 消息 → RoundRecorder 按时间戳放上时间线，缺的补静音、结束补齐到画面长度；AAC 48 kHz 立体声；导出片段截同一段声音）。推流的声音轨、助手音效混音 ⬜（助手音效由页面播放，场景页再放一遍会在扬声器里响两次，要另想办法）。

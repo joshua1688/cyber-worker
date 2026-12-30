@@ -2,7 +2,7 @@
 
 目标：把视频下载里的「找视频地址」嗅探扩成一个通用的抓包系统（类似 Fiddler / 浏览器开发者工具的「网络」页）：
 助手浏览器里的**所有 HTTP / HTTPS 请求和响应**都记下来、分类、能看能存能导出；
-读评论、读动态时和画面读取（`flow/feed`）合在一起，拿到完整正文、名字、头像、时间、点赞、楼中楼。
+读评论、读动态时和画面读取（`automation/feed`）合在一起，拿到完整正文、名字、头像、时间、点赞、楼中楼。
 
 ## 1. 范围
 
@@ -12,11 +12,30 @@ Windows 上是我们自己的 WebView2。助手看网页、读评论从 Safari �
 不做：改系统代理、往系统里装证书、抓别的程序（Safari、微信、QQ…）、绕过证书锁定、破登录权限
 （只记录助手浏览器里本来就看得到的东西）。
 
+### 能拿来做什么：数据来源（2026-12-26）
+
+抓包不只给视频用，是助手取数据的一条通用来路。分类照浏览器开发者工具「网络」页的叫法，导出照 HAR 1.2。
+
+| 要什么 | 看哪一类（`kinds` / `contents`） | 拿到以后 |
+|---|---|---|
+| 视频、音频真实地址 | `media` | `download_file` / 下载视频 |
+| 安装包、文档、压缩包的下载地址 | `file` | `download_file` / `install_app` |
+| 图片原图 | `image` | `download_file` |
+| 评论、帖子、商品、用户、消息 | `contents`，`items` 一条条 | `read_all` 自动补全、`net_more` 要后面几页 |
+| 直播弹幕、推送 | `ws` | 直播读取 |
+| 任意接口的请求头、请求正文、响应正文 | `net_get` 的 `part` | 直接看；`net_save` 存成文件 |
+| 做一次操作（领取、提交） | `click_capture` 找到那条 | `net_replay` 重放 |
+
+取数据的先后：①`web_search` / `web_fetch` 直接读得到的，不动抓包；②读不到、读不全、按钮后面才有的，看抓包；
+③抓包也没有（不发请求、App 不认证书）才照画面读。
+认成文件下载（`classify.is_file`）：`Content-Disposition: attachment`、安装包 / 文档 / 压缩包的 `Content-Type`，
+或者没写清类型（octet-stream）而扩展名是文件。文件和视频的网址写完整（签名去掉就下不了），正文不存；别的网址照旧遮掉凭证。
+
 ## 2. 两层抓取
 
 | 层 | 做法 | 抓得到 | 抓不到 |
 | --- | --- | --- | --- |
-| ① 页面钩子 | 注入脚本，包住 `fetch` / `XMLHttpRequest` / `WebSocket`，响应回来时复制一份（现在的 `flow/media/sniff.js` 扩出来） | 页面脚本发的接口请求、WebSocket 消息 | 网页本身、图片、样式、Service Worker / Worker 发的请求、浏览器自己的预加载 |
+| ① 页面钩子 | 注入脚本，包住 `fetch` / `XMLHttpRequest` / `WebSocket`，响应回来时复制一份（现在的 `automation/media/sniff.js` 扩出来） | 页面脚本发的接口请求、WebSocket 消息 | 网页本身、图片、样式、Service Worker / Worker 发的请求、浏览器自己的预加载 |
 | ② 本机中间人代理 | 只给我们的网页窗口设代理，代理现签证书、解开 TLS、转发并记录 | 全部 HTTP / HTTPS / WebSocket，含响应内容 | 程序里写死不走代理的连接（实验里没见到） |
 
 两层都开：②是主力、拿全量；①做兜底，并且给请求标上是哪段页面脚本发起的。
@@ -45,7 +64,7 @@ WKWebView（不持久的数据存储）+ 只给它设的代理 + 只信自己的
 ## 3. 结构（已写，2026-12-13）
 
 ```
-flow/netcap/            纯逻辑，不碰平台
+automation/netcap/            纯逻辑，不碰平台
   model.py              Exchange（一次请求 + 响应）、Captured（整理后的）、Row（列表一行）、ExchangeStore 接口
   certs.py              根证书 user_data/netcap/ca（RSA 2048，十年）/ 每个网站现签一张（SAN、397 天），按 SNI 换
   proxy.py              中间人代理（asyncio，自己一个线程）：CONNECT → 解 TLS → 字节原样转发 + 边转边复制（tee）
@@ -65,7 +84,7 @@ infra/sqlite/netcap_store.py   单独一个库 user_data/netcap/netcap.db；正�
                                bodies/<网站类型>/<网站>/<日期>/<编号>.body（请求正文 .req），按日期整夹清理
 studio/cover/browser.swift / headless.swift   读 user_data/netcap/proxy.json：端口通就设代理 + 额外信这张根证书，
                                不通直连；助手浏览器每 5 秒看一次（工作室重启、关了跟着换）
-flow/agent/tools/network.py    助手工具 net_list / net_get / net_save + read_all 补全（_with_api）
+automation/agent/tools/network.py    助手工具 net_list / net_get / net_save + read_all 补全（_with_api）
 engine/planner/tools/network.py   工具的硬规则
 studio/routes/network.py       /api/network：列表、分类数、详情、正文、导出 HAR（「网络」页还没画，要先出设计板）
 config [netcap]                enabled、keep_days 3、body_max_mb 8、passthrough
@@ -95,7 +114,7 @@ api 169 / script 47 / image 45 / media 19 / style 8 / document 3 / ws 2；评论
 
 ## 5. 从接口数据认出一条条（接口记录抽取）
 
-和 `flow/feed` 认网页记录同一个思路，对象从网页结构换成 JSON：
+和 `automation/feed` 认网页记录同一个思路，对象从网页结构换成 JSON：
 
 1. 在 JSON 里找「同一种对象排成的列表」：元素大多是字典、六成以上有意义（有正文或名字）。
 2. 按字段名和值的样子认字段：名字（常在 `user` / `member` / `author` 下）、头像（图片地址）、
@@ -144,6 +163,21 @@ api 169 / script 47 / image 45 / media 19 / style 8 / document 3 / ws 2；评论
   被拒就说网站原话（`login.said_of`）并让模型改用点画面。
   实测 B站评论接口带签名，改参数回「访问权限不足」：B站只能点 / 滚。
 - read_all 读完，接口还有下一页就提示用 net_more。
+
+### 重放一条请求（request replay，2026-12-17）
+
+- `net_replay {id | name, fields, body, url, method, headers, save_as, send}` → `CaptureService.resend`：用户要做的操作直接发请求，
+  什么方法、什么接口都发，不看 `replay.refused`（那只管自动翻页）。只发一次、不自动重试。
+- 发之前（`resend.py`，纯函数）：`refresh` 换新凭证（correlation）：同一个域名、同一个来源最近一次请求里的 Cookie、
+  Authorization、CSRF 头；正文、地址里抄了旧值的一起换，二进制正文不动。`edit` 照要求改，`fields` 找不到就说，不硬加。
+- 结果：HTTP 状态、接口自己说的话和业务码（`login.outcome_of`）、正文前 `BODY_SHOWN` 字交给模型判断；登录过期会说；
+  没等到回复（`replay.NO_REPLY`）和没发出去分开说，前一种可能已经做成了。
+- 存下来（`saved_requests.py`，`user_data/netcap/saved_requests.json`，0600）：抓包记录只留 `keep_days` 天，定时重放靠它；
+  每次重放凭证换了新的就跟着更新，临时改的字段不留下。
+- 选路（`planner.md`）：存过就重放；没存过在画面上做、用 `click_capture` 点，常做的认出请求存下来；重放被拒退回画面。
+  定时任务只写要做的事，到点再选路，所以第一次点、以后重放。有把握就自己定，拿不准才问。
+- 做不到：签名算不出来的、一次性验证的、正文没存全的、WebSocket；手机 App 要抓得到它的请求。
+- 还没做：连发多次 / 间隔（高级重放）、「网络」页上的重放和编辑（先出设计板）。
 - 网页窗口的 Info.plist 加了 `NSAllowsArbitraryLoadsInWebContent`（`studio/cover.ATS`，算进重编的哈希）：不加的话系统的 ATS
   照样拒本机证书，代理握手全失败；握手失败现在记一条（「网页没接受本机证书」）；proxy.json 的证书路径写完整路径；
   握手失败 `HANDSHAKE_FAILS` 4 次且一次没成过的网站才放行不解开。
@@ -183,26 +217,26 @@ api 169 / script 47 / image 45 / media 19 / style 8 / document 3 / ws 2；评论
                     ⑤ 显示层：按内容类型和用户要的看法选模板 → show blocks 积木 → 助手窗口 / 聊天软件 / 导出
 ```
 
-① 数据层（flow/netcap，已有）
+① 数据层（automation/netcap，已有）
 - 记录种类和字段名对齐 schema.org：Comment / Article / SocialMediaPosting / Person / Product / VideoObject；
   字段 author.name、author.image、text、articleBody、headline、dateCreated、interactionStatistic（赞、回复数）、
   parentItem（上级）、url、image。内部字段名照旧，出页面模型时映射。
 - 每项数据带来源路径（`$.data.replies[3].content.message`），对齐和以后套用都靠它。
 - 网页直接写在 HTML 里的（HN、部分新闻站）：数据层只有一大段字，没有一条条，交给结构层切。
 
-② 结构层（视觉，flow/feed 扩展）
+② 结构层（视觉，automation/feed 扩展）
 - 页面分割（VIPS 思路：按视觉分隔切块）+ 版面角色：导航 / 标题 / 正文 / 列表 / 列表项 / 字段（名字、时间、正文、
   计数、头像）/ 侧栏 / 广告 / 折叠按钮。来源：控件树（有就用，最准）> 截图（OCR + 头像列 + 分隔线 + 缩进）。
 - 输出区块树：每块 bbox、阅读顺序、角色、缩进层级、块里看到的字。
 
-③ 对齐层（新，flow/pagemodel/align）
+③ 对齐层（新，automation/pagemodel/align）
 - 列表项区块 ↔ 记录：比正文开头（去符号）、名字、条数和先后顺序（序列对齐，同 `engine/monitor.align` 的思路）。
 - 字段区块 ↔ 字段路径：同一列表里多数项同一个位置对上同一个路径，就定为绑定（多数票）。
 - 学到的绑定是包装器（wrapper），按「网站 + 接口路径模板」存（records 表，像 lessons）；下次先套，套不上再学。
 - 冲突规则：数据取数据层；顺序、可见、分组、层级取结构层；数据有画面没有 → 标「未显示」（没滚到 / 折叠）；
   画面有数据没有 → 用视觉的字，标来源「画面」（防复制字体、图片里的字、写死在 HTML 里没解析出的）。
 
-④ 页面模型（新，flow/pagemodel/model）
+④ 页面模型（新，automation/pagemodel/model）
 - `PageModel{url, site, kind, title, nodes}`，`Node{role, box, order, depth, children, data{field: Value}}`，
   `Value{v, source: data | screen | both, path?, seen: bool}`。可存、可比、可导出（JSON）。
 - 业界类比：MVVM 的视图模型 / 服务端驱动界面的数据模型；结构和数据分开存，绑定是第三样东西。
@@ -226,7 +260,7 @@ api 169 / script 47 / image 45 / media 19 / style 8 / document 3 / ws 2；评论
   `$.data` 下的列表按接口路径归类（`records._url_kind`：comment / reply / review → 评论）；改东西的请求（积分上报 `add_point_report`）
   回「must login」不再算「要登录」（`service.refusals` 跳过 `replay.refused` 的请求）。POST 翻页实测 10 页 7 秒。
 
-- 读列表时接口优先（2026-12-14，`flow/agent/tools/api_list.py`）：read_all 每滚一屏（隔 `CHECK_GAP`）把屏上读到的几条按正文开头
+- 读列表时接口优先（2026-12-14，`automation/agent/tools/api_list.py`）：read_all 每滚一屏（隔 `CHECK_GAP`）把屏上读到的几条按正文开头
   对这件事里（`wall_start`，任务开始以后）这个网站的接口（同方法 + 地址路径一组，`_groups`，只算内容类 `CONTENT`）；
   对上 ≥ `MATCH_MIN` 条的那组就是它（`find`），`complete` 照接口接着要（`fetch_more`，最多 `PAGES_MAX` 页，没说条数拿到 `ALL_LIMIT`）；
   够了要的条数或接口明说到头 → 不再滚，run.feed / 卡片 / 「看过的内容」都用接口的（`to_feed`，楼中楼按 id 挂上级，`_api_read`）；
@@ -245,14 +279,14 @@ api 169 / script 47 / image 45 / media 19 / style 8 / document 3 / ws 2；评论
 
 ## 拦广告和统计上报（2026-12-14，content blocking）
 
-代理里的第一个拦截器 `flow/netcap/block.BlockInterceptor`（`priority` -10）：广告、统计、监控上报的请求不发给网站，
+代理里的第一个拦截器 `automation/netcap/block.BlockInterceptor`（`priority` -10）：广告、统计、监控上报的请求不发给网站，
 脚本回空脚本（200，网页等它加载不报错），其余回 204；网页本身和嵌入的网页（Sec-Fetch-Dest document / iframe / frame）从不拦；
 拦下的 `reason` = `BLOCKED`，记录线程不存（`CaptureService._got`），`counts` 按发起的网站计数。
 
 - 规则：uBlock Origin 默认开的 EasyList + EasyPrivacy，加国内网站用的 EasyList China。别人维护的公开列表（GPL / CC BY-SA），
   不进代码仓库：`infra/filter_lists.py` 运行时下到 `user_data/netcap/filters/`（官网，镜像 ublockorigin.github.io 兜底），
   `MAX_AGE` 4 天过期重下；`cli studio` 起一个线程（`_keep_filters`）先用已有的、再下缺的 / 过期的，之后每 `FILTERS_CHECK` 看一次。
-- 解析：`flow/netcap/filters.py` 只认网络规则（Adblock Plus 语法）：`||主机^`、带路径 / 通配的地址模式、`|` 锚点、`@@` 例外，
+- 解析：`automation/netcap/filters.py` 只认网络规则（Adblock Plus 语法）：`||主机^`、带路径 / 通配的地址模式、`|` 锚点、`@@` 例外，
   选项 类型（`script`、`image`、`xmlhttprequest`…，`~` 不含）、`third-party` / `1p` / `3p`、`domain=` / `from=`、`important`、
   `match-case`、`all`；别的选项（redirect、csp、removeparam、popup…）和正则写法、隐藏元素（`##`）整条不用。
   索引：只写主机的进主机表（按后缀查），其余按最长的、两头不挨着 `*` 的字词分桶（和 uBlock 一样），正则用到才编译。
@@ -274,3 +308,12 @@ api 169 / script 47 / image 45 / media 19 / style 8 / document 3 / ws 2；评论
   `_people` 收 {id: (名字, 头像)}（显示名优先 `name_show` / `display_name` / `screen_name` / `nickname`），`_side_loaded` 对上名字，
   用上了的人表不算内容，补完名字重新判断类型。赞数加 `agree_num` 等。
   对照全库 6012 个响应：变了 27 个，全是掘金楼中楼从「文章」改认成「评论」。
+
+## 代理的边角情况（2026-12-15）
+
+- 复用的连接刚好被网站关了：只读的请求（GET / HEAD / OPTIONS、没有正文）换新连接重发；会改东西的不重发，断开网页这边的连接。
+- 请求传到一半断了（重置、正文没读完、响应头不规范）也记一条，写原因和已经收到的部分；流式返回哪边先断都算正常收尾。
+- CONNECT 到 80 / 443 以外的端口：看第一个字节（0x16 = TLS 握手）决定解不解 TLS，`ws://网站:8080` 能直接读到。
+- `Expect: 100-continue`：先等网站答复再要正文，`CONTINUE_WAIT` 没答就当可以；网站直接拒绝就把结果转回去。
+- 解压统一走 `decode.Decompressor`（gzip / deflate / br，流式）：br 的流式返回每来一条就拆出来；截断的 br 正文能解出大部分
+  （解压器最多扣着最后一个窗口）。

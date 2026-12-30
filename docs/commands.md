@@ -62,15 +62,29 @@
 3. 按页面把按钮改成 `data-command`：直播窗 → 视频页 → 应用页 → 审核 → 定时 → 审计 → 人格 → 设置 → 编辑器。
 4. 契约测试的豁免清单只减不增。
 
-## 现状（2026-12-03 做完）
+## 现状（2026-12-03 做完，2026-12-16 补齐助手够不着的）
 
-- 命令都在 `studio/commands/<领域>.py`：assistant、editor、flow（含审计）、live、memory、monitor、nav、persona、
+- 命令都在 `studio/commands/<领域>.py`：assistant、editor、workflow（含审计）、live、memory、lessons、monitor、nav、persona、
   recording、review、schedule、screen（黑屏 / 亮回来）、services（功能组件、解析服务、模型服务、直播设置、推送）、setting、video。
   `studio/actions.py` 只剩注册表外壳（`Registry`：查清单、执行、合并卡片、撤销）。
 - `@command(id, title, risk=, params=, scope=, when=, instant=, page=, agent=)`；页面命令用
   `page_command(id, title, page=…)`，做法写在页面的 `Commands.on(id, …)` 里，后台经 `bridge.PageBridge` 发给页面、
-  等回执（`ACK_WAIT`）；命令指定的那一页没开着时先替你打开（`page.open`），编辑器的命令要先开着那个流程。
-- `agent=False`：只给按钮用，不列进 `app_do`（助手有自己的工具做这件事，比如下载、编辑器的步骤）。
+  等回执（`ACK_WAIT`）；指定了哪一页的（`page=`）由用户正看着的标签页做：
+  不在那一页就跳过去、加载完再做（`Commands.resume`），不交给藏在后面的标签页；`stay=` 的（管着正在放的视频）
+  只由开着它的标签页做、不跳转，没有时回这一句；编辑器的命令要先开着那个工作流。
+- `agent=False`：只给按钮用，不列进 `app_do`（助手有自己的工具做这件事，比如下载）。
+- **给助手的清单按需加载**（`engine/planner/app_actions.py`，deferred loading）：每件事只带一份索引（每类一行，写操作名和
+  短名；必填参数有 `enumNames` 的把能选的几样也写上），参数用法等用到那一类才加载：模型 `use_skill` 写 `app.类名`；没加载
+  就写了要带参数的 `app_do`，这一次不执行，程序先给用法、让它重写。不用参数的、`DOCUMENTED`（参数在 `planner.md` 写全了）
+  的在索引里标 `*`，直接做。最近两件事加载过的接着带。所以说明的第一段（冒号、句号、括号之前）要让人一看就知道管什么。
+- **助手查得到才算能用**：命令要写编号、名字的，必须有一份 `@state` 能列出来（`recordings`、`edits`、`lessons`、`things`、
+  `services`、`editor`……），说明里写「先查 …」；所有 `@state` 都要列进 `engine/planner/tools` 的 `APP_QUERIES`，
+  `tests/studio/test_assistant_coverage.py` 会查。
+- `action.undo` 不写编号 = 撤销最近一处（`Registry.latest`）；不出卡片的改动用 `Registry.remember` 登记。
+- `chat.clear` 由助手叫时，等这件事交差、回答收进记录以后才清（`LiveRunner.at_end`），还有别的活在做就不清。
+- 编辑器：`state("editor")` 列出开着的工作流每一步；`editor.set` 在后台按 `Workflow` 的格式核对过，再由页面改（能撤销）。
+- 只能自己来的：在画面上框选（锚点、监控区域、目标图）、从表里按图拆一种外观、填密码和密钥、浏览器全屏
+  （浏览器只认真人点击）。
 - 执行结果 `Done(rows, say, undo, data)`：`data` 原样回给页面（导出的文件在哪、整份记忆）。
 - 路由：`POST /api/commands/run`（按钮）、`GET /api/commands`（清单）、`POST /api/commands/ack`（页面回执）。
 

@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🤖 cyber-worker
+<img src="docs/assets/logo.svg" width="112" alt="">
+
+# cyber-worker
 
 **Send another version of yourself to work in the digital world.**
 
@@ -54,7 +56,7 @@ sequenceDiagram
 
 The value of a digital twin isn't how much it does — it's how much **what it does looks like what you'd do**. The timing of a like, the tone of a comment, matters far more than the volume of actions.
 
-| Typical automation script | 🤖 cyber-worker |
+| Typical automation script | <img src="docs/assets/logo-small.svg" width="18" alt=""> cyber-worker |
 | :--- | :--- |
 | Scrape, farm, run tasks | Simulate a real person living online |
 | Fixed intervals, mechanical | Human irregularity: pauses, skips, fatigue |

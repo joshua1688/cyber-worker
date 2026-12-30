@@ -24,9 +24,9 @@
 | 部分 | 放哪 | 用到的现成东西 |
 |---|---|---|
 | 工具 `deep_research` | `engine/planner.py`（工具表、`check`）、`prompts/planner.md` | 模型按意思判断要不要用；拿不准用 `ask_user` 给选项（「简单查一下 / 深入研究，几分钟」） |
-| 流程本身 | 新 `engine/research.py`（只依赖端口） | `WebLookup` 端口（search / fetch）、`LLM` 端口、`engine/cite.py` |
+| 工作流本身 | 新 `engine/research.py`（只依赖端口） | `WebLookup` 端口（search / fetch）、`LLM` 端口、`engine/cite.py` |
 | 段落向量 | 新端口 `engine/ports/embed.py`，实现用 `infra/text/bge.py` | 表情包已经在用的 bge-small-zh |
-| 后台任务 | `flow/live.py` 照 `play_game` / 视频分析那样注册 `Job` | 任务注册、进度饼图、完成通知、停下 |
+| 后台任务 | `automation/live.py` 照 `play_game` / 视频分析那样注册 `Job` | 任务注册、进度饼图、完成通知、停下 |
 | 提示词 | `prompts/research_plan.md`、`research_notes.md`、`research_gaps.md`、`research_report.md` | 每一步提示都短，本地模型吃得消 |
 | 结果 | `user_data/research/<标题>/report.md` + `sources.json` | 聊天里一张卡片（设计图挑定），打开看全文 |
 
@@ -61,6 +61,6 @@
 1. 测试题 + `research-eval`，量出现在的水平。
 2. 搜索根基（多引擎并行、查询扩展、缓存）。量一次。
 3. 段落检索（端口 + bge 实现），平时的 `web_fetch` 也改成只交相关段落。量一次。
-4. `engine/research.py` 流程 + `deep_research` 工具 + 后台任务进度。量一次。
+4. `engine/research.py` 工作流 + `deep_research` 工具 + 后台任务进度。量一次。
 5. 界面：进度、聊天卡片、报告查看（先出设计图）。
 6. 可选：设置里的「搜索服务」。

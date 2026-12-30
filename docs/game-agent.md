@@ -52,7 +52,7 @@
   - 键位表（Action Map）：一个游戏一套，可分场景（走路 / 背包）。
   - 键位自己摸：读游戏说明 → 套常见键位 → 按一下看画面变化确认 → 存 `knowledge/<游戏>.bindings.json`。
   - ⬜ **输入序列**（搓招，格斗游戏的 motion input）：按顺序、有节奏的一串动作，如 `↓ ↘ → + 拳`，每一下之间的间隔按帧算；连招和必杀都建在它上面。
-- 发键鼠走现有路径（游戏窗口的 key / 鼠标，后台手势走 `flow/io/mac_post`）。
+- 发键鼠走现有路径（游戏窗口的 key / 鼠标，后台手势走 `automation/io/mac_post`）。
 
 ### ① 感知（perception）
 
@@ -65,7 +65,7 @@
 | 认出「又是它」 | re-identification | 样子指纹：颜色 / 缩略图 / ⬜ DINOv2 |
 | 认是什么 | open-vocabulary / 图文大模型 | 大模型给名字和英文词，SAM 找出每一个；只认新的 |
 
-接口：`Segmenter`（`flow/vision/segment.py`，全项目共用）→ `Detection{box, mask, score}`；游戏部分输出 `Track{id, sig, box, mask, age}`。
+接口：`Segmenter`（`automation/vision/segment.py`，全项目共用）→ `Detection{box, mask, score}`；游戏部分输出 `Track{id, sig, box, mask, age}`。
 细节、实测、问大模型怎么省：见 game-perception.md。
 
 ### ② 状态估计（state estimation）
@@ -208,8 +208,8 @@ WorldState
 ## 代码放哪
 
 ```
-flow/vision/segment.py      ① 共用：Segmenter 接口 + 传统方法
-flow/vision/embed.py        ① 共用：样子指纹 ⬜
+automation/vision/segment.py      ① 共用：Segmenter 接口 + 传统方法
+automation/vision/embed.py        ① 共用：样子指纹 ⬜
 infra/vision/sam.py         ⑨ SAM 3 服务 + 客户端（可选依赖）
 infra/llm/                  ⑨ 大模型客户端（已有）
 engine/things.py            ⑦ 画面上的东西（已有）

@@ -1,21 +1,21 @@
 # 助手智能体的代码结构（拆分设计，2026-11-26 草案）
 
-> 状态：**2026-11-26 第一轮做完**：后端（flow/agent、engine/planner、flow/io/mac、studio/wiring）、前端（css、editor、persona、assistant 改成 ES 模块）、测试、游戏包都拆到 1000 行以内，守门名单清空。
-> 2026-11-27 第二步：控制类工具（交差、放弃、提问、送审、流程、打开、看卡片）进了注册表（`flow/agent/context.TaskState` / `Turn`）；交差前核对是 `guards/finish.before_finish`；其余守卫收成 `guards/chain.Guards`（after_look / before_act / advice 三个钩子）；`planner/checks.py` 的 check 按工具组拆进 `engine/planner/tools/<组>.py`（参数写法登记进 `FORM`，各组规矩登记进 `RULES`）。工具改用 ToolContext、不碰 LiveRunner 内部：不专门做（工具组仍是 LiveRunner 的 mixin），以后改到哪个工具顺手改哪个。
-> 不改的：`engine` / `flow` / `adapters` / `infra` / `studio` 五层和依赖方向，`bootstrap.py` 是唯一接线点。
+> 状态：**2026-11-26 第一轮做完**：后端（automation/agent、engine/planner、automation/io/mac、studio/wiring）、前端（css、editor、persona、assistant 改成 ES 模块）、测试、游戏包都拆到 1000 行以内，守门名单清空。
+> 2026-11-27 第二步：控制类工具（交差、放弃、提问、送审、工作流、打开、看卡片）进了注册表（`automation/agent/context.TaskState` / `Turn`）；交差前核对是 `guards/finish.before_finish`；其余守卫收成 `guards/chain.Guards`（after_look / before_act / advice 三个钩子）；`planner/checks.py` 的 check 按工具组拆进 `engine/planner/tools/<组>.py`（参数写法登记进 `FORM`，各组规矩登记进 `RULES`）。工具改用 ToolContext、不碰 LiveRunner 内部：不专门做（工具组仍是 LiveRunner 的 mixin），以后改到哪个工具顺手改哪个。
+> 不改的：`engine` / `automation` / `adapters` / `infra` / `studio` 五层和依赖方向，`bootstrap.py` 是唯一接线点。
 
 ## 为什么要拆
 
-项目分层本来就定好了，问题出在助手这一块没按它走，全写进了 `flow/live.py`（7115 行）：
+项目分层本来就定好了，问题出在助手这一块没按它走，全写进了 `automation/live.py`（7115 行）：
 
 - 一个类 `LiveRunner` 占了约 4800 行，管的事有：每一步的主循环、几十个工具的做法、后台任务、
-  各种防跑偏检查、录流程、给页面推状态。
+  各种防跑偏检查、录工作流、给页面推状态。
 - **同一个工具散在三个地方**：参数说明和检查在 `engine/planner.py`，做法在 `live.py`，用法在 `prompts/planner.md`。
   加一个工具要改三处，主循环里再加一个分支：文件只会越来越长。
 - 后台任务（视频下载 / 分析 / 剪辑、游戏、抓网页）各写一遍排队、进度、通知、停止。
 - 守卫（卡住、打转、旧说明、交差前核对……）散在主循环里，一个一个 `if`，互相看不清先后。
 
-同样的问题小一些的：`flow/io/mac_live.py` 3246 行、`engine/planner.py` 1533 行、`studio/server.py` 1073 行，
+同样的问题小一些的：`automation/io/mac_live.py` 3246 行、`engine/planner.py` 1533 行、`studio/server.py` 1073 行，
 前端 `style.css` 3778、`assistant.js` 3293、`editor.js` 2985、`persona.js` 1616。
 
 ## 标准
@@ -40,9 +40,9 @@ src/cyber_worker/
 │       ├── media.py             #     video_download / video_brief / video_find / video_edit
 │       ├── web.py               #     web_search / web_fetch / web_list / download_file
 │       ├── app.py               #     app_query / app_do
-│       └── flows.py             #     reuse_flow / create_flow / save_flow / open
+│       └── workflows.py             #     reuse_workflow / create_workflow / save_workflow / open
 │
-└── flow/agent/                  # 怎么做（原 flow/live.py）
+└── automation/agent/                  # 怎么做（原 automation/live.py）
     ├── __init__.py              #   对外不变：LiveRunner、Run、Step、LiveError …（旧 import 路径保留转发）
     ├── runner.py                #   LiveRunner：收话、开帮手、总管路由、停止；不写任何工具的做法
     ├── loop.py                  #   每一步的主循环：问模型 → 守卫 → 交给注册表 → 收结果 → 守卫
@@ -50,25 +50,25 @@ src/cyber_worker/
     ├── registry.py              #   工具注册表：名字 → 执行函数
     ├── state.py                 #   Run / Step / Job 数据、snapshot、通知页面（version、锁）
     ├── jobs.py                  #   后台任务管理：排队、进度、完成通知、停止、子进程
-    ├── recording.py             #   边做边录成流程（_Recording、fixed、unreplayable）
+    ├── recording.py             #   边做边录成工作流（_Recording、fixed、unreplayable）
     ├── guards/                  #   守卫：动手前后、交差前依次过一遍
     │   ├── progress.py          #     卡住（_Stuck）、第几次尝试（_Attempts）、打转（CycleGuard 接线）
     │   ├── screen.py            #     旧说明（_StaleNotes）、画面重复（_Revisits）、题目变了（_Reread）
     │   └── finish.py            #     交差前：画面上还写着没做完、什么都没给、数字没读过、动手全没成
     └── tools/                   #   每组工具的做法，和 engine/planner/tools/ 同名对应
         ├── screen.py            #     点、打字、按键、滚动、拖、悬停、连着做
-        ├── stroke.py            #     描线（几何在 flow/stroke.py）
-        ├── look.py              #     放大看、按看到的点 / 拖（用 flow/verify、vision）
+        ├── stroke.py            #     描线（几何在 automation/stroke.py）
+        ├── look.py              #     放大看、按看到的点 / 拖（用 automation/verify、vision）
         ├── read.py              #     读全部、按范围读、截长图、按意思摘
         ├── media.py             #     视频下载 / 分析 / 找片段 / 剪辑（任务交给 jobs）
         ├── game.py              #     玩游戏（任务交给 jobs）
         ├── web.py               #     搜索、抓网页、网页清单、下载文件
         ├── app.py               #     改软件自己的设置（studio/actions 注册表）
-        ├── flows.py             #     复用 / 新建 / 保存流程、后台回放
+        ├── workflows.py             #     复用 / 新建 / 保存工作流、后台回放
         └── show.py              #     show 卡片、视频卡片、标注
 ```
 
-`flow/io/mac_live.py` 照同样的办法拆成 `flow/io/mac/`：读控件树、发鼠标键盘、滚动、开关程序和窗口、浏览器。
+`automation/io/mac_live.py` 照同样的办法拆成 `automation/io/mac/`：读控件树、发鼠标键盘、滚动、开关程序和窗口、浏览器。
 
 ## 几个公共部件
 
@@ -77,8 +77,8 @@ src/cyber_worker/
 业界 tool calling 的通用写法（OpenAI / MCP 的 function tools、项目里的 `studio/actions.Registry`）：
 每个工具 = **名字 + 参数说明 + 检查 + 执行**，主循环只按名字分派。
 
-- 名字、参数说明、检查是纯逻辑，放 `engine/planner/tools/`（`engine` 不依赖 `flow`，这条不破）。
-- 执行放 `flow/agent/tools/`，文件名和 engine 那边一一对应，找一个工具只看这两个同名文件。
+- 名字、参数说明、检查是纯逻辑，放 `engine/planner/tools/`（`engine` 不依赖 `automation`，这条不破）。
+- 执行放 `automation/agent/tools/`，文件名和 engine 那边一一对应，找一个工具只看这两个同名文件。
 - `registry.py`：`@tool("stroke")` 登记执行函数；启动时核对两边的名字一一对得上，对不上测试就不通过。
 
 ```python
@@ -97,7 +97,7 @@ def stroke(ctx: ToolContext, args: dict) -> str:
 | `run` | 这件事（Run） |
 | `driver` / `screen` | 操作的程序、虚拟屏范围 |
 | `seen` | 这一步看到的控件（编号 → 字） |
-| `variables` / `rec` | 流程变量、正在录的流程（没在新建就是 None） |
+| `variables` / `rec` | 工作流变量、正在录的工作流（没在新建就是 None） |
 | `steps` | `begin(name, think)` / `mark(rect)` / `progress(...)`：开始一步、标位置、报进度（state.py 提供） |
 | `jobs` | 后台任务管理 |
 | `services` | 看图、核对、认字、模型（server 接线时给） |
@@ -135,19 +135,19 @@ def stroke(ctx: ToolContext, args: dict) -> str:
 1. 加守门测试（超 1000 行的进临时名单）。
 2. `state.py`：Run / Step / Job 数据搬出去。
 3. `context.py` + `registry.py`：先搭好，主循环里加「注册表里有就交给它，没有走老分支」。
-4. 一组一组搬工具（新老并存，搬完一组删一组老分支）：描线 → 屏幕动作 → 看图 → 读 → 网页 → 媒体 → 游戏 → 改设置 → 流程。
+4. 一组一组搬工具（新老并存，搬完一组删一组老分支）：描线 → 屏幕动作 → 看图 → 读 → 网页 → 媒体 → 游戏 → 改设置 → 工作流。
 5. `jobs.py`：媒体、游戏、抓网页改用它。
 6. `guards/`：守卫一个个搬出去。
 7. `recording.py`、`runner.py`、`loop.py` 收尾，`live.py` 只剩转发，最后删掉。
 8. `engine/planner.py` → `engine/planner/`（工具说明和检查按同样的分组）。
-9. `flow/io/mac_live.py` → `flow/io/mac/`。
+9. `automation/io/mac_live.py` → `automation/io/mac/`。
 10. `studio/server.py` 接线按功能拆。
 11. 前端：`assistant.js`、`editor.js`、`persona.js`、`style.css` 按功能拆（没有自动测试：每步用无头浏览器对着真页面核对）。
-12. 测试文件跟着拆（`tests/flow/test_live.py` 4700 多行 → 按工具组）。
+12. 测试文件跟着拆（`tests/automation/test_live.py` 4700 多行 → 按工具组）。
 13. 游戏包（`game/agent.py` 等）放最后。
 
 ## 以后写新功能
 
-- 新工具：`engine/planner/tools/<组>.py` 加说明和检查，`flow/agent/tools/<组>.py` 加执行，`prompts/planner.md` 加一句用法。三处都是同一组的文件，不碰主循环。
+- 新工具：`engine/planner/tools/<组>.py` 加说明和检查，`automation/agent/tools/<组>.py` 加执行，`prompts/planner.md` 加一句用法。三处都是同一组的文件，不碰主循环。
 - 新的防跑偏规则：写成一个守卫。
 - 新的后台任务：交给 `JobManager`。

@@ -25,7 +25,7 @@
 | 认背景颜色（含棋盘格、网格线、星点） | `game/env.py` `bg_palette` |
 | 格子游戏：每种颜色切成一块 | `game/agent.py` `blobs` |
 | 跑酷：每帧重认背景、抹地面线、连成整块 | `game/runner_controller.py` `blobs` |
-| 会动的东西（前后帧相减、光流） | `game/view.py` `moving_mask` / `refine_moving` / `flow` |
+| 会动的东西（前后帧相减、光流） | `game/view.py` `moving_mask` / `refine_moving` / `workflow` |
 | 交给大模型标注（整屏截图 + 每种东西框一个、编号；20 类的表 `TYPES`） | `game/llm_label.py` `ask` |
 | 存进「画面上的东西」（已有 `pic` 小图、`looks` 一家的多种样子、`by` 谁标的） | `engine/things.py` `ThingBook.learn` |
 
@@ -99,9 +99,9 @@ GitHub 上**没有**现成的「很小、只框物体、什么游戏都行」的
 ### 代码放哪（不和项目别处重叠）
 
 ```
-flow/vision/segment.py   全项目共用：Region（方框、轮廓、把握）+ Segmenter 接口
+automation/vision/segment.py   全项目共用：Region（方框、轮廓、把握）+ Segmenter 接口
                          + 传统方法（前景连通块、单色块；agent.blobs / runner_controller.blobs 以后合到这里）
-flow/vision/embed.py     全项目共用：样子指纹（缩略图，以后 DINOv2）⬜ 到第 3 步才建
+automation/vision/embed.py     全项目共用：样子指纹（缩略图，以后 DINOv2）⬜ 到第 3 步才建
 infra/vision/sam.py      SAM 3：单独的服务进程 + 客户端（实现 Segmenter）；torch / transformers 是可选依赖
 game/perception.py       只放游戏特有的：一帧 → 切 → 跟踪 → 跟「画面上的东西」比 → 新的送后台
 game/llm_label.py        保留；改成走 infra/llm 的客户端（删掉自己的 env.post）⬜ 单独做，对比请求一样才合
@@ -109,13 +109,13 @@ engine/things.py         已有；每种样子多存一个指纹（可选字段�
 bootstrap.py             连线照旧在这里
 ```
 
-界线：`flow/vision` 只管「画面上哪里有东西」，不知道游戏；`infra` 放重模型和它跑在哪个进程；`game` 管「这些东西在游戏里意味着什么」。桌面助手以后要在读不到控件的程序里框控件，用同一个 Segmenter，不写第二份。
+界线：`automation/vision` 只管「画面上哪里有东西」，不知道游戏；`infra` 放重模型和它跑在哪个进程；`game` 管「这些东西在游戏里意味着什么」。桌面助手以后要在读不到控件的程序里框控件，用同一个 Segmenter，不写第二份。
 `entity_model.grid`（格子游戏每格的样子）不搬：那是给格子游戏的编码，不是切图。
 
-- **SAM 做成常驻服务**（业界叫 model serving）：游戏循环不等它；模型只加载一份，几个助手共用；按需拉起，闲一段时间自动退出（16 GB 内存，半精度约 1.8 GB）；帧用现成的 `flow/frame_share` 递过去。没装就只有传统方法，玩法跟今天一样。
+- **SAM 做成常驻服务**（业界叫 model serving）：游戏循环不等它；模型只加载一份，几个助手共用；按需拉起，闲一段时间自动退出（16 GB 内存，半精度约 1.8 GB）；帧用现成的 `automation/frame_share` 递过去。没装就只有传统方法，玩法跟今天一样。
 - **控制器只认 `sig`**：颜色游戏的 `sig` 还是颜色。
 
-### 认一个新东西的流程
+### 认一个新东西的工作流
 
 ```
 ① 探索中出现不认识的东西（快路比对不上）→ 挑一张清楚的截图
@@ -173,8 +173,8 @@ bootstrap.py             连线照旧在这里
 
 **只加不改**（业界叫绞杀者模式）：新路径挨着老路径长出来，老控制器一行不改；新玩法才用新层。轻重和验收标准见 [game-agent.md](game-agent.md)。
 
-1. ⬜ **只加两个文件**：`flow/vision/segment.py`（接口）和 `infra/vision/sam.py`（服务 + 客户端，可选依赖）。现有代码不动。
-2. ⬜ **接慢路的一个口子**：第一次见一个游戏、传统方法又切不清画面时（程序自己判断），走上面「认一个新东西」的流程，记进「画面上的东西」。纯色 2D 游戏走不到这里。用《饥荒》截图验证。
+1. ⬜ **只加两个文件**：`automation/vision/segment.py`（接口）和 `infra/vision/sam.py`（服务 + 客户端，可选依赖）。现有代码不动。
+2. ⬜ **接慢路的一个口子**：第一次见一个游戏、传统方法又切不清画面时（程序自己判断），走上面「认一个新东西」的工作流，记进「画面上的东西」。纯色 2D 游戏走不到这里。用《饥荒》截图验证。
 3. ⬜ **`game/perception.py` + 样子指纹**：给新控制器用（game-agent.md 第 4 步，《饥荒》）。老控制器继续按颜色走。
 4. ⬜ **清理重复**：两处 `blobs` 合进 `segment.py`、`llm_label` 换成 `infra/llm` 客户端；逐帧 / 逐请求对比一样才合。
 5. ⬜ **快路小检测器**：只有慢路在实际玩时拖后腿才做。训练数据：游戏生成器出的画面（框完全准，背景换成随机图片、纹理、渐变）+ 干净 2D 真游戏用传统方法打的框 + 复杂真游戏用 SAM 打的框；COCO 格式存 `user_data/game/dataset/`；结构用 `icons/detector.py` 或 YOLOX-Nano，几 MB、每帧 10 ms 以内（转 Core ML）。
@@ -186,4 +186,4 @@ bootstrap.py             连线照旧在这里
 - 能用程序判断的不问大模型；大模型只用来认新东西。
 - 只看屏幕：游戏状态只从画面来，不装模组、不读内存、不用游戏接口。
 - 面向用户的字用大白话，不写「检测器」「分割」「特征」这些词；代码和设置里可以写。
-- 许可证：SAM 3 直接用（用户定的）；其他进产品的模型和代码只用 Apache / MIT / BSD 这类宽松许可证，不用 AGPL（Ultralytics）。
+- 许可证：SAM 3 直接用；其他进产品的模型和代码只用 Apache / MIT / BSD 这类宽松许可证，不用 AGPL（Ultralytics）。

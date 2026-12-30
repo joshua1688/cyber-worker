@@ -1,8 +1,8 @@
-# 流程引擎：录制、页面锚点、执行
+# 工作流引擎：录制、页面锚点、执行
 
 最小闭环：**录制 → 标注页面锚点 → 空跑 → 正式执行 → 查看截图和审计**。
 
-> 日常使用推荐 studio 网页编辑器（`uv run cyber-worker studio`，见 [studio.md](studio.md)），同一套流程都能点着完成。本文是命令行方式，也说明了流程文件格式。
+> 日常使用推荐 studio 网页编辑器（`uv run cyber-worker studio`，见 [studio.md](studio.md)），同一套流程都能点着完成。本文是命令行方式，也说明了工作流文件格式。
 
 ## 前置条件
 
@@ -10,12 +10,12 @@
 - macOS：「系统设置 → 隐私与安全性」里，给运行命令的终端授予**屏幕录制**、**辅助功能**、**输入监控**
 - Windows：目标程序如果以管理员身份运行，终端也要以管理员身份运行，否则系统不允许向它发送鼠标键盘事件
 - 目标应用已登录（建议小号），窗口可以调整到你想要的尺寸
-- 同一个程序开了多个窗口时，用 `--title` / 流程里的 `window.title` 指定标题里的一段文字
+- 同一个程序开了多个窗口时，用 `--title` / 工作流里的 `window.title` 指定标题里的一段文字
 
 ## 1. 录制
 
 ```bash
-uv run cyber-worker record user_data/platforms/wechat/flows/moments_comment.yaml \
+uv run cyber-worker record user_data/platforms/wechat/workflows/moments_comment.yaml \
     --app WeChat --size 1200x900
 ```
 
@@ -26,7 +26,7 @@ uv run cyber-worker record user_data/platforms/wechat/flows/moments_comment.yaml
 - 两次操作之间的间隔（≥ 0.3 秒）录成单独的 `wait` 步骤，可以直接改或删
 - 坐标存的是**窗口内坐标**，同时记下缩放倍率
 
-## 2. 编辑流程
+## 2. 编辑工作流
 
 录出来的 YAML 需要手工补三样东西（之后由 studio 完成）：
 
@@ -34,7 +34,7 @@ uv run cyber-worker record user_data/platforms/wechat/flows/moments_comment.yaml
 name: moments_comment
 window: {app: WeChat, width: 1200, height: 900, scale: 2.0}
 variables: [comment_draft]          # ① 声明变量
-variable_notes:                     # 可选：每个变量该填什么（以后模型照着填；studio「流程设置」里每个变量下面写）
+variable_notes:                     # 可选：每个变量该填什么（以后模型照着填；studio「工作流设置」里每个变量下面写）
   comment_draft: 对这条朋友圈的评论，一两句话
 steps:
 - {id: s01, action: click, x: 540, y: 300}
@@ -78,7 +78,7 @@ steps:
   y: 172
   locate: text          # 定位方式：image = 按图找，text = 按文字找，coord = 固定坐标；不写就看 target / use_target
   text_target:
-    text: "{好友}"       # 要找的字，可以用变量：同一个流程给不同的人发
+    text: "{好友}"       # 要找的字，可以用变量：同一个工作流给不同的人发
     match: exact        # exact（默认）= 整段字一样；contains = 包含（一行字里的一部分，点在那几个字上）
     x: 64               # 可选：录制时这段字所在的区域（点）。有好几处时选离它最近的，点击处相对它的位置不变；
     y: 160              #       不写就点在找到的字正中间，好几处时选离 x, y（点击处）最近的
@@ -114,37 +114,37 @@ uv run cyber-worker ocr 截图.png --find 文档 --contains  # 包含
   h: 280
 ```
 
-流程里只有「监控」和延时（一直开着的窗口）时是**只读**的：执行时只找到窗口截图，不调到前台、不改大小，不进执行器排队，你用着电脑也能读；自动运行可以选「一直」（每隔几秒）。
+工作流里只有「监控」和延时（一直开着的窗口）时是**只读**的：执行时只找到窗口截图，不调到前台、不改大小，不进执行器排队，你用着电脑也能读；自动运行可以选「一直」（每隔几秒）。
 
 读出来的是一段一段：先分栏（上下贯通的面板边框、底色交界；左右两边的气泡不拆开），一栏读完再读下一栏；栏里有头像的（聊天、会话列表、群成员）以头像为准：一个头像一条，旁边的名字、气泡里的几行、图片、同一行的「管理员」标签都归它，读出来的是「谁说了什么」：每条都有名字和内容，缺一样就不算（只露出名字的、按钮图标、撤回提示都不要），一定有名字：右边的头像是自己，写「我」；左边头像旁边没写名字的（微信私聊）写「对方」（「阿紫 / 明早几点出发？」「我 / 好的收到」），QQ、微信这类都一样读；没有头像的地方（群公告、居中的「撤回了一条消息」）还是按位置合段：上下挨得近、左边对齐、底色一样（同一个气泡）或者人名在他的消息正上方的几行合成一段，会变的时间先去掉；比头像大的图片、表情记成「[图片]」占位，图片上印着的字跟在后面（「[图片] 哈哈哈」），人名正下方的图片和名字算一段；头像、图标被认成的单个字会去掉。运行记录里写「读到 12 段字、1 张图」，截图留在审计里。studio 里在添加菜单选「监控」，「在画面上框」框出区域，「新内容在」选上面 / 下面 / 不固定，「读一下当前画面」看能读到什么。
 
-选中「监控」这一步、在下面的「自动运行」卡片里打开后（存在流程的 `auto` 里），带「监控」步骤的流程会自己隔一阵去读，和上次比出新内容，详见 `docs/studio.md`「监控 = 流程的自动运行」。
+选中「监控」这一步、在下面的「自动运行」卡片里打开后（存在工作流的 `auto` 里），带「监控」步骤的工作流会自己隔一阵去读，和上次比出新内容，详见 `docs/studio.md`「监控 = 工作流的自动运行」。
 
-### 等待页面（老流程）
+### 等待页面（老工作流）
 
 ```yaml
 - {id: s02, action: wait_page, page: 聊天窗口, timeout: 10}   # 等页面锚点对上再往下走，超时中止
 ```
 
-studio 里不能再新加：点击、悬停会等目标出现，输入 / 发送前会等页面，没设页面的按键和「监控」会等窗口画面停稳（`SETTLE_WAIT`，3 秒），用不着单独等。老流程里的照样能跑。
+studio 里不能再新加：点击、悬停会等目标出现，输入 / 发送前会等页面，没设页面的按键和「监控」会等窗口画面停稳（`SETTLE_WAIT`，3 秒），用不着单独等。老工作流里的照样能跑。
 
 ## 3. 标注页面锚点
 
 让窗口停在目标页面（例如评论框已打开），截一块**这个页面独有、内容不会变**的区域（按钮、标题栏图标，别选好友头像和正文）：
 
 ```bash
-uv run cyber-worker anchor user_data/platforms/wechat/flows/moments_comment.yaml \
+uv run cyber-worker anchor user_data/platforms/wechat/workflows/moments_comment.yaml \
     comment_box --region 1040,800,120,40
 ```
 
 - 区域单位是**点**（窗口内坐标），不是像素
-- 锚点图片和 `*.pages.yaml` 写在流程旁边，流程里的 `pages:` 会自动填上
+- 锚点图片和 `*.pages.yaml` 写在工作流旁边，工作流里的 `pages:` 会自动填上
 - 同一个页面可以加多个锚点，**全部命中**才算在这个页面上
 
 ## 4. 空跑
 
 ```bash
-uv run cyber-worker run user_data/platforms/wechat/flows/moments_comment.yaml \
+uv run cyber-worker run user_data/platforms/wechat/workflows/moments_comment.yaml \
     --dry-run --var comment_draft=拍得真好
 ```
 
@@ -153,7 +153,7 @@ uv run cyber-worker run user_data/platforms/wechat/flows/moments_comment.yaml \
 ## 5. 正式执行
 
 ```bash
-uv run cyber-worker run user_data/platforms/wechat/flows/moments_comment.yaml \
+uv run cyber-worker run user_data/platforms/wechat/workflows/moments_comment.yaml \
     --var comment_draft=拍得真好
 ```
 
