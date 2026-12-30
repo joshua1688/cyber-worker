@@ -4,22 +4,23 @@
 import itertools
 import random
 import sys
+import threading
 
 import pytest
 
-from cyber_worker.flow.act import actions, human
+from cyber_worker.automation.act import actions, human
 
 if sys.platform != "darwin":
     pytest.skip("只有 macOS 有这一层", allow_module_level=True)
 
-from cyber_worker.flow.io import mac_live as m
-from cyber_worker.flow.io.android import adb as adb_mod
-from cyber_worker.flow.io.android import touch as device_touch
-from cyber_worker.flow.io.mac import app_scroll as mac_scroll
-from cyber_worker.flow.io.mac import app_touch
-from cyber_worker.flow.io.mac import ax as mac_ax
-from cyber_worker.flow.io.mac import programs as mac_programs
-from cyber_worker.flow.io.mac.ax import Spot
+from cyber_worker.automation.io import mac_live as m
+from cyber_worker.automation.io.android import adb as adb_mod
+from cyber_worker.automation.io.android import touch as device_touch
+from cyber_worker.automation.io.mac import app_scroll as mac_scroll
+from cyber_worker.automation.io.mac import app_touch
+from cyber_worker.automation.io.mac import ax as mac_ax
+from cyber_worker.automation.io.mac import programs as mac_programs
+from cyber_worker.automation.io.mac.ax import Spot
 
 WIN = (100.0, 50.0, 500.0, 800.0)
 
@@ -58,7 +59,7 @@ class FakeChannel:
     def natural_size(self):
         return SCREEN
 
-    def touch(self, action, x, y, size, pressure=0.0):
+    def touch(self, action, x, y, size, pressure=0.0, finger=0):
         self.sent.append((action, (x, y)))
 
     def text(self, text):
@@ -76,6 +77,7 @@ def tablet_app(monkeypatch, labels=()):
     sent: list = []
     monkeypatch.setattr(mac_ax, "frame_of", lambda e: WIN if e == "win" else None)
     monkeypatch.setattr(a, "_gesture_at", lambda x, y: FakeGesture(sent))
+    monkeypatch.setattr(a, "_device_windows", lambda: None)
     monkeypatch.setattr(app_touch.device_touch, "shared", lambda serial="": FakeChannel(sent))
     monkeypatch.setattr(actions.time, "sleep", lambda s: None)
     return a, sent
@@ -111,6 +113,8 @@ def test_device_keys_are_android_keycodes():
     assert device_touch.device_key("enter") == (66, 0)
     assert device_touch.device_key("Escape") == (4, 0)  # 电脑上的 esc 在设备上是返回
     assert device_touch.device_key("shift+z") == (54, 0x41)
+    assert device_touch.device_key("cmd+[") == (4, 0) and device_touch.device_key("Cmd + ]") == (125, 0)  # 后退、前进
+    assert device_touch.key_name("cmd+[") == "返回" and device_touch.key_name("enter") == "enter"
     assert device_touch.device_key("hyper+a") is None and device_touch.device_key("f5") is None
 
 
@@ -119,11 +123,12 @@ def test_text_is_pasted_whatever_the_language(monkeypatch):
     ch = device_touch.TouchChannel(None, None, "5.1")
     msgs: list = []
     monkeypatch.setattr(ch, "_send", msgs.append)
+    monkeypatch.setattr(ch, "_insert", lambda text: False)  # 应用不认直接写的
     monkeypatch.setattr(device_touch.time, "sleep", lambda s: None)
-    ch.text("hi\n你好 OK")
-    assert msgs[0] == struct.pack(">BqBI", 9, 0, 1, 2) + b"hi"  # 英文也走剪贴板：输入法中文模式不会吃掉
-    assert [m[0] for m in msgs[1:3]] == [0, 0] and struct.unpack(">i", msgs[1][2:6])[0] == 66  # 回车按下、抬起
-    assert msgs[3] == struct.pack(">BqBI", 9, 0, 1, 9) + "你好 OK".encode()
+    ch.text("hi\n你好\n")
+    body = "hi\n你好".encode()
+    assert msgs[0] == struct.pack(">BqBI", 9, 0, 1, len(body)) + body  # 英文也走剪贴板：输入法中文模式不会吃掉；中间的换行跟着粘
+    assert [m[0] for m in msgs[1:]] == [0, 0] and struct.unpack(">i", msgs[1][2:6])[0] == 66  # 末尾的换行：回车按下、抬起
 
 
 def test_each_device_gets_its_own_channel(monkeypatch):
@@ -176,7 +181,7 @@ def test_which_device_is_meant_by_the_words(monkeypatch):
 
 def test_plugging_in_a_second_device_asks_which_to_use(monkeypatch):
     """又接上一台、变成两台：助手问用哪台，新接上的排第一；选了以后就用它。工作室起来时已经接着的不问。"""
-    from cyber_worker.flow.io.android import watch
+    from cyber_worker.automation.io.android import watch
     from cyber_worker.studio.wiring import devices
     monkeypatch.setattr(adb_mod, "device_labels", lambda: [])
     monkeypatch.setattr(adb_mod, "connected_devices", lambda: [("P", "手机", "Pixel 6"), ("T", "平板", "vivo Pad3 Pro")])
@@ -238,7 +243,7 @@ def test_long_scrolls_are_split_into_several_strokes(monkeypatch):
 
 def test_a_flick_is_short_starts_low_and_lifts_while_moving():
     """快划（刷下一条）：从区域中下部起手，只划 20–35%，抬手时手指还在动（不停），弧线朝拇指那一侧弯。"""
-    from cyber_worker.flow.act import gestures
+    from cyber_worker.automation.act import gestures
     area = (0.0, 0.0, 400.0, 900.0)
     for seed in range(20):
         rng = random.Random(seed)
@@ -258,7 +263,7 @@ def test_a_flick_is_short_starts_low_and_lifts_while_moving():
 
 def test_a_precise_drag_pauses_before_lifting():
     """要精确挪多少（读长内容拼图）：慢慢拖到位，停一下再抬手，不让惯性带跑。"""
-    from cyber_worker.flow.act import gestures
+    from cyber_worker.automation.act import gestures
     seq = gestures.scroll_swipes("down", 300.0, (0.0, 0.0, 400.0, 900.0), random.Random(1))
     assert isinstance(seq.actions[-2], actions.Pause)
     moves = [a for a in seq.actions if isinstance(a, actions.PointerMove)]
@@ -280,7 +285,7 @@ def test_window_points_become_device_pixels():
 
 
 def test_a_device_sits_between_the_menu_bar_and_the_input_bar_the_same_size_either_way():
-    from cyber_worker.flow.io.android import frame
+    from cyber_worker.automation.io.android import frame
     screen = (100.0, 0.0, 1920.0, 1080.0)
     for kind, natural in (("手机", (1080, 2400)), ("平板", (1600, 2560))):
         up = frame.fit(screen, natural, kind, landscape=False)
@@ -306,7 +311,7 @@ def test_swipe_path_is_curved_and_ends_on_target():
 
 
 def test_device_name_is_read_from_the_device():
-    from cyber_worker.flow.io.android import adb as adb_mod
+    from cyber_worker.automation.io.android import adb as adb_mod
 
     class Props:
         def __init__(self, props):
@@ -329,7 +334,7 @@ def test_device_name_is_read_from_the_device():
 
 
 def test_phone_or_tablet_is_read_from_the_device():
-    from cyber_worker.flow.io.android import adb as adb_mod
+    from cyber_worker.automation.io.android import adb as adb_mod
 
     class Dev:
         def __init__(self, props, size="", dpi=""):
@@ -360,14 +365,14 @@ def test_mobile_words_name_the_mirrored_device():
 
 
 def test_device_list_from_adb_keeps_only_connected_real_devices():
-    from cyber_worker.flow.io.android import watch
+    from cyber_worker.automation.io.android import watch
     assert watch.parse("400E3F02Y300000\tdevice\nemulator-5554\tdevice\nABC\tunauthorized\n") == ["400E3F02Y300000"]
     assert watch.parse("") == []
 
 
 def test_unplugging_is_reported_once(monkeypatch):
-    from cyber_worker.flow.io.android import adb as adb_mod
-    from cyber_worker.flow.io.android import watch
+    from cyber_worker.automation.io.android import adb as adb_mod
+    from cyber_worker.automation.io.android import watch
     monkeypatch.setattr(adb_mod, "device_labels", lambda: ["平板（vivo Pad3 Pro）"])
     told = []
     w = watch.DeviceWatch(told.append, find_adb=lambda: None)
@@ -378,8 +383,8 @@ def test_unplugging_is_reported_once(monkeypatch):
 
 
 def test_plugged_but_not_allowed_is_waiting(monkeypatch):
-    from cyber_worker.flow.io.android import adb as adb_mod
-    from cyber_worker.flow.io.android import watch
+    from cyber_worker.automation.io.android import adb as adb_mod
+    from cyber_worker.automation.io.android import watch
     monkeypatch.setattr(adb_mod, "device_labels", lambda: [])
     assert watch.parse("ABC\tunauthorized\n", watch.WAITING) == ["ABC"]
     told = []
@@ -393,25 +398,35 @@ def test_plugged_but_not_allowed_is_waiting(monkeypatch):
 
 def test_a_flick_that_moves_nothing_is_tried_again_as_a_slow_drag(monkeypatch):
     """触屏上快甩没反应（有的页面只认拖）：换成手指按住慢慢拖，再看动没动。"""
-    from cyber_worker.flow.io.mac import app_scroll
+    from cyber_worker.automation.io.mac import app_scroll
 
     class Phone:
         _unsure, _win = None, object()
         scroll_moved = None
 
-        def __init__(self, moved):
-            self.moved, self.swipes = list(moved), []
+        def __init__(self, moved, controls=None, page=None):
+            self.moved, self.swipes, self.far, self.controls, self.page = list(moved), [], [], controls, page
 
         def touch(self):
             return True
 
+        def pulse(self):
+            return self.controls
+
+        def page_shown(self, direction):
+            return self.page
+
         def _shot(self):
             return "before"
 
+        def swipe_area(self, direction, at=None):
+            return (0.0, 0.0, 400.0, 900.0), ()
+
         def swipe(self, direction, points, ref=None, fling=False):
             self.swipes.append(fling)
+            self.far.append(points)
 
-        def _shown_change(self, shot):
+        def _shown_change(self, shot, area=None):
             return self.moved.pop(0)
 
     monkeypatch.setattr(app_scroll.ax, "frame_of", lambda _w: (0.0, 0.0, 400.0, 900.0))
@@ -421,11 +436,18 @@ def test_a_flick_that_moves_nothing_is_tried_again_as_a_slow_drag(monkeypatch):
     fine = Phone([True])
     app_scroll.ScrollMixin.scroll(fine, "down")
     assert fine.swipes == [True]  # 甩动了就不再拖（翻到下一条视频时不会多翻一条）
+    # 读得到控件的列表按住拖，一下不超过一屏：甩出去走多远没准，中间几条会漏；一屏一页的照样甩
+    rows = Phone([True], controls=(("一条", (0, 0, 1, 1)),))
+    app_scroll.ScrollMixin.scroll(rows, "down")
+    assert rows.swipes == [False] and rows.far[0] <= 0.7 * 900
+    pages = Phone([True], controls=(("一条", (0, 0, 1, 1)),), page=object())
+    app_scroll.ScrollMixin.scroll(pages, "down")
+    assert pages.swipes == [True]
 
 
 def test_a_shell_that_exited_is_started_again(monkeypatch, tmp_path):
     """外壳小进程退出了（还没被回收的也算）：再借设备时重新开一个，不当它还在。"""
-    from cyber_worker.flow.io.mac import device_shell
+    from cyber_worker.automation.io.mac import device_shell
 
     class Proc:
         def __init__(self, *_a, **_k):
@@ -433,6 +455,9 @@ def test_a_shell_that_exited_is_started_again(monkeypatch, tmp_path):
 
         def poll(self):
             return self.done
+
+        def wait(self):
+            threading.Event().wait()  # 看护线程等着它退出
 
     started: list = []
     monkeypatch.setattr(device_shell.subprocess, "Popen", lambda *a, **k: started.append(Proc()) or started[-1])
@@ -452,7 +477,7 @@ def test_process_audio_at_another_rate_becomes_48k():
     """输出设备是 44.1 kHz：按进程抓到的声音换成 48 kHz 再进录像（长度按比例、两个声道都在）。"""
     import numpy as np
 
-    from cyber_worker.flow.io.mac.process_audio import resample
+    from cyber_worker.automation.io.mac.process_audio import resample
     pcm = np.stack([np.arange(441, dtype=np.int16), -np.arange(441, dtype=np.int16)], axis=1)
     out = resample(pcm, 44_100)
     assert out.shape == (480, 2) and out[-1, 0] == 440 and out[-1, 1] == -440
@@ -461,7 +486,7 @@ def test_process_audio_at_another_rate_becomes_48k():
 
 def test_the_device_volume_follows_the_computer_and_comes_back():
     """投屏时设备媒体音量跟着电脑音量（静音 = 0）；投屏关了调回原来的。"""
-    from cyber_worker.flow.io.android import volume
+    from cyber_worker.automation.io.android import volume
 
     class Dev:
         def __init__(self):
@@ -488,7 +513,7 @@ def test_the_device_volume_follows_the_computer_and_comes_back():
 
 def test_stopping_a_mirror_only_stops_our_own_running_one(monkeypatch):
     """关投屏只关这次自己开的、还在跑的：已经退了或不是自己开的进程号不碰。"""
-    from cyber_worker.flow.io.android import mirror
+    from cyber_worker.automation.io.android import mirror
 
     class Proc:
         def __init__(self, pid, alive):
@@ -510,7 +535,7 @@ def test_stopping_a_mirror_only_stops_our_own_running_one(monkeypatch):
 
 def test_device_watch_survives_a_failing_read(monkeypatch):
     """读设备名出错不能让插拔检测线程停掉。"""
-    from cyber_worker.flow.io.android import watch
+    from cyber_worker.automation.io.android import watch
 
     def boom(*a):
         raise KeyError("x")
@@ -530,3 +555,109 @@ def test_device_watch_survives_a_failing_read(monkeypatch):
     w = watch.DeviceWatch(lambda label: None, find_adb=lambda: None)
     monkeypatch.setattr(w, "_seen", boom)
     w._follow(["adb", "track-devices"])  # 不抛出：出错记日志，读到头正常返回
+
+
+def test_a_finger_swipe_is_sent_to_the_device(monkeypatch):
+    """手指往上划发到设备上：从下往上走；电脑上的窗口不能用。"""
+    a, sent = tablet_app(monkeypatch)
+    a.finger_swipe("up")
+    ys = [p[1] for _, p in sent]
+    assert ys[0] - ys[-1] > 0.3 * SCREEN[1]
+    a._now = {}
+    with pytest.raises(m.LiveError, match="手机 / 平板"):
+        a.finger_swipe("up")
+
+
+def test_what_to_scroll_is_not_where_the_finger_starts(monkeypatch):
+    """说了滚哪个东西（评论区的标题）：只用来认是哪一块，手指在列表里起手。"""
+    from cyber_worker.automation.io.android import ui_tree as ut
+    a, sent = tablet_app(monkeypatch)
+    nodes = [[-1, "FrameLayout", "", "", "", "", [0, 0, 1000, 1600], 0],
+             [0, "ViewPager", "", "", "", "", [0, 0, 1000, 1600], ut.SCROLLABLE],
+             [0, "RecyclerView", "", "", "", "", [0, 700, 1000, 1500], ut.SCROLLABLE | ut.SCROLL_DOWN]]
+    windows = ut.parse({"windows": [{"type": 1, "layer": 1, "package": "app", "box": [0, 0, 1000, 1600], "nodes": nodes}]})
+    monkeypatch.setattr(a, "_device_windows", lambda: (windows, a._device_sink()))
+    monkeypatch.setattr(a, "_center", lambda ref=None: (350.0, 50.0 + 800.0 * 0.4))  # 标题：列表上面一点
+    for direction in ("down", "up"):
+        sent.clear()
+        a.swipe(direction, 200.0, "title", fling=True)
+        assert all(700 <= y <= 1500 for _, (_x, y) in sent)
+
+
+def test_a_video_playing_above_the_list_does_not_hide_that_it_scrolled(monkeypatch):
+    """评论区上面在播视频：只比评论列表那块，滚了就是滚了，不再多拖一下。"""
+    import numpy as np
+    a, _ = tablet_app(monkeypatch)
+    rng = np.random.default_rng(1)
+    text = np.repeat(rng.integers(0, 255, (300, 1, 3), dtype=np.uint8), 4, axis=0)
+    text = np.repeat(text, 500, axis=1)
+
+    def shot(top):
+        video = rng.integers(0, 255, (340, 500, 3), dtype=np.uint8)
+        return np.vstack([video, text[top:top + 460]])
+
+    monkeypatch.setattr(mac_scroll.time, "sleep", lambda s: None)
+    monkeypatch.setattr(a, "_bounds", lambda: WIN)
+    area = (WIN[0], WIN[1] + 340, 500.0, 460.0)
+    before = shot(0)
+    monkeypatch.setattr(a, "_shot", lambda: shot(200))
+    assert a._shown_change(before, area)
+    monkeypatch.setattr(a, "_shot", lambda: shot(0))
+    assert not a._shown_change(before, area)  # 视频在动，列表没动：到头了
+
+
+def test_dressing_a_mirror_goes_straight_to_where_its_shell_keeps_it(monkeypatch):
+    """外壳已经开着：窗口不在最终位置它就摆回去。借的时候先搬去别处会互相拉扯，被当成搬不动。"""
+    class Channel(FakeChannel):
+        adb = type("A", (), {"exe": "adb", "serial": "S1"})()
+
+    monkeypatch.setattr(app_touch.device_touch, "shared", lambda serial="": Channel([]))
+    monkeypatch.setattr(app_touch, "connected_device", lambda serial="": ("手机", "Pixel"))
+    monkeypatch.setattr(app_touch.device_shell, "ensure", lambda *a: None)
+    monkeypatch.setattr(mac_ax, "frame_of", lambda w: (40.0, 40.0, 300.0, 480.0))
+    screen = (1920.0, 0.0, 1920.0, 1080.0)
+    home = app_touch.device_frame.fit(screen, SCREEN, "手机", False)
+    moves = []
+    app = m.MacApp(None)
+    app._win, app._now = object(), {"pid": 1, "serial": "S1", "borrowed": True, "app": Scrcpy()}
+    monkeypatch.setattr(app, "move_to", lambda x, y: moves.append((x, y)))
+    monkeypatch.setattr(app, "resize", lambda w, h: None)
+    app.dress(screen)
+    assert moves and set(moves) == {(home[0], home[1])}
+
+
+def test_a_named_device_that_is_not_plugged_in_is_never_swapped_silently(monkeypatch):
+    """点了名的那台没接：说清接着的是哪台、先问；只说「手机」「平板」不算点名，用接着的那台并报它的真名。"""
+    from cyber_worker.automation.io.android import adb as adb_mod
+    plugged = [("T", "平板", "vivo Pad3 Pro")]
+    monkeypatch.setattr(adb_mod, "connected_devices", lambda: plugged)
+    monkeypatch.setattr(adb_mod, "find_adb", lambda: None)
+    with pytest.raises(adb_mod.AdbError, match=r"没接着手机（Pixel 6）.*平板（vivo Pad3 Pro）"):
+        adb_mod.one_device("手机（Pixel 6）")
+    media = adb_mod.DeviceMedia()
+    assert media.label("手机（Pixel 6）") == "" and media.label("手机") == "平板（vivo Pad3 Pro）"
+    assert adb_mod.one_device("平板（vivo Pad3 Pro）")[0] == "T"
+    plugged.append(("P", "手机", "小米 14"))
+    assert media.label("把它放进手机（小米 14）里") == "手机（小米 14）"
+    plugged.clear()
+    with pytest.raises(adb_mod.AdbError, match="没接手机或平板"):
+        adb_mod.one_device("手机（Pixel 6）")
+
+
+def test_the_devices_own_screen_is_turned_off_again_when_a_task_starts(monkeypatch):
+    """真出过：半夜开的投屏关过一次屏，后来手机被点亮，之后每件事都亮着。用户自己开的投屏没要求关的不动。"""
+    import struct
+
+    from cyber_worker.automation.io.android import mirror
+    from cyber_worker.automation.io.mac import app_touch
+    a, _sent = tablet_app(monkeypatch)
+    msgs: list = []
+    ch = device_touch.TouchChannel(None, None, "5.1")
+    monkeypatch.setattr(ch, "_send", msgs.append)
+    monkeypatch.setattr(app_touch.device_touch, "shared", lambda _s="": ch)
+    monkeypatch.setattr(mirror, "_args", lambda _pid: ["scrcpy", "-s", "A"])
+    a.darken_device()
+    assert msgs == []
+    monkeypatch.setattr(mirror, "_args", lambda _pid: ["scrcpy", "-s", "A", *mirror.FLAGS])
+    a.darken_device()
+    assert msgs == [struct.pack(">BB", 10, 0)]

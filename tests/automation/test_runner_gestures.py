@@ -5,9 +5,9 @@ import random
 import pytest
 from fakes import FakeIO, MemoryAudit
 
-from cyber_worker.flow.runner import Cancelled, Gate, Runner, RunStatus, UserInterrupted
-from cyber_worker.flow.schema import Flow
-from cyber_worker.flow.screenshot.storage import ScreenshotStorage
+from cyber_worker.automation.runner import Cancelled, Gate, Runner, RunStatus, UserInterrupted
+from cyber_worker.automation.schema import Workflow
+from cyber_worker.automation.screenshot.storage import ScreenshotStorage
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def env(tmp_path):
 
 
 def run(runner, steps, gate=None):
-    s = Flow.model_validate({"name": "t", "window": {"app": "A", "width": 400, "height": 300}, "steps": steps})
+    s = Workflow.model_validate({"name": "t", "window": {"app": "A", "width": 400, "height": 300}, "steps": steps})
     return runner.run(s, gate=gate)
 
 

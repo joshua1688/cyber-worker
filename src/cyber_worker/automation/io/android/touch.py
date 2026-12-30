@@ -10,6 +10,7 @@ x、y i32；屏幕宽、高 u16；压力 u16（0xffff = 1.0）；动作按键、
 类型 0 = 注入按键：动作 u8（0 按下 / 1 抬起）、安卓键码 i32、重复次数 u32、修饰键 metaState u32。
 类型 9 = 设剪贴板：序号 u64（0 = 不要回执）、是否顺手粘贴 u8、长度 u32 + UTF-8。打字全走它：
 注入文字（类型 1）在设备上是模拟按键，输入法在中文模式时字母会变成拼音候选；粘贴不经过输入法，中英文都一样。
+类型 10 = 开关设备自己的屏幕：只关面板，系统和投屏照常跑；用户按一下电源键就亮回来。
 """
 from __future__ import annotations
 
@@ -24,13 +25,19 @@ import threading
 import time
 from pathlib import Path
 
-from cyber_worker.flow.io.android.adb import ASK_WHICH, Adb, AdbError, SeveralDevices, find_adb, one_device
+from cyber_worker.automation.io.android import ui_tree
+from cyber_worker.automation.io.android.adb import ASK_WHICH, Adb, AdbError, SeveralDevices, find_adb, one_device
 
 DOWN, UP, MOVE = 0, 1, 2
 FINGER = 0               # 手指编号：小的数字是手指（负数是鼠标），设备上报成手指触摸
 REMOTE_JAR = "/data/local/tmp/cw-control.jar"
 KEY_GAP = 0.03           # 秒：按下和抬起之间
+PASTE_SETTLE = 0.3  # 粘贴后等应用把剪贴板读走（秒）
 ENTER = 66
+TYPE_CHUNK, TYPE_GAP = 2, 0.05  # 一次写几个字、隔多久
+SELECT_ALL = 29          # 配上 ctrl 是全选（安卓键码 A）
+TAP_SLOP = 24            # 手指按下到抬起挪动不超过几像素算点一下
+TYPED_MAX = 80           # 比这长的整段写进去：一点点冒太慢
 
 # 安卓键码（android.view.KeyEvent）。名字和电脑上的按键名一样，另加设备上才有的：back 返回、home 回桌面、
 # recent 最近任务、wakeup 点亮屏幕、menu 菜单（没设密码的锁屏按它直接解开）。
@@ -40,9 +47,11 @@ KEYCODES = {
     "backspace": 67, "delete": 67, "退格": 67, "forwarddelete": 112,
     "escape": 4, "esc": 4, "back": 4, "返回": 4, "home": 3, "主页": 3, "桌面": 3,
     "recent": 187, "recents": 187, "最近任务": 187, "menu": 82, "wakeup": 224, "唤醒": 224,
+    "forward": 125, "前进": 125,
     "left": 21, "right": 22, "up": 19, "down": 20, "pageup": 92, "pagedown": 93, "end": 123,
     "volumeup": 24, "volumedown": 25, "minus": 69, "equal": 70, ",": 55, ".": 56, "/": 76,
 }
+NAVIGATION = {"cmd+[": "back", "cmd+]": "forward"}  # 电脑上后退、前进的快捷键，设备上是单独的键
 META = {"shift": 0x41, "ctrl": 0x3000, "control": 0x3000, "cmd": 0x3000, "command": 0x3000,  # 电脑上的 cmd 在安卓上是 ctrl
         "alt": 0x12, "option": 0x12}
 CONNECT_TRIES = 20
@@ -56,6 +65,8 @@ class TouchError(RuntimeError):
 def device_key(combo: str) -> tuple[int, int] | None:
     """「ctrl+a」「back」→（安卓键码, metaState）。不认识的返回 None。"""
     parts = [p.strip().casefold() for p in combo.replace("＋", "+").split("+") if p.strip()]
+    if nav := NAVIGATION.get("+".join(parts)):
+        parts = [nav]
     if not parts or any(p not in META for p in parts[:-1]):
         return None
     code = KEYCODES.get(parts[-1])
@@ -63,6 +74,12 @@ def device_key(combo: str) -> tuple[int, int] | None:
     for p in parts[:-1]:
         meta |= META[p]
     return None if code is None else (code, meta)
+
+
+def key_name(combo: str) -> str:
+    """给人看的键名：后退、前进在设备上没有快捷键，写成它真正按的那个键。"""
+    nav = NAVIGATION.get("".join(combo.casefold().split()))
+    return {"back": "返回", "forward": "前进"}.get(nav or "", combo)
 
 
 def server_jar() -> tuple[Path, str] | None:
@@ -79,6 +96,9 @@ def server_jar() -> tuple[Path, str] | None:
 
 class TouchChannel:
     """一台设备的触摸通道：第一次用时起服务、连上；断了下次用时重连。线程安全。"""
+
+    _down: tuple[float, float] | None = None  # 手指按在哪
+    replaces: tuple[float, float] | None = None  # 刚点的位置（负数 = 按了全选）：接着打字就替换那个框里的字
 
     def __init__(self, adb: Adb, jar: Path, version: str) -> None:
         self.adb, self.jar, self.version = adb, jar, version
@@ -126,25 +146,57 @@ class TouchChannel:
         self.close()
         raise TouchError("连不上设备上的控制服务")
 
-    def touch(self, action: int, x: float, y: float, size: tuple[int, int], pressure: float = 0.0) -> None:
-        """size：设备当前的显示尺寸（宽、高），横屏时宽比高大。"""
-        self._send(struct.pack(">BBqiiHHHII", 2, action, FINGER, round(x), round(y), size[0], size[1],
+    def touch(self, action: int, x: float, y: float, size: tuple[int, int], pressure: float = 0.0,
+              finger: int = FINGER) -> None:
+        """size：设备当前的显示尺寸（宽、高），横屏时宽比高大。finger：第几根手指（多指手势各用各的编号）。"""
+        if action == DOWN:
+            self._down, self.replaces = (x, y), None
+        elif action == UP and self._down and max(abs(x - self._down[0]), abs(y - self._down[1])) <= TAP_SLOP:
+            self.replaces = (x, y)
+        self._send(struct.pack(">BBqiiHHHII", 2, action, finger, round(x), round(y), size[0], size[1],
                                round(max(0.0, min(1.0, pressure)) * 0xFFFF), 0, 0))
 
     def key(self, code: int, meta: int = 0, hold: float = 0.0) -> None:
         """按一下安卓键（hold = 按住几秒）。"""
+        self.replaces = (-1.0, -1.0) if code == SELECT_ALL and meta & META["ctrl"] else None
         self._send(struct.pack(">BBiII", 0, DOWN, code, 0, meta))
         time.sleep(max(KEY_GAP, hold))
         self._send(struct.pack(">BBiII", 0, UP, code, 0, meta))
 
+    def screen_off(self) -> None:
+        """关掉设备自己的屏幕（画面照样投到电脑上）；本来就关着的没有影响。"""
+        self._send(struct.pack(">BB", 10, 0))
+
     def text(self, text: str) -> None:
-        """打一段字：写进设备剪贴板再粘贴（中英文、表情都一样，不受输入法中英文模式影响）；换行按回车。"""
-        for i, line in enumerate(text.split("\n")):
-            if i:
-                self.key(ENTER)
-            if line:
-                data = line.encode()
-                self._send(struct.pack(">BqBI", 9, 0, 1, len(data)) + data)
+        """打一段字：直接写进输入框，短的一点点冒出来；应用不认就整段放进剪贴板粘贴（都不受输入法中英文模式影响）。
+        中间的换行跟着进去，最后面的换行按回车。粘贴是应用自己过一会儿才去读剪贴板：紧接着放下一段，前一段就丢了，所以粘完等一下。"""
+        body = text.rstrip("\n")
+        if body and self.replaces is not None:  # 刚点进框、刚按了全选：原来的字不要了，和电脑上一样
+            ui_tree.client(self.adb).clear(*self.replaces)
+            self.replaces = None
+        if body and not self._insert(body):
+            self._paste(body)
+        for _ in range(len(text) - len(body)):
+            self.key(ENTER)
+
+    def _insert(self, text: str) -> bool:
+        """写进输入框。第一截就没写成：框里没变，换粘贴；中途没写成就把剩下的粘进去。"""
+        tree = ui_tree.client(self.adb)
+        size = TYPE_CHUNK if len(text) <= TYPED_MAX else len(text)
+        for at in range(0, len(text), size):
+            if at:
+                time.sleep(TYPE_GAP)
+            if not tree.insert(text[at:at + size]):
+                if at:
+                    self._paste(text[at:])
+                return at > 0
+        return True
+
+    def _paste(self, text: str) -> None:
+        """放进剪贴板再粘贴：系统会弹「已复制」的小窗、冲掉用户复制的东西，只在直接写不进去时用。"""
+        data = text.encode()
+        self._send(struct.pack(">BqBI", 9, 0, 1, len(data)) + data)
+        time.sleep(PASTE_SETTLE)
 
     def _send(self, msg: bytes) -> None:
         with self._lock:
@@ -246,11 +298,12 @@ def video_rect(window: tuple[float, float, float, float], device: tuple[int, int
 
 
 class DeviceSink:
-    """指针动作串的接收端（flow/act/actions 的 PointerSink）：窗口里的点 → 设备上的手指触摸。
+    """指针动作串的接收端（automation/act/actions 的 PointerSink）：窗口里的点 → 设备上的手指触摸。
     窗口是横的就当设备横着拿（显示尺寸宽高对调）；点在画面外的按到画面边上。"""
 
-    def __init__(self, channel: TouchChannel, window: tuple[float, float, float, float]) -> None:
+    def __init__(self, channel: TouchChannel, window: tuple[float, float, float, float], finger: int = FINGER) -> None:
         w, h = channel.natural_size()
+        self.finger = finger
         self.channel = channel
         self.size = oriented(window, (w, h))
         self.rect = video_rect(window, self.size)
@@ -262,11 +315,11 @@ class DeviceSink:
         return min(max(px, 0.0), self.size[0] - 1.0), min(max(py, 0.0), self.size[1] - 1.0)
 
     def down(self, point: tuple[float, float], button: int) -> None:
-        self.channel.touch(DOWN, *self._pixel(point), self.size, pressure=1.0)
+        self.channel.touch(DOWN, *self._pixel(point), self.size, pressure=1.0, finger=self.finger)
 
     def move(self, point: tuple[float, float], pressed: bool) -> None:
         if pressed:  # 手指没按着时不存在「移动」
-            self.channel.touch(MOVE, *self._pixel(point), self.size, pressure=1.0)
+            self.channel.touch(MOVE, *self._pixel(point), self.size, pressure=1.0, finger=self.finger)
 
     def up(self, point: tuple[float, float], button: int) -> None:
-        self.channel.touch(UP, *self._pixel(point), self.size, pressure=0.0)
+        self.channel.touch(UP, *self._pixel(point), self.size, pressure=0.0, finger=self.finger)

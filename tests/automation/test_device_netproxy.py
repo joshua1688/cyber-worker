@@ -1,7 +1,7 @@
 """手机 / 平板接进抓包：用一个记命令的假 adb，不碰真设备。"""
 
-from cyber_worker.flow.io.android import adb as adb_mod
-from cyber_worker.flow.io.android import netproxy
+from cyber_worker.automation.io.android import adb as adb_mod
+from cyber_worker.automation.io.android import netproxy
 
 
 class FakeAdb:
@@ -91,9 +91,9 @@ def test_unplugged_device_is_not_an_error(tmp_path):
 
 
 def test_device_proxy_lets_a_host_through_after_one_failed_handshake_and_tags_records(tmp_path):
-    from cyber_worker.flow.netcap.certs import Authority
-    from cyber_worker.flow.netcap.model import Exchange
-    from cyber_worker.flow.netcap.proxy import CaptureProxy
+    from cyber_worker.automation.netcap.certs import Authority
+    from cyber_worker.automation.netcap.model import Exchange
+    from cyber_worker.automation.netcap.proxy import CaptureProxy
     got = []
     p = CaptureProxy(Authority(tmp_path / "ca"), got.append, client="device", fail_limit=1)
     p._shook.add("a.test")
@@ -119,7 +119,7 @@ def _reader(data: bytes, eof: bool = True):
 def test_first_bytes_tell_http_from_other_protocols():
     import asyncio
 
-    from cyber_worker.flow.netcap import http1
+    from cyber_worker.automation.netcap import http1
 
     async def go():
         assert await http1.sniff_method(_reader(b"GET / HTTP/1.1\r\n"), 0.2) == (b"GET ", True)

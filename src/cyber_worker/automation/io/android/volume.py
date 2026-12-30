@@ -9,7 +9,7 @@ import re
 import subprocess
 from collections.abc import Callable
 
-from cyber_worker.flow.io.android.adb import Adb, AdbError
+from cyber_worker.automation.io.android.adb import Adb, AdbError
 
 MUSIC = 3  # AudioManager.STREAM_MUSIC
 _READ = re.compile(r"volume is (\d+) in range \[(\d+)\.\.(\d+)\]")

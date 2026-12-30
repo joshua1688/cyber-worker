@@ -10,7 +10,8 @@
 窗口缩起来 / 藏起来时外壳也藏。投屏进程退出，小进程跟着退出（工作室重启不影响）。
 它也让设备的媒体音量跟着电脑音量（android.volume），投屏关了先把音量调回去再退出。
 窗口在自己建的虚拟屏上时，设备转了方向就按 android.frame.fit 重新摆好（大小不变、只转方向）；
-在你的屏幕上不自动摆，大小、位置你定。
+在你的屏幕上大小、位置你定；转方向时绕原来的中心转，大小不变（放不下才挪一点、缩一点）。
+转方向时整台设备绕自己的中心转过去（mac/device_turn）：外壳和屏幕里的画面一起转，投屏窗口在底下摆好，转完再露出来。
 """
 from __future__ import annotations
 
@@ -21,18 +22,28 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from cyber_worker.flow.io.android.frame import RIM, Rect, bezel, fit
+from cyber_worker.automation.io.android.frame import RIM, Rect, bezel, fit
+
+if TYPE_CHECKING:
+    from cyber_worker.automation.io.mac.device_turn import Turn
 
 OUR_VENDOR = 0xC0DE  # 自己建的虚拟屏（display.py 里设的厂商号）
 
 TICK = 0.15  # 秒：多久看一次投屏窗口在哪
+ARTS_KEPT = 4  # 外壳图最多留几张（拖大拖小会画出很多）
+WATCH = 1 / 60  # 秒：多久看一次投屏窗口转没转方向
 SCREEN_OFF = (8, 8, 10, 255)  # 投屏窗口出来前屏幕那块的颜色：没亮的屏幕
 READY_WAIT = 5.0  # 秒：先开的外壳最多等这么久画好（再久就不等，照样开投屏）
 PID_WAIT = 15.0  # 秒：先开的外壳等投屏进程号最多这么久，等不到就自己退出
+SHOT_FRESH = 4.0  # 秒：点击时截的画面这么久内算「转之前」的
+SHOT_LIMIT = 3.0  # 秒：截一张最多用这么久
+SHOT_WAIT = 0.2  # 秒：没点过就转了，当场截一张最多等这么久
 VOLUME_TICK = 0.5  # 秒：多久看一次电脑音量
 SETTLE = 1.0  # 秒：摆过窗口以后这么久内不再摆（等它自己画好）
 SLOP = 3.0  # 点：窗口离该在的地方差这么多以内不动它
@@ -124,35 +135,65 @@ def alive(pid: int) -> bool:
     return True
 
 
-_STARTED: dict[int, subprocess.Popen] = {}  # 本进程开的外壳（按投屏进程号）：poll 顺便回收退出了的，免得僵尸进程被当成还活着
+_STARTED: dict[int, subprocess.Popen] = {}  # 本进程开的外壳（按投屏进程号）
+_LOCK = threading.Lock()
+RESTARTS = 5         # 一个投屏的外壳最多补开这么多次：一开就退的不反复开
+RESTART_WAIT = 0.5   # 秒：外壳退出后等这么久再看投屏还在不在、补开
 
 
 def ensure(pid: int, natural: tuple[int, int], kind: str, adb: tuple[str, str] | None = None) -> None:
     """给这个投屏进程套上外壳（已经套着就不再开）。外壳小进程自己跟着投屏活：投屏退出它就退出。
     工作室重启前开的外壳不是本进程的子进程，按临时文件夹里记下的进程号认。"""
-    for key, started in list(_STARTED.items()):
-        if started.poll() is not None:
-            del _STARTED[key]
-    if pid in _STARTED:
+    started = _STARTED.get(pid)
+    if started is not None and started.poll() is None:
         return
     mark = _pid_file(pid)
     try:
-        if alive(int(mark.read_text())):
+        if started is None and alive(int(mark.read_text())):
             return
     except (OSError, ValueError):
         pass
+    _supervise(pid, lambda: _serve(pid, natural, kind, adb))
+
+
+def _serve(pid: int, natural: tuple[int, int], kind: str, adb: tuple[str, str] | None) -> subprocess.Popen:
     args = json.dumps({"pid": pid, "natural": list(natural), "kind": kind, "adb": list(adb) if adb else None})
-    proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.flow.io.mac.device_shell", "--serve", args],
+    return subprocess.Popen([sys.executable, "-m", "cyber_worker.automation.io.mac.device_shell", "--serve", args],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
-    _STARTED[pid] = proc
-    mark.write_text(str(proc.pid))
+
+
+def _supervise(pid: int, start: Callable[[], subprocess.Popen], first: subprocess.Popen | None = None) -> None:
+    """看着这个投屏的外壳：投屏还开着、外壳却退出了，就补开一个。first = 已经开好的那个。"""
+    def keep(proc: subprocess.Popen) -> None:
+        with _LOCK:
+            _STARTED[pid] = proc
+        _pid_file(pid).write_text(str(proc.pid))
+
+    def watch(proc: subprocess.Popen) -> None:
+        for _ in range(RESTARTS):
+            proc.wait()
+            time.sleep(RESTART_WAIT)
+            if not alive(pid) or _STARTED.get(pid) is not proc:
+                break
+            proc = start()
+            keep(proc)
+        else:
+            proc.wait()
+        with _LOCK:
+            if _STARTED.get(pid) is proc:
+                del _STARTED[pid]
+                _pid_file(pid).unlink(missing_ok=True)
+
+    proc = first or start()
+    keep(proc)
+    threading.Thread(target=watch, args=(proc,), daemon=True, name="shell-watch").start()
 
 
 class Early:
     """投屏开起来之前先开好的外壳：prepare 等它画好，attach(进程号) 交给它跟着那个投屏。"""
 
-    def __init__(self, proc: subprocess.Popen) -> None:
-        self.proc = proc
+    def __init__(self, proc: subprocess.Popen, start: Callable[[int], subprocess.Popen]) -> None:
+        self.proc, self.start = proc, start
 
     def attach(self, pid: int) -> None:
         try:
@@ -161,8 +202,7 @@ class Early:
                 self.proc.stdin.close()
         except OSError:
             return
-        _STARTED[pid] = self.proc
-        _pid_file(pid).write_text(str(self.proc.pid))
+        _supervise(pid, lambda: self.start(pid), self.proc)
 
 
 def prepare(natural: tuple[int, int], kind: str, rect: Rect, adb: tuple[str, str] | None = None) -> Early:
@@ -170,7 +210,7 @@ def prepare(natural: tuple[int, int], kind: str, rect: Rect, adb: tuple[str, str
     这样录像里窗口一出现就带着外壳，不会先看到一个光秃秃的窗口。"""
     args = json.dumps({"pid": 0, "natural": list(natural), "kind": kind, "rect": list(rect),
                        "adb": list(adb) if adb else None})
-    proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.flow.io.mac.device_shell", "--serve", args],
+    proc = subprocess.Popen([sys.executable, "-m", "cyber_worker.automation.io.mac.device_shell", "--serve", args],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
     ready = threading.Event()
 
@@ -181,7 +221,7 @@ def prepare(natural: tuple[int, int], kind: str, rect: Rect, adb: tuple[str, str
 
     threading.Thread(target=heard, daemon=True, name="shell-ready").start()
     ready.wait(READY_WAIT)
-    return Early(proc)
+    return Early(proc, lambda pid: _serve(pid, natural, kind, adb))
 
 
 def windows_front_to_back() -> list[dict]:
@@ -202,14 +242,59 @@ def window_of(pid: int, listed: list[dict] | None = None) -> tuple[Rect, int] | 
     return best
 
 
-def virtual_screen(r: Rect) -> Rect | None:
-    """窗口中心所在的屏幕是自己建的虚拟屏：返回它的范围；是你的屏幕返回 None。"""
+def bounds_of(number: int) -> Rect | None:
+    """这个窗口在哪（只问这一个，比列出全部窗口快得多）。"""
+    import Quartz
+    got = Quartz.CGWindowListCreateDescriptionFromArray([number])
+    if not got:
+        return None
+    b = got[0]["kCGWindowBounds"]
+    return (float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"]))
+
+
+class Shot(NamedTuple):
+    """设备屏幕的一张画面：给图层用的图，和给程序看的像素（RGB）。"""
+    image: Any
+    rgb: np.ndarray
+
+    @property
+    def wide(self) -> bool:
+        return bool(self.rgb.shape[1] > self.rgb.shape[0])
+
+
+def picture_of(number: int) -> Shot | None:
+    """这个窗口现在的画面，截一张；没有屏幕录制权限是 None。只在后台线程里调。
+    交给系统的 screencapture 去截，截完它就退了：在外壳进程里自己截，系统的录屏服务会一直空转，直播窗就打不开。"""
+    import Quartz
+    with tempfile.TemporaryDirectory(prefix="cw-shot-") as folder:
+        path = os.path.join(folder, "shot.png")
+        try:
+            subprocess.run(["/usr/sbin/screencapture", "-x", "-o", f"-l{number}", path],
+                           timeout=SHOT_LIMIT, capture_output=True)
+            with open(path, "rb") as f:
+                data = f.read()
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    import cv2
+    image = Quartz.CGImageCreateWithPNGDataProvider(
+        Quartz.CGDataProviderCreateWithCFData(data), None, False, Quartz.kCGRenderingIntentDefault)
+    pixels = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    return None if image is None or pixels is None else Shot(image, pixels[:, :, ::-1])
+
+
+def our_display(r: Rect) -> tuple[int, Rect] | None:
+    """窗口中心所在的屏幕是自己建的虚拟屏：返回它的编号和范围；是你的屏幕返回 None。"""
     import Quartz
     err, ids, n = Quartz.CGGetDisplaysWithPoint((r[0] + r[2] / 2, r[1] + r[3] / 2), 1, None, None)
     if err or not n or Quartz.CGDisplayVendorNumber(ids[0]) != OUR_VENDOR:
         return None
     b = Quartz.CGDisplayBounds(ids[0])
-    return (b.origin.x, b.origin.y, b.size.width, b.size.height)
+    return int(ids[0]), (b.origin.x, b.origin.y, b.size.width, b.size.height)
+
+
+def virtual_screen(r: Rect) -> Rect | None:
+    found = our_display(r)
+    return found[1] if found else None
 
 
 def right_above(listed: list[dict], mine: int, target: int) -> bool:
@@ -222,12 +307,23 @@ def near(a: Rect, b: Rect) -> bool:
     return all(abs(x - y) <= SLOP for x, y in zip(a, b, strict=True))
 
 
+def turned_rect(r: Rect, area: Rect) -> Rect:
+    """窗口绕自己的中心转 90 度以后在哪；area 里放不下就缩到放得下，出了边就挪进来。"""
+    cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+    k = min(1.0, area[2] / r[3], area[3] / r[2])
+    w, h = r[3] * k, r[2] * k
+    x = min(max(cx - w / 2, area[0]), area[0] + area[2] - w)
+    y = min(max(cy - h / 2, area[1]), area[1] + area[3] - h)
+    return (x, y, w, h)
+
+
 class _Follower:
     """只在小进程的主线程里用。"""
 
-    def __init__(self, pid: int, natural: tuple[int, int], kind: str, volume=None) -> None:
+    def __init__(self, pid: int, natural: tuple[int, int], kind: str, volume=None, flag=None) -> None:
         from AppKit import NSScreen
         self.pid, self.natural, self.kind, self.volume = pid, natural, kind, volume
+        self.flag = flag  # 告诉手机 App 正在投屏（android.mirrored）
         self.primary_h = float(NSScreen.screens()[0].frame().size.height)
         self.win = _window(self)
         self.drawn: tuple | None = None
@@ -235,6 +331,149 @@ class _Follower:
         self.drag: tuple[float, float, Rect] | None = None  # 按住外壳时：鼠标起点、窗口起点
         self.early = False  # 投屏窗口出来前先画好的（屏幕涂黑），等窗口出来再换成透明的
         self.born = time.monotonic()
+        self.number = 0  # 投屏窗口号：两次 tick 之间只盯它的方向
+        self.number_was = 0
+        self.wide = False  # 上次看到的方向
+        self.last: Rect | None = None  # 没在转的时候窗口在哪：转的时候它自己已经变了
+        self.on_desk = False  # 窗口在你的屏幕上（不是虚拟屏）
+        self.shot: tuple[float, Shot] | None = None  # 最近一次点投屏窗口时的画面（什么时候、图）
+        self.arts: dict[tuple[int, int], tuple[Any, float, float]] = {}  # 画过的外壳图
+        self.turn: Turn | None = None  # 正在转
+        self.tapped: tuple[float, float] | None = None  # 最近点的地方（占投屏窗口的比例）
+        self.video: tuple[float, float, float, float] | None = None  # 进全屏前视频在竖屏页面的哪一块，退出时缩回那里
+        self.taking: threading.Thread | None = None  # 正在截
+        self.handle: tuple[int, Any] | None = None  # 投屏窗口（窗口号、能挪它的那个对象）
+        self.signal: Any = None  # 设备转方向的消息（android.turn_signal）
+        self.stage: Any = None  # 转的时候替身用的窗口：第一次建要几十毫秒，先备好
+
+    def art(self, w: float, h: float) -> tuple[Any, float, float]:
+        """这个大小的外壳图和它的宽高（点）：画一张要零点几秒，画过的留着。"""
+        from cyber_worker.automation.io.mac_overlay import cgimage
+        key = (round(w), round(h))
+        if key not in self.arts:
+            img = draw(w, h, self.kind)
+            self.arts[key] = (cgimage(premultiplied_bgra(img)), img.size[0] / SCALE, img.size[1] / SCALE)
+        return self.arts[key]
+
+    def _desk(self, r: Rect) -> tuple[Rect, Rect]:
+        """窗口所在的那块你的屏幕：整块的范围、设备（连外壳）转过去以后屏幕那块能放的范围。"""
+        from AppKit import NSScreen
+        cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+        found = None
+        for s in NSScreen.screens():
+            f, v = s.frame(), s.visibleFrame()  # AppKit 的 y 朝上，换成朝下
+            whole = (f.origin.x, self.primary_h - f.origin.y - f.size.height, f.size.width, f.size.height)
+            free = (v.origin.x, self.primary_h - v.origin.y - v.size.height, v.size.width, v.size.height)
+            if found is None or (whole[0] <= cx < whole[0] + whole[2] and whole[1] <= cy < whole[1] + whole[3]):
+                found = whole, free
+        assert found is not None
+        whole, free = found
+        b = bezel(self.kind, min(r[2], r[3])) * 1.5  # 外壳加侧键
+        return whole, (free[0] + b, free[1] + b, free[2] - 2 * b, free[3] - 2 * b)
+
+    def clicked(self) -> None:
+        """鼠标在投屏窗口上按下：留住这一刻的画面（点全屏之后它就变了）。一次点击只截一张。"""
+        if not self.on_desk or self.turn is not None or self.last is None:
+            return
+        from AppKit import NSEvent
+        p = NSEvent.mouseLocation()
+        x, y, r, number = p.x, self.primary_h - p.y, self.last, self.number
+        if not (r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]):
+            return
+
+        self.tapped = ((x - r[0]) / r[2], (y - r[1]) / r[3])
+        self._take(number)
+
+    def _take(self, number: int, wait: float = 0.0) -> None:
+        """后台截一张记到 shot；上一张还没截完就用那一张，不再截。wait = 最多等它这么久。"""
+        if self.taking is not None and self.taking.is_alive():
+            if wait:
+                self.taking.join(wait)
+            return
+
+        def take() -> None:
+            img = picture_of(number)
+            self.shot = (time.monotonic(), img) if img is not None else None
+
+        self.taking = threading.Thread(target=take, daemon=True, name="shell-shot")
+        self.taking.start()
+        if wait:
+            self.taking.join(wait)
+
+    def _ready_to_turn(self, r: Rect, screen: Rect | None) -> None:
+        """平时就备好另一个方向的外壳图和替身的窗口：转的时候再弄就慢了，
+        会先露出 scrcpy 自己按左上角变过去的窗口，看着不像绕中心转。"""
+        if self.stage is None:
+            from cyber_worker.automation.io.mac.device_turn import warm_stage
+            self.stage = warm_stage(self.primary_h, screen or self._desk(r)[0])
+        if self.handle is None or self.handle[0] != self.number:  # 先找好：转的时候再找要多等好几个来回
+            self.handle = (self.number, self._ax_window())
+        other = fit(screen, self.natural, self.kind, not self.wide) if screen else turned_rect(r, self._desk(r)[1])
+        if len(self.arts) > ARTS_KEPT:
+            self.arts.clear()
+        self.art(other[2], other[3])
+
+    def watch(self) -> None:
+        """每帧看一眼投屏窗口的方向：一变就转，不等下一次 tick（晚了会先露出一个没外壳的横窗口）。"""
+        from PyObjCTools import AppHelper
+        try:
+            if self.number and self.turn is None and self.drag is None and not self.early:
+                r = bounds_of(self.number)
+                if r is not None and (r[2] > r[3]) != self.wide:
+                    self._turn(r, r[2] > r[3])
+        except Exception as e:  # noqa: BLE001 —— 转不了就照老办法直接摆
+            print(f"device_shell turn: {e!r}", file=sys.stderr)
+            self.turned()
+        AppHelper.callLater(WATCH, self.watch)
+
+    def turn_ahead(self, wide: bool) -> None:
+        """设备说它转了，投屏窗口还没变：先把替身盖上去，不露出压扁、撑出外壳的样子。"""
+        try:
+            if not self.number or self.turn is not None or self.drag is not None or self.early or wide == self.wide:
+                return
+            r = bounds_of(self.number)
+            if r is not None:
+                self._turn(r, wide)
+        except Exception as e:  # noqa: BLE001 —— 转不了就照老办法直接摆
+            print(f"device_shell turn: {e!r}", file=sys.stderr)
+            self.turned()
+
+    def _turn(self, r: Rect, wide: bool) -> None:
+        from cyber_worker.automation.io.mac.device_turn import Turn, before
+        self.wide = wide
+        found = our_display(r)
+        if found is not None:
+            display, screen = found
+            want, old = (fit(screen, self.natural, self.kind, wide) for wide in (self.wide, not self.wide))
+            picture = before(old, screen, display)
+        else:
+            if self.last is None or (self.last[2] > self.last[3]) == self.wide:
+                return
+            old = self.last
+            screen, area = self._desk(old)
+            want = turned_rect(old, area)
+            shot, self.shot = self.shot, None
+            picture = shot[1] if shot is not None and time.monotonic() - shot[0] < SHOT_FRESH else None
+            if picture is None:  # 没点过：应用自己变的全屏、拿着设备转的。当场截一张
+                self._take(self.number, SHOT_WAIT)
+                shot, self.shot = self.shot, None
+                picture = shot[1] if shot is not None else None
+        self.turn = Turn(self, old, want, screen, picture)
+        self.moved = time.monotonic()
+
+    def turned(self) -> None:
+        """转完了（或者转不了）：真窗口放回来，换回平常的外壳。"""
+        turn, self.turn = self.turn, None
+        if turn is not None and not turn.ready:
+            self.place(turn.want if turn.turned else turn.old_rect)
+        self.show()
+        if turn is not None:
+            turn.remove()
+
+    def show(self) -> None:
+        """马上照投屏窗口现在的样子画好平常的外壳，不等下一次 tick。"""
+        self.drawn = None
+        self._tick()
 
     def tick(self) -> None:
         from PyObjCTools import AppHelper
@@ -246,9 +485,13 @@ class _Follower:
         if not alive(self.pid):  # 投屏关了：设备音量调回去，外壳跟着走
             if self.volume is not None:
                 self.volume.restore()
+            if self.flag is not None:
+                self.flag.clear()
+            if self.signal is not None:
+                self.signal.stop()
             os._exit(0)
         try:
-            if self.drag is None:
+            if self.drag is None and self.turn is None:
                 self._tick()
         except Exception as e:  # noqa: BLE001 —— 一次没跟上不要紧，别让小进程退出
             print(f"device_shell: {e!r}", file=sys.stderr)
@@ -257,6 +500,8 @@ class _Follower:
     def _tick(self) -> None:
         listed = windows_front_to_back()
         found = window_of(self.pid, listed)
+        self.number = 0
+        self.on_desk = False
         if found is None:  # 缩起来、藏起来了（先画好的外壳等窗口出来，不藏）
             if self.early:
                 return
@@ -267,30 +512,47 @@ class _Follower:
         if self.early:  # 投屏窗口出来了：屏幕那块换成透明的
             self.early, self.drawn = False, None
         screen = virtual_screen(r)
+        if (self.last is not None and self.number_was == number and screen is None
+                and (r[2] > r[3]) != self.wide):  # 刚变方向：先记着原来的样子，交给 watch 转
+            self.number, self.on_desk = number, True
+            return
+        self.number = self.number_was = number
+        self.wide, self.last, self.on_desk = r[2] > r[3], r, screen is None
         if screen is not None:  # 在虚拟屏上：转了方向就重新摆
             want = fit(screen, self.natural, self.kind, r[2] > r[3])
             if not near(r, want) and time.monotonic() - self.moved > SETTLE:
-                self._place(want)
+                self.place(want)
                 self.moved = time.monotonic()
                 return
         key = (round(r[2]), round(r[3]), round(r[0]), round(r[1]))
         if key != self.drawn or not self.win.isVisible():
             self._paint(r)
             self.drawn = key
+        else:  # 大小定下来了才备（拖着改大小时不画）
+            self._ready_to_turn(r, screen)
         if not right_above(listed, int(self.win.windowNumber()), number):
             from AppKit import NSWindowAbove
             self.win.orderWindow_relativeTo_(NSWindowAbove, number)
 
     def _ax_window(self):
-        from cyber_worker.flow.io.mac import ax
+        from cyber_worker.automation.io.mac import ax
         wins = ax.attr(ax.AX.AXUIElementCreateApplication(self.pid), "AXWindows") or []
         sized = [(f[2] * f[3], i) for i, x in enumerate(wins) if (f := ax.frame_of(x)) is not None]
         return wins[max(sized)[1]] if sized else None
 
-    def _place(self, rect: Rect) -> None:
+    def move_away(self, at: tuple[float, float]) -> None:
+        """只挪地方，尽快；在后台线程里调（投屏忙着画的时候要等它一两帧）。"""
+        from AppKit import NSPoint
+
+        from cyber_worker.automation.io.mac import ax
+        w = self.handle[1] if self.handle is not None and self.handle[0] == self.number else self._ax_window()
+        if w is not None:
+            ax.AX.AXUIElementSetAttributeValue(w, "AXPosition", ax.AX.AXValueCreate(ax.AX.kAXValueCGPointType, NSPoint(*at)))
+
+    def place(self, rect: Rect) -> None:
         from AppKit import NSPoint, NSSize
 
-        from cyber_worker.flow.io.mac import ax
+        from cyber_worker.automation.io.mac import ax
         w = self._ax_window()
         if w is None:
             return
@@ -309,7 +571,7 @@ class _Follower:
             return
         from AppKit import NSPoint
 
-        from cyber_worker.flow.io.mac import ax
+        from cyber_worker.automation.io.mac import ax
         x0, y0, r = self.drag
         x, y = r[0] + at[0] - x0, r[1] - (at[1] - y0)
         w = self._ax_window()
@@ -332,19 +594,21 @@ class _Follower:
         import Quartz
         from AppKit import NSMakeRect
 
-        from cyber_worker.flow.io.mac_overlay import cgimage
+        from cyber_worker.automation.io.mac_overlay import cgimage
         layer = self.win.contentView().layer()
         if reuse and layer.contents() is not None:  # 拖的时候大小不变：只挪位置
             frame = self.win.frame()
             w, h = frame.size.width, frame.size.height
+        elif dark:
+            img = draw(r[2], r[3], self.kind, dark=True)
+            art, w, h = cgimage(premultiplied_bgra(img)), img.size[0] / SCALE, img.size[1] / SCALE
         else:
-            img = draw(r[2], r[3], self.kind, dark=dark)
-            w, h = img.size[0] / SCALE, img.size[1] / SCALE
+            art, w, h = self.art(r[2], r[3])
         x, y = r[0] + r[2] / 2 - w / 2, r[1] + r[3] / 2 - h / 2
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setDisableActions_(True)
         if not reuse or layer.contents() is None:
-            layer.setContents_(cgimage(premultiplied_bgra(img)))
+            layer.setContents_(art)
             layer.setContentsScale_(SCALE)
         self.win.setFrame_display_(NSMakeRect(x, self.primary_h - y - h, w, h), False)
         Quartz.CATransaction.commit()
@@ -411,34 +675,45 @@ def serve(raw: str) -> None:
     args = json.loads(raw)
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # 不进 Dock
-    volume = None
+    volume = flag = None
     if args.get("adb"):
         from pathlib import Path
 
-        from cyber_worker.flow.io.android.adb import Adb
-        from cyber_worker.flow.io.android.volume import VolumeFollower
-        volume = VolumeFollower(Adb(Path(args["adb"][0]), args["adb"][1]))
+        from cyber_worker.automation.io.android.adb import Adb
+        from cyber_worker.automation.io.android.mirrored import MirroredFlag
+        from cyber_worker.automation.io.android.volume import VolumeFollower
+        device = Adb(Path(args["adb"][0]), args["adb"][1])
+        volume, flag = VolumeFollower(device), MirroredFlag(device)
 
         def follow() -> None:  # 电脑音量变了：设备音量跟着调（adb 慢，不放在画外壳的主线程里）
             while True:
                 try:
+                    flag.tick()
                     volume.tick()
                 except Exception as e:  # noqa: BLE001 —— 一次没调上不要紧
                     print(f"device_shell volume: {e!r}", file=sys.stderr)
                 time.sleep(VOLUME_TICK)
 
         threading.Thread(target=follow, daemon=True, name="shell-volume").start()
-    follower = _Follower(int(args["pid"]), tuple(args["natural"]), str(args["kind"]), volume)
+    follower = _Follower(int(args["pid"]), tuple(args["natural"]), str(args["kind"]), volume, flag)
     if args.get("rect"):
         follower.paint_early(tuple(args["rect"]))
     if not follower.pid:  # 先开的外壳：画好了告诉工作室，再等投屏的进程号
         def wait_pid() -> None:
             print("ready", flush=True)
             line = sys.stdin.readline().strip()
-            AppHelper.callAfter(setattr, follower, "pid", int(line) if line.isdigit() else 0)
+            follower.pid = int(line) if line.isdigit() else 0  # tick 一直在看它，不用再转到主线程
 
         threading.Thread(target=wait_pid, daemon=True, name="shell-pid").start()
+    if args.get("adb"):
+        from cyber_worker.automation.io.android.turn_signal import TurnSignal
+        follower.signal = TurnSignal(device, lambda wide: AppHelper.callAfter(follower.turn_ahead, wide))
+        follower.signal.start()
+    from AppKit import NSEvent, NSEventMaskLeftMouseDown
+    watching = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(  # noqa: F841 —— 留着引用，监听才一直在
+        NSEventMaskLeftMouseDown, lambda _event: follower.clicked())
     AppHelper.callAfter(follower.tick)
+    AppHelper.callAfter(follower.watch)
     app.run()
 
 

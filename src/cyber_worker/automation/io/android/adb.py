@@ -91,11 +91,11 @@ class Adb:
     def push(self, src: Path, dst: str) -> None:
         self.run("push", str(src), dst, timeout=TIMEOUT * 5)
 
-    def install(self, apk: Path) -> None:
-        """装应用；碰上系统正在重启（连接断开）就等它稳下来再装一次。"""
+    def install(self, *apks: Path) -> None:
+        """装应用（分成几个包的一起给）；碰上系统正在重启（连接断开）就等它稳下来再装一次。"""
         for attempt in range(2):
             try:
-                out = self.run("install", "-r", str(apk), timeout=TIMEOUT * 10)
+                out = self.run("install-multiple" if len(apks) > 1 else "install", "-r", *map(str, apks), timeout=TIMEOUT * 10)
             except AdbError as e:
                 out = str(e)
             if "Success" in out:
@@ -107,6 +107,11 @@ class Adb:
 
     def has_package(self, name: str) -> bool:
         return f"package:{name}" in self.shell(f"pm list packages {name}", check=False).split()
+
+    def packages(self) -> frozenset[str]:
+        """装着、没停用的所有包名。"""
+        out = self.shell("pm list packages -e", check=False)
+        return frozenset(x.removeprefix("package:") for x in out.split() if x.startswith("package:"))
 
     def raw(self, *args: str, timeout: float = TIMEOUT) -> bytes:
         """exec-out：原样拿回二进制（截图），不经过 shell 换行转换。"""
@@ -235,14 +240,53 @@ def device_label(serial: str = "") -> str:
     return label_of(*connected_device(serial))
 
 
+def _publishing() -> tuple[str, str, str] | None:
+    """发内容用哪台：用户选过的，没选过先用手机、再用平板。"""
+    found = connected_devices()
+    pick = chosen(found)
+    order = sorted(found, key=lambda d: (d[0] != pick, d[1] != "手机"))
+    return order[0] if order else None
+
+
+def publishing_device() -> str:
+    """发内容用的那台的叫法；没接是空的。"""
+    got = _publishing()
+    return label_of(*got[1:]) if got else ""
+
+
+def publishing_packages() -> frozenset[str] | None:
+    """那台上装了哪些包；没接、没读到是 None。"""
+    exe, got = find_adb(), _publishing()
+    if exe is None or got is None:
+        return None
+    try:
+        return Adb(exe, got[0]).packages() or None
+    except AdbError:
+        return None
+
+
 def device_labels() -> list[str]:
     """接着的每一台的叫法。"""
     return [label_of(kind, name) for _, kind, name in connected_devices()]
 
 
+_LABELED = re.compile(r"(?:手机|平板|移动设备)[（(]([^（）()]+)[）)]")  # 点了名的叫法：「手机（Pixel 6）」
+
+
+def missing_device(words: str) -> str:
+    """点名的那台没接着：返回它的叫法；没点名、接着的就是空的。只说「手机」「平板」不算点名。"""
+    said = _LABELED.search(words)
+    if said is None:
+        return ""
+    name = said.group(1).strip().casefold()
+    return "" if any(n and (n.casefold() in name or name in n.casefold()) for _, _, n in connected_devices()) else said.group(0)
+
+
 def devices_named(words: str) -> list[tuple[str, str]]:
     """说的是哪台：[(编号, 叫法)]。说了设备名（「vivo Pad3 Pro」）就是那台；只说了「平板」「手机」按种类挑；
-    还分不出来（「移动设备」）就用用户选过的那台，没选过就是全部。只接一台时总是那台。"""
+    还分不出来（「移动设备」）就用用户选过的那台，没选过就是全部。只接一台时就是那台；点了名的那台没接着是空的，不拿别的顶替。"""
+    if missing_device(words):
+        return []
     found = connected_devices()
     said = words.casefold()
     named = [d for d in found if d[2] and d[2].casefold() in said]
@@ -280,6 +324,9 @@ ASK_WHICH = "用 ask_user 问用户用哪台，选项就是这几台的叫法，
 def one_device(words: str = "") -> tuple[str, str]:
     """说的那一台：(编号, 叫法)。一台都没接抛 AdbError，分不出是哪台抛 SeveralDevices。"""
     hits = devices_named(words)
+    if not hits and (gone := missing_device(words)) and (others := device_labels()):
+        raise AdbError(f"电脑上没接着{gone}，现在接着的是{'、'.join(others)}：用 ask_user 问用户是把{gone}接上，"
+                       "还是改用接着的这台，他选了再用那台的叫法做，不要自己换")
     if not hits:
         raise AdbError("电脑上没接手机或平板：请用户用数据线接上设备、在设备上打开 USB 调试并允许这台电脑")
     if len(hits) > 1:
@@ -292,6 +339,11 @@ MEDIA_DIR = "/sdcard/DCIM/CyberWorker"  # 放进设备的视频、图片：相�
 
 class DeviceMedia:
     """把电脑上的视频 / 图片放进 USB 接着的手机 / 平板相册（推到 DCIM 下再让媒体库扫一下）。只动文件，不碰应用。"""
+
+    def label(self, device: str = "") -> str:
+        """实际用的是哪台（叫法）；分不出、没接着是空的。"""
+        hits = devices_named(device)
+        return hits[0][1] if len(hits) == 1 else ""
 
     def put_media(self, path: Path, device: str = "") -> str:
         """device = 用户说的是哪台（叫法里的字）；接着好几台又分不出时抛 SeveralDevices。"""

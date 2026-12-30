@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from cyber_worker.flow.io.android import adb as adb_mod
+from cyber_worker.automation.io.android import adb as adb_mod
 
 HOST = "127.0.0.1"                     # 设备上看到的代理地址：adb reverse 把它接到电脑上同一个端口
 REMOTE_CA = "/data/local/tmp/cw-capture-ca.pem"

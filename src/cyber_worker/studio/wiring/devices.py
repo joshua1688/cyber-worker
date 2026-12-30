@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from cyber_worker.flow.io.android import adb, netproxy
+from cyber_worker.automation.io.android import adb, netproxy
 
 KEY = "device"  # 同一时间只问一道：又插拔了就换成最新的
 QUESTION = "电脑上现在接着 {n} 台设备，我用哪台？"
@@ -39,7 +39,7 @@ def device_net(netcap: Any, live: Any) -> netproxy.DeviceNet:
     def ca() -> tuple[Path, str] | None:
         if netcap.ca is None:
             return None
-        from cyber_worker.flow.netcap.certs import android_name
+        from cyber_worker.automation.netcap.certs import android_name
         return netcap.ca_path, android_name(netcap.ca.ca_cert)
     net = netproxy.DeviceNet(netcap.device_port, ca, netcap.folder / "devices.json", ask=live.ask_aside)
     threading.Thread(target=lambda: net.leftovers([s for s, _, _ in adb.connected_devices()]),

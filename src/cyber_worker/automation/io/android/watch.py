@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from cyber_worker.flow.io.android import adb as adb_mod
+from cyber_worker.automation.io.android import adb as adb_mod
 
 log = logging.getLogger(__name__)
 

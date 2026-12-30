@@ -1,7 +1,7 @@
 """录制：单击 / 双击 / 长按 / 拖动 / 修饰键 / 滚轮 / 连按 的判定。时间由测试手动拨。"""
 
-from cyber_worker.flow.io.base import WindowGeometry
-from cyber_worker.flow.recorder import RecordingBuilder
+from cyber_worker.automation.io.base import WindowGeometry
+from cyber_worker.automation.recorder import RecordingBuilder
 
 
 class Clock:
@@ -148,7 +148,7 @@ def test_delays_measured_from_end_of_previous_action():
 
 
 def test_hotkeys_are_not_recorded():
-    from cyber_worker.flow.recorder import normalize_combo
+    from cyber_worker.automation.recorder import normalize_combo
 
     assert normalize_combo("Alt+Ctrl+R") == "ctrl+alt+r"
     assert normalize_combo("Control+Shift+Option+.") == "ctrl+shift+alt+."
