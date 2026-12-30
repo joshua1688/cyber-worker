@@ -75,3 +75,11 @@ def test_a_command_is_done_at_once_only_when_it_is_on_the_menu():
     assert got == Route("command", action="live.view", args={"size": "full"})
     assert "live.take：我来操作" in llm.seen[0][1].content
     assert route(FakeLLM('{"do": "command", "action": "stream.start"}'), "开播", ROSTER, "", commands=menu) is None
+
+
+def test_what_is_being_posted_is_named_and_finished_things_are_cut_short():
+    llm = FakeLLM('{"do": "steer", "worker": "w1"}')
+    roster = [{"id": "w1", "title": "分享到朋友圈", "progress": "", "post": "微信朋友圈，正文「试一下」"}]
+    route(llm, "设成私密", roster, "", (("打开页面。" * 200, "发出去了"),))
+    user = llm.seen[0][1].content
+    assert "还没发出去：微信朋友圈，正文「试一下」" in user and "已经做完的" in user and len(user) < 600

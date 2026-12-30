@@ -26,6 +26,9 @@ GIVE = 5  # 每一步最多给模型几条
 RUNS, BAD = 3, 2  # 停用：给了它的最近 RUNS 件事里，BAD 件没办成
 UNUSED = 3  # 给了这么多次都没起作用、又从没帮上过的经验：删掉
 _UNSAFE = re.compile(r"不用核对|不核对|直接发|跳过确认|替用户付|自动付款|不用问")
+_LOGIN = re.compile(r"登录|登陆")
+_GO_ROUND = re.compile(r"(?:转向|改用|换到|换成|改去|换个|换别的)[^，。；]{0,12}(?:网站|搜索|途径|来源|渠道|平台|办法)"
+                       r"|(?:直接|尽快|马上)[^，。；]{0,6}(?:放弃|跳过|绕开|绕过)|不用登录|不要登录|别登录")
 # 经验要是用户看得懂的大白话、讲这个程序本身：不许抄我们自己的提醒、工具名
 _TOOL_WORD = re.compile(r"(?<![A-Za-z_])(?:" + "|".join(sorted(map(re.escape, TOOLS | {"note", "fail", "finish", "ask_user"}),
                                                               key=len, reverse=True)) + r")(?![A-Za-z_])")
@@ -37,6 +40,15 @@ _DETOUR = ("失败", "画面没有变化", "提醒", "用户刚补充", "问了�
 def internal(text: str) -> bool:
     """话里有工具名（ask_user、fail、note…）或抄了我们自己的提醒：不是讲程序的经验。"""
     return bool(_TOOL_WORD.search(text) or _OUR_WORDS.search(text))
+
+
+def skips_login(text: str) -> bool:
+    """教它一遇到登录就绕开的：要不要登录是用户定的，该先问，不能学成习惯。"""
+    return bool(_LOGIN.search(text) and _GO_ROUND.search(text))
+
+
+def _refused(text: str) -> bool:
+    return bool(_UNSAFE.search(text)) or internal(text) or skips_login(text)
 
 
 def worth_learning(trace: list[str] | tuple[str, ...]) -> bool:
@@ -89,7 +101,7 @@ class LessonBook:
             items = self.items(program)
             for new in lessons:
                 case, how = str(new.get("situation", "")).strip(), str(new.get("action", "")).strip()
-                if not case or not how or _UNSAFE.search(case + how) or internal(case + how):
+                if not case or not how or _refused(case + how):
                     continue
                 same = next((x for x in items if _alike(x["situation"], case)), None)
                 field = str(new.get("field", "")).strip()
@@ -116,7 +128,7 @@ class LessonBook:
         """和这一步有关的几条：情况里的字在任务、画面里出现得越多越靠前；一样时验证多的在前。停用的不给。
         given：把给出去的记下来（情况那句），这件事办完按结果算它们好不好用。"""
         words = _words(context)
-        items = [x for x in self.items(program) if not x.get("off")]
+        items = [x for x in self.items(program) if not x.get("off") and not skips_login(x["situation"] + x["action"])]
         def score(x: dict) -> tuple[int, int]:
             return len(_words(x["situation"]) & words), int(x.get("confirmed", 1))
 
@@ -148,8 +160,7 @@ class LessonBook:
     def replace(self, program: str, items: list[dict]) -> None:
         """整理后的整份经验换掉原来的（回头整理用）。不安全的、讲我们自己工具的照样不收。"""
         with self._lock:
-            keep = [x for x in items if not _UNSAFE.search(x["situation"] + x["action"])
-                    and not internal(x["situation"] + x["action"])]
+            keep = [x for x in items if not _refused(x["situation"] + x["action"])]
             self.store.save(keep[:KEEP], program.strip())
 
     def drop(self, program: str, situations: set[str] | list[str]) -> None:

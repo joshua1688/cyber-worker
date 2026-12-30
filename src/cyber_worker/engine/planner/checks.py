@@ -9,9 +9,13 @@ from dataclasses import replace
 
 from cyber_worker.engine.chat import unescape_breaks
 from cyber_worker.engine.links import complete_links
+from cyber_worker.engine.planner import app_first
+from cyber_worker.engine.planner.app_actions import PREFIX, deferred, groups, to_open
 from cyber_worker.engine.planner.prompt import only_input
 from cyber_worker.engine.planner.situation import (
+    BadShape,
     Decision,
+    NoReply,
     Rejected,
     Situation,
     strategy,
@@ -21,6 +25,7 @@ from cyber_worker.engine.planner.tools import (
     PARAMS,
     SKILL_TOOLS,
     TOOLS,
+    merged,
 )
 
 NOTE_MAX = 300  # 一次最多记多少字
@@ -33,7 +38,7 @@ GOAL_MAX = 28  # 任务目标（录像、直播左上角的卡片）一句话最
 TITLE_MAX = 8  # 任务短标题（聊天软件状态消息「规划中：」后面）最多几个字
 
 
-PARTS_MAX = 4  # 用户一句话里给了几件事：卡片上最多列几件
+PARTS_MAX = 8  # 用户一句话里给了几件事：卡片上最多列几件
 
 
 ZOOM_MAX = 8  # 连着放大看、一直没进展最多几次（有进展重新数：长任务一关关做下去不会用完）
@@ -78,6 +83,46 @@ SEND_WORD = re.compile(r"发送|发布|发表|send", re.I)
 
 
 CLAIMED = re.compile(r"(?:删除?|删掉|发送?|发出去|改|存|下载|挪进)(?:好|掉|完)?了")  # 回答里说「删了 / 改好了 / 发了」
+
+
+# 用户的话里要做的就是这类事（「发疯」「发火」不算）
+CHANGE_WORD = re.compile(r"删|撤回|发给|发送|发布|发到|发一|发条|发个|发了|改|保存|存到|存下|存成|存了|下载|挪")
+SHORT_CLAIM = 200  # 说「删了」「发了」的多半是短短一句；更长的是写给用户的东西，里面的「删了」是正文
+
+
+def claims_change(result: str, words: str) -> bool:
+    """回答是在说自己删了 / 改了 / 发了什么，不是一篇东西的正文里碰巧有这几个字。"""
+    return bool(CLAIMED.search(both_ends(result))) and (len(result) <= SHORT_CLAIM or bool(CHANGE_WORD.search(words)))
+
+
+def both_ends(answer: str) -> str:
+    """说自己做没做的，在回答的头一句和末一句；长回答中间是写给用户的正文，里面的「删了」「接下来再」不是在说自己。"""
+    if len(answer) <= SHORT_CLAIM:
+        return answer
+    said = [x.strip() for x in re.split(r"[。！？!?\n]", answer) if x.strip()]
+    return f"{said[0]}\n{said[-1]}"
+
+
+RECORD_WORD = re.compile(r"记(?:成|下|住|到|进|录|一下|一笔|着|起来)")  # 用户要的是把什么记下来
+RECORDED = re.compile(r"记(?:好|住|下|下来|进去|录好|到[^，。]{1,8})(?:了|啦)|(?:已|已经|全|都)记(?:好|住|下)")
+NOT_RECORDED = "回答里说记好了，可这件事里一条都没有真的记：先用 app_do 的 memory.add 记下（几条用 more 一次记完），记成了再说"
+
+
+def claims_recorded(answer: str, s: Situation) -> bool:
+    """用户要记下来，回答说记好了，可软件里什么都没改过。"""
+    return bool(RECORDED.search(answer)) and bool(RECORD_WORD.search(" ".join([s.task, *s.steers]))) \
+        and not any("改了：" in x for x in s.done)
+
+
+# 结尾说「下面讲……」，后面却没有了
+_PROMISED = re.compile(r"(?:下面|往下)我?(?:就|再|来|会|给你|跟你|详细|具体|一起|逐个|挨个)*(?:细?说|讲|聊|教|展开|分析)"
+                       r"[^，。；！？,;!?：:\n]{0,15}[。！？!?：:~～…\s]*$")
+NOT_TOLD = "回答的结尾说下面要讲，可后面什么都没有：把要讲的写全，用户问的每一样都要答到"
+
+
+def promised_only(answer: str) -> bool:
+    """回答停在「下面说……」上：答应的内容没写出来。"""
+    return bool(_PROMISED.search(answer.strip()))
 
 
 APP_DO_MORE = 30  # app_do 一次最多连着做几项
@@ -185,12 +230,12 @@ def asked_times(s: Situation) -> int:
 
 def times_done(s: Situation) -> int:
     """真动手做了几遍：回放算一遍，自己一步步输入也算一遍。"""
-    return sum((x.startswith("回放流程") and "：做完了" in x) or x.startswith("输入") for x in s.done)
+    return sum((x.startswith("回放工作流") and "：做完了" in x) or x.startswith("输入") for x in s.done)
 
 
 def replayed_or_open(s: Situation) -> bool:
-    """回放过，或者这次新建的流程已经存好了：程序还开着，接着当前画面操作（不再记进流程）。"""
-    return any(x.startswith(("回放流程", "保存流程", "记下了步骤")) for x in s.done)
+    """回放过，或者这次新建的工作流已经存好了：程序还开着，接着当前画面操作（不再记进工作流）。"""
+    return any(x.startswith(("回放工作流", "保存工作流", "记下了步骤")) for x in s.done)
 
 
 def context(s: Situation) -> str:
@@ -207,30 +252,42 @@ LINK = set("的之和与那条个")  # 「李四的面馆」里的连接字
 
 
 SPOT_NAME = "图标"  # 读不到控件时检测模型找到、框里没字的东西的名字（mac_live._spots：「图标（右上方）」）
+# 列画面时按「它是什么」起的名字，括号里写的是位置、状态、里面的字，不是「哪一个人」：选哪个看画面就知道，不用问用户
+KIND_NAMES = frozenset({SPOT_NAME, "勾选圈", "图片", "输入框", "按钮", "复选框", "单选", "链接", "下拉框", "滑块", "开关"})
 
 
 QUALIFIED = re.compile(r"^(.+?)\s*[（(]([^）)]+)[）)]")
-
-
-ALL = re.compile(r"全部|所有|都看|看完|读完|从头到尾|一共|总共|最后一[条个页]|到底")
 
 
 CHANGE = re.compile(r"改成|换成|改为|换为|不要.{0,6}要")
 
 
 # 「还差一点就拼好了，我继续。」「第3、4集的图我马上补上」：答完就不会再做了
-UNDERWAY = re.compile(r"^(?:正在|还在)|(?:继续|接着)(?:前进|往|找|走|试|点|按|做)|接下来(?:要|再|去)"
+# 「刷完 20 个后没再回头找」说的是没做，不是还要做
+UNDERWAY = re.compile(r"^(?:正在|还在)|(?<!没)(?<!没有)(?<!没再)(?<!不再)(?:继续|接着)(?:前进|往|找|走|试|点|按|做)"
+                       r"|接下来(?:要|再|去)"
                        r"|(?:我|再|会)继续\s*[。.!！]?\s*$|还差一点就"
-                       r"|(?:马上|稍后|待会儿?|等下|回头|随后)(?:就|再)?(?:补|给|发|放|找|做|拼|整理)|⏳")
+                       r"|(?<!没)(?<!没有)(?<!没再)(?<!不再)(?:马上|稍后|待会儿?|等下|回头|随后)(?:就|再)?(?:补|给|发|放|找|做|拼|整理)|⏳")
+
+
+# 最后一句说马上要动手：「现在按时间顺序剪成一条。」。「现在去订还来得及」「现在搜的话」是给用户的建议，不算
+_ABOUT_TO = re.compile(r"^(?:好[，,])?(?:那)?我?(?:现在|这就|马上|立刻|接下来|下面)(?:我|就|给你|帮你)*"
+                       r"(?!.*(?:了|过|完|的话|还来得及|可以|只能|停|没|不|吗|呢|已|正在))"
+                       r"[^，,；;]{0,16}?(剪|搜|找|查|下载|整理|拼|合成|导出|写|做|翻|列|截|分析|画)")
+_SENTENCE_END = re.compile(r"[。！？!?\n]+")
+
+
+def about_to(answer: str, task: str) -> str:
+    """回答的最后一句是还没做的打算，而且正是用户交代的那件事（动词在他的话里）：还没做完就交差了。返回那一句，不是就空。"""
+    said = [x.strip() for x in _SENTENCE_END.split(answer) if x.strip()]
+    m = _ABOUT_TO.match(said[-1]) if said else None
+    return said[-1] if m and m.group(1) in task else ""
 
 
 UNSURE_Q = re.compile(r"无法确定|不确定|拿不准|哪个|哪一个|要不要|帮忙判断|您来|你来|怎么走|往哪")
 
 
 PLACEHOLDER = re.compile(r"(?i)placeholder|todo|tbd|xxx|\.{2,}|…+|<[^<>]*>")
-
-
-READING = re.compile(r"看|读|翻|浏览|评论|回复|消息|聊天|记录|内容|帖|动态|文章|列表|结果")
 
 
 FOLDED = re.compile(r"展开|点击查看|查看更多|更多回复|条回复|加载更多|下拉加载|上滑加载")
@@ -255,7 +312,7 @@ REPEAT_MAX = 10000  # 循环展开后最多这么多步：防模型写错范围�
 CN_DIGITS = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
-SHOWN_TEXT = ("result", "reason", "answer", "question", "suggest")  # 直接显示给用户的字
+SHOWN_TEXT = ("result", "reason", "answer", "question")  # 直接显示给用户的字
 
 
 def fraction(value) -> float | None:
@@ -280,7 +337,7 @@ ASKED_MIN = 10  # 太短的问句（「你要选哪个？」）不比：字少�
 # 换成别的词会说重（「用按意思挑按意思…」），所以连同前面的「用 / 调用 / 通过」一起删掉
 @functools.cache
 def tool_name() -> re.Pattern:
-    names = "|".join(sorted(PARAMS, key=len, reverse=True))
+    names = "|".join(sorted({*PARAMS, *merged.MERGED}, key=len, reverse=True))
     lead = r"(?:(?:用|调用|使用|通过|靠|再用|先用)\s*)?"
     return re.compile(rf"{lead}`?(?<![A-Za-z_])({names})(?![A-Za-z_])`?(?:\s*(?:工具|来))?\s*")
 
@@ -325,7 +382,8 @@ def plain_think(text: str) -> str:
 def decided(raw: dict, s: Situation, tool: str, args: dict, note: str) -> Decision:
     goal, parts, part_done = objective(raw, s)
     return Decision(plain_think(str(raw.get("think", ""))), tool, args, note, reply(raw, s), goal,
-                    task_title(raw), parts, part_done, strategy(raw))
+                    task_title(raw), parts, part_done, strategy(raw),
+                    tuple(x for x in raw.get("facts") or () if isinstance(x, dict)) if isinstance(raw.get("facts"), list) else ())
 
 
 def task_title(raw: dict) -> str:
@@ -344,9 +402,9 @@ def from_words(part: str, said: str) -> bool:
     return bool(chars) and sum(c in said for c in chars) / len(chars) >= PART_FROM
 
 
-def objective(raw: dict, s: Situation) -> tuple[str, tuple[str, ...], int | None]:
+def objective(raw: dict, s: Situation) -> tuple[str, tuple[str, ...], tuple[int, ...]]:
     """卡片上的目标（objective tracker）：goal 一句（截短、去引号，和现在的一样就当没给），
-    parts 只在还没有目标时收（≤ PARTS_MAX 件，少于两件不算清单），part_done 是第几件做完了。"""
+    parts 只在还没有目标时收（≤ PARTS_MAX 件，少于两件不算清单），part_done 是哪几件做完了（写一个数也认）。"""
     def short(x, room: int) -> str:
         text = " ".join(str(x or "").split()).strip("「」“”\"'《》 。")
         return text if len(text) <= room else closed(text[:room - 1] + "…")
@@ -360,7 +418,8 @@ def objective(raw: dict, s: Situation) -> tuple[str, tuple[str, ...], int | None
         parts = tuple(p for p in (short(x, GOAL_MAX) for x in raw["parts"][:PARTS_MAX]) if p and from_words(p, said))
         parts = parts if len(parts) >= 2 else ()
     done = raw.get("part_done")
-    return goal, parts, (done if isinstance(done, int) and not isinstance(done, bool) and done >= 1 else None)
+    given = done if isinstance(done, list) else [done]
+    return goal, parts, tuple(n for n in given if isinstance(n, int) and not isinstance(n, bool) and n >= 1)
 
 
 def reply(raw: dict, s: Situation) -> str:
@@ -417,16 +476,23 @@ def check(raw: dict, s: Situation) -> Decision:
     tool = raw.get("tool")
     args = raw.get("args")
     args = args if isinstance(args, dict) else {}
+    if "_bad" in args:
+        raise BadShape(f"{tool} 的参数不是完整的 JSON：括号、引号要成对，参数放在 args 里")
     args = {k: unescape_breaks(v) if k in SHOWN_TEXT and isinstance(v, str) else v for k, v in args.items()}
+    tool, args = merged.split(tool, args)
+    raw = {**raw, "tool": tool, "args": args}
     if tool not in TOOLS:
         raise Rejected(f"没有这个工具：{tool}")
+    thinking = replace(s, thoughts=(*s.thoughts, str(raw.get("think") or "")))  # 参数漏写的，照这一步的想法补
     for f in FORM.get(tool, ()):
-        args = f(tool, args, s)
+        args = f(tool, args, thinking)
     if tool == "use_skill":
         args = _use_skill(args, s)
     load = _gates(tool, args, s, raw)
     if tool in ("wait_agent", "job_kill"):
         return decided(raw, s, tool, args, "")
+    if tool == "app_do" and (need := to_open(args, s)):  # 参数用法还没给过它：先加载，这一次不执行
+        return decided(raw, s, "use_skill", {"name": PREFIX + need[0], "open": need}, "")
     if (f := RULES.get(tool)) is not None:
         args = f(tool, args, s)
     out = decided(raw, s, tool, args, str(raw.get("note") or "").strip()[:NOTE_MAX])
@@ -435,6 +501,13 @@ def check(raw: dict, s: Situation) -> Decision:
 
 def _use_skill(args: dict, s: Situation) -> dict:
     name = str(args.get("name") or "").strip()
+    if name.startswith(PREFIX):  # 软件操作的一类
+        key = name.removeprefix(PREFIX)
+        if key not in groups(s):
+            raise Rejected(f"软件操作清单里没有「{key}」这一类：能加载的是 {'、'.join(groups(s))}")
+        if key in s.opened or not deferred(s):
+            raise Rejected(f"「{key}」这一类的用法已经给你了：直接用 app_do 做")
+        return {"name": name, "open": [key]}
     known = {key for key, *_ in s.catalog}
     if name not in known:
         raise Rejected(f"技能目录里没有「{name}」：name 写目录里的英文名")
@@ -482,17 +555,20 @@ def _gates(tool: str, args: dict, s: Situation, raw: dict) -> str:
         raise Rejected("用户只发来一个链接、没说要做什么，也没有记下的习惯：先用 ask_user 问要怎么处理"
                        "（给你有工具能做的几种，例如视频分析 / 只下载 / 打开网页看看），不要照之前聊过的自己定")
     answered = {x.rsplit("用户回答：", 1)[-1].strip() for x in s.done if "用户回答：" in x}
+    app_first.check(tool, args, s)
     fresh_words = [w for w in s.new_words if w.strip() not in answered]  # 刚回答过问题的那句又到了一遍：不是插话
-    if fresh_words and tool not in ("finish", "fail", "ask_user", "job_kill") and not str(raw.get("reply") or "").strip():
-        raise Rejected("用户刚插了话：在 reply 里回他一句（问进度就照现在的进度答），再接着做")
+    if fresh_words and not s.reply_optional \
+            and tool not in ("finish", "fail", "ask_user", "job_kill") and not str(raw.get("reply") or "").strip():
+        raise NoReply("用户刚插了话：在 reply 里回他一句（问进度就照现在的进度答），再接着做")
     return load
 
 
 # 登记各组工具的规矩（放在最后：它们要用上面定义的东西）
 from cyber_worker.engine.planner.tools import (  # noqa: E402, F401
+    agents,
     app,
     control,
-    flows,
+    install,
     look,
     mcp,
     media,
@@ -501,4 +577,5 @@ from cyber_worker.engine.planner.tools import (  # noqa: E402, F401
     screen,
     show,
     web,
+    workflows,
 )

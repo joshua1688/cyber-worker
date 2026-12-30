@@ -30,12 +30,13 @@ from cyber_worker.engine.ports.platform import Operation
 
 def test_words_the_user_said_send_directly():
     """用户亲口说的内容就是确认：直接发，不再问。"""
-    args = {"tool": "reuse_flow", "args": {"flow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "好"}}}
-    assert check(args, Situation(task="给家庭群发一句好", operations=(SEND,))).tool == "reuse_flow"
+    args = {"tool": "reuse_workflow", "args": {"workflow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "好"}}}
+    assert check(args, Situation(task="给家庭群发一句好", operations=(SEND,))).tool == "reuse_workflow"
 
 
 def test_words_the_model_wrote_cannot_send_directly():
-    args = {"tool": "reuse_flow", "args": {"flow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "祝爸爸生日快乐"}}}
+    args = {"tool": "reuse_workflow", "args": {"workflow": "群里发消息", "inputs": {"群名": "家庭群",
+                                                                               "消息内容": "祝爸爸生日快乐"}}}
     with pytest.raises(Rejected, match="to_review"):
         check(args, Situation(task="在家庭群说点好听的", operations=(SEND,)))
 
@@ -83,20 +84,20 @@ def test_a_submit_button_is_not_pressed_twice_for_the_same_content():
 
 def test_same_content_is_not_run_twice_but_new_content_is():
     def args(text):
-        return {"tool": "reuse_flow", "args": {"flow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": text}}}
+        return {"tool": "reuse_workflow", "args": {"workflow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": text}}}
 
     s = Situation(task="给家庭群发一句好，再发一句行", operations=(SEND,),
-                  done=("回放流程「群里发消息」（群名=家庭群，消息内容=好）：做完了",))
+                  done=("回放工作流「群里发消息」（群名=家庭群，消息内容=好）：做完了",))
     with pytest.raises(Rejected, match="发两次"):
         check(args("好"), s)
-    assert check(args("行"), s).tool == "reuse_flow"
+    assert check(args("行"), s).tool == "reuse_workflow"
 
 
-def test_a_flow_that_keeps_failing_is_not_tried_again():
-    failed = "回放流程「京东搜索商品」失败：找不到"
+def test_a_workflow_that_keeps_failing_is_not_tried_again():
+    failed = "回放工作流「京东搜索商品」失败：找不到"
     s = Situation(task="搜键盘", operations=(SEARCH,), done=(failed, failed))
     with pytest.raises(Rejected, match="失败两次"):
-        check({"tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "键盘"}}}, s)
+        check({"tool": "reuse_workflow", "args": {"workflow": "京东搜索商品", "inputs": {"商品名": "键盘"}}}, s)
 
 
 def test_clear_requests_are_not_confirmed_again_but_risky_ones_can_be():
@@ -109,8 +110,8 @@ def test_clear_requests_are_not_confirmed_again_but_risky_ones_can_be():
 
 
 def test_plan_tells_the_model_why_and_asks_again():
-    llm = Script({"tool": "reuse_flow", "args": {"flow": "不存在"}},
-                 {"think": "复用", "tool": "reuse_flow", "args": {"flow": "京东搜索商品", "inputs": {"商品名": "键盘"}}})
+    llm = Script({"tool": "reuse_workflow", "args": {"workflow": "不存在"}},
+                 {"think": "复用", "tool": "reuse_workflow", "args": {"workflow": "京东搜索商品", "inputs": {"商品名": "键盘"}}})
     d = plan(llm, Situation(task="搜键盘", operations=(SEARCH,)))
     assert d.args["inputs"] == {"商品名": "键盘"}
     assert "不能执行" in llm.asked[1][-1].content
@@ -148,15 +149,15 @@ def test_send_with_no_visible_result_is_not_pressed_again():
 
 def test_sums_are_no_excuse_to_send_made_up_content():
     send = Operation("发消息", "", {"内容": ""}, True)
-    args = {"tool": "reuse_flow", "args": {"flow": "发消息", "inputs": {"内容": "56088*2"}}}
+    args = {"tool": "reuse_workflow", "args": {"workflow": "发消息", "inputs": {"内容": "56088*2"}}}
     with pytest.raises(Rejected, match="to_review"):
         check(args, Situation(task="再乘以 2", operations=(send,), history=(("算", "56088"),)))
 
 
 def test_saying_it_several_times_never_sends_twice():
-    args = {"tool": "reuse_flow", "args": {"flow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "好"}}}
+    args = {"tool": "reuse_workflow", "args": {"workflow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "好"}}}
     s = Situation(task="给家庭群发好，重复 3 次", operations=(SEND,),
-                  done=("回放流程「群里发消息」（群名=家庭群，消息内容=好）：做完了",))
+                  done=("回放工作流「群里发消息」（群名=家庭群，消息内容=好）：做完了",))
     with pytest.raises(Rejected, match="发两次"):
         check(args, s)
 
@@ -217,14 +218,6 @@ def test_the_same_kind_of_show_is_not_given_twice():
     assert check({"tool": "show", "args": {"kind": "table", "cells": [["1:12", "上山"]]}}, s).tool == "show"  # 换一种可以
 
 
-def test_a_suggestion_never_proposes_sending_paying_or_deleting():
-    s = Situation(task="分析一下")
-    ok = check({"tool": "finish", "args": {"result": "好了", "suggest": "把这个视频改名叫「海贼王 第 1 集」"}}, s)
-    assert ok.args["suggest"] == "把这个视频改名叫「海贼王 第 1 集」"
-    for risky in ("把这个视频删了", "发给张三看看", "x" * 80):
-        assert check({"tool": "finish", "args": {"result": "好了", "suggest": risky}}, s).args["suggest"] == ""
-
-
 def test_saying_it_was_deleted_without_doing_anything_is_refused():
     s = Situation(task="【華語成人AI-短劇】唐羽茉莉花的桃色直播間系列 [結束]删除了")
     with pytest.raises(Rejected, match="没做过的不能说做了"):
@@ -262,8 +255,9 @@ def test_ask_user_secrets_adds_tell_me_and_type_takes_only_given_codes():
     d = check({"tool": "ask_user", "args": {"question": "要先登录", "takeover": True, "secrets": ["密码", "账号", "别的"],
                                             "options": [{"title": "告诉你账号密码"}, {"title": "换个办法"}]}}, s)
     opts = d.args["options"]
-    assert [o["title"] for o in opts] == ["我来操作", "告诉你账号、密码，你来填", "换个办法"]
-    assert opts[1]["secrets"] == ["账号", "密码"] and "recommend" not in opts[1] and "secrets" not in d.args
+    assert [o["title"] for o in opts] == ["告诉你账号、密码，你来填", "我来操作", "换个办法"]
+    assert opts[0]["secrets"] == ["账号", "密码"] and opts[0]["recommend"]
+    assert "recommend" not in opts[1] and "secrets" not in d.args
     alone = check({"tool": "ask_user", "args": {"question": "要先登录", "secrets": ["验证码"]}}, s).args["options"]
     assert alone[0]["secrets"] == ["验证码"] and alone[0]["recommend"] is True
     given = replace(s, secrets=(("密码1", "密码，只能在 example.com 上填"),), screen=(("e1", "输入框 密码"),), done=("打开 https://example.com/login",))
@@ -279,7 +273,7 @@ def test_warm_up_sends_the_same_prefix_every_step_starts_with():
     sent = []
 
     class Server:
-        def warm(self, messages, tools):
+        def warm(self, messages, tools, wanted=None, eager=False):
             sent.append((messages, tools))
             return True
     s = Situation(task="", catalog=(("video", "视频", "下载、分析视频", ()),))
@@ -301,3 +295,29 @@ def test_a_question_the_user_already_answered_is_not_asked_again_in_other_words(
         with pytest.raises(Rejected, match="放大镜旁边那个"):
             check({"tool": "ask_user", "args": {"question": again}}, s)
     assert check({"tool": "ask_user", "args": {"question": "点完以后要不要顺便把声音关掉？"}}, s).tool == "ask_user"
+
+
+def test_a_long_piece_may_contain_the_words_deleted_or_sent():
+    task = "你来当判官，写一份搞笑的判决书：他说好六点来接我，七点半才到。"
+    verdict = "被告全责。" * 60 + "「随便」两个字从你词典里删了。"
+    assert check({"tool": "finish", "think": "写好了", "args": {"result": verdict}}, Situation(task=task)).tool == "finish"
+    with pytest.raises(Rejected, match="没做过的不能说做了"):  # 真是要它删的：写得再长也要先做
+        check({"tool": "finish", "think": "删了", "args": {"result": verdict}}, Situation(task="把判决书删掉"))
+
+
+def test_saying_it_was_recorded_needs_something_recorded():
+    """用户要把总结记下来：没记就说「全记好了」退回；卡片照给，只是回答先不收。"""
+    import pytest
+
+    from cyber_worker.engine.planner import Rejected, Situation, check
+    s = Situation(task="总结成几个套路，一条条记成写作套路", done=("从头读到尾",))
+    done = {"tool": "finish", "think": "x", "args": {"result": "6 个套路全记好了。"}}
+    with pytest.raises(Rejected, match="一条都没有真的记"):
+        check(done, s)
+    card = {"tool": "show", "think": "x", "args": {"kind": "blocks", "blocks": [{"type": "text", "text": "套路一"}],
+                                                   "answer": "全记好了"}}
+    assert "answer" not in check(card, s).args
+    saved = Situation(task=s.task, done=("改了：记住了：套路一",))
+    assert check(done, saved).tool == "finish" and check(card, saved).args["answer"] == "全记好了"
+    plain = Situation(task="看看他昨天说了什么", done=("读了",))
+    assert check({**done, "args": {"result": "他说作业都记下了"}}, plain).tool == "finish"  # 说的是别人，用户也没要记

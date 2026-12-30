@@ -2,7 +2,7 @@
 （steer）、停掉某个（stop）、另派一个新帮手（dispatch）、拿不准就问用户（ask）、照做一条应用自己的命令（command：
 「我自己来」「全屏看」，不打断帮手）。总管自己不动手操作电脑。
 
-一看就清楚的情况在 flow/live.py 里用代码判断（帮手在问你问题、它还在想怎么回上一句），其余看意图，问模型。
+一看就清楚的情况在 automation/live.py 里用代码判断（帮手在问你问题、它还在想怎么回上一句），其余看意图，问模型。
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from cyber_worker.engine.ports.llm import LLM, Message
 
 PROMPT = Path(__file__).parent / "prompts" / "coordinator.md"
 SHORT_MAX = 4
+RECENT_MAX = 160  # 做完的事每句最多给这么多字：只用来看懂用户指的是什么
 MAX_SECONDS = 45.0  # 别的帮手正占着模型、刚重启没缓存时 20 秒常常不够；超时就把新的事塞给了正在干别的的帮手
 WAITING_SECONDS = 60.0  # 有帮手在等用户回答：判断错了会把一句新问题当成回答，多等一会儿也要判断出来
 
@@ -41,15 +42,16 @@ def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple 
     """workers：[{"id", "title", "progress", "asking"?}]，正在干活的帮手；asking = 它在等你回答的问题。
     读不懂、选了不存在的帮手返回 None（调用方照旧交给眼前那个）。"""
     lines = "\n".join(f"- {w['id']}：{w['title']}" + (f"（{w['progress']}）" if w.get("progress") else "")
+                      + (f"【要发的内容，还没发出去：{w['post']}】" if w.get("post") else "")
                       + (f"【在等用户回答：{w['asking']}】" if w.get("asking") else "")
                       + ("【没简称】" if w.get("unnamed") else "") for w in workers)
     waiting = [w for w in workers if w.get("asking")]
     asking = "".join(f"【{w['id']} 刚问用户】\n{w['asking']}\n\n" for w in waiting)  # 紧挨着用户这句：一眼看出是不是在回它
-    recent = "\n".join(f"用户：{u}\n助手：{a}" for u, a in history[-3:] if u)
+    recent = "\n".join(f"用户：{_clip(u)}\n助手：{_clip(a)}" for u, a in history[-3:] if u)
     menu = "\n".join(f"- {cid}：{title}" for cid, title in commands)
     user = (f"【正在干活的帮手】\n{lines}\n\n【帮手种类】\n{kinds}\n\n"
             + (f"【能直接照做的命令】\n{menu}\n\n" if menu else "")
-            + (f"【最近的对话】\n{recent}\n\n" if recent else "") + asking + f"【用户新说的】\n{words}")
+            + (f"【已经做完的（最近的对话）】\n{recent}\n\n" if recent else "") + asking + f"【用户新说的】\n{words}")
     got = ask_json(llm, [Message("system", PROMPT.read_text(encoding="utf-8").strip()), Message("user", user)],
                    max_seconds=WAITING_SECONDS if waiting else MAX_SECONDS)
     if not got:
@@ -59,6 +61,11 @@ def route(llm: LLM, words: str, workers: list[dict], kinds: str, history: tuple 
     names = {k: str(v).strip()[:SHORT_MAX] for k, v in raw.items() if k in ids and str(v).strip()}
     picked = _pick(got, workers, words, {cid for cid, _ in commands})
     return replace(picked, names=names) if picked is not None else None
+
+
+def _clip(text: str) -> str:
+    line = " ".join(str(text).split())
+    return line if len(line) <= RECENT_MAX else line[:RECENT_MAX] + "…"
 
 
 def _pick(got: dict, workers: list[dict], words: str, commands: Collection[str] = ()) -> Route | None:

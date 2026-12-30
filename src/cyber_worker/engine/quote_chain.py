@@ -10,8 +10,14 @@ from cyber_worker.engine.ports.notify import Logged, MessageLog
 DEPTH = 5          # 最多往上找几层（防绕圈）
 LINE_MAX = 120     # 前情里每条最多带多少字
 RECALL_MAX = 300   # 那件事的说明最多多少字
+QUOTE_HEAD = re.compile(r"^（引用(助手|我自己)?(?:说)?的：「[\s\S]*?」）")  # 引用回复写在话前面的那段
 PRELUDE = re.compile(r"^【前情：[^【】]*】")  # 写在话前面的前情（页面上不显示）
 WHO = {"bot": "助手说", "user": "我说"}
+
+
+def without_quote(text: str) -> str:
+    """去掉写在话前面的引用和前情，只剩这次说的。"""
+    return PRELUDE.sub("", QUOTE_HEAD.sub("", text))
 
 
 def walk(log: MessageLog | None, bot: str, chat: str, reply_to: str) -> list[Logged]:

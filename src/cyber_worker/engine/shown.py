@@ -37,6 +37,14 @@ _UNNAMED = re.compile(r"\[图片[，,]没写名字[^\]]*\]")
 _NAMED = re.compile(r"\[图片[：:]\s*([^\]]+)\]")
 
 
+_TO_MODEL = re.compile(r"\s*〔提示：[^〕]*〕")
+
+
+def to_model(advice: str) -> str:
+    """失败原因里只写给模型看的那半句（下一步怎么试、怎么跟用户说）：用固定记号括起来，给用户看之前 for_user 会去掉。"""
+    return f"〔提示：{advice}〕"
+
+
 def placeholders(text: str) -> str:
     return _NAMED.sub(r"\1", _UNNAMED.sub("图片", text))
 
@@ -74,7 +82,7 @@ def _clean(text: str, strict: bool) -> str:
     回答正文（可能本来就在说型号、代码）只去明显是内部的：括号里 / 标明的编号、图片库编号、参数片段、占位说明。"""
     if not text:
         return text
-    t = placeholders(text)
+    t = placeholders(_TO_MODEL.sub("", text))
     t = _CAPTURE.sub("", _JSON.sub("", t))
     t = _NUMBERED.sub("那个", _LABELLED.sub("", _BRACKET_IDS.sub("", t)))
     if strict:
@@ -102,3 +110,16 @@ def _bare(m: re.Match, t: str) -> str:
     if head[0] == "e" and head[1:].isdigit():
         return "那个"
     return "后台"
+
+
+_MOBILE = re.compile(r"(?<![\d.])(1[3-9]\d)([ -]?)\d{4}\2(\d{4})(?!\d)")
+_WANTS_PHONE = re.compile(r"电话|手机号|号码|联系方式|怎么联系")
+
+
+def mask_phones(answer: str, words: str) -> str:
+    """回答里的手机号打码（186****2892）：多半是画面上顺带看到的。用户问的就是号码、或者他自己写过的照原样。"""
+    if _WANTS_PHONE.search(words):
+        return answer
+    said = re.sub(r"[ -]", "", words)
+    return _MOBILE.sub(lambda m: m.group(0) if re.sub(r"[ -]", "", m.group(0)) in said
+                       else f"{m.group(1)}****{m.group(3)}", answer)

@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from cyber_worker.engine import choice
-from cyber_worker.engine.chat import safe_suggest
+from cyber_worker.engine.planner import app_first, draft_edits
 from cyber_worker.engine.planner.checks import (
-    ALL,
     ASKED,
     ASKED_MIN,
     ASKED_SAME,
-    CLAIMED,
     ENDLESS,
     FOLDED,
+    LISTED,
     NEEDLESS,
+    NOT_RECORDED,
+    NOT_TOLD,
     OFFER_LOOKUP,
     PLACEHOLDER,
-    READING,
     RISKY,
     SCROLL_ENOUGH,
     SEARCHED,
@@ -29,20 +30,28 @@ from cyber_worker.engine.planner.checks import (
     UNDERWAY,
     UNSURE_Q,
     WHICH,
+    about_to,
     asked_times,
+    both_ends,
+    claims_change,
+    claims_recorded,
     context,
     form,
+    promised_only,
     rule,
     times_done,
 )
 from cyber_worker.engine.planner.prompt import only_input
-from cyber_worker.engine.planner.situation import Rejected, Situation
+from cyber_worker.engine.planner.reading_scope import span_of, wants_all
+from cyber_worker.engine.planner.situation import NotReadThrough, Rejected, Situation
 from cyber_worker.engine.planner.tools import SECRET_KINDS
-from cyber_worker.engine.voice import occasions
+from cyber_worker.engine.voice import occasions, platforms
 
 
 @form("ask_user")
 def _ask_user_form(tool: str, args: dict, s: Situation) -> dict:
+    if not str(args.get("question") or "").strip() and not args.get("questions"):
+        raise Rejected("ask_user 要写 question：问用户的那句话。要先点画面上的东西就单独用 click")
     if again := asked_before(str(args.get("question") or ""), s.done):
         raise Rejected(f"这个问题这件事里已经问过，用户答了「{again}」：照这个答案去做，别换个说法再问。"
                        "答案对应画面上哪一项想不清，就 zoom 放大对照着看")
@@ -60,17 +69,30 @@ def _ask_user_form(tool: str, args: dict, s: Situation) -> dict:
     if args.get("takeover") or secret_kinds(args):
         # 要用户来（登录、付款）：「我来操作」= 把窗口交给他；要账号密码 =「告诉你…，你来填」，填的内容只给代号
         kinds = secret_kinds(args)
-        fixed = ([{"title": TAKE_TITLE, "detail": TAKE_DETAIL, "takeover": True, "recommend": True}]
-                 if args.get("takeover") else [])
-        if kinds:
-            fixed.append({"title": f"告诉你{'、'.join(kinds)}，你来填", "detail": SECRET_DETAIL, "secrets": list(kinds),
-                          **({} if fixed else {"recommend": True})})
-        if args.get("qr"):  # 扫码放在最上面（就是推荐的那个办法）：下面的选项是扫不了时的备选，先填账号密码、再我来操作
-            fixed = [{k: v for k, v in o.items() if k != "recommend"} for o in reversed(fixed)]
-        rest = [o for o in choice.clean_options(args.get("options"))
-                if not TAKE_WORDS.search(o["title"]) and not TELL_WORDS.search(o["title"])][:choice.MAX_OPTIONS - len(fixed)]
+        if way := unopened_scan(args, s):
+            raise Rejected(f"登录先用扫码：画面上有「{way}」，先点开它找二维码，"
+                           "找到了 ask_user 带 qr: true；点开没有再问别的登录方式")
+        given = choice.clean_options(args.get("options"))
+        ways = [kinds] if kinds else []
+        if kinds and "密码" not in kinds and any("密码" in o["title"] for o in given):  # 短信登录之外还能用密码：排在它后面
+            ways.append(("账号", "密码"))
+        # 按方便程度排：扫码（放在最上面的图）→ 短信验证码 → 账号密码 → 我来操作。有码时不标推荐，码就是推荐的
+        fixed: list[dict] = [{"title": f"告诉你{'、'.join(way)}，你来填", "detail": SECRET_DETAIL, "secrets": list(way)}
+                             for way in ways]
+        # 这一页应用不让截屏（登录页常见）：码截不出来，画面交给用户也是黑的，请他在设备上弄，再多给一个方向（网页版）
+        blocked = HIDDEN_MARK in s.screen_note and (bool(kinds) or "登录" in str(args.get("question") or ""))
+        if args.get("takeover"):
+            fixed.append({"title": ON_DEVICE, "detail": "登好了再点这一项，接着往下做"} if blocked
+                         else {"title": TAKE_TITLE, "detail": TAKE_DETAIL, "takeover": True})
+        if fixed and not args.get("qr"):
+            fixed[0] = {**fixed[0], "recommend": True}
+        web = ([{"title": WEB_INSTEAD, "detail": "这个 App 的登录页不让截屏，换成在电脑上用网页版查"}]
+               if blocked and not any(SAME_WEB.search(o["title"]) for o in given) else [])
+        rest = [o for o in given if not TAKE_WORDS.search(o["title"]) and not TELL_WORDS.search(o["title"])
+                and not (kinds and SAME_WAY.search(o["title"]))
+                and not (web and SAME_WEB.search(o["title"]))][:max(0, choice.MAX_OPTIONS - len(fixed) - len(web))]
         return {**{k: v for k, v in args.items() if k != "secrets"},
-                "options": [*fixed, *(rest or [{"title": "不用了", "detail": "换个办法，或者先不做"}])],
+                "options": [*fixed, *rest, *web] or [{"title": "不用了", "detail": "换个办法，或者先不做"}],
                 "about": str(args.get("about") or "").strip()[:40]}
     if args.get("questions"):  # 一次问几道题：顶上一排小标签，一题一题选，最后提交
         try:
@@ -87,12 +109,36 @@ def _ask_user_form(tool: str, args: dict, s: Situation) -> dict:
         options = choice.clean_options(args.get("options"))
         if len(options) < 2:
             raise Rejected("options 至少要两项不一样的做法（每项一个 title）；只有一种做法就直接做，不用问")
-        return {**args, "options": options, "about": str(args.get("about") or "").strip()[:40]}
+        options, about = app_first.same_question(options)
+        return {**args, "options": options, "about": about or str(args.get("about") or "").strip()[:40]}
     return args
+
+
+SAME_WAY = re.compile(r"验证码|短信|密码")  # 模型又写了一遍的登录方式：上面固定的几项已经有了
+SAME_WEB = re.compile(r"网页版|网站")
+SECRET_BOX = re.compile(r"密码|账号|账户|手机号|邮箱|验证码")
+WEB_INSTEAD, ON_DEVICE = "改用网页版", "我在设备上自己登"
+HIDDEN_MARK = "不让截屏"  # 设备页面禁止截屏时 driver 给的那句（automation/io/android/keyguard.HIDDEN_NOTE）的记号
+SCAN_WAY = re.compile(r"(?:其他|其它|更多)(?:登录)?方式|更多登录")  # 直接写着「扫码登录」的，程序问的时候自己点开
+
+
+def unopened_scan(args: dict, s: Situation) -> str:
+    """要登录、还没给用户二维码：画面上能通到扫码、这件事里还没点过的那个入口；没有是空的。"""
+    if HIDDEN_MARK in s.screen_note:  # 截不了屏：点开了也拿不到码
+        return ""
+    texts = [t for _, t in s.screen]
+    if args.get("qr") and not any(t.startswith("输入框") and SECRET_BOX.search(t) for t in texts):
+        return ""  # 说带二维码，画面上也没有填账号的框：码多半已经出来了
+    if not secret_kinds(args) and "登录" not in str(args.get("question") or ""):  # 付钱之类的「我来操作」
+        return ""
+    return next((t for t in texts if len(t) <= 20 and "选中" not in t and SCAN_WAY.search(t)
+                 and not any(t in x for x in s.done)), "")
 
 
 @rule("ask_user")
 def _ask_user(tool: str, args: dict, s: Situation) -> dict:
+    if app := app_first.needless(args, s):
+        raise Rejected(f"设备上装着{app}，不用问用哪种：open 借那台设备（borrow: true），再用 device 的 open_app 打开它")
     if (NEEDLESS.search(str(args.get("question", ""))) and not RISKY.search(context(s))
             and not only_input(s.task) and not args.get("confirm")
             and not any(isinstance(o, dict) and o.get("preview") for o in args.get("options") or [])):  # 问的是想怎么看：该问
@@ -104,8 +150,13 @@ def _ask_user(tool: str, args: dict, s: Situation) -> dict:
 
 @form("finish")
 def _finish_form(tool: str, args: dict, s: Situation) -> dict:
-    if args.get("suggest"):  # 建议只是顺带的：不合适就不带，不为它退回重问
-        args = {**args, "suggest": safe_suggest(args["suggest"])}
+    if "edits" in args:  # 退回以后只改几处：拼成完整的回答，后面的规矩照常过
+        args = dict(args)
+        edits = args.pop("edits")
+        if s.draft and (edits or not str(args.get("result") or "").strip()):
+            args["result"] = draft_edits.apply(s.draft, edits or [])
+        elif not str(args.get("result") or "").strip():
+            raise Rejected("没有退回的原稿可改：把完整的回答写进 result")
     if "files" in args:
         args = {**args, "files": files_form(args["files"])}
     return args
@@ -120,23 +171,38 @@ def files_form(files) -> list[str]:
     return [str(f).strip().strip("「」\"'") for f in files if str(f).strip()][:10]
 
 
+CHOOSE = re.compile(r"(?:选|用|按|要|定)(?:哪|第几)[^。！\n]{0,8}[？?]")  # 「你选哪个？」
+CHOOSE_TAIL = 60
+ONLY_LOOKED = ("滚动", "后退", "打开", "切到", "从头读", "搜索「", "看网页 ")  # 只是翻看：网页上本来就有红色的字，不是报错
+
+
 @rule("finish")
 def _finish(tool: str, args: dict, s: Situation) -> dict:
     result = str(args.get("result", ""))
-    if s.done and "红字" in s.done[-1]:
+    if s.done and "红字" in s.done[-1] and not s.done[-1].startswith(ONLY_LOOKED):
         raise Rejected("刚做完的那一步冒出了红字提示，多半是没成功：先看清楚它说了什么。能重试就换个办法再试；"
                        "真的做不下去再用 fail 说明卡在哪")
-    if not s.done and CLAIMED.search(result):
+    if not s.done and claims_change(result, " ".join([s.task, *s.steers])):
         raise Rejected("这件事里你什么都还没做，却说删了 / 改了 / 发了：没做过的不能说做了。用户的话是要你做就去做；"
                        "拿不准是让你做还是告诉你已经做过了，先查一下（比如 app_query 看还在不在），还拿不准就问")
-    if UNDERWAY.search(result):
+    if claims_recorded(result, s):
+        raise Rejected(NOT_RECORDED)
+    if promised_only(result):
+        raise Rejected(NOT_TOLD)
+    if UNDERWAY.search(both_ends(result)) or about_to(result, " ".join([s.task, *s.steers])):
         raise Rejected("回答里说的是还在做（正在、继续、接下来）：事情没做完就接着做；真做不下去用 fail 说明卡在哪")
     if offers_lookup(result, s):
         raise Rejected("结尾在问要不要上网查：问的是事实，后台查一下就是用户要的，先 web_search 查了再答；查过了没有再照实说")
+    if s.done and not s.unattended and CHOOSE.search(result.strip()[-CHOOSE_TAIL:]):
+        raise Rejected("结尾在让用户选：交差了他就没法点、手上开着的东西也断了。改用 ask_user，options 每个方案一项"
+                       "（detail 写它的好坏，来源标了推荐的 recommend: true），用户选了接着做")
     if PLACEHOLDER.fullmatch(result.strip()):
         raise Rejected("result 要写给用户的一句真话：做成了什么、结果是什么")
     if missing := not_read_through(args, s):
-        raise Rejected(missing)
+        if not s.read_enough:
+            raise NotReadThrough(missing)
+        if not SAID_PARTIAL.search(result):
+            args = {**args, "result": f"{result}\n\n{PARTIAL_NOTE}"}
     if asked_times(s) > 1 and times_done(s) < asked_times(s):
         raise Rejected(f"用户要做 {asked_times(s)} 遍，现在只做了 {times_done(s)} 遍。接着做完；"
                        "做不下去就用 fail 照实说做了几遍")
@@ -156,12 +222,31 @@ def _to_review(tool: str, args: dict, s: Situation) -> dict:
             raise Rejected(f"{place.name}不配图、视频，media 去掉")
         if occasion == "comment" and not args.get("post") and not str(args.get("said") or "").strip():
             raise Rejected("评论要写 post：评论的是哪条（{read: 第几条}，或 {who, text}）")
+        _platforms(args, occasion, s)
         return args
     if not str(args.get("text", "")).strip() or not str(args.get("to", "")).strip():
         raise Rejected("进审核要写清楚发给谁（to）和内容（text）")
-    if args.get("flow") and not any(o.name == args["flow"] and o.sends for o in s.operations):
-        raise Rejected(f"「{args['flow']}」不是能发送的现有流程")
+    if args.get("workflow") and not any(o.name == args["workflow"] and o.sends for o in s.operations):
+        raise Rejected(f"「{args['workflow']}」不是能发送的现有工作流")
     return args
+
+
+def _platforms(args: dict, occasion: str, s: Situation) -> None:
+    """用户一次点了好几个平台、要先看：一次写完一起问，不写一个问一个。直接让发的一个一个来（写好一条发一条）。"""
+    every = args.get("platforms")
+    if every is not None and (not isinstance(every, list) or not all(str(p).strip() for p in every)):
+        raise Rejected("platforms 写平台名字的列表")
+    if every and occasion == "comment":
+        raise Rejected("评论只写 platform，不写 platforms")
+    if every and len(every) > 1 and args.get("direct"):
+        raise Rejected("用户直接让发到好几个平台：一个平台写一条（platform + direct），发完一个再写下一个；"
+                       "先给他看的才写 platforms，不写 direct")
+    asked = platforms.named(" ".join([s.task, *s.steers]))
+    mine = platforms.find(str(args.get("platform") or ""))
+    if occasion != "comment" and not every and not args.get("direct") and not any("放进了审核" in x for x in s.done) \
+            and len(asked) > 1 and mine in asked:
+        raise Rejected(f"用户说了好几个平台（{'、'.join(p.name for p in asked)}）：要发的都写进 platforms，"
+                       "一次写完放一起问；只要这一个就在 platforms 里只写它")
 
 
 def asked_before(question: str, done: tuple[str, ...]) -> str:
@@ -170,6 +255,8 @@ def asked_before(question: str, done: tuple[str, ...]) -> str:
     q = question.strip()
     if not q:
         return ""
+    if "登录" in q:  # 换了个地方打开：那边怎么登是另一个问题
+        done = done[max((i for i, x in enumerate(done) if x.startswith("打开 ")), default=0):]
     for line in done:
         m = ASKED.match(line)
         old = m.group(1) if m else ""
@@ -193,31 +280,52 @@ def offers_lookup(result: str, s: Situation) -> bool:
     return bool(OFFER_LOOKUP.search(last)) and not any(x.startswith(SEARCHED) for x in s.done)
 
 
-SPAN = re.compile(r"今天|昨天|前天|最近\s*[0-9一二两三四五六七八九十几]*\s*(?:天|周|个月|小时)?|这几天|这周|本周|这个月|本月"
-                  r"|[0-9一二两三四五六七八九十]+\s*(?:天|周|个月|小时)(?:内|以内|里|来)|以来")
+# 退回几次还没读到底、放行交差时，程序补的一句实话；回答里自己说了就不补
+PARTIAL_NOTE = "（没有翻到底，只看了翻出来的这些。）"
+SAID_PARTIAL = re.compile(r"没(?:有|能)?(?:全部?)?(?:翻|滚|看|读|加载)(?:到底|到头|完|全)|只看了")
 
 
-# 用户口述要发、要写的内容（「说今天好累」「发：……」、引号里的）：里面的「今天」「看」是内容，不是要它去读
-DICTATED = re.compile(r"「[^」]*」|“[^”]*”|\"[^\"]*\"|(?<!说)说(?!说)[:：]?[^，。！？,!?\n]*|[:：][^，。！？,!?\n]*")
+def scrolled_through(done: Sequence[str]) -> bool:
+    """最后打开的这一页从头看到了尾：打开以后只往下滚过，滚到了底。"""
+    at = next((i for i in range(len(done) - 1, -1, -1) if done[i].startswith("打开 http")), None)
+    if at is None or " 失败：" in done[at]:
+        return False
+    after = [x for x in done[at + 1:] if x.startswith(("滚动", "点击", "切到", "后退"))]
+    return bool(after) and all(x.startswith("滚动 down（") for x in after) and "已经到底" in after[-1]
+
+
+OFF_SCREEN_LOOK = ("看了图", "搜索「", "看网页 ", LISTED, "已在后台开始")  # 答案来自照片、网上：和屏上开着什么无关
+ON_SCREEN = ("打开", "滚动", "点击", "点了", "按", "划", "往", "切", "输入", "从头读", "截长图", "后退", "借", "等到", "网页加载")
+
+
+def looked_elsewhere(done: Sequence[str]) -> bool:
+    """这件事只看过照片、查过网，屏上一下没碰：画面是上一件事留下的，不拿它核对读没读到底。"""
+    return any(x.startswith(OFF_SCREEN_LOOK) for x in done) and not any(x.startswith(ON_SCREEN) for x in done)
 
 
 def not_read_through(args: dict, s: Situation) -> str:
     """用户要的是全部、到底：没滚到头、画面上还有没展开的，就不能说看完了。看不完的（信息流）照实说就行。"""
     if not s.screen and not any(x.startswith("滚动") for x in s.done):
         return ""  # 这件事没在画面上翻过内容（答案来自查视频、查网页、查软件）：没有「滚到头」这回事
-    task = DICTATED.sub(" ", s.task)
-    span = SPAN.search(task)  # 「最近三天的」「今天的」：一段时间里的全部，也要读到那段的头
-    if not (ALL.search(task) or span) or not READING.search(task) or ENDLESS.search(str(args.get("result", ""))):
-        return ""  # 只管「看全部、读完」这类：吃掉所有果子、删掉所有已取消的订单不是要读到头
+    if looked_elsewhere(s.done):
+        return ""
+    everything, span = wants_all(s.task), span_of(s.task)  # 「最近三天的」「今天的」：一段时间里的全部，也要读到那段的头
+    if not (everything or span) or ENDLESS.search(str(args.get("result", ""))):
+        return ""
     scrolls = [x for x in s.done if x.startswith("滚动")]
     folded = [t for _, t in s.screen if FOLDED.search(t) and len(t) <= 20]
-    if folded and any(w in task for w in ("全部", "所有", "展开", "看完", "读完")):
+    if folded and everything:
         return f"画面上还有「{folded[0]}」没点开，用户要看全部。点开看完再回答；看不完就照实说看到了哪里"
     if any(x.startswith("截长图") and ("到头了" in x or "读全了" in x) for x in s.done):
         return ""  # 截长图读完了：到了底，或者要的那一段两头都看到了
+    if span and any(("按范围读" in x[:12] and re.search("读全了：|两头的边界都看到了", x))
+                    or (x.startswith("从网站接口") and "这段时间的都在这" in x) for x in s.done):
+        return ""  # 按时间读过，程序说这一段读全了
+    if scrolled_through(s.done):
+        return ""  # 刚打开就在最上面，一路往下滚到了底：整页都看过了
     if span and not any(x.startswith("截长图") for x in s.done):
-        return (f"用户要的是「{span.group(0)}」这一段里的全部，画面上露出来的只是一部分（可能还停在上次看到的地方）："
-                f"用 read_all 写 since（「{span.group(0)}」）从最新的那头读，程序读到比它早的才停，照读到的回答")
+        return (f"用户要的是「{span}」这一段里的全部，画面上露出来的只是一部分（可能还停在上次看到的地方）："
+                f"用 read_all 写 since（「{span}」）从最新的那头读，程序读到比它早的才停，照读到的回答")
     if not any("到头了" in x for x in scrolls) and len(scrolls) < SCROLL_ENOUGH:
         return ("用户要的是全部或最后的内容，可还没确认到头：一直往下（聊天记录往上）滚，滚到写着「到头了」再回答。"
                 "内容一直加载不完，就照实说看了多少、还没看完")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from cyber_worker.engine import schedule as schedule_rule
+from cyber_worker.engine.planner.app_actions import actions_of
 from cyber_worker.engine.planner.checks import APP_DO_MORE, PLACEHOLDER, SCHEDULE_RULE, UNDERWAY, form, rule
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import APP_QUERIES
@@ -28,16 +29,17 @@ def _app_query(tool: str, args: dict, s: Situation) -> dict:
 @rule("app_do")
 def _app_do(tool: str, args: dict, s: Situation) -> dict:
     more = [x for x in args.get("more") or [] if isinstance(x, dict)][:APP_DO_MORE]  # 一次做好几项（删三个视频）
-    return {**app_do_args(args, s), **{k: args[k] for k in ("answer", "suggest") if args.get(k)},  # 顺手写好的回答留着
+    return {**app_do_args(args, s), **{k: args[k] for k in ("answer",) if args.get(k)},  # 顺手写好的回答留着
             **({"more": [app_do_args(x, s) for x in more]} if more else {})}
 
 
 def app_do_args(args: dict, s: Situation) -> dict:
     """软件操作：清单里有这一项；删除档要先问过用户（ask_user 问了、用户答了）；定时任务的规则和编号对得上。"""
     name = str(args.get("action") or "")
-    known = {n: risk for n, _, risk in s.actions}
+    known = {a.name: a.risk for a in actions_of(s)}
     if name not in known:
-        raise Rejected(f"清单里没有「{name}」：能做的见「软件操作清单」" if known else "这里没有接软件操作")
+        raise Rejected(f"清单里没有「{name}」：能做的见「软件操作清单」，名字写全（类名.操作名）" if known
+                       else "这里没有接软件操作")
     asked = any(x.startswith("问了用户") for x in s.done)
     if known[name] == "delete" and not asked:
         raise Rejected("这是删除：先用 ask_user 问用户（confirm 写要删的是什么），用户说删再做")

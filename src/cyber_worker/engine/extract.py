@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -36,6 +37,23 @@ def chunks(text: str, size: int | None = None) -> list[str]:
     if part:
         out.append("\n".join(part))
     return out
+
+
+_NAME = re.compile(r"[A-Z][A-Za-z0-9.&'-]{2,}(?: [A-Z][A-Za-z0-9.&'-]+)*|(?<=[「《“])[^「」《》“”\n]{2,20}(?=[」》”])")
+NAMED_FROM = 2  # 点了这么多个名字，才算只要这几个
+
+
+def named_first(parts: list[str], query: str) -> tuple[list[int], list[int]]:
+    """（先看哪几段, 剩下的）。要求里点了几个名字、页面上都有：先只看提到它们的段，别的多半用不着，
+    读得越多，正在干活的那件事读过的内容越容易被模型服务挤掉，下一问要从头重读。"""
+    everything = list(range(len(parts)))
+    names = {n.lower() for n in _NAME.findall(query)}
+    flat = [p.lower() for p in parts]
+    where = {n: [i for i in everything if n in flat[i]] for n in names}
+    if len(names) < NAMED_FROM or not all(where.values()):
+        return everything, []
+    first = sorted({i for at in where.values() for i in at})
+    return first, [i for i in everything if i not in first]
 
 
 def picks_of(raw: dict, part: str) -> list[dict]:
@@ -77,26 +95,35 @@ def extract(llm: LLM, text: str, query: str,
         except (LLMTooLong, LLMUnavailable):
             return None
 
-    back: dict[int, object] = {}
-    told, seen = 0, 0  # 已经按顺序报到第几段；不管顺序已经看完几行
-    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-        jobs = {pool.submit(ask, i, part): i for i, part in enumerate(parts)}
-        for done in as_completed(jobs):
-            back[jobs[done]] = done.result()
-            seen += len(parts[jobs[done]].splitlines())
-            if on_read is not None:
-                on_read(seen, total)
-            # 几段一起问、回来有先有后；报的时候按页面顺序一段段报（画面跟着往下滚、挑中的当场标出来），
-            # 报的时候（on_part 可能停几秒标给人看）别的段照样在问
-            while told in back:
-                i, raw = told, back.pop(told)
-                told += 1
-                answer = str(raw.get("answer") or "").strip() if isinstance(raw, dict) else ""
-                found = bool(answer) and isinstance(raw, dict) and raw.get("found") is not False
-                with lock:
-                    if found:
-                        answers[i] = answer
-                    read += len(parts[i].splitlines())
-                if on_part is not None:
-                    on_part(read, total, picks_of(raw, parts[i]) if found else [])
+    seen = 0  # 不管顺序已经看完几行
+
+    def look(which: list[int]) -> None:
+        nonlocal seen, read
+        back: dict[int, object] = {}
+        left = list(which)  # 还没按页面顺序报的
+        with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+            jobs = {pool.submit(ask, i, parts[i]): i for i in which}
+            for done in as_completed(jobs):
+                back[jobs[done]] = done.result()
+                seen += len(parts[jobs[done]].splitlines())
+                if on_read is not None:
+                    on_read(seen, total)
+                # 几段一起问、回来有先有后；报的时候按页面顺序一段段报（画面跟着往下滚、挑中的当场标出来），
+                # 报的时候（on_part 可能停几秒标给人看）别的段照样在问
+                while left and left[0] in back:
+                    i = left.pop(0)
+                    raw = back.pop(i)
+                    answer = str(raw.get("answer") or "").strip() if isinstance(raw, dict) else ""
+                    found = bool(answer) and isinstance(raw, dict) and raw.get("found") is not False
+                    with lock:
+                        if found:
+                            answers[i] = answer
+                        read += len(parts[i].splitlines())
+                    if on_part is not None:
+                        on_part(read, total, picks_of(raw, parts[i]) if found else [])
+
+    first, rest = named_first(parts, query)
+    look(first)
+    if rest and not answers:
+        look(rest)
     return "\n".join(answers[i] for i in sorted(answers))[:ANSWER_MAX], whole

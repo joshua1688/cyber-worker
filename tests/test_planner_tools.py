@@ -19,6 +19,7 @@ from cyber_worker.engine.planner import (
     check,
     describe,
     plan,
+    system_prompt,
     tool_specs,
 )
 
@@ -26,8 +27,8 @@ from cyber_worker.engine.planner import (
 def test_history_is_shown_and_counts_as_what_the_user_said():
     s = Situation(task="再发一遍", operations=(SEND,), history=(("给家庭群发一句好", "发好了"),))
     assert "用户：给家庭群发一句好" in describe(s)
-    args = {"tool": "reuse_flow", "args": {"flow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "好"}}}
-    assert check(args, s).tool == "reuse_flow"
+    args = {"tool": "reuse_workflow", "args": {"workflow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": "好"}}}
+    assert check(args, s).tool == "reuse_workflow"
 
 
 def test_reading_everything_needs_the_end_and_nothing_folded():
@@ -105,7 +106,7 @@ def test_after_two_timeouts_a_game_stops_waiting_for_thinking():
     assert not hurried(Situation(task="发消息"), 9)  # 错不起的：超时多少次都照样想
 
 
-def test_looking_something_up_on_the_web_needs_no_flow_first():
+def test_looking_something_up_on_the_web_needs_no_workflow_first():
     from cyber_worker.engine.planner import check
 
     s = Situation(task="上网查一下长江多长")
@@ -149,7 +150,7 @@ def test_while_a_background_job_runs_the_model_only_waits_answers_or_stops_it():
 
 
 def test_play_game_rounds_follow_what_the_user_said():
-    """说了几局就玩几局：模型把「回放流程打开游戏」算成一局、只安排 2 局，也改回 3 局；已经玩完的局数要减掉。"""
+    """说了几局就玩几局：模型把「回放工作流打开游戏」算成一局、只安排 2 局，也改回 3 局；已经玩完的局数要减掉。"""
     from cyber_worker.engine.planner import Situation, check, rounds_wanted
     assert rounds_wanted("贪吃蛇连续玩3局") == 3 and rounds_wanted("来两盘贪吃蛇") == 2 and rounds_wanted("玩贪吃蛇") is None
     raw = {"think": "", "tool": "play_game", "args": {"rounds": 2}}
@@ -211,7 +212,7 @@ def test_app_do_checks_the_action_rules_ids_and_asks_before_deleting():
                       done=("问了用户「确认删除？」，用户回答：删除",))
     delete = {"action": "schedule.delete", "args": {"id": 3}}
     assert check({"tool": "app_do", "think": "x", "args": delete}, asked).tool == "app_do"
-    assert "#3 「看家庭群」" in describe(has) and "persona.stat" in describe(has)
+    assert "#3 「看家庭群」" in describe(has) and "persona.stat" in system_prompt(has)
     for rule in ({"at": "09:00", "days": "工作日"}, {"at": "09:00", "monthday": 1}, {"once": "2026-11-19 15:00"},
                  {"every_minutes": 60, "between": "09:00-18:00"}):
         ok = {"action": "schedule.add", "args": {"name": "x", "say": "看一下", **rule}}
@@ -271,6 +272,16 @@ def test_web_fetch_reads_only_addresses_that_came_from_a_search_or_the_user():
         check({"tool": "web_search", "args": {"query": "再搜一次"}}, many)
 
 
+def test_the_same_words_are_not_searched_twice():
+    done = ("搜索「纸巾 价格」「猫砂 价格」：10 条结果（只有摘要）\n[1] 某网", "搜索「咖啡 价格」 失败：连不上")
+    s = Situation(task="比比价", done=done)
+    got = check({"tool": "web_search", "args": {"query": "纸巾 价格", "queries": ["纸巾 价格", "纸巾 24 包 到手价"]}}, s)
+    assert got.args["queries"] == ["纸巾 24 包 到手价"]
+    with pytest.raises(Rejected, match="搜过"):
+        check({"tool": "web_search", "args": {"query": "猫砂 价格"}}, s)
+    assert check({"tool": "web_search", "args": {"query": "咖啡 价格"}}, s).args["query"] == "咖啡 价格"  # 没搜成的可以再搜
+
+
 def test_a_total_from_a_tool_result_is_not_held_back_for_scrolling():
     # 「一共看了多少小时」答案来自查视频（没在画面上翻内容）：不该要求「滚到头」
     s = Situation(task="讲短剧那个博主一共看了多少小时", done=("查 videos：- 某视频 总结：一共看了 640 小时",))
@@ -320,6 +331,19 @@ def test_finish_promising_more_later_is_underway():
     assert UNDERWAY.search("第1集的图在上面，第3、4集的图我马上补上 ⏳")
     assert UNDERWAY.search("剩下的稍后再发给你")
     assert not UNDERWAY.search("四集都找完了，图在一起了")
+
+
+def test_an_answer_that_ends_with_the_job_still_to_do_is_not_an_answer():
+    from cyber_worker.engine.planner.checks import about_to
+    task = "把打戏全部找出来，按先后剪成一条"
+    said = "找到 3 段打戏。现在按时间顺序剪成一条。"
+    s = Situation(task=task, done=("在后台找完了",))
+    with pytest.raises(Rejected):
+        check({"tool": "finish", "args": {"result": said}}, s)
+    shown = check({"tool": "show", "args": {"kind": "grid", "groups": [{"title": "一", "shots": [1]}], "answer": said}}, s)
+    assert "answer" not in shown.args and shown.args["to_do"] == "现在按时间顺序剪成一条"   # 卡片照给，回答先不收
+    for fine in ("剪好了，一共 1 分 40 秒。", "现在剪好了，放在卡片里。", "现在想剪的话，说一声。", "现在能看到画面。"):
+        assert not about_to(fine, task)
 
 
 def test_zoom_needs_something_on_screen():
@@ -481,3 +505,34 @@ def test_drag_look_restore_needs_only_the_puzzle_area():
     assert check({"tool": "drag_look", "args": {"look": "拼图", "restore": True}}, s).args == {"look": "拼图", "restore": True}
     with pytest.raises(Rejected, match="look"):
         check({"tool": "drag_look", "args": {"restore": True}}, s)
+
+
+def test_an_address_written_in_a_loaded_skill_can_be_listed():
+    """技能说明里写着的网址不是编的：加载了就能抓，没加载还是不认。"""
+    ask = {"tool": "web_list", "args": {"url": "https://example.com/popular/all"}}
+    known = Situation(task="看看热门", skills=("**热门**：https://example.com/popular/all 。",))
+    assert check(ask, known).args["url"] == "https://example.com/popular/all"
+    with pytest.raises(Rejected, match="web_list"):
+        check(ask, Situation(task="看看热门"))
+
+
+def test_the_exact_times_the_search_handed_over_can_be_copied_into_clip():
+    """程序给的精确起止（带小数，段里的镜头不在「几分几秒」里）也是有出处的，不算模型自己加减的。"""
+    note = "第 1 段 0:49–1:32：镜头 29。clip 照抄这份（精确到镜头）：[[49.31, 50.62], [71.9, 74.3]]"
+    args = {"path": "a", "what": "打戏", "clip": [[49.31, 50.62], [71.9, 74.3]]}
+    for s in (Situation(task="打戏剪成一条", allowed_tools=("video_edit",), done=(note,)),
+              Situation(task="打戏剪成一条", allowed_tools=("video_edit",), notices=(note,))):
+        assert check({"tool": "video_edit", "args": args}, s).args["clip"] == [[49.31, 50.62], [71.9, 74.3]]
+    with pytest.raises(Rejected, match="加减"):
+        check({"tool": "video_edit", "args": args | {"clip": [[60.0, 63.0]]}},
+              Situation(task="打戏剪成一条", allowed_tools=("video_edit",), done=(note,)))
+
+
+def test_a_choice_for_the_user_is_asked_with_options_not_in_the_closing_words():
+    did = ("敲 检查一下（agent 停下来了）",)
+    for result in ("三个修法……\n\n你选哪个？定了我让它动手改。", "都行，要第几个？"):
+        with pytest.raises(Rejected, match="ask_user"):
+            check({"tool": "finish", "think": "", "args": {"result": result}}, Situation(task="给几个修法让我选", done=did))
+    for result in ("按你选的第二个改好了。", "选哪个看用途：收款用第三个。"):
+        raw = {"tool": "finish", "think": "", "args": {"result": result}}
+        assert check(raw, Situation(task="改一下", done=did)).tool == "finish"

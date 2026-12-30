@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import re
+
 BLOCK_TYPES = ("section", "columns", "heading", "text", "list", "callout", "code", "quote", "kv", "images", "message",
                "table", "timeline", "stat", "bars", "link", "read", "page")
 CONTAINERS = ("section", "columns")
@@ -25,6 +27,25 @@ CODE_MAX = 4000
 SHORT_MAX = 80
 
 STR = {"type": "string"}
+
+# 消息下面那行小字，一栏只放一样：没读到就空着，不拿别的话顶上（时间栏里写「高赞」，赞数栏里写「很多」）
+_WHEN = re.compile(r"\d|刚|今|昨|前天|星期|周|早|午|晚|凌晨|月|年|now|today|yesterday|ago|just", re.I)
+_LIKED = re.compile(r"^(?:👍|点赞|获赞|赞)?\s*([\d.,]+\s*[万亿wkm]?\+?)\s*(?:个|次)?(?:👍|赞|点赞|likes?)?$", re.I)
+_LIKE_WORD = re.compile(r"👍|赞|like", re.I)
+
+
+def _tidy_meta(out: dict) -> None:
+    """时间栏只留时间，赞数、回复数只留数；赞数写进了时间栏就挪回去。"""
+    when = str(out.get("time") or "")
+    if when and _LIKE_WORD.search(when):
+        if (m := _LIKED.match(when)) and not out.get("likes"):
+            out["likes"] = m.group(1).strip()
+        del out["time"]
+    elif when and not _WHEN.search(when):
+        del out["time"]
+    for f in ("likes", "replies"):
+        if f in out and not re.search(r"\d", str(out[f])):
+            del out[f]
 IMAGE = {"type": "object", "description": "一张图：shot（视频镜头号，几个视频时加 video）/ capture（截图工具给的编号）/ "
                                           "file（本机图片文件的完整路径）三选一；可加 tag 角标、caption 一句说明、mark 圈出来",
          "properties": {"shot": {"type": "integer"}, "video": STR, "capture": STR, "file": STR, "tag": STR, "caption": STR,
@@ -279,6 +300,7 @@ def _block(b: object, depth: int, count: _Count, where: str) -> dict:
                      ("replies", 12)):
             if b.get(f) not in (None, "", 0):
                 out[f] = _s(str(b[f]), n)
+        _tidy_meta(out)
         if b.get("reply"):  # 楼中楼：挂在上一条楼主评论下面
             out["reply"] = True
         if str(b.get("avatar") or "").startswith(("https://", "http://")):

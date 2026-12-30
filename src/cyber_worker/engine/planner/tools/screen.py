@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import datetime
+import json
 import re
 import urllib.parse
 from dataclasses import replace
 
+from cyber_worker.engine.llm import call_args
+from cyber_worker.engine.planner import app_first
 from cyber_worker.engine.planner.checks import (
     ASKED,
     CHANGE,
     CN_DIGITS,
     DOING,
     ENTER,
+    KIND_NAMES,
     LINK,
     MAX_UNSURE_SENDS,
     PAY_WORD,
@@ -20,7 +25,6 @@ from cyber_worker.engine.planner.checks import (
     REPEAT_MAX,
     SECRET_NAME,
     SEND_WORD,
-    SPOT_NAME,
     SUBMIT,
     UNSURE,
     VAR,
@@ -34,8 +38,8 @@ from cyber_worker.engine.planner.checks import (
     squeeze,
     switch_key,
 )
-from cyber_worker.engine.planner.situation import Rejected, Situation
-from cyber_worker.engine.planner.tools import BATCH_TOOLS, STEP_TOOLS
+from cyber_worker.engine.planner.situation import BadShape, Rejected, Situation
+from cyber_worker.engine.planner.tools import BATCH_TOOLS, DEVICE_ACTIONS, GESTURE_KINDS, STEP_TOOLS, merged
 from cyber_worker.engine.planner.tools.web import check_link_copied
 
 
@@ -46,8 +50,110 @@ def _scroll_form(tool: str, args: dict, s: Situation) -> dict:
     return args
 
 
+def _within(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1000
+
+
+def _spot(v: object) -> bool:
+    """设备画面上的一点：[x, y]，0–1000。"""
+    return isinstance(v, list) and len(v) == 2 and all(map(_within, v))
+
+
+@form("swipe")
+def _swipe_form(tool: str, args: dict, s: Situation) -> dict:
+    if args.get("direction") not in ("up", "down", "left", "right"):
+        raise Rejected("swipe 的 direction 是手指往哪边走：up / down / left / right")
+
+    start = args.get("from")
+    if start is not None and not _spot(start):
+        raise Rejected("swipe 的 from 是起手的位置 [x, y]，两个 0 到 1000 的数，按设备画面算")
+    if args.get("distance") is not None and not (_within(args["distance"]) and args["distance"] > 0):
+        raise Rejected("swipe 的 distance 是划多远，大于 0、不超过 1000 的数")
+    return args
+
+
+@form("gesture")
+def _gesture_form(tool: str, args: dict, s: Situation) -> dict:
+    kind = args.get("kind")
+    if kind not in GESTURE_KINDS:
+        raise Rejected("gesture 的 kind 只能是 " + " / ".join(GESTURE_KINDS))
+    for key in ("at", "to_at"):
+        if args.get(key) is not None and not _spot(args[key]):
+            raise Rejected(f"gesture 的 {key} 是 [x, y]，两个 0 到 1000 的数，按设备画面算")
+
+    def number(key: str, low: float, high: float) -> bool:
+        v = args.get(key)
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high
+    if kind == "pinch" and not (number("scale", 0.1, 10) and args["scale"] != 1):
+        raise Rejected("pinch 要写 scale：放大写大于 1 的数（如 2），缩小写小于 1 的数（如 0.5）")
+    if kind == "rotate" and not (number("degrees", -360, 360) and args["degrees"]):
+        raise Rejected("rotate 要写 degrees：转多少度，正数顺时针，-360 到 360")
+    if kind == "multi_swipe" and not (args.get("direction") in ("up", "down", "left", "right") and number("fingers", 2, 4)):
+        raise Rejected("multi_swipe 要写 direction（手指往哪边走）和 fingers（2 到 4）；一根手指用 swipe")
+    placed = (args.get("target") or args.get("at")) and (args.get("to") or args.get("to_at"))
+    if kind in ("hold_drag", "hold_tap") and not placed:
+        raise Rejected(f"{kind} 要写从哪里（target 或 at）和到哪里（to 或 to_at）")
+    if args.get("times") is not None and not number("times", 1, 50):
+        raise Rejected("times 是点几下，1 到 50")
+    return args
+
+
+@form("adjust_picker")
+def _adjust_picker_form(tool: str, args: dict, s: Situation) -> dict:
+    if not str(args.get("value") or "").strip():
+        raise Rejected("adjust_picker 要写 value：滚轮要选到哪个值")
+    if not args.get("target") and not _spot(args.get("at")):
+        raise Rejected("adjust_picker 要写是哪个滚轮：target（现在选中的那一项的编号）或 at（[x, y]，0 到 1000）")
+    return {**args, "value": str(args["value"]).strip()}
+
+
+@form("device")
+def _device_form(tool: str, args: dict, s: Situation) -> dict:
+    if args.get("action") not in DEVICE_ACTIONS:
+        raise Rejected("device 的 action 只能是 " + " / ".join(DEVICE_ACTIONS))
+    if args["action"] == "open_app" and not str(args.get("app") or "").strip():
+        if name := _the_app(s):
+            return {**args, "app": name}
+        raise Rejected('open_app 还要写打开哪个应用，两个参数都要：{"action": "open_app", "app": "应用在设备上的名字"}')
+    if args.get("again") and not any(x.startswith(f"打开「{args.get('app')}」") for x in s.done):
+        raise Rejected("只能关掉重开这次你自己打开的应用；用户原来就开着的不能关，先不带 again 打开它")
+    return args
+
+
+_OPENS = re.compile(r"(?<!不)(?<!没)(?<!别)(?:打开|启动|进入|切到|切换到)(?:手机上的|手机里的|设备上的)?")
+
+
+def _the_app(s: Situation) -> str:
+    """没写打开哪个应用：想法里说了「打开某某」的就是它（先看这一步的，再看上一步的）；
+    没说的，用户的话里只提到设备上的一个应用，就是它。"""
+    installed = {a.strip() for line in s.devices for a in line.partition("：")[2].split("、")}
+    installed = {a for a in installed if len(a) >= 2}
+    for thought in reversed(s.thoughts[-2:]):
+        after = [x.lstrip("「“\"'《") for x in _OPENS.split("".join(thought.split()))[1:]]
+        opened = {max(hit, key=len) for x in after if (hit := [a for a in installed if x.startswith("".join(a.split()))])}
+        if len(opened) == 1:
+            return opened.pop()
+    said = "".join(s.task.split())
+    named = [a for a in installed if "".join(a.split()) in said]
+    named = [a for a in named if not any(a != b and a in b for b in named)]  # 「百度」「百度地图」都对上时是长的那个
+    return named[0] if len(named) == 1 else ""
+
+
 SWITCH_NOTE = ("不用切换程序的键：你在自己的屏幕上干活，按了没用。要用哪个程序就 open 它；"
                "用户开着的窗口、用户同意借的，用 open 带 borrow: true 借过来")
+
+
+@form("wait")
+def _wait_form(tool: str, args: dict, s: Situation) -> dict:
+    """等几秒（seconds），或者等到今天的几点（until）。"""
+    until = str(args.get("until") or "").strip().replace("：", ":")
+    if not until:
+        return {k: v for k, v in args.items() if k != "until"}
+    try:
+        at = datetime.time.fromisoformat(until.zfill(5))
+    except ValueError:
+        raise Rejected("wait 的 until 写今天的几点：HH:MM 或 HH:MM:SS，如 09:00") from None
+    return {"until": at.strftime("%H:%M:%S" if at.second else "%H:%M")}
 
 
 @form("hold_key")
@@ -61,15 +167,38 @@ def _hold_key_form(tool: str, args: dict, s: Situation) -> dict:
 def _play_game(tool: str, args: dict, s: Situation) -> dict:
     if wanted := next(filter(None, map(rounds_wanted, (*reversed(s.steers), s.task))), None):
         # 用户说了玩几局就玩几局，中途改了以最后说的为准（「改成只玩2局吧」）。
-        # 局数只算 play_game 真正玩完的（打开游戏、重开、回放流程都不算）
+        # 局数只算 play_game 真正玩完的（打开游戏、重开、回放工作流都不算）
         played = sum(int(n) for x in s.done for n in re.findall(r"[玩打]了 (\d+) 局", x))
         args = {**args, "rounds": max(1, wanted - played)}
     return on_screen(tool, args, s)
 
 
+NAMED_TARGET = {"click", "hover", "drag", "gesture", "adjust_picker"}
+
+
+def by_words(args: dict, screen) -> dict:
+    """目标写的是上面的字、又不是一字不差：只有一处对得上就用它；有好几处就列出来让模型挑编号。"""
+    exact = {r for r, _ in screen} | {t for _, t in screen}
+    for key in ("target", "to"):
+        want = str(args.get(key) or "")
+        flat = squeeze(want).casefold()
+        if not flat or want in exact:
+            continue
+        shown = [(r, t, squeeze(t).casefold()) for r, t in screen]
+        hits = [(r, t) for r, t, x in shown if x == flat] or [(r, t) for r, t, x in shown if flat in x]
+        if len(hits) == 1:
+            args = {**args, key: hits[0][0]}
+        elif hits:
+            raise Rejected(f"画面上写着「{want}」的有 {len(hits)} 处，写编号说是哪一个："
+                           + "；".join(f"{r} {t[:30]}" for r, t in hits[:6]))
+    return args
+
+
 @rule(*(STEP_TOOLS - {"play_game", "play_cards"}))  # play_game、play_cards 先改局数再走这里
 def on_screen(tool: str, args: dict, s: Situation) -> dict:
-    # 还没复用、也没新建流程就动手：不退回，主循环替它开始记（flow/agent/loop.auto_flow）
+    if tool in NAMED_TARGET:
+        args = by_words(args, s.screen)
+    # 还没复用、也没新建工作流就动手：不退回，主循环替它开始记（automation/agent/loop.auto_workflow）
     if tool == "stroke":
         check_stroke(args)
     args = check_link_copied(tool, args, s)
@@ -80,13 +209,18 @@ def on_screen(tool: str, args: dict, s: Situation) -> dict:
         raise Rejected(f"「{args.get('key')}」会退出程序或注销，不能用。做完了用 finish，程序由系统来关")
     if tool in ("press_key", "hold_key") and switch_key(str(args.get("key", ""))):
         raise Rejected(SWITCH_NOTE)
+    if tool == "open" and program_names(str(args.get("target", "")), "", s) & MOBILE:  # 手机 / 平板只有借这一种开法
+        args = {**args, "borrow": True}
+    if tool == "open" and args.get("new") and (args.get("borrow") or args.get("again")):
+        raise Rejected("new 是另开一份，borrow 是用用户那份，again 是关掉重开自己的：只能写一个")
     if tool == "open" and args.get("again") and args.get("borrow"):
         raise Rejected("借来的窗口是用户的程序，不能关掉重开：要重开就问用户")
-    if tool == "open" and not args.get("again"):  # 关掉重开是换了做法，不算原样再开
+    if tool == "open" and not (args.get("again") or args.get("borrow") or args.get("new")):  # 换了做法，不算原样再开
         check_open_failed_before(str(args.get("target", "")), s)
     if tool == "open" and args.get("borrow"):
         check_borrow_allowed(str(args.get("target", "")), s, str(args.get("window") or ""))
-    if tool == "open" and not_a_program(str(args.get("target", "")).strip(), s.task):
+    if tool == "open" and str(args.get("target", "")).strip() not in s.programs \
+            and not_a_program(str(args.get("target", "")).strip(), s.task):
         raise Rejected("open 只写程序名（比如「计算器」）或网址，不写要做的事。先打开程序，再一步步操作")
     if tool == "find" and not s.screen_note:
         raise Rejected("当前画面已经列全了，不用 find：要的东西在上面就直接点，不在就滚动或用 ask_user")
@@ -119,7 +253,7 @@ def _check_typed(args: dict, s: Situation) -> None:
                        + (f"（{codes}）" if given else "；要账号密码就 ask_user 带 secrets"))
     unknown = [v for v in VAR.findall(text) if v not in s.variables and not SECRET_NAME.fullmatch("{" + v + "}")]
     if unknown:
-        raise Rejected(f"流程里没有这些变量：{'、'.join(unknown)}")
+        raise Rejected(f"工作流里没有这些变量：{'、'.join(unknown)}")
     used = [v for v in VAR.findall(text) if v in s.variables]
     changed = [t for t in s.steers if CHANGE.search(t)]
     if used and changed and not isinstance(args.get("inputs"), dict):
@@ -131,17 +265,48 @@ def _check_typed(args: dict, s: Situation) -> None:
         raise Rejected(f"这段内容是变量，写成 {{{leaked[0]}}}，不要写死")
 
 
+STEPS_HOW = ('steps 的 list 是空的，要把每一步都写出来，照这个样子（编号换成当前画面上的）：'
+             '{"tool": "steps", "args": {"list": [{"tool": "type", "args": {"target": "e3", "text": "1234"}}, '
+             '{"tool": "click", "args": {"target": "e4"}}]}}')
+
+
+def _listed(args: dict) -> dict:
+    """steps 的几种写偏的写法都认：整串写成了 JSON 字符串、名字写成 steps / actions、一步的参数没放进 args。"""
+    steps = next((args[k] for k in ("list", "steps", "actions") if args.get(k)), None)
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            steps = None
+    if isinstance(steps, list):
+        steps = [{"tool": x["tool"], "args": call_args(x)} if isinstance(x, dict) and "args" not in x and "tool" in x else x
+                 for x in steps]
+    return {**{k: v for k, v in args.items() if k not in ("steps", "actions")}, "list": steps}
+
+
+def _unmerged(one: object) -> object:
+    """连着做的一步：合并过的工具换成真正的那个动作。"""
+    if not isinstance(one, dict):
+        return one
+    given = one.get("args")
+    tool, args = merged.split(one.get("tool"), given if isinstance(given, dict) else {})
+    return {**one, "tool": tool, "args": args}
+
+
 @rule("steps")
 def _steps(tool: str, args: dict, s: Situation) -> dict:
+    args = _listed(args)
     if args.get("repeat") is not None:
         args = {**args, "list": expand_repeat(args.get("list"), args.pop("repeat"))}
     steps = args.get("list")
     if not isinstance(steps, list) or not steps:
-        raise Rejected("steps 要有 list：一步一个 {tool, args}")
+        raise BadShape(STEPS_HOW)
     typed: list[tuple[str, str]] = []  # 这一串前面输入的字：轮到后面的步骤时已经在画面上了
+    steps = [_unmerged(one) for one in steps]
+    args = {**args, "list": steps}
     for one in steps:
         if not isinstance(one, dict) or one.get("tool") not in BATCH_TOOLS:
-            raise Rejected(f"steps 里只能放 {'、'.join(sorted(BATCH_TOOLS))}")
+            raise Rejected(f"steps 里只能放 {'、'.join(sorted({*BATCH_TOOLS, *merged.IN_STEPS} - merged.HIDDEN))}")
         # 每一步也过一遍硬规矩（比如不替用户付钱、开错聊天不发）
         one_args = one.get("args") or {}
         check({**one, "args": one_args}, replace(s, screen=(*s.screen, *typed)))
@@ -169,6 +334,9 @@ def check_not_again(tool: str, args: dict, s: Situation) -> None:
         return
     pressed, typed = [], ""
     for line in s.done:
+        if line.startswith("等到了 "):  # 等到了开始的时间：之前按的是还没开始的时候，现在再按才算数
+            pressed, typed = [], ""
+            continue
         if line.startswith("输入 ") and "失败" not in line:
             typed = line[3:].removesuffix(UNSURE)
             continue
@@ -212,7 +380,7 @@ def check_which_one(tool: str, args: dict, s: Situation) -> None:
     if not m:
         return
     name, which = m[1].strip(), m[2].strip()
-    if name == SPOT_NAME:  # 截图上找到的没字的东西，括号里是方位不是身份：分辨它靠放大看，不靠问
+    if name in KIND_NAMES:
         return
     others = [t for _, t in s.screen if t.strip() != label.strip()
               and (o := QUALIFIED.match(t.strip())) and o[1].strip() == name and o[2].strip() != which]
@@ -301,9 +469,21 @@ def same_target(a: str, b: str) -> bool:
     return (pa.netloc, pa.path.rstrip("/")) == (pb.netloc, pb.path.rstrip("/"))
 
 
+# 要打开的程序用户自己正开着：程序这样告诉模型，同一句也用来认出它试过了
+IN_USE = ("没有另开「{target}」：用户自己正开着它。不用他窗口里的内容、账号的（终端、计算器），直接 open 加 new: true "
+          "另开一份，不用问。要用他那份的：用户说过要你用他开着的就直接 open 加 borrow: true；没说过就 ask_user "
+          "问能不能借过来用（选项：借给你用 / 不用了），他同意了下一步就是 open 加 borrow: true。要翻记录、要点东西都得借，"
+          "glance 只看得到现在这一屏")
+IN_USE_LINE = re.compile(r"没有另开「(.+?)」：")
+
+
 def check_open_failed_before(target: str, s: Situation) -> None:
     """打开过同一个东西、失败了：原样再开一遍还是一样，不让白等。"""
     for line in s.done:
+        used = IN_USE_LINE.match(line)
+        if used and same_target(used.group(1), target):
+            raise Rejected(f"「{target}」用户自己正开着：不用他窗口里的内容就 open 加 new: true 另开一份；"
+                           "要用他那份就先 ask_user 问能不能借，他同意了用 open 加 borrow: true")
         name, sep, why = line.partition(" 失败：")
         if sep and name.startswith("打开 ") and same_target(name[3:], target):
             raise Rejected(f"「{target}」刚才打开失败了（{why}），再开一遍还是一样。换个明显不同的办法，"
@@ -311,9 +491,10 @@ def check_open_failed_before(target: str, s: Situation) -> None:
 
 
 # 同一个程序常见的几种叫法（中文名、英文名、进程名）
+MOBILE = frozenset({"移动设备", "平板", "手机"})  # 投屏过来的设备：「平板（vivo Pad3 Pro）」
 SAME_PROGRAM = (frozenset({"微信", "wechat", "weixin"}), frozenset({"企业微信", "wecom", "wxwork"}),
                 frozenset({"钉钉", "dingtalk"}), frozenset({"飞书", "lark", "feishu"}), frozenset({"小程序", "weapp"}),
-                frozenset({"移动设备", "平板", "手机"}))  # 投屏过来的设备：「平板（vivo Pad3 Pro）」
+                MOBILE)
 SHARED_RUN = 3  # 用户的话和程序名 / 窗口标题连着有这么多个汉字一样，就算说的是它
 _HOSTED = re.compile(r"(.+?)（窗口在(.+?)里）")
 
@@ -341,7 +522,7 @@ def check_borrow_allowed(target: str, s: Situation, window: str = "") -> None:
     """借用户开着的窗口动到的是用户自己的东西：用户的话里提到了这个程序，或者这件事里问过用户，才借。"""
     said = " ".join((s.task, *s.steers)).casefold()
     if any(n in said or shares_run(n, said) for n in program_names(target, window, s)) \
-            or any(ASKED.match(x) for x in s.done):
+            or any(ASKED.match(x) for x in s.done) or app_first.on_device(target, s):
         return
     raise Rejected("借用户开着的窗口要用户自己说过；没说就 ask_user 问（用他开着的那个，还是不用）")
 

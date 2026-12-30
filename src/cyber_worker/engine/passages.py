@@ -9,6 +9,7 @@ from collections import Counter
 CHUNK = 400    # 一段大约多少字（按行拼，不从一句中间切）
 BUDGET = 3000  # 默认最多交回多少字
 K1, B = 1.5, 0.75  # BM25 的两个常数（业界默认值）
+CELLS = " | "   # 表格的一行：格子之间这样隔开
 GAP = "\n……\n"  # 挑出的段落之间：表示中间省掉了
 
 
@@ -22,7 +23,7 @@ def units(text: str) -> list[str]:
 
 
 def chunks(text: str, size: int = CHUNK) -> list[str]:
-    """按行拼成大约 size 字一段；一行本身太长就按句号切开。"""
+    """按行拼成大约 size 字一段；一行本身太长就按句号切开。从表格中间断开的，下一段开头带上表头。"""
     lines: list[str] = []
     for line in text.splitlines():
         line = line.strip()
@@ -33,11 +34,13 @@ def chunks(text: str, size: int = CHUNK) -> list[str]:
             line = line[cut:].strip()
         if line:
             lines.append(line)
-    out, cur = [], ""
+    out, cur, head = [], "", ""
     for line in lines:
+        table = CELLS in line
         if cur and len(cur) + len(line) > size:
             out.append(cur)
-            cur = ""
+            cur = head if table and len(head) < size // 2 else ""
+        head = (head or line) if table else ""
         cur = f"{cur}\n{line}" if cur else line
     if cur:
         out.append(cur)

@@ -1,5 +1,8 @@
 """各组工具的规矩登记表（engine/planner/tools/<组>.py）：名字都对得上真工具，在画面上动手的工具都有规矩。"""
 
+import pytest
+
+from cyber_worker.engine import planner
 from cyber_worker.engine.planner import STEP_TOOLS, TOOLS
 from cyber_worker.engine.planner.checks import FORM, RULES
 
@@ -42,6 +45,17 @@ def test_borrowing_the_users_window_needs_the_user_to_have_said_so():
     asked = Situation(task="玩小恐龙", done=("问了用户「小恐龙只有你的浏览器能开，怎么办？」，用户回答：我开好了你借过去",))
     assert check(raw, asked).tool == "open"
     assert check({**raw, "args": {"target": "计算器"}}, Situation(task="算一下")).tool == "open"  # 不借的照旧
+
+
+def test_opening_the_phone_always_means_borrowing_it():
+    import pytest
+
+    from cyber_worker.engine.planner import Rejected, Situation, check
+
+    raw = {"tool": "open", "args": {"target": "手机（Pixel 6）"}, "think": "打开手机"}
+    assert check(raw, Situation(task="看看手机上的 Soul")).args["borrow"] is True
+    with pytest.raises(Rejected):
+        check(raw, Situation(task="算一下 1+1"))
 
 
 def test_borrowing_matches_how_the_user_named_the_program():
@@ -89,3 +103,33 @@ def test_time_words_in_what_the_user_dictates_are_not_a_reading_span():
     assert not_read_through({"result": "发好了"}, post) == ""
     read = Situation(task="看看今天的朋友圈", screen=screen, done=())
     assert "今天" in not_read_through({"result": "看了"}, read)
+
+
+def test_after_being_told_a_program_is_in_use_only_borrowing_it_goes_through():
+    import pytest
+
+    from cyber_worker.engine.planner import Rejected, Situation, check
+    from cyber_worker.engine.planner.tools.screen import IN_USE
+    s = Situation(task="看看贪吃蛇", done=(IN_USE.format(target="贪吃蛇"), "问了用户「借给我用？」，用户回答：借给你用"))
+    with pytest.raises(Rejected, match="正开着"):
+        check({"tool": "open", "args": {"target": "贪吃蛇"}, "think": "开"}, s)
+    raw = {"tool": "open", "args": {"target": "贪吃蛇", "borrow": True}, "think": "借"}
+    assert check(raw, s).args["borrow"] is True
+
+
+def test_an_answer_that_stops_at_its_own_promise_is_sent_back():
+    """结尾说下面要讲、后面却没有：交差的退回写全；给卡片的卡片照给，回答不收。"""
+    s = planner.Situation(task="这几张哪张好，再教我一招怎么拍", screen=(), done=("看了图「a.jpg」：第二张光线好",))
+    with pytest.raises(planner.Rejected, match="写全"):
+        planner.check({"tool": "finish", "args": {"result": "第二张最好。下面说细节和拍摄建议。"}}, s)
+    planner.check({"tool": "finish", "args": {"result": "第二张最好。下面说拍法：手机举高一点，脸朝窗。"}}, s)
+    card = {"kind": "table", "cells": [["张", "好在哪"], ["2", "光线"]], "answer": "第二张最好，下面再细说"}
+    assert "answer" not in planner.check({"tool": "show", "args": card}, s).args
+
+
+def test_no_tool_argument_shares_a_name_with_the_card_fields():
+    """每次调用都能带的那几样（目标、小清单、想法……）程序会先收走：工具的参数和它们重名就永远收不到。"""
+    from cyber_worker.engine.planner.conversation import DECISION_KEYS
+    from cyber_worker.engine.planner.tools import PARAMS
+    clash = {(tool, k) for tool, (args, _need) in PARAMS.items() for k in args if k in DECISION_KEYS}
+    assert not clash

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from cyber_worker.engine.ports.llm import LLM, LLMError, LLMTooLong, LLMUnavailable, Message
 
-RESULT_MAX = 8000  # 一条结果超过这么多字就存起来，只给开头和结尾
+RESULT_MAX = 16000  # 一条结果超过这么多字就存起来，只给开头和结尾；多读几千字比多问一次模型快得多
 HEAD, TAIL = 2400, 800  # 存起来的那条给模型看开头、结尾各多少字
 PAGE = 6000  # read_result 一次给多少字
 

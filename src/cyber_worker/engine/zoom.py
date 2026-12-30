@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, LLMError, LLMTooLong, LLMUnavailable, Message
 
@@ -27,10 +29,10 @@ def locate(llm: LLM, png: bytes, ask: str) -> tuple[float, float, float, float] 
                        temperature=0.1, think=False, max_seconds=WAIT)
     except (LLMTooLong, LLMUnavailable):
         return None
-    return _box(raw.get("box") if isinstance(raw, dict) else None)
+    return box_of(raw.get("box") if isinstance(raw, dict) else None)
 
 
-def _box(box) -> tuple[float, float, float, float] | None:
+def box_of(box) -> tuple[float, float, float, float] | None:
     """模型回的 [左, 上, 右, 下]（0–1000）→ 0–1 的比例；不像个框就是 None。"""
     if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box)):
         return None
@@ -197,6 +199,45 @@ def same_cell(llm: LLM, before: bytes, after: bytes) -> bool | None:
     return True if answer == "选上" else False if answer == "换了" else None
 
 
+IS_IT = ("这是屏幕上裁下来的一小块，红框里是准备点的东西。先认清红框里到底是什么（图标就说形状，有字就照写），"
+         "再判断它是不是要找的「{what}」。要找的里说的位置（左边、第几个）不用管，只看东西对不对。"
+         "形状相近但意思不同的图标（爱心和气泡、星星和爱心）算不是。"
+         "只回 JSON：{{\"shown\": \"红框里是什么，15 个字以内\", \"same\": true 或 false}}；看不清、拿不准 same 写 null。")
+
+
+def is_it(llm: LLM, png: bytes, what: str) -> tuple[bool | None, str]:
+    """点之前核对选中的那一处：(是不是要找的, 看到的是什么)；拿不准、问不到是 None。"""
+    try:
+        raw = ask_json(llm, [Message("user", IS_IT.format(what=what), images=(png,))], temperature=0.1, think=False,
+                       max_seconds=WAIT)
+    except (LLMTooLong, LLMUnavailable):
+        return None, ""
+    if not isinstance(raw, dict):
+        return None, ""
+    same = raw.get("same")
+    return (same if isinstance(same, bool) else None), str(raw.get("shown") or "").strip()[:30]
+
+
+SAME_FILES = ("前 {n} 张图是要交出去的文件，按顺序是：{kinds}（视频给的是开头的画面）。最后一张是现在的屏幕，"
+              "上面有准备交出去的附件：缩略图、预览或整张打开的图。核对屏幕上的附件是不是这几个文件。"
+              "缩略图会裁掉边、变小，画面内容对得上就算是；封面和开头不是同一刻，但场景一样也算是。"
+              "内容明显是另一样东西，或者要的是视频、放的却是一张图片，算不是。"
+              "屏幕上看不到附件、还在加载、拿不准，same 写 null。"
+              "只回 JSON：{{\"shown\": \"屏幕上的附件是什么，20 个字以内\", \"same\": true、false 或 null}}")
+
+
+def same_files(llm: LLM, files: Sequence[tuple[str, bytes]], screen: bytes) -> tuple[bool | None, str]:
+    """交出去之前核对：（屏幕上的附件是不是这几个文件, 屏幕上的是什么）；拿不准、问不到是 None。"""
+    ask = SAME_FILES.format(n=len(files), kinds="、".join(kind for kind, _ in files))
+    try:
+        raw = ask_json(llm, [Message("user", ask, images=(*(pic for _, pic in files), screen))], temperature=0.1,
+                       think=False, max_seconds=WAIT)
+    except (LLMError, LLMTooLong, LLMUnavailable):
+        return None, ""
+    same = raw.get("same") if isinstance(raw, dict) else None
+    return (same if isinstance(same, bool) else None), str((raw or {}).get("shown") or "").strip()[:40]
+
+
 def look(llm: LLM, png: bytes, ask: str) -> str:
     """回答放大后的这一块里「ask」问的；问不到给空。"""
     try:
@@ -228,8 +269,8 @@ def look_whole(llm: LLM, png: bytes, ask: str) -> tuple[str, tuple[float, float,
         return "", None
     answer = " ".join(str(raw.get("answer") or "").split())[:WHOLE_MAX]
     if answer:
-        return answer, _box(raw.get("area"))
-    return "", _box(raw.get("zoom"))
+        return answer, box_of(raw.get("area"))
+    return "", box_of(raw.get("zoom"))
 
 
 PICK_FRAME = ("图上是同一块画面在 {n} 个不同状态下的样子（拖滑块时一路截下来的），每格左上角有编号 1–{n}。"
@@ -295,14 +336,20 @@ def rank_marked(llm: LLM, png: bytes, what: str, want: str, n: int) -> dict[int,
 PICTURE = ("这是用户发来的一张图（截图、照片、表情包、文件的照片都有可能）。回答：{ask}\n"
            "只说图里真有的：上面写着的字照原样写，是什么东西就说是什么；看不清、图里没有的就直说，不要猜。")
 PICTURE_ASK = "先一句话说这是什么图，再把上面要紧的内容（字、数字、人、东西）说清楚"
-PICTURE_MAX = 1500
+PICTURES = ("这是用户一起发来的 {n} 张图，按顺序是第 1 张到第 {n} 张。回答：{ask}\n"
+            "说到哪张写「第几张」。只说图里真有的；看不清、图里没有的就直说，不要猜。")
+PICTURE_MAX, MORE_MAX = 1500, 200  # 回答最长多少字；多一张图多给多少
+MORE_WAIT = 10                     # 秒：多一张图多等多久
 
 
-def see(llm: LLM, data: bytes, ask: str = "") -> str:
-    """用户发来的一张图：照问的回答（没问就说清是什么图、上面有什么）；看不了给空。"""
+def see(llm: LLM, data: bytes | Sequence[bytes], ask: str = "") -> str:
+    """用户发来的一张或几张图：照问的回答（没问就说清是什么图、上面有什么）；看不了给空。几张在同一次里看，能互相比。"""
+    images = (data,) if isinstance(data, bytes) else tuple(data)
+    n = len(images)
     try:
-        text = llm.chat([Message("user", PICTURE.format(ask=ask.strip() or PICTURE_ASK), images=(data,))],
-                        temperature=0.1, think=False, max_seconds=WAIT * 2)
+        words = (PICTURES if n > 1 else PICTURE).format(n=n, ask=ask.strip() or PICTURE_ASK)
+        text = llm.chat([Message("user", words, images=images)],
+                        temperature=0.1, think=False, max_seconds=WAIT * 2 + MORE_WAIT * (n - 1))
     except (LLMError, LLMTooLong, LLMUnavailable):
         return ""
-    return str(text or "").strip()[:PICTURE_MAX]
+    return str(text or "").strip()[:PICTURE_MAX + MORE_MAX * (n - 1)]

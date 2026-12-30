@@ -1,6 +1,6 @@
 """模糊找名字（fuzzy name matching）：用户说的和名单上的对不上时，按包含、读音、字形、首字母找最像的几个。
 
-拿用户的说法和一份真实存在的名单（本地视频、程序、流程、定时任务……）比，只给名单上真有的，不硬凑：
+拿用户的说法和一份真实存在的名单（本地视频、程序、工作流、定时任务……）比，只给名单上真有的，不硬凑：
 - 包含：「肖申克」→「肖申克的救赎」
 - 读音一样：「萧申克」→「肖申克的救赎」、「牧神記」→「牧神记」（拼音一样，繁简体也一样）
 - 读音接近：前后鼻音、平翘舌这类差一点的（「牧神级」→「牧神记」）
@@ -18,6 +18,8 @@ from functools import lru_cache
 
 from pypinyin import Style, lazy_pinyin
 from rapidfuzz import fuzz
+
+from cyber_worker.engine.shown import to_model
 
 THRESHOLD = 80  # 低于这个分不算像
 SOUND_NEAR = 88  # 拼音相似度到这个才算读音接近（拼音字母少，太低就什么都像）
@@ -129,4 +131,4 @@ def hint(query: str, matches: list[Match]) -> str:
     one = sure(matches)
     tail = (f"多半就是「{one.name}」：用它，告诉用户你当成了它" if one
             else "拿不准是哪个就 ask_user 把这几个列成选项")
-    return f"接近「{query}」的有：{parts}。{tail}"
+    return f"接近「{query}」的有：{parts}{to_model(tail)}"

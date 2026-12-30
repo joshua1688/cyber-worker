@@ -208,7 +208,7 @@ def _list(lines: list[str], i: int, depth: int) -> tuple[ListBlock, int]:
             i += 1
             continue
         if items and (_indent(line) > base or not (_HEADING.match(line) or _QUOTE.match(line) or _FENCE.match(line))):
-            items[-1].text += " " + line.strip()  # 懒续行（lazy continuation）
+            items[-1].text = f"{items[-1].text}\n{line.strip()}".strip()  # 续行：照原来另起一行（和页面 markdown.js 一样）
             i += 1
             continue
         break

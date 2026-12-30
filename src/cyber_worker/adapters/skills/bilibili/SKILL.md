@@ -19,4 +19,5 @@ metadata:
 
 ## 功能
 - **评论**：有作者、正文、点赞数、日期，可以按热度或时间排序。楼中楼写着「共 N 条回复」，要点开才看得到。读到的只是排在前面的一批，不是全部。
+- **热门**：综合热门 https://www.bilibili.com/v/popular/all ，排行榜 https://www.bilibili.com/v/popular/rank/all 。
 - **搜索**：结果有视频、用户等分类，部分内容要登录才看得全。
