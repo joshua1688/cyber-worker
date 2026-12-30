@@ -1,4 +1,4 @@
-> 这是完整的产品设计说明，功能细节都在这里；只想快速了解，看 [README](../README.zh-CN.md)。
+> 这是完整的产品设计说明，功能细节都在这里；只想快速了解，看 [README](../README.md)。
 
 <div align="center">
 
@@ -10,7 +10,7 @@
 
 在微信、抖音、B站、微博、X、Instagram 等平台，按你的语言、节奏和习惯刷动态、点赞、评论、发帖——以此实现赛博永生。
 
-[English](../README.md) · **简体中文**
+[English](../README.en.md) · **简体中文**
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](../LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
@@ -381,8 +381,8 @@ cyber-worker/
 ├── config.example.toml             # 运行配置模板（平台、频率上限、关系名单、自动发出、急停、空跑、LLM）
 ├── persona.example.md              # 人格配置模板（兴趣、语气、作息、边界）
 ├── pyproject.toml                  # 依赖管理（uv），声明 cyber-worker 命令入口
-├── README.md                       # 英文说明
-├── README.zh-CN.md                 # 中文说明
+├── README.md                       # 中文说明
+├── README.en.md                    # 英文说明
 ├── LICENSE                         # MIT
 │
 ├── src/cyber_worker/
