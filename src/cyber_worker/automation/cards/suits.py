@@ -13,7 +13,7 @@ import hashlib
 import cv2
 import numpy as np
 
-from cyber_worker.flow.vision.cards.glyphs import GLYPH, SUITS, SuitBook
+from cyber_worker.automation.vision.cards.glyphs import GLYPH, SUITS, SuitBook
 
 KIND = "花色"  # ThingBook 的细类型，归在「没用的」
 

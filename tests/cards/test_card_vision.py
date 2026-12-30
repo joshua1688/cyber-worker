@@ -1,8 +1,8 @@
 import cv2
 import numpy as np
 
-from cyber_worker.flow.vision.cards import glyphs
-from cyber_worker.flow.vision.cards.table import SeenCard, rows
+from cyber_worker.automation.vision.cards import glyphs
+from cyber_worker.automation.vision.cards.table import SeenCard, rows
 
 
 def _club():

@@ -3,9 +3,9 @@ import pytest
 from test_card_vision import _club
 from test_things import MemStore
 
+from cyber_worker.automation.cards.suits import suit_book
+from cyber_worker.automation.vision.cards import glyphs
 from cyber_worker.engine.things import ThingBook
-from cyber_worker.flow.cards.suits import suit_book
-from cyber_worker.flow.vision.cards import glyphs
 
 P = "练习斗地主"
 

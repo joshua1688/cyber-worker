@@ -154,9 +154,9 @@ class GameWindow:
 
     def focus_content(self) -> bool:
         """网页游戏的点击获取焦点（click-to-focus）：按键进的是窗口里有键盘焦点的地方，焦点停在地址栏、工具栏时，
-        空格打进了地址栏，游戏收不到。在网页内容上后台点一下：只发给这个程序（flow/io/mac_post.Gesture），
+        空格打进了地址栏，游戏收不到。在网页内容上后台点一下：只发给这个程序（automation/io/mac_post.Gesture），
         不动你的鼠标，也不把程序换到你的前台。"""
-        from cyber_worker.flow.io.mac_post import Gesture
+        from cyber_worker.automation.io.mac_post import Gesture
         info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, self.wid)
         if not info:
             return False
@@ -307,7 +307,13 @@ def post(url, body, timeout=120):
         headers["Authorization"] = f"Bearer {LLM_KEY}"
     req = urllib.request.Request(url, json.dumps(body).encode(), headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
+        got = json.loads(r.read())
+    from cyber_worker.infra.llm import token_usage
+    token_usage.write_to_parents()
+    used = got.get("usage") or {}
+    token_usage.record(LLM_PROVIDER, MODEL, {"prompt": used.get("prompt_tokens"), "out": used.get("completion_tokens"),
+                                             "cached": (used.get("prompt_tokens_details") or {}).get("cached_tokens")})
+    return got
 
 
 def observe(rgb, timeout=120, extra=""):
@@ -491,7 +497,7 @@ def shared():
     if not _SHARED:
         name = os.environ.get("CW_FRAMES")
         if name:
-            from cyber_worker.flow.frame_share import FrameReader
+            from cyber_worker.automation.frame_share import FrameReader
             _SHARED.append(FrameReader(name))
         else:
             _SHARED.append(None)

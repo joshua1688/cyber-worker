@@ -1,7 +1,7 @@
 """牌桌上看到的东西（两种来源同一个格式）：
 
 TextTable   程序把牌写成控件文字（「♠8」「♥Q（选中）」、「右家出了：Q Q」、「右家还剩 7 张」）：读控件。
-VisionTable 牌画在画面上：截图认牌（flow/vision/cards）。
+VisionTable 牌画在画面上：截图认牌（automation/vision/cards）。
 
 座位按出牌顺序：0 = 我，1 = 下家（右边），2 = 上家（左边）。
 """
@@ -129,14 +129,14 @@ class VisionTable:
     log = False
 
     def __init__(self, driver, ocr, suits=None):
-        from cyber_worker.flow.vision.cards import SuitBook
+        from cyber_worker.automation.vision.cards import SuitBook
         self.driver, self.ocr = driver, ocr
         self.suits = suits or SuitBook()
         self.expect: int | None = None
         self.origin = (0.0, 0.0)  # 上次看时窗口左上角在屏幕上的位置（点）
 
     def read(self) -> Seen:
-        from cyber_worker.flow.vision.cards import read_table
+        from cyber_worker.automation.vision.cards import read_table
         geo = self.driver.geometry()
         self.origin = (float(geo.x), float(geo.y))
         img = self.driver.capture()

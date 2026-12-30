@@ -13,22 +13,22 @@ import time
 import traceback
 from contextlib import suppress
 
-from cyber_worker.flow.agent.base import (
+from cyber_worker.automation.agent.base import (
     Driver,
     LiveCancelled,
 )
-from cyber_worker.flow.agent.jobs import (
+from cyber_worker.automation.agent.jobs import (
     GAME_EVENT,
 )
-from cyber_worker.flow.agent.registry import Turn, tool
-from cyber_worker.flow.agent.state import (
+from cyber_worker.automation.agent.registry import Turn, tool
+from cyber_worker.automation.agent.state import (
     Job,
     Run,
 )
-from cyber_worker.flow.agent.tools.read import (
+from cyber_worker.automation.agent.tools.read import (
     card_progress,
 )
-from cyber_worker.flow.workers import short_of
+from cyber_worker.automation.workers import short_of
 
 GAME_ROUNDS, GAME_ROUNDS_MAX = 3, 10  # play_game 默认玩几局、最多几局
 
@@ -148,7 +148,7 @@ class GameTools:
                 if job.stop.is_set():  # job_kill
                     break
                 if not tapped and (capture is not None or self.audio.active):  # 有录像或推流在听才抓游戏声音
-                    tapped, sound = True, self._game_audio(pid, heard)
+                    tapped, sound = True, self._process_sound({int(pid)}, heard) or self._game_audio(pid, heard)
                     if sound is not None:
                         self._w.own_sound.add(int(pid))   # 游戏自己在收：总的那条不重复收
                 if sharing and time.monotonic() - moved_at > 1:  # 窗口挪了：分出去的那一块跟着挪
@@ -243,7 +243,7 @@ class GameTools:
         if not pid or sys.platform != "darwin":
             return None
         try:
-            from cyber_worker.flow.io.mac_audio import AppAudioTap
+            from cyber_worker.automation.io.mac_audio import AppAudioTap
             tap = AppAudioTap(int(pid), on_audio)
             if tap.start():
                 return tap

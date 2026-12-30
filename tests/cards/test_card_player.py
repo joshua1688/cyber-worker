@@ -3,11 +3,11 @@
 import random
 from dataclasses import replace
 
+from cyber_worker.automation.cards.player import CardPlayer, new_entries, summary
+from cyber_worker.automation.cards.seen import TextTable
 from cyber_worker.engine.cards import policy
 from cyber_worker.engine.cards.deck import SUITS, minus, name
 from cyber_worker.engine.cards.rules import BUILT_IN, beats, classify
-from cyber_worker.flow.cards.player import CardPlayer, new_entries, summary
-from cyber_worker.flow.cards.seen import TextTable
 
 DDZ = BUILT_IN["斗地主"]
 SEAT = {1: "右家", 2: "左家"}
@@ -170,7 +170,7 @@ def test_a_result_screen_left_from_last_time_is_not_counted_as_a_round():
     """一上来就是上一局的结算：不算这次打的。有「再来一局」就开新一局真打，没有就照实说开不了。"""
     import pytest
 
-    from cyber_worker.flow.cards.player import STALE_END
+    from cyber_worker.automation.cards.player import STALE_END
 
     class Again(FakeTable):
         def elements(self):

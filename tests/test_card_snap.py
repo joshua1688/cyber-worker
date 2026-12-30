@@ -1,5 +1,5 @@
+from cyber_worker.automation.agent.notice_cards import body_of, needs_snap
 from cyber_worker.engine.ports.notify import Notice
-from cyber_worker.flow.agent.notice_cards import body_of, needs_snap
 from cyber_worker.infra.notify.render import TELEGRAM, sequence
 
 STATS = {"kind": "show", "view": "blocks", "heading": "这周下载", "pics": [], "blocks": [
@@ -43,7 +43,7 @@ def test_settings_post_pick_and_moments_cards_are_snapped():
 
 
 def test_settings_card_gets_an_undo_button_until_undone():
-    from cyber_worker.flow.agent.notice_cards import buttons_of
+    from cyber_worker.automation.agent.notice_cards import buttons_of
     card = {"kind": "settings", "id": "c7", "undo": True, "rows": []}
     assert buttons_of([card]) == [{"label": "撤销", "reply": "撤销 #c7"}]
     assert buttons_of([{**card, "undone": True}]) == [] and buttons_of([{**card, "undo": False}]) == []

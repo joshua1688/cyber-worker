@@ -17,7 +17,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from cyber_worker.flow.vision.ocr import Ocr
+from cyber_worker.automation.vision.ocr import Ocr
 
 from . import entity_model, env, grid_sim, llm_label, renderer
 from .behavior import HierarchicalAgent

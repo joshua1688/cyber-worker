@@ -1,6 +1,6 @@
 """游戏智能体的子进程入口：python -m cyber_worker.game.play 程序名 局数
 
-工作室（flow/live.py 的 play_game）启动它、读它的输出、「停下」时结束整个进程组。
+工作室（automation/live.py 的 play_game）启动它、读它的输出、「停下」时结束整个进程组。
 输出一行一条：以 EVENT 开头的是给工作室的 JSON（{"round": n, "score": s} / {"say": 大白话} / {"tell": 文字} / {"end": {...}}），
 其余是智能体边玩边说的调试日志，只进日志文件和出错说明；页面上只显示 say（plain.plain 翻过的）。
 """

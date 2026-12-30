@@ -1,6 +1,6 @@
 """自己摸键（action / affordance discovery）：每个候选键按一下、按住，量出「我」怎么变。所有游戏共用。
 
-流程是「假设 → 验证 → 修正」：模型先看画面说哪个键干什么（Claim），这里先只量说到的键；
+工作流是「假设 → 验证 → 修正」：模型先看画面说哪个键干什么（Claim），这里先只量说到的键；
 说错的再在别的键里找真有这个效果的，改用它（Verdict）。
 
 记的是量出来的效果，不是「跳」「蹲」这种名字：
@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cyber_worker.flow.vision.change import foreground_share, frame_energy
+from cyber_worker.automation.vision.change import foreground_share, frame_energy
 
 from . import tracking as tk
 

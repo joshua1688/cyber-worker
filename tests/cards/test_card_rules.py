@@ -54,7 +54,7 @@ def test_rules_round_trip_and_lookup():
 
 
 def test_rules_written_by_model():
-    from cyber_worker.flow.agent.tools.cards import written_rules
+    from cyber_worker.automation.agent.tools.cards import written_rules
     got = written_rules({"players": 3, "hand_size": 17, "kinds": ["single", "pair", "bomb", "nonsense"]}, "某款牌")
     assert got is not None and got.kinds == ("single", "pair", "bomb") and len(got.deck) == 54
     assert written_rules({"players": 9, "hand_size": 17}, "x") is None
