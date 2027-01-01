@@ -243,15 +243,15 @@ def rename_video(root: Path, video: Path, title: str) -> Path:
 
 @router.delete("/{name:path}")
 def delete(request: Request, name: str):
-    """删掉视频：整个文件夹（视频、封面、信息、分析结果）挪进废纸篓。"""
+    """删掉视频：整个文件夹（视频、封面、信息、分析结果）挪进回收站。"""
     remove_video(resolve(request, name))
     return {"ok": True}
 
 
 def remove_video(video: Path) -> tuple[Path | None, Path]:
-    """删一个下载的视频和它的一切（页面的删除、助手的 video.delete 都走这里）：整个文件夹挪进废纸篓；
-    剧集里的最后一集连空了的剧集文件夹一起。返回（它在废纸篓里的位置，原来的位置），撤销用；
-    没有废纸篓、直接删了 = (None, 原来的位置)。"""
+    """删一个下载的视频和它的一切（页面的删除、助手的 video.delete 都走这里）：整个文件夹挪进回收站；
+    剧集里的最后一集连空了的剧集文件夹一起。返回（它在回收站里的位置，原来的位置），撤销用；
+    没有回收站、直接删了 = (None, 原来的位置)。"""
     folder = library.holder_of(video)
     return library.trash(folder), folder
 

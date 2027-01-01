@@ -56,7 +56,7 @@ async function loadDisk() {
   R.disk = await api("GET", "/api/videos/storage").catch(() => null);
 }
 
-// 挑几个删：下载的和剪好的放一起，最占地方、最久没看的排前面；默认都不勾，勾上的才挪进废纸篓
+// 挑几个删：下载的和剪好的放一起，最占地方、最久没看的排前面；默认都不勾，勾上的才挪进回收站
 function pickOrder() {
   const now = Date.now();
   const lastSeen = (it) => watchOf(it)?.at || Date.parse(it.at) || now;
@@ -79,14 +79,14 @@ function pickToDelete() {
   dlg.className = "vid-dialog vid-clean";
   const d = R.disk;
   dlg.innerHTML = `<div class="vc-head"><h3>挑几个删掉，腾点地方</h3>
-      <p>${d?.level === "full" ? `电脑磁盘只剩 ${size(d.free)} 了。` : ""}最占地方、最久没看的排在前面；勾上的才删，删的放进废纸篓，还能找回来。</p></div>
+      <p>${d?.level === "full" ? `电脑磁盘只剩 ${size(d.free)} 了。` : ""}最占地方、最久没看的排在前面；勾上的才删，删的放进回收站，还能找回来。</p></div>
     <div class="vc-list">${list.map((it, i) => `<button type="button" class="vc-row" data-ui="pick" data-i="${i}" aria-pressed="false">
       <span class="vc-ck">${icon("check")}</span>
       <span class="vc-th">${it.thumb ? `<img src="${thumbUrl(it)}" alt="" loading="lazy">` : ""}</span>
       <span class="vc-t"><b title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</b><small>${pickLine(it)}${it.shots ? '<span class="vc-tag">分析过</span>' : ""}</small></span>
       <span class="vc-sz">${size(it.bytes)}</span></button>`).join("")}</div>
     <div class="vc-foot"><span class="muted vc-sum"></span><span class="grow"></span>
-      <button type="button" class="btn" data-ui="close" data-act="keep">都留着</button><button type="button" class="btn primary" data-command="video.trash" disabled>移到废纸篓</button></div>`;
+      <button type="button" class="btn" data-ui="close" data-act="keep">都留着</button><button type="button" class="btn primary" data-command="video.trash" disabled>移到回收站</button></div>`;
   const sum = () => {
     const picked = [...on].map((i) => list[i]);
     dlg.querySelector(".vc-sum").textContent = picked.length ? `勾了 ${picked.length} 个 · ${size(bytesOf(picked))}` : "";

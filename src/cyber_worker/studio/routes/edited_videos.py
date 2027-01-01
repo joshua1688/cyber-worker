@@ -123,7 +123,7 @@ def source(request: Request, rid: str):
 
 @router.delete("/{rid:path}")
 def delete(request: Request, rid: str):
-    """删掉剪好的视频：整个文件夹挪进废纸篓。原片不动。"""
+    """删掉剪好的视频：整个文件夹挪进回收站。原片不动。"""
     library.trash(folder_of(request, rid))
     return {"ok": True}
 

@@ -464,12 +464,12 @@ def speech_poor(brief: dict) -> bool:
 
 
 def to_trash() -> bool:
-    """删东西是挪进废纸篓（找得回来），还是直接删掉。"""
+    """删东西是挪进回收站（找得回来），还是直接删掉。"""
     return sys.platform == "darwin" and (Path.home() / ".Trash").is_dir()
 
 
 def trash(path: Path) -> Path | None:
-    """删掉：Mac 上挪进废纸篓（删错了还能捡回来），返回它在废纸篓里的位置（撤销用）；别处直接删，返回 None。"""
+    """删掉：Mac 上挪进回收站（删错了还能捡回来），返回它在回收站里的位置（撤销用）；别处直接删，返回 None。"""
     bin_ = Path.home() / ".Trash"
     if to_trash():
         target, n = bin_ / path.name, 2
@@ -488,9 +488,9 @@ def trash(path: Path) -> Path | None:
 
 
 def untrash(binned: Path, back: Path) -> Path:
-    """撤销删除：从废纸篓挪回原来的地方（那里又有了同名的就加 -2）。废纸篓里已经没有了抛 FileNotFoundError。"""
+    """撤销删除：从回收站挪回原来的地方（那里又有了同名的就加 -2）。回收站里已经没有了抛 FileNotFoundError。"""
     if not binned.exists():
-        raise FileNotFoundError("废纸篓里已经没有它了（可能清空过），找不回来了")
+        raise FileNotFoundError("回收站里已经没有它了（可能清空过），找不回来了")
     to = back if not back.exists() else folder_for(back.parent, back.name)
     shutil.move(str(binned), str(to))
     if to != back and (to / BRIEF).exists():
@@ -557,7 +557,7 @@ def migrate(root: Path) -> int:
             pattern = re.compile(re.escape(stem + OLD_BRIEF) + r"(?:-\d+)?")
             olds = sorted((d for d in root.iterdir() if d.is_dir() and pattern.fullmatch(d.name)),
                           key=lambda d: d.stat().st_mtime)
-            if olds:  # 分析过几次的：用最新那次，旧的挪进废纸篓
+            if olds:  # 分析过几次的：用最新那次，旧的挪进回收站
                 _move_brief(olds[-1], folder)
                 for d in olds[:-1]:
                     trash(d)

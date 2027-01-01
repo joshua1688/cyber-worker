@@ -21,7 +21,7 @@
 .pk-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .pk-row:hover:not(:disabled) { background: var(--hover); }
 .pk-row:disabled { cursor: default; }
-.pk-box { flex: none; display: grid; place-items: center; width: 18px; height: 18px; box-sizing: border-box; border-radius: 5px; border: 1.5px solid var(--border-strong); color: var(--accent-fg); }
+.pk-box { flex: none; display: grid; place-items: center; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--border-strong); color: var(--accent-fg); }
 .pk-row.on .pk-box { border-color: var(--accent); background: var(--accent); }
 .pk-box .icon { width: 13px; height: 13px; stroke-width: 3; }
 .pk-thumb { position: relative; flex: none; width: 72px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #000; }

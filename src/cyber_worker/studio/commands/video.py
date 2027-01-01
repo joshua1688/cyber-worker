@@ -200,7 +200,7 @@ def series(ctx, a: dict) -> Done:
 
 
 @command("video.delete", "删掉一个下载的视频（连同分镜、文字稿）。"
-         + ("删了是挪进废纸篓，删错了能从废纸篓找回来，确认时照这样说" if library.to_trash()
+         + ("删了是挪进回收站，删错了能从回收站找回来，确认时照这样说" if library.to_trash()
             else "删了就找不回来，确认时照这样说"), risk="delete",
          params={"properties": {"name": NAME, "id": VID}})
 def delete(ctx, a: dict) -> Done:
@@ -209,11 +209,11 @@ def delete(ctx, a: dict) -> Done:
     binned, folder = remove_video(video)
     changed(ctx)
 
-    def undo() -> None:  # 从废纸篓挪回视频库
+    def undo() -> None:  # 从回收站挪回视频库
         if binned is not None:
             library.untrash(binned, folder)
         changed(ctx)
-    where = "挪进了废纸篓（卡片上能撤销）" if binned else "删掉了"
+    where = "挪进了回收站（卡片上能撤销）" if binned else "删掉了"
     return Done([{"label": "删掉视频", "before": video.stem, "after": ""}], f"视频「{video.stem}」{where}",
                 undo if binned else None)
 
@@ -273,7 +273,7 @@ def _picked(ctx, a: dict) -> list[tuple[str, str]]:
 
 
 def _bin(ctx, kind: str, vid: str) -> Callable[[], object] | None:
-    """挪走一个，返回怎么挪回来；没有废纸篓、直接删了是 None。"""
+    """挪走一个，返回怎么挪回来；没有回收站、直接删了是 None。"""
     from cyber_worker.studio.commands.recording import bin_recording
     from cyber_worker.studio.routes import edited_videos
     from cyber_worker.studio.routes.videos import remove_video, resolve
@@ -287,7 +287,7 @@ def _bin(ctx, kind: str, vid: str) -> Callable[[], object] | None:
     return partial(library.untrash, binned, folder) if binned else None
 
 
-@command("video.trash", "一次删掉好几个视频（视频页「管理」；下载的、录像、剪好的都行）。挪进废纸篓，能一起撤销",
+@command("video.trash", "一次删掉好几个视频（视频页「管理」；下载的、录像、剪好的都行）。挪进回收站，能一起撤销",
          risk="delete", params={"properties": {
              "names": {"type": "array", "items": {"type": "string"},
                        "description": "要删的名字（先查 videos / recordings / edits），下载的写剧名 = 整部剧"},
@@ -322,7 +322,7 @@ def trash_many(ctx, a: dict) -> Done:
                 lost += 1
         tell()
         if lost:
-            raise ValueError(f"有 {lost} 个找不回来了，废纸篓可能清空过；别的都放回来了")
+            raise ValueError(f"有 {lost} 个找不回来了，回收站可能清空过；别的都放回来了")
     say = f"删掉了 {len(backs)} 个视频" + (f"，{len(failed)} 个没删成：{'、'.join(failed[:3])}" if failed else "")
     return Done([{"label": "删掉视频", "before": f"{len(backs)} 个", "after": ""}], say, undo if any(backs) else None)
 
