@@ -18,7 +18,7 @@ from cyber_worker.engine.ports.llm import LLMError, LLMQuota, LLMTooLong, LLMUna
 from cyber_worker.infra.llm import token_usage
 from cyber_worker.infra.llm.client import MAX_THINK, strip_think
 from cyber_worker.infra.llm.stats import ThreadStats
-from cyber_worker.infra.llm.subscription import flatten, mime_of, run_async
+from cyber_worker.infra.llm.subscription import claude_cli, flatten, mime_of, run_async
 
 MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 SERVER = "cw"
@@ -150,7 +150,11 @@ class ClaudeSubscription(ThreadStats):
                 picked.append((name.removeprefix(PREFIX), dict(data)))
             return PermissionResultDeny(message="收到", interrupt=True)
 
+        cli = claude_cli()
+        if cli is None:
+            raise LLMUnavailable("还没装 Claude 的官方程序：到 设置 › 模型服务 安装")
         options = ClaudeAgentOptions(
+            cli_path=cli,
             tools=[], mcp_servers=servers, strict_mcp_config=True, system_prompt=system, setting_sources=[],
             model=self.model, effort="medium" if think else "low", max_turns=2,
             can_use_tool=stop_here if tools else None, cwd=tempfile.gettempdir(),

@@ -10,6 +10,7 @@ import asyncio
 import base64
 import concurrent.futures
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -18,9 +19,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from cyber_worker.engine.ports.llm import LLMCancelled, LLMTooLong, Message, cancel_event
+from cyber_worker.infra.agents.outside import program_of
 
 CLAUDE, CHATGPT = "claude_sub", "chatgpt_sub"
 SUBSCRIPTIONS = (CLAUDE, CHATGPT)
+PROGRAMS_ENV = "CW_AGENTS"  # 设置 › 智能体 装的官方程序在哪（bootstrap 给，子进程也接着用）
+INSTALL_FIRST = {CLAUDE: "先安装 Claude 的官方程序，再登录", CHATGPT: "先安装 ChatGPT 的官方程序，再登录"}
 STATUS_TIMEOUT = 15  # 查一次登录状态最多等多久
 LINGER = 0.5  # 回答齐了以后，等用量那一行最多多久
 DRAIN = 5.0  # 叫停后给官方程序收尾（关掉子进程）的时间
@@ -165,21 +169,34 @@ def run_process(cmd: list[str], stdin: str, limit: float | None, on_line, *, kee
 
 # ---------------- 账号 ----------------
 
+_found: dict[str, str] = {}  # 找过的：文件还在就不再翻一遍文件夹
+
+
+def _installed(key: str) -> str | None:
+    """设置 › 智能体 里装的那份。"""
+    root = os.environ.get(PROGRAMS_ENV)
+    if not root:
+        return None
+    if not (path := _found.get(key)) or not Path(path).is_file():
+        path = _found[key] = program_of(key, Path(root) / key)
+    return path or None
+
+
 def claude_cli() -> str | None:
-    """Claude 的官方程序：装了的用装的，没装用 SDK 自带的。"""
+    """Claude 的官方程序：装了的用装的，没装用 SDK 自带的，再没有用智能体那边装的。"""
     found = shutil.which("claude")
     if found:
         return found
     try:
         import claude_agent_sdk
     except ImportError:
-        return None
+        return _installed("claude")
     bundled = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
-    return str(bundled) if bundled.exists() else None
+    return str(bundled) if bundled.exists() else _installed("claude")
 
 
 def codex_cli() -> str | None:
-    return shutil.which("codex")
+    return shutil.which("codex") or _installed("codex")
 
 
 def _plan(name: str) -> str:
@@ -202,7 +219,7 @@ def account(provider: str) -> dict:
     if provider == CLAUDE:
         cli = claude_cli()
         if cli is None:
-            return {"state": "missing", "plan": "", "note": "Claude 的官方程序没装好：重新安装赛博打工人"}
+            return {"state": "missing", "plan": "", "note": INSTALL_FIRST[CLAUDE]}
         try:
             out = subprocess.run([cli, "auth", "status"], capture_output=True, text=True, timeout=STATUS_TIMEOUT).stdout
             info = json.loads(out)
@@ -215,7 +232,7 @@ def account(provider: str) -> dict:
         return {"state": "in", "plan": _plan(info.get("subscriptionType") or info.get("planTier") or ""), "note": ""}
     cli = codex_cli()
     if cli is None:
-        return {"state": "missing", "plan": "", "note": "先装 ChatGPT 的官方程序 Codex：在终端运行 brew install codex"}
+        return {"state": "missing", "plan": "", "note": INSTALL_FIRST[CHATGPT]}
     try:
         done = subprocess.run([cli, "login", "status"], capture_output=True, text=True, timeout=STATUS_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):

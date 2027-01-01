@@ -70,3 +70,10 @@ def test_a_failed_clean_up_keeps_the_answer_but_a_cancel_still_stops():
     assert best_effort(str.strip, " 好 ") == "好"
     with pytest.raises(LLMCancelled):
         best_effort(fails(LLMCancelled("停")), "写好的回答")
+
+
+def test_an_answer_cut_at_the_length_limit_keeps_its_finished_items():
+    from cyber_worker.engine.llm import parse_cut
+    cut = '{"missing": [{"ask": "三个{人}", "why": "只有\\"两\\"个"}, {"ask": "电'
+    assert parse_cut(cut) == {"missing": [{"ask": "三个{人}", "why": '只有"两"个'}]}
+    assert parse_cut('{"conflicts": [{"a": "1 月') is None and parse_cut("没有问题") is None

@@ -22,8 +22,14 @@
   它们自己重读几百字只要一秒。
   语音对话例外（keep_prompt）：一句接一句，开头几百字都一样，接上了第一个字早 0.3 秒多；
   夹在大请求之间各测 8 轮，后面的大请求没有变慢。
-  开头长的那种（闲聊快路）也一样固定：让服务自己挑，它会把存着的开头取回来用，看着省了，
-  下一个大请求却要多等一分多钟（同样两问交替实测：自己挑 16 秒 + 32 秒，固定 10 秒 + 3 秒）。
+  开头长的那种（闲聊快路，一万多词元）让服务自己挑：槽位一闲下来就被存走清掉，固定了槽位就取不回来，
+  每句都从头读，第一个字要等 11 秒；自己挑的取得回来，不到 1 秒。
+  早先量过让它自己挑会拖慢下一个大请求（42 次里 22 次）；照真实顺序重测 9 轮没再出现，原因没查清：
+  再慢下来就看 llm_requests.jsonl 里闲聊之后那个大请求的 cached。
+- 每问一个顺带的小请求，服务就把一个槽位存进内存缓存，存满了先删最早的：上一次大请求以后夹了 8 个还在，
+  12 个必丢，真实任务里 6 个以上就丢过 4 次（共 6 次），下一件事要重读六万多词元、白等一分钟。
+  指定槽位、不用缓存、问完清掉都拦不住它存；用一次大请求就排回队尾。所以攒到 CROWDED 个、
+  正要做事后整理时先补读一次（refresh，一两秒）。
 - 几个槽位共用一份上下文（llama.cpp 的 unified KV cache）：同时算的加起来超过 n_ctx，服务会把正在算的全部判失败。
   所以按估的词元数放行，装不下就等（admission control）；小请求不等，给它们留着 SMALL_ROOM。
 - 装不下的两件事按事轮流（时间片）：一件连着问 TURN 秒再换下一件。每换一次，对方的提示就要重读一大段，不能一步一换。
@@ -36,8 +42,8 @@ import json
 import threading
 import time
 import urllib.request
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext, suppress
 
 from cyber_worker.engine.ports.llm import LLMCancelled, cancel_event, cancel_on, keeps_prompt
 
@@ -45,12 +51,15 @@ DEFAULT_CAP = 16    # 服务不报能同时处理几个：先当成能同时处�
 SLOW = 0.5          # 单个请求的出字速度掉到单独算时的这么多以下：放多了
 OK = 0.75           # 放满了速度还在这么多以上：可以再试着多放一个
 GROW_AFTER = 4      # 连着这么多次又满又快才多放一个（慢慢加，免得来回抖）
+LONG_HEAD = 8000     # 系统提示这么多字以上：重读一遍要好几秒
 SMALL_CHARS = 12000  # 不想、提示词不到这么多字：小请求，不排队
 QUICK_CHARS = 60000  # 不想、不带工具、提示词不到这么多字：快请求，优先（闲聊快路约两万多字）
 MIN_OUT = 20        # 出的字太少（几个 token）算不准速度，不拿来调
 
 
 SIDE_SLOTS = 2       # 留给小请求的槽位最多几个（至少给大请求留一个）
+CROWDED = 4          # 上一次大请求以后夹了这么多个小请求：那段长开头快被挤掉了
+REFRESH_WAIT = 10.0  # 补读最多等多久（秒）
 SMALL_ROOM = 8000    # 给不排队的小请求留的词元数
 TURN = 180.0         # 装不下的几件事轮流：一件最多连着问这么久（秒）
 REREAD_FROM = 10.0   # 第一个字等了这么久以上：是在重读一大段提示（秒）
@@ -84,6 +93,8 @@ class Gate:
         self._last = 0.0  # 最近一次有请求进来或问完的时间（预热不算）
         self.slots = 0  # llama.cpp 报的槽位数（/props total_slots）；0 = 不是 llama.cpp 或还没问到
         self._lanes: dict[int, int] = {}  # 留给小请求的槽位各有几个在用
+        self._sides = 0  # 上一次大请求以后夹了几个小请求
+        self.refresh: Callable[[], threading.Thread | None] | None = None  # 补读那段长开头（studio 接好）
 
     def set_cap(self, cap: int) -> None:
         """服务报了能同时处理几个：上限照它定（问不到的 0 不管）。"""
@@ -97,10 +108,20 @@ class Gate:
     @contextmanager
     def lane(self, body: dict) -> Iterator[dict]:
         """小请求：给出写好了槽位的请求（留给它们的里面挑最闲的）；大请求、槽位不到两个的服务原样给回。"""
-        lanes = range(max(1, self.slots - SIDE_SLOTS), self.slots) if side(body) else range(0)
-        if not lanes:
-            yield body
+        aside = self.slots > 1 and side(body)
+        try:
+            with self._laned(body) if aside else nullcontext(body) as sent:
+                yield sent
+        finally:
+            with self._cond:
+                self._sides = self._sides + 1 if aside else 0
+
+    @contextmanager
+    def _laned(self, body: dict) -> Iterator[dict]:
+        if _long_head(body) and not keeps_prompt():  # 闲聊那一问，想不想都是：开头一万多 Token 每句都一样
+            yield {**body, "cache_prompt": True}
             return
+        lanes = range(max(1, self.slots - SIDE_SLOTS), self.slots)
         with self._cond:
             # 要留着开头的固定用头一个：换槽位、被别的小请求占过，留着的就没了
             mine = lanes[0] if keeps_prompt() else min(reversed(lanes), key=lambda n: self._lanes.get(n, 0))
@@ -110,6 +131,16 @@ class Gate:
         finally:
             with self._cond:
                 self._lanes[mine] -= 1
+
+    def _keep_long_prompt(self) -> None:
+        """长开头快被小请求挤掉了：补读一次再往下问。"""
+        with self._cond:
+            if self._sides < CROWDED or self.refresh is None:
+                return
+            self._sides = 0  # 几个事后整理一起来：只补一次
+        with suppress(Exception):  # 没补上只是下一件慢一点
+            if (reading := self.refresh()) is not None:
+                reading.join(REFRESH_WAIT)
 
     def _fits(self, *tokens: int, room: int = SMALL_ROOM) -> bool:
         return not self.ctx or sum(tokens) + room <= self.ctx
@@ -134,6 +165,8 @@ class Gate:
         quick = quick and not small and not alone
         aside = getattr(_aside, "on", "")
         background, warming, eager = bool(aside), aside in (WARMING, EAGER), aside == EAGER
+        if aside == YIELDING:
+            self._keep_long_prompt()
         with self._cond:
             if background:  # 可有可无的：一个别的请求都没有才开始
                 if stop is not None:
@@ -391,6 +424,12 @@ def _no_thinking(body: dict) -> bool:
 
 def _chars(body: dict) -> int:
     return len(json.dumps(body.get("messages") or [], ensure_ascii=False))
+
+
+def _long_head(body: dict) -> bool:
+    """系统提示本身就很长的：那一段每次都一样，值得接着用。读到的长材料放在用户消息里，不算。"""
+    first = (body.get("messages") or [{}])[0]
+    return first.get("role") == "system" and len(str(first.get("content") or "")) >= LONG_HEAD
 
 
 def small(body: dict) -> bool:

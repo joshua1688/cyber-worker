@@ -124,7 +124,7 @@ class CodexSubscription(ThreadStats):
     def _ask(self, messages: list[Message], tools: list[dict] | None, think: bool, max_seconds: float | None) -> str:
         cli = codex_cli()
         if cli is None:
-            raise LLMUnavailable("先装 ChatGPT 的官方程序 Codex：在终端运行 brew install codex")
+            raise LLMUnavailable("还没装 ChatGPT 的官方程序：到 设置 › 模型服务 安装")
         system, parts = flatten(messages)
         if tools:
             system = f"{system}\n\n{_catalog(tools)}"

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import random
 import socket
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 from typing import ClassVar
@@ -22,6 +24,7 @@ from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, PathsConfig, save_env
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.studio.routes import llm as llm_routes
 from cyber_worker.studio.server import create_app
 
 
@@ -129,12 +132,16 @@ def test_switching_back_restores_the_last_working_address(env, server):
     c.patch("/api/llm", json={"base_url": server})
     assert c.post("/api/llm/check").json()["ok"]
     c.patch("/api/llm", json={"provider": "ollama"})
-    c.patch("/api/llm", json={"base_url": "http://127.0.0.1:1/v1"})  # 连不上：不记
+    c.patch("/api/llm", json={"base_url": "http://127.0.0.1:1/v1"})  # 没连上：地址也留着，不用重填
     assert not c.post("/api/llm/check").json()["ok"]
     r = c.patch("/api/llm", json={"provider": "llamacpp"}).json()
     assert r["base_url"] == server and r["model"] == "qwen3-27b"
     r = c.patch("/api/llm", json={"provider": "ollama"}).json()
-    assert r["base_url"] == "http://localhost:11434/v1" and r["model"] == ""
+    assert r["base_url"] == "http://127.0.0.1:1/v1" and r["model"] == ""
+    c.patch("/api/llm", json={"provider": "llamacpp"})
+    c.patch("/api/llm", json={"base_url": "http://127.0.0.1:1/v1"})  # 连通过的那个不被没连过的盖掉
+    c.patch("/api/llm", json={"provider": "ollama"})
+    assert c.patch("/api/llm", json={"provider": "llamacpp"}).json()["base_url"] == server
 
 
 def test_address_is_checked(env):
@@ -177,7 +184,56 @@ def test_check_unreachable_says_what_to_do(env):
         port = s.getsockname()[1]
     c.patch("/api/llm", json={"base_url": f"http://127.0.0.1:{port}/v1"})
     r = c.post("/api/llm/check").json()
-    assert not r["ok"] and "地址和端口" in r["error"]
+    assert not r["ok"] and "地址" in r["error"]
+
+
+def _lost(code: int):
+    from cyber_worker.engine.ports.llm import LLMUnavailable
+    try:
+        raise LLMUnavailable("x") from urllib.error.URLError(OSError(code, "x"))
+    except LLMUnavailable as e:
+        return e
+
+
+def test_what_is_wrong_on_another_computer_is_named(monkeypatch):
+    lan = "http://192.168.1.20:8080/v1"
+    monkeypatch.setattr(llm_routes.sys, "platform", "darwin")
+    assert "本地网络" in llm_routes._plain(_lost(errno.EHOSTUNREACH), False, lan)
+    assert "那台电脑" in llm_routes._plain(_lost(errno.EHOSTDOWN), False, lan)
+    for here in ("http://127.0.0.1:8080/v1", "http://localhost:8080/v1"):
+        assert "地址" in llm_routes._plain(_lost(errno.EHOSTUNREACH), False, here)
+    monkeypatch.setattr(llm_routes.sys, "platform", "win32")  # 只有 macOS 会这样拦
+    assert "那台电脑" in llm_routes._plain(_lost(errno.EHOSTUNREACH), False, lan)
+
+
+def test_keeps_trying_while_the_system_asks_for_permission(monkeypatch):
+    lan = "http://192.168.1.20:8080/v1"
+    monkeypatch.setattr(llm_routes.sys, "platform", "darwin")
+    monkeypatch.setattr(llm_routes, "PERMIT_EVERY", 0)
+    said: list = []
+
+    def client(*answers):
+        left = list(answers)
+
+        def models():
+            said.append(1)
+            got = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(got, Exception):
+                raise got
+            return got
+        return SimpleNamespace(models=models)
+
+    blocked = _lost(errno.EHOSTUNREACH)
+    assert llm_routes._models(client(blocked, blocked, ["m"]), lan, lambda: lan)[0] == ["m"] and len(said) == 3
+    said.clear()
+    with pytest.raises(type(blocked)):  # 那台电脑没开：马上说，不接着试
+        llm_routes._models(client(_lost(errno.EHOSTDOWN)), lan, lambda: lan)
+    with pytest.raises(type(blocked)):  # 等的时候地址改了
+        llm_routes._models(client(blocked), lan, lambda: "http://other")
+    monkeypatch.setattr(llm_routes, "PERMIT_WAIT", -1)
+    with pytest.raises(type(blocked)):
+        llm_routes._models(client(blocked), lan, lambda: lan)
+    assert len(said) == 3
 
 
 def test_cloud_needs_key_then_wrong_key_is_named(env, server):

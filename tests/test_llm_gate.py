@@ -338,12 +338,52 @@ def test_warming_right_after_a_task_does_not_wait_for_small_asks():
     assert started == [True, True]
 
 
-def test_a_long_side_ask_stays_in_the_side_slots_too():
+def test_the_chat_ask_lets_the_server_bring_back_its_long_prompt():
+    """固定了槽位就接不上存走的开头：开头长的让服务自己挑。"""
     g = Gate()
     g.set_cap(4)
-    chat = {"messages": [{"role": "system", "content": "字" * 20000}]}
-    with g.lane(chat) as first, g.lane(chat) as second:
-        assert {first["id_slot"], second["id_slot"]} == {2, 3}
-    big = {**chat, "tools": [{}]}
+    messages = [{"role": "system", "content": "字" * 20000}]
+    with g.lane({"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}) as chat:
+        assert "id_slot" not in chat and chat["cache_prompt"] is True
+    with g.lane({"messages": messages}) as worked_out:  # 要先想再答的也是同一份开头
+        assert "id_slot" not in worked_out and worked_out["cache_prompt"] is True
+    long_read = [{"role": "system", "content": "整理一下"}, {"role": "user", "content": "字" * 20000}]
+    with g.lane({"messages": long_read}) as summary:  # 长的是材料、不是开头：照旧待在留给它们的槽位里
+        assert summary["id_slot"] in (2, 3) and summary["cache_prompt"] is False
+    big = {"messages": messages, "tools": [{}]}
     with g.lane(big) as body:
         assert body is big
+
+
+def test_the_long_prompt_is_read_again_before_small_asks_push_it_out():
+    """llama.cpp 每问一个小请求就多存一份，满了先删最早的：攒到 CROWDED 个，事后整理之前补读一次。"""
+    from cyber_worker.infra.llm.gate import CROWDED, yielding
+    g, read = Gate(), []
+    g.set_cap(4)
+    g.refresh = lambda: read.append(1)
+    small, big = {"messages": [{"role": "user", "content": "起个名"}]}, {"messages": [], "tools": [{}]}
+
+    def ask(body):
+        with g.lane(body):
+            pass
+
+    def tidy():
+        with yielding(), g.slot(tokens=100):
+            pass
+    for _ in range(CROWDED - 1):
+        ask(small)
+    tidy()
+    assert not read
+    ask(small)
+    with g.slot(small=True, tokens=100):  # 用户在等的那一问：不停下来补读
+        pass
+    assert not read
+    tidy()
+    tidy()
+    assert read == [1]  # 只补一次
+    for _ in range(CROWDED - 1):
+        ask(small)
+    ask(big)  # 真用了一次大请求：重新数
+    tidy()
+    assert read == [1]
+

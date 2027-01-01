@@ -10,7 +10,8 @@ import threading
 import time
 from pathlib import Path
 
-FIXED_KEPT = 6  # 固定那段的原文留最近几份
+LONG_HEAD = 8000  # 系统提示这么多字的（闲聊快路）也记指纹：重读一遍要十来秒，得查得出是内容变了还是缓存丢了
+FIXED_KEPT = 10  # 固定那段的原文留最近几份
 KEEP_BYTES = 2_000_000  # 超过就只留一份旧的，重新记
 _lock = threading.Lock()
 _path: Path | None = None
@@ -31,11 +32,15 @@ def _kind(messages: list[dict]) -> str:
 def _fixed(body: dict) -> str:
     """工具 + 整段系统提示的指纹：两问的不一样，就是内容变了才重读；一样还重读，是模型服务自己把缓存丢了。"""
     first = (body.get("messages") or [{}])[0]
-    tools = json.dumps(body["tools"], ensure_ascii=False)
+    tools = json.dumps(body.get("tools") or [], ensure_ascii=False)
     text = f"{tools}\n\n{first.get('content')}"
     mark = hashlib.sha1(text.encode()).hexdigest()[:8]
     _keep(mark, text)
     return mark
+
+
+def _long_head(messages: list[dict]) -> bool:
+    return bool(messages) and len(str(messages[0].get("content") or "")) >= LONG_HEAD
 
 
 def _keep(mark: str, text: str) -> None:
@@ -63,7 +68,8 @@ def record(body: dict, stats: dict, spent: float) -> None:
     keep = ("prompt", "cached", "out", "first", "queued", "error")
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "sec": round(spent, 1), "kind": _kind(messages),
            "messages": len(messages), "tools": len(body.get("tools") or []), "max": body.get("max_tokens"),
-           "thread": threading.current_thread().name, **({"fixed": _fixed(body)} if body.get("tools") else {}),
+           "thread": threading.current_thread().name,
+           **({"fixed": _fixed(body)} if body.get("tools") or _long_head(messages) else {}),
            **{k: stats[k] for k in keep if k in stats}}
     try:
         with _lock:

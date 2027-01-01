@@ -28,6 +28,8 @@ class Provider:
         return asdict(self)
 
 
+NOT_CHAT = r"embedding|rerank|tts|asr|whisper|speech|audio|realtime|transcribe|image|moderation|dall-e|sora"  # 不能聊天的
+
 PROVIDERS: list[Provider] = [
     Provider("claude_sub", "Claude 订阅", "subscription", "", "claude"),
     Provider("chatgpt_sub", "ChatGPT 订阅", "subscription", "", "openai"),
@@ -37,11 +39,11 @@ PROVIDERS: list[Provider] = [
     Provider("deepseek", "DeepSeek", "cloud", "https://api.deepseek.com/v1", "deepseek",
              "https://platform.deepseek.com/api_keys", ["deepseek-chat", "deepseek-reasoner"]),
     Provider("qwen", "通义千问", "cloud", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen",
-             "https://bailian.console.aliyun.com/?apiKey=1", ["qwen-plus", "qwen-max", "qwen-turbo"]),
+             "https://bailian.console.aliyun.com/?apiKey=1", ["qwen-plus", "qwen-max", "qwen-turbo"], skip=NOT_CHAT),
     Provider("kimi", "Kimi", "cloud", "https://api.moonshot.cn/v1", "kimi",
              "https://platform.moonshot.cn/console/api-keys"),
     Provider("openai", "OpenAI", "cloud", "https://api.openai.com/v1", "openai",
-             "https://platform.openai.com/api-keys"),
+             "https://platform.openai.com/api-keys", skip=NOT_CHAT),
     Provider("claude", "Claude", "cloud", "https://api.anthropic.com/v1", "claude",
              "https://console.anthropic.com/settings/keys", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]),
     Provider("gemini", "Gemini", "cloud", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini",

@@ -29,8 +29,8 @@ class _Server(BaseHTTPRequestHandler):
                 self.wfile.write(b": keep-alive\n\n")
                 self.wfile.flush()
                 time.sleep(0.1)
+            self.log.append(("预热好了" if warm else "聊天好了", time.monotonic()))  # 先记再发：对面收到就会来看
             self.wfile.write(b'data: {"choices":[{"delta":{"content":"\xe5\xa5\xbd"}}]}\n\ndata: [DONE]\n\n')
-            self.log.append(("预热好了" if warm else "聊天好了", time.monotonic()))
         except OSError:
             self.log.append(("断开", time.monotonic()))
 
