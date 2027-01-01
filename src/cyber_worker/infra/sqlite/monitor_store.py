@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 
 from cyber_worker.engine.ports.monitor import MonitorRun, Piece
+from cyber_worker.infra.sqlite.db import lock_of
 
 
 def _row(r: sqlite3.Row) -> MonitorRun:
@@ -18,7 +18,7 @@ def _row(r: sqlite3.Row) -> MonitorRun:
 class SqliteMonitorStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def add(self, key: str, run: MonitorRun) -> None:
         with self._lock, self.conn:

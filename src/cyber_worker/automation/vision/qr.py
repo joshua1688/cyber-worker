@@ -178,6 +178,16 @@ def same(a: np.ndarray, b: np.ndarray) -> bool:
     return float(np.abs(small[0].astype(np.int16) - small[1].astype(np.int16)).mean()) < SAME
 
 
+def read(img: np.ndarray) -> list[str]:
+    """画面上每个二维码里写的内容（网址、文字）；没有、读不出是空的。"""
+    import cv2
+    try:
+        ok, texts, _, _ = cv2.QRCodeDetector().detectAndDecodeMulti(img)
+    except (cv2.error, AttributeError):  # 安装包里的精简版没有这个模块
+        return []
+    return [t for t in texts if t] if ok else []
+
+
 def readable(img: np.ndarray) -> bool:
     """这张码读得出内容（好码）；盖了字、变灰的过期码一般读不出。"""
     import cv2
