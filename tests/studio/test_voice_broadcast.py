@@ -163,4 +163,44 @@ def test_the_phone_live_view_hears_the_narration(client, voice):  # noqa: F811
         while not st.narration.phones.active and time.monotonic() < end:
             time.sleep(0.02)
         st.live.on_step("r1", 2, SimpleNamespace(think="找到了", moment=""))
+        assert phone.receive_json() == {"speaking": True}  # 声波跟着动：说在那段声音前面
         assert any(any(phone.receive_bytes()) for _ in range(5))
+
+
+@pytest.mark.parametrize("before,device,mode,after", [
+    ((True, "all"), "computer", "off", (True, "phone")),      # 电脑静音，手机照念
+    ((True, "all"), "phone", "off", (True, "computer")),
+    ((True, "phone"), "phone", "off", (False, "phone")),      # 最后一台也不念：总开关关，原来选的留着
+    ((True, "phone"), "computer", "on", (True, "all")),
+    ((False, "phone"), "computer", "on", (True, "computer")),  # 关着时打开哪台就只有哪台
+    ((True, "all"), "phone", "only", (True, "phone")),
+    ((True, "computer"), "all", "off", (False, "computer")),
+    ((False, "computer"), "all", "on", (True, "all"))])
+def test_each_device_is_silenced_on_its_own(client, voice, before, device, mode, after):  # noqa: F811
+    client.patch("/api/settings", json={"voice_broadcast": before[0], "voice_device": before[1]})
+
+    def now():
+        cfg = client.app.state.studio.app.config.studio
+        return cfg.voice_broadcast, cfg.voice_device
+
+    done = client.app.state.studio.actions.run("voice.device", {"device": device, "mode": mode})
+    assert now() == after
+    client.app.state.studio.actions.undo(done["card"]["id"])
+    assert now() == before
+
+
+def test_here_is_the_device_the_words_came_from(client, voice):  # noqa: F811
+    st = client.app.state.studio
+    client.patch("/api/settings", json={"voice_broadcast": True, "voice_device": "all"})
+    st.live.said_on = "phone"
+    st.actions.run("voice.device", {"device": "here", "mode": "off"})
+    assert voice_broadcast.aloud(st) and not voice_broadcast.aloud(st, "phone")
+    st.live.said_on = "chat"  # 聊天软件里说的：猜不出是哪台，要问
+    with pytest.raises(ValueError, match="问用户"):
+        st.actions.run("voice.device", {"device": "here", "mode": "off"})
+
+
+def test_only_the_picked_device_speaks(client, voice):  # noqa: F811
+    client.patch("/api/settings", json={"voice_broadcast": True, "voice_device": "phone"})
+    assert client.post("/api/voice/say", json={"text": "找到了"}).status_code == 204 and not voice.asked
+    assert client.get("/api/phone/look").json()["voice_device"] == "phone"

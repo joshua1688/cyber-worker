@@ -78,3 +78,20 @@ def test_faces_are_not_read_out(text):
 
 def test_laughing_face_laughs():
     assert by_words("又点错了😂") == [Piece("又点错了。", HAPPY, sound="笑")]
+
+
+def test_abbreviations_are_spelled_out_letter_by_letter():
+    from cyber_worker.engine.read_aloud import spoken
+    assert spoken("APK 下好了，装进平板") == "A P K下好了，装进平板。"
+    assert spoken("把 ICBC 的 APK 装上") == "把I C B C的A P K装上。"
+    assert spoken("去 APKPure 看看，用 iPhone 和 OPPO 都行") == "去A P K Pure看看，用iPhone和OPPO都行。"
+
+
+def test_a_line_of_text_is_read_hang():
+    from cyber_worker.engine.read_aloud import spoken
+    for line in ("这行字写错了", "上行有个错字", "看上一行", "第3行读到了", "把这几行删掉", "表格有20行",
+                 "每行一个名字", "换行再写", "这行的内容"):
+        assert "航" in spoken(line) and "行" not in spoken(line), line
+    for other in ("这样也行", "正在进行中", "不行就换一个", "一行人出发了", "这行吗", "上行速度", "下行的压力",
+                  "三人行", "换行程", "五行缺水", "一路上行驶平稳"):
+        assert "航" not in spoken(other), other

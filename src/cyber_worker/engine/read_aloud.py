@@ -105,6 +105,28 @@ def _numbers(text: str) -> str:
     return re.sub(r"(?<![A-Za-z\d.])\d+(?:\.\d+)?(?![A-Za-z\d])", lambda m: number_words(m[0]), text)
 
 
+# 大写缩写（APK、PDF，APKPure 里的 APK）；本来就当一个词念的不拆
+_LETTERS = re.compile(r"(?<![A-Za-z])(?!(?:NASA|OPPO|VIVO|IKEA|JAVA|WIFI)(?![A-Za-z]))[A-Z]{2,5}(?=[A-Z][a-z]|(?![A-Za-z]))")
+
+
+def _spelled(text: str) -> str:
+    """缩写的字母隔开写：挨在一起时模型会念漏（「APK」念成「AK」）。"""
+    return re.sub(r"(?<=[^\x00-\x7f]) | (?=[^\x00-\x7f])", "", _LETTERS.sub(lambda m: " ".join(m[0]) + " ", text))
+
+
+# 说的是文字、表格的一行（háng）：「这行字」「第三行」「上行有个错字」。
+# 「一行人」「这行吗」「上行速度」「三人行」「换行程」念 xíng，不换
+_COUNT = "[一二两三四五六七八九十百几]"
+_LINE = re.compile(
+    rf"((?:第|这|那|哪|上|下|前|后|每|另|隔|末){_COUNT}+|(?<!一路上)(?:{_COUNT}*[二两三四六七八九十百几]|{_COUNT}+五|一)|[换首末每逐空隔整])行(?![人程驶为不])"
+    r"|(五|[这上下])行(?=[字里是有写没空第后前末开结]|的[字内数名])")
+
+
+def _lines_of_text(text: str) -> str:
+    """「行」是多音字，模型常念错：换成同音的「航」。"""
+    return _LINE.sub(lambda m: (m[1] or m[2]) + "航", text)
+
+
 def spoken(text: str) -> str:
     text = _KAOMOJI.sub("🙂", _STICKERS.sub("🙂", text))  # 当成普通表情，下面一起去掉
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
@@ -124,6 +146,7 @@ def spoken(text: str) -> str:
         text = kept if len(kept) <= LONGEST else kept[:LONGEST].rsplit("，", 1)[0] + "。"
     if not re.search(r"[\w]", text):
         return ""
+    text = _spelled(_lines_of_text(text))
     return text if text[-1] in "。！？!?…" else text + "。"
 
 

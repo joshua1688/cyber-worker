@@ -19,9 +19,10 @@ router = APIRouter(prefix="/api/voice")
 SPEED = {"slow": 0.85, "normal": 1.0, "fast": 1.2}  # 语速三档，和 broadcast.js 的 RATE 一样
 
 
-def aloud(st) -> bool:
-    """现在能不能从喇叭念出来：开着，也不在免打扰，也没在语音对话（两个声音会叠在一起）。"""
-    return st.app.config.studio.voice_broadcast and not st.app.quiet.active() and st.talking is None
+def aloud(st, device: str = "computer") -> bool:
+    """现在能不能从这边（computer / phone）的喇叭念出来：开着、播报设备里有它，不在免打扰，也没在语音对话（声音会叠）。"""
+    cfg = st.app.config.studio
+    return cfg.voice_broadcast and cfg.voice_device in (device, "all") and not st.app.quiet.active() and st.talking is None
 
 
 def recorded(st) -> bool:
@@ -38,7 +39,7 @@ def lines_of(st, text: str) -> list[Line]:
 def narration_of(st) -> Narration:
     """播报进录像、进手机：后台自己合成、自己放，不靠页面。"""
     def to_phone(run: str) -> bool:
-        return aloud(st) and st.voice is not None and st.voice.available() and st.live.watched_run() == run
+        return aloud(st, "phone") and st.voice is not None and st.voice.available() and st.live.watched_run() == run
 
     def speak(text: str) -> bytes | None:
         lines = lines_of(st, text)
