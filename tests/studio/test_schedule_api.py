@@ -160,11 +160,11 @@ def test_delete_a_video_and_switch_a_monitor(client, tmp_path):
     from unittest import mock
     bin_ = client.data / "bin"
     bin_.mkdir()
-    with mock.patch("cyber_worker.automation.media.library.trash",   # 测试里不真往废纸篓里放：挪进一个假的废纸篓
+    with mock.patch("cyber_worker.automation.media.library.trash",   # 测试里不真往回收站里放：挪进一个假的回收站
                     side_effect=lambda p: __import__("shutil").move(str(p), str(bin_ / p.name)) and bin_ / p.name):
         gone = reg.run("video.delete", {"name": "手冲咖啡"})
     assert [p.name for p in videos.iterdir()] == ["海边日落"] and gone["card"]["undo"]
-    reg.undo(gone["card"]["id"])                                     # 撤销：从废纸篓挪回来
+    reg.undo(gone["card"]["id"])                                     # 撤销：从回收站挪回来
     assert sorted(p.name for p in videos.iterdir()) == ["手冲咖啡入门", "海边日落"]
     import yaml
     workflows = client.data / "platforms" / "qq" / "workflows"

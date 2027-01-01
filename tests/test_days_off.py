@@ -55,3 +55,53 @@ def test_the_dates_must_hold_with_the_leave_asked_for():
     assert "只请 2 天休不到" in days_off.wrong(said, HOLIDAYS)[0]
     assert days_off.wrong("### 端午节 · 请 2 天\n- 连休：6月9日–13日，5 天\n- 再多请 1 天：连休6月8日–13日", HOLIDAYS) == []
     assert "是 3 天，不是 5 天" in days_off.wrong("端午节：连休5天（6月7日–6月9日）", HOLIDAYS)[0]
+
+
+def test_leave_on_a_makeup_day_counts_and_no_other_holiday_is_used_to_judge():
+    notice = """国务院办公厅关于2027年部分节假日安排的通知
+一、元旦：1月1日（周五）至3日（周日）放假调休，共3天。
+二、春节：2月5日（周五）至13日（周六）放假调休，共9天。1月31日（周日）、2月14日（周日）上班。"""
+    holidays = days_off.read(notice)
+    right = ("春节：2月5日～2月13日\n- 请 **5 天**（2/1～2/4 + 2/14）→ 2月1日～14日，**连休 14 天**\n"
+             "- 请 **6 天** → 1月31日～2月14日，连休 15 天")
+    assert days_off.wrong(right, holidays) == []
+    assert days_off.wrong("春节请 4 天，连休 15 天", holidays)
+    assert days_off.wrong("春节请 3 天，连休 1月31日～2月13日", holidays)
+    assert "连补班日也请）：1月30日（周六）至2月13日（周六）连休 15 天" in days_off.table(holidays, date(2026, 12, 31))
+
+
+def test_a_span_written_before_the_word_rest_is_checked_too():
+    notice = """国务院办公厅关于2027年部分节假日安排的通知
+二、春节：2月5日（周五）至13日（周六）放假调休，共9天。1月31日（周日）、2月14日（周日）上班。"""
+    holidays = days_off.read(notice)
+    assert days_off.wrong("春节请 **5 天** → 2月1日到15日（周日），**连休 15 天**", holidays)
+    assert not days_off.wrong("春节请 **4 天** → 2月1日到13日，**连休 13 天**", holidays)
+
+
+def test_the_fullest_notice_among_pages_is_worked_out_and_told_once():
+    from types import SimpleNamespace
+
+    from cyber_worker.automation.agent.tools.web import _days_table
+    from cyber_worker.engine import cite
+    short = "2027年放假安排\n春节：2月5日至13日放假，共9天。"
+    assert days_off.from_pages(["随便一页", short, NOTICE], date(2027, 1, 1)) == days_off.table(HOLIDAYS, date(2027, 1, 1))
+    assert days_off.from_pages(["随便一页"], date(2027, 1, 1)) == ""
+    run = SimpleNamespace(text="明年怎么拼假", intent="", sources=cite.Sources())
+    ahead = NOTICE.replace("2027", str(date.today().year + 1))
+    first = _days_table(run, [ahead])
+    assert _days_table(run, [ahead]) == "" and _days_table(run, ["别的页"]) == ""
+    assert (days_off.MARK in first) == bool(days_off.read(ahead))
+    run.text = "查天气"
+    assert _days_table(run, [NOTICE]) == ""
+
+
+def test_a_plan_that_is_already_past_does_not_hide_the_coming_one():
+    new_year = days_off.read("关于2027年部分节假日安排的通知\n一、元旦：1月1日（周五）至3日（周日）放假，共3天。")
+    said = days_off.table(new_year, date(2026, 12, 31))
+    assert "请 5 天（1月4日（周一）" in said and "1月1日（周五）至1月10日（周日）连休 10 天" in said and "12月28日" not in said
+
+
+def test_a_wrong_span_is_explained_with_the_later_years_weekdays():
+    both = [*HOLIDAYS, *days_off.read("关于2026年部分节假日安排的通知\n一、端午节：6月19日（周五）至21日（周日）放假，共3天。")]
+    said = " ".join(days_off.wrong("- 端午：请 1 天，6月7日–11日连休 5 天", both))
+    assert "6月7日（周一）" in said and "6月7日（周日）" not in said

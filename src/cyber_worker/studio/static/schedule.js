@@ -370,11 +370,7 @@ Commands.on("schedule.change", () => save("schedule.change"));
 Commands.on("schedule.delete", async (args) => {
   const got = await Commands.call("schedule.delete", args);
   dlg?.close();
-  toast(got.say.replace(/删掉了定时任务\s*#\d+/, "删掉了"));
-  const el = $(".toasts")?.lastElementChild;
-  if (el && got.undo) {
-    el.insertAdjacentHTML("beforeend", `<button type="button" class="toast-undo" data-command="action.undo" data-args='{"id":"${got.undo}"}' data-toast>撤销</button>`);
-  }
+  undoToast(got, got.say.replace(/删掉了定时任务\s*#\d+/, "删掉了"));
   return "";
 });
 

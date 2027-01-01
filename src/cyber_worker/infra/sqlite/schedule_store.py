@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
 from dataclasses import fields
 
 from cyber_worker.engine.ports.schedule import Job
+from cyber_worker.infra.sqlite.db import lock_of
 
 _COLUMNS = [f.name for f in fields(Job) if f.name != "id"]
 
@@ -20,7 +20,7 @@ def _job(row: sqlite3.Row) -> Job:
 class SqliteScheduleStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def all(self) -> list[Job]:
         return [_job(r) for r in self.conn.execute("SELECT * FROM schedules ORDER BY id")]
