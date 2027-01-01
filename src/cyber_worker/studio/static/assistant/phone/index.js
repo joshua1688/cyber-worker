@@ -15,6 +15,7 @@ import { dropHint, setupHints } from "./hints.js";
 import { sendWith, upload } from "../attach.js";
 import { dim, lookArrived, lookRow, pickLook, setupLook, syncLook } from "./look.js";
 import { leaveLive, listenLive } from "./live-audio.js";
+import { drawSpeaker, speaker } from "./speaker.js";
 import { computer, computerShort, pushLayer, shell } from "./shell.js";
 
 // ---------- 顶栏 ----------
@@ -236,7 +237,7 @@ if (PHONE) {
   headParts.before.push(menuBtn);
   headParts.after.push(pill);
   document.body.append(drawer);
-  live.append(liveBack, turnBtn);
+  live.append(liveBack, speaker, turnBtn);
   const form = assist.querySelector(".assist-form");
   form.prepend(plus);
   form.before(sheet);
@@ -263,7 +264,7 @@ if (PHONE) {
   setInterval(() => { drawJob(); drawPill(); placeTurn(); }, 500);
   const lost = Events.lost;
   Events.lost = () => { online = false; drawPill(); lost(); };
-  connectEvents((ev) => { if (ev.type === "settings") { lookArrived(ev.theme); Settings.applyRemote(ev); } }, () => { online = true; drawPill(); syncLook(); });
+  connectEvents((ev) => { if (ev.type === "settings") { lookArrived(ev.theme); drawSpeaker(ev); Settings.applyRemote(ev); } }, () => { online = true; drawPill(); syncLook(); });
   videoCount(true);
   const grown = new ResizeObserver(keepEnd);
   grown.observe(body);

@@ -1,5 +1,6 @@
 // 外观：深色 / 浅色 / 跟随系统。和电脑是同一个设置，哪边改了另一边马上跟上
 import { shell } from "./shell.js";
+import { drawSpeaker } from "./speaker.js";
 
 const LOOKS = [["dark", "moon", "深色"], ["light", "sun", "浅色"], ["system", "contrast", "跟随系统"]];
 const root = document.documentElement;
@@ -27,7 +28,7 @@ export async function pickLook(look) {
 }
 
 export const lookArrived = (look) => { if (look && !sending) wear(look); };
-export const syncLook = () => api("GET", "/api/phone/look").then((r) => lookArrived(r.theme)).catch(() => { /* 没连上：先用记着的 */ });
+export const syncLook = () => api("GET", "/api/phone/look").then((r) => { lookArrived(r.theme); drawSpeaker(r); }).catch(() => { /* 没连上：先用记着的 */ });
 
 // 看直播时整屏黑底：浅色主题也先换成深色，回到聊天再换回来
 export function dim(on) {

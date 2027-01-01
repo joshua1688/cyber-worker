@@ -61,7 +61,7 @@ RUN = "/api/commands/run"
 COMMANDS = frozenset({"action.undo", "chat.clear", "chat.clear_undo", "chat.export", "file.stop", "file.retry",
                       "live.take", "live.give_back", "agent.revert", "share.write", "share.publish", "share.send",
                       "video.play", "video.delete", "review.send", "review.skip", "review.edit", "review.now",
-                      "review.withdraw"})
+                      "review.withdraw", "voice.device"})
 SETTINGS = frozenset({"theme"})  # 设置里手机能改的：手机和电脑共用的外观
 
 

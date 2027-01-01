@@ -15,6 +15,7 @@ from cyber_worker.engine.ports.notify import Inbound
 from cyber_worker.engine.ports.speech import SpeechUnavailable
 from cyber_worker.infra.notify.phone import BOT_ID
 from cyber_worker.studio.routes.edit import studio
+from cyber_worker.studio.routes.settings import payload
 
 router = APIRouter(prefix="/api/phone")
 
@@ -27,8 +28,9 @@ TOO_SHORT = RATE * 2 // 4    # 不到四分之一秒：误碰
 
 @router.get("/look")
 def look(request: Request) -> dict:
-    """外观和电脑是同一个设置：手机打开时来对一次，之后靠 settings 事件。"""
-    return {"theme": studio(request).app.config.studio.theme}
+    """外观、语音播报和电脑是同一份设置：手机打开时来对一次，之后靠 settings 事件。"""
+    now = payload(studio(request))
+    return {k: now[k] for k in ("theme", "voice_ready", "voice_broadcast", "voice_device", "quiet_now", "quiet_to")}
 
 
 @router.get("/notices")

@@ -1,6 +1,6 @@
 /* 手机上的助手小窗（/m，助手窗铺满屏幕）和配对页（/pair）。颜色照手机 App 定稿 */
 :root { --phone-bg: #000; --phone-card: #141416; --phone-card-2: #1e1e21; --phone-line: #2a2a2e; --phone-text: #ededf0; --phone-text-2: #a1a1aa; --phone-text-3: #8a8a93; --phone-accent: #2fc98e; --phone-accent-fg: #06130e; --phone-gold: #e0b64a; --phone-pic: #0c0f17; --phone-bad: #ef5a52; --phone-veil: rgba(0, 0, 0, .6); --phone-fog: rgba(0, 0, 0, .96); }
-:root[data-theme="light"] { --phone-bg: #f8f6f1; --phone-card: #fffdf9; --phone-card-2: #ece8df; --phone-line: #e2dccf; --phone-text: #211d16; --phone-text-2: #5f584b; --phone-text-3: #7d7566; --phone-accent: #0f9f77; --phone-accent-fg: #fff; --phone-gold: #94650a; --phone-pic: #ece8df; --phone-bad: #cf3b40; --phone-veil: rgba(33, 29, 22, .4); --phone-fog: rgba(248, 246, 241, .96); }
+:root[data-theme="light"] { --phone-bg: #f8f6f1; --phone-card: #fffdf9; --phone-card-2: #ece8df; --phone-line: #e2dccf; --phone-text: #211d16; --phone-text-2: #5f584b; --phone-text-3: #7d7566; --phone-accent: #0b7a5b; --phone-accent-fg: #fff; --phone-gold: #94650a; --phone-pic: #ece8df; --phone-bad: #cf3b40; --phone-veil: rgba(33, 29, 22, .4); --phone-fog: rgba(248, 246, 241, .96); }
 body.phone { margin: 0; background: var(--phone-bg); overflow: hidden; overscroll-behavior: none; --surface: var(--phone-bg); --surface-2: var(--phone-card-2); --border: var(--phone-line); }
 body.phone .assist-win, body.phone .assist-win.has-me { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; box-shadow: none; animation: none; background: var(--phone-bg); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); box-sizing: border-box; }
 body.phone .assist-head [data-close], body.phone .assist-menu [data-live-item], body.phone .assist-menu [data-live-item] + .sep,
@@ -122,11 +122,15 @@ body.phone :is(.assist-foot, .fs-bar)[data-talk="cancel"] .assist-send[data-kind
 .ph-wifi .icon { width: 18px; height: 18px; }
 
 /* 直播大图：竖着拿画面在中间，点旋转按钮横过来铺满 */
-.ph-live-back { display: none; }
+.ph-live-back, .ph-speaker { display: none; }
 body.phone.live-full .assist-win { visibility: hidden; }
 body.phone.live-full .live-win { display: flex; position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 401; border: 0; border-radius: 0; background: #000; }
 body.phone.live-full .live-head { display: none; }
-body.phone.live-full .ph-live-back { position: absolute; left: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 3; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(20, 20, 23, .45); color: rgba(255, 255, 255, .9); }
+body.phone.live-full :is(.ph-live-back, .ph-speaker):not([hidden]) { position: absolute; top: calc(12px + env(safe-area-inset-top)); z-index: 3; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(20, 20, 23, .45); color: rgba(255, 255, 255, .9); }
+body.phone.live-full .ph-live-back { left: 12px; }
+body.phone.live-full .ph-speaker { right: calc(12px + env(safe-area-inset-right)); }
+body.phone.live-full .ph-speaker[aria-pressed="true"] { color: var(--phone-accent); }
+.ph-speaker .icon { width: 22px; height: 22px; }
 /* 底下那条照聊天页的输入框；正在操作，不放加号 */
 body.phone .fs-bar { bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); height: auto; gap: 10px; padding: 6px; border-radius: 999px; border-color: var(--phone-line); background: var(--phone-card); backdrop-filter: none; -webkit-backdrop-filter: none; }
 body.phone .fs-bar input { font-size: 16px; min-height: 40px; }
@@ -154,7 +158,7 @@ body.phone .fs-cap { bottom: calc(80px + env(safe-area-inset-bottom)); }
   .ph-turn .icon { width: 28px; height: 28px; overflow: visible; }
   .ph-turn::after { content: ""; position: absolute; inset: -4px; }  /* 按得到的范围 48px，比看到的圆大一圈 */
 }
-body.phone.ph-clean :is(.fs-bar, .fs-cap, .ph-live-back, .ph-turn) { display: none !important; }
+body.phone.ph-clean :is(.fs-bar, .fs-cap, .ph-live-back, .ph-speaker, .ph-turn) { display: none !important; }
 
 /* 盖在聊天上面的一整页：视频、播放、设置 */
 .ph-page { position: fixed; inset: 0; z-index: 310; display: flex; flex-direction: column; background: var(--phone-bg); color: var(--phone-text); padding-top: env(safe-area-inset-top); animation: ph-in .14s; }
