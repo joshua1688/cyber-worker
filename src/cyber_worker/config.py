@@ -37,11 +37,12 @@ class StudioConfig(BaseModel):
     record_chime: bool = True  # 开始 / 停止录制时响一声提示音
     assistant_sounds: bool = True  # 助手放招、飞进聊天窗时的声音
     voice_broadcast: bool = False  # 语音播报：把助手每一步的想法念出来（要先下载「语音播报」组件）
+    voice_device: Literal["computer", "phone", "all"] = "all"  # 播报设备：从哪边的喇叭念
     voice_name: str = ""  # 用哪个声音（engine/voice_cast.VOICES）；空 = 跟着人格的性别
     voice_speed: Literal["slow", "normal", "fast"] = "normal"
     run_chime: bool = True  # 点空跑 / 执行时响一声提示音
     # 夜间免打扰：这段时间软件和助手弄出来的声音都不从喇叭放（engine/quiet_hours.py）；录像和直播照样有声音
-    quiet_hours: bool = False
+    quiet_hours: bool = True
     quiet_from: str = Field(default="23:00", pattern=CLOCK)
     quiet_to: str = Field(default="08:00", pattern=CLOCK)
     update_check: bool = True  # 自动检查更新：有新版本时在设置 › 关于里提醒
@@ -52,8 +53,8 @@ class StudioConfig(BaseModel):
 
 class DesktopConfig(BaseModel):
     """桌面应用（studio/cover/desktop.swift）的开关：外壳照着做，助手也能改。"""
-    login: bool = False    # 开机自动启动
-    notify: bool = False   # 做完、要你拿主意时弹系统通知；打开时外壳才去要通知权限
+    login: bool = True     # 开机自动启动
+    notify: bool = True    # 做完、要你拿主意时弹系统通知；后台起来后外壳去要通知权限
     menubar: bool = True   # 在菜单栏显示图标
 
 

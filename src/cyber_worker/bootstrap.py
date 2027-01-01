@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from collections.abc import Callable
@@ -45,6 +46,7 @@ from cyber_worker.engine.quiet_hours import QuietHours
 from cyber_worker.infra.agents.hub import AgentHub
 from cyber_worker.infra.llm import request_log, token_usage
 from cyber_worker.infra.llm.build import from_config as llm_from_config
+from cyber_worker.infra.llm.subscription import PROGRAMS_ENV
 from cyber_worker.infra.mcp.hub import McpHub
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.chat_log import SqliteChatLog
@@ -335,6 +337,7 @@ def build(config_path: str | Path = "config.toml") -> App:
         live_agent=_platform_agent(io, ocr, data / "models"),
         sweep_leftovers=_sweeper(config.paths.user_data),
     )
+    app.runner.llm = lambda: app.llm  # 设置里换了模型，下一次就用新的
     request_log.write_to(config.paths.user_data / "logs" / "llm_requests.jsonl" if config.studio.debug_mode else None)
     token_usage.write_to(config.paths.user_data / "state.db")
     # 读的工作流和「执行」一样进执行器排队（等你不用电脑才动鼠标）；信号只截图，用不经过特效层的 io
@@ -369,6 +372,7 @@ def build(config_path: str | Path = "config.toml") -> App:
                      labeler=lambda server, tools: mcp_labels.label(app.llm, server, tools) if app.llm else {},
                      node_root=data / "node")
     app.agents = AgentHub(data / "agents", data / "node")
+    os.environ[PROGRAMS_ENV] = str((data / "agents").resolve())  # 会员登录也用这里装的官方程序
     if config.netcap.enabled:
         nc = config.netcap
         app.netcap = CaptureService(data / "netcap", SqliteExchangeStore(data / "netcap"), keep_days=nc.keep_days,

@@ -70,7 +70,7 @@ def cmd_studio(args) -> int:
     install_bundled(app.user_data)  # 安装包里带着的表情包：第一次打开时放好
     api = create_app(app)  # 里面注册全局快捷键（录制开关、急停），被占用时自动换备选
     api.state.studio.base_url = f"http://127.0.0.1:{args.port}"  # 直播场景窗口打开 /scene 用
-    api.state.studio.install_defaults()  # 项目自带的工作流（给本项目点个赞）：没有就装上，删了补回来
+    api.state.studio.install_defaults()  # 项目自带的工作流（给本项目点个赞）：没有就装上，删了补回来，没改过的换新版
     if app.netcap is not None:
         app.netcap.start()  # 抓包代理先起来（写好 proxy.json），网页窗口打开时才接得上
         threading.Thread(target=_keep_filters, args=(app.netcap,), daemon=True).start()  # 拦广告的规则：先用旧的，过期再下
@@ -502,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=9999)
     p.set_defaults(func=cmd_studio)
 
-    p = sub.add_parser("desktop", help="装好并打开桌面应用（小窗口 + 菜单栏图标，macOS）")
+    p = sub.add_parser("desktop", help="装好并打开桌面应用（小窗口 + 常驻图标，macOS）")
     p.add_argument("--no-open", action="store_true", help="只装，不打开")
     p.set_defaults(func=cmd_desktop)
 

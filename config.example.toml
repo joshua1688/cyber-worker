@@ -33,9 +33,10 @@ dry_run = false                 # 空跑：完整执行但跳过最后的「发�
 # assistant_sounds = true       # 助手放招、飞进聊天窗时的声音
 # voice_broadcast = false       # 语音播报：直播窗开着时把助手每一步的想法念出来（先在 设置 › 功能组件 下载）
 # voice_name = ""               # 用哪个声音；空 = 跟着人格的性别（男 灵江、女 灵未央）
+# voice_device = "all"         # 播报设备：computer 电脑 / phone 手机 / all 都念
 # voice_speed = "normal"        # 语速：slow / normal / fast
 # run_chime = true              # 点空跑 / 执行时响一声提示音
-# quiet_hours = false           # 夜间免打扰：下面这段时间软件和助手都不从喇叭出声（录像和直播照样有声音）
+# quiet_hours = true            # 夜间免打扰：下面这段时间软件和助手都不从喇叭出声（录像和直播照样有声音）
 # quiet_from = "23:00"
 # quiet_to = "08:00"
 # open_browser = true           # 启动时用浏览器打开工作室
@@ -43,8 +44,8 @@ dry_run = false                 # 空跑：完整执行但跳过最后的「发�
 # debug_mode = false            # 调试模式：调试用的界面都开（比如玩游戏时的调试窗口），会弹到最前面，平时关着
 
 [desktop]                       # 桌面应用（uv run cyber-worker desktop），在它的「通用」页里改
-# login = false                 # 开机自动启动
-# notify = false                # 做完、要你拿主意时弹系统通知
+# login = true                  # 开机自动启动
+# notify = true                 # 做完、要你拿主意时弹系统通知
 # menubar = true                # 在菜单栏显示图标
 
 [login]                         # 网站要登录时（设置 › 推送 › 登录）

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
 from datetime import date
 
 from cyber_worker.automation.audit.logger import AuditEntry
 from cyber_worker.automation.audit.reporter import USER_INTERRUPT
+from cyber_worker.infra.sqlite.db import lock_of
 
 # 这一步出了问题（工作流要修）。执行时你动了鼠标或键盘、程序让给你，也记成 aborted，但工作流没毛病，
 # 和急停一样算「停下」不算失败（同 reporter.outcome）：不然应用页会把你自己打断的几十次都算成失败
@@ -17,15 +17,15 @@ _STOPPED = f"(status = 'cancelled' OR {_USER_STOP})"
 class SqliteAuditStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def write(self, entry: AuditEntry) -> None:
         with self._lock, self._conn:
             self._conn.execute(
                 """INSERT INTO audit_log
                    (run_id, at, workflow, step_id, action, status, screenshot,
-                    expected_page, page_score, dry_run, suspicious, detail, platform, label)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    expected_page, page_score, dry_run, suspicious, detail, platform, label, task)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     entry.run_id,
                     entry.at.isoformat(timespec="seconds"),
@@ -41,6 +41,7 @@ class SqliteAuditStore:
                     entry.detail,
                     entry.platform,
                     entry.label,
+                    entry.task,
                 ),
             )
 
@@ -49,6 +50,25 @@ class SqliteAuditStore:
             return self._conn.execute(
                 "SELECT * FROM audit_log WHERE run_id = ? ORDER BY id", (run_id,)
             ).fetchall()
+
+    def task_runs(self) -> list[dict]:
+        """助手做事时跑的工作流，一次一行：哪次运行、哪件事、哪天开始、有没有出问题。"""
+        with self._lock:
+            rows = self._conn.execute(
+                f"""SELECT run_id, MAX(task) AS task, substr(MIN(at), 1, 10) AS day, MAX({_BAD}) AS bad
+                    FROM audit_log WHERE task != '' GROUP BY run_id ORDER BY MIN(id)""").fetchall()
+        return [{"run_id": r["run_id"], "task": r["task"], "day": r["day"], "bad": bool(r["bad"])} for r in rows]
+
+    def unlinked_runs(self) -> list[dict]:
+        """还没对过是哪件事跑的（加这一列以前的记录）。"""
+        with self._lock:
+            rows = self._conn.execute("""SELECT run_id, workflow, MIN(at) AS at FROM audit_log
+                                         WHERE task IS NULL GROUP BY run_id ORDER BY MIN(id)""").fetchall()
+        return [dict(r) for r in rows]
+
+    def link(self, run_id: str, task: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE audit_log SET task = ? WHERE run_id = ?", (task, run_id))
 
     def entries(
         self,

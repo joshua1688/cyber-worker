@@ -20,13 +20,17 @@ dependencies = [
     "numpy>=1.26",
     "onnxruntime>=1.20",
     "opencv-python-headless>=4.13,<4.14",  # 4.14 和 5.0 的 cv2.resize 在某些尺寸会把进程搞崩（1031×1027 → 1024×1024 实测），4.13 / 5.1 没有
+    "openpyxl>=3.1",
     "pillow>=10",
+    "pillow-heif>=0.18",
     "pycryptodome>=3.20",  # HLS 分片的 AES-128 解密
     "pydantic>=2.6",
     "pynput>=1.8",
     "pyobjc-framework-coremedia>=13.0 ; sys_platform == 'darwin'",
     "pyobjc-framework-screencapturekit>=13.0 ; sys_platform == 'darwin'",
+    "pypdfium2>=4.30",
     "pypinyin>=0.55.0",
+    "python-docx>=1.1",
     "pyyaml>=6.0",
     "rapidfuzz>=3.14.7",
     "rapidocr>=3.10",

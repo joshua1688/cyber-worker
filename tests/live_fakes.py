@@ -102,14 +102,14 @@ class FakeLibrary:
     def note_replay(self, workflow_id, ok):
         self.replays.append(ok)
 
-    def run_workflow(self, name, inputs, cancelled):
+    def run_workflow(self, name, inputs, cancelled, task=""):
         self.ran = (name, inputs)
         return self.run_result
 
     def labels(self, workflow_id):
         return ["按 AC", "输入 {算式}", "按 ="]
 
-    def replay(self, workflow_id, variables, io, gate):
+    def replay(self, workflow_id, variables, io, gate, task=""):
         self.replayed = (workflow_id, variables)
         io.move_mouse(2030.0, 220.0)
         io.click("left")

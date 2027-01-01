@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
+
+from cyber_worker.infra.sqlite.db import lock_of
 
 
 class SqliteCheckpointStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def put(self, run_id: str, at: float, data: str) -> None:
         with self._lock, self.conn:

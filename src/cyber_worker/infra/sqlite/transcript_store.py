@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
 
 from cyber_worker.engine.ports.transcript import Entry
+from cyber_worker.infra.sqlite.db import lock_of
 
 _STATE = "state"
 
@@ -13,7 +13,7 @@ _STATE = "state"
 class SqliteTranscriptStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def put(self, entries: list[Entry], state: str | None = None) -> None:
         with self._lock, self.conn:

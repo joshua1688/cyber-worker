@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 _SCHEMA = """
@@ -23,7 +24,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail        TEXT NOT NULL DEFAULT '',
     reviewed      INTEGER NOT NULL DEFAULT 0,
     platform      TEXT,
-    label         TEXT NOT NULL DEFAULT ''
+    label         TEXT NOT NULL DEFAULT '',
+    task          TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_log_run ON audit_log (run_id);
 CREATE TABLE IF NOT EXISTS monitor_runs (
@@ -128,11 +130,24 @@ CREATE TABLE IF NOT EXISTS monitor_state (
 """
 
 
+class SharedConnection(sqlite3.Connection):
+    """好几个存储、好几个线程共用的连接：锁跟着连接走，一次只有一个存储在读写。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.lock = threading.RLock()
+
+
+def lock_of(conn: sqlite3.Connection) -> threading.RLock:
+    """这个连接的锁；存储各自建锁的话拦不住别的存储，两边的事务会搅在一起。"""
+    return conn.lock if isinstance(conn, SharedConnection) else threading.RLock()
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    # 执行器在后台线程写，studio 在请求线程读：关掉线程检查，由调用方加锁
-    conn = sqlite3.connect(str(path), check_same_thread=False)
+    # 执行器在后台线程写，studio 在请求线程读：关掉线程检查，由各个存储拿 lock_of 加锁
+    conn = sqlite3.connect(str(path), check_same_thread=False, factory=SharedConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
@@ -172,6 +187,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "label" not in cols:  # 每一步做什么：以前没记，显示时按动作说个大概
         with conn:
             conn.execute("ALTER TABLE audit_log ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+    if "task" not in cols:  # 助手做哪件事时跑的：以前没记，是 NULL，启动时对一次（studio/activity.link_old_runs）
+        with conn:
+            conn.execute("ALTER TABLE audit_log ADD COLUMN task TEXT")
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(schedules)")}
     for col, ddl in (("days", "TEXT NOT NULL DEFAULT ''"), ("monthday", "INTEGER NOT NULL DEFAULT 0"),
                      ("once", "TEXT NOT NULL DEFAULT ''"), ("between", "TEXT NOT NULL DEFAULT ''")):
