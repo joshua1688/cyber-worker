@@ -38,7 +38,7 @@ class BrowserMixin:
                 continue
             if role == "AXWebArea" and str(ax.attr(element, "AXURL") or "").startswith(("http://", "https://")):
                 continue
-            stack.extend(reversed(ax.attr(element, "AXChildren") or []))
+            stack.extend(reversed(ax.children(element, role)))
         return [t for g in groups for t in ax.attr(g, "AXChildren") or []
                 if ax.attr(t, "AXRole") in ("AXRadioButton", "AXTab")]
 
@@ -114,6 +114,11 @@ class BrowserMixin:
         if ax.attr(element, "AXRole") not in ("AXPopUpButton", "AXComboBox", "AXMenuButton"):
             raise LiveError("这不是下拉框")
         self.reveal(ref)
+        if self._menu_items():  # 上一个还开着：不收起来，读到的是它的选项
+            self._post_key("Escape")
+            closed = time.monotonic() + DROPDOWN_WAIT
+            while self._menu_items() and time.monotonic() < closed:
+                time.sleep(0.05)
         if ax.AX.AXUIElementPerformAction(element, "AXPress") not in (0, AX_BUSY):
             raise LiveError("下拉框点不开")
         deadline = time.monotonic() + DROPDOWN_WAIT
@@ -135,7 +140,10 @@ class BrowserMixin:
         """下拉框按名字选一项（一字不差优先，其次包含；对上几个就不选）。返回选中的那项。"""
         items = self._open_dropdown(ref)
         names = [ax.attr(i, "AXTitle").strip() for i in items]
-        same = [i for i, n in zip(items, names, strict=True) if normalize(n) == normalize(option)]
+        def plain(text: str) -> str:  # 「07」和「7」是同一项
+            return re.sub(r"(?<!\d)0+(?=\d)", "", normalize(text))
+
+        same = [i for i, n in zip(items, names, strict=True) if plain(n) == plain(option)]
         near = same or [i for i, n in zip(items, names, strict=True) if normalize(option) in normalize(n)]
         if len(near) != 1:
             self._post_key("Escape")

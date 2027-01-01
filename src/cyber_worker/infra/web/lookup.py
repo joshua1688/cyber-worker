@@ -29,6 +29,7 @@ from cyber_worker.infra.notify.http import as_uri
 from cyber_worker.infra.web.online import online
 from cyber_worker.infra.web.priced_links import priced_links
 from cyber_worker.infra.web.relevance import on_topic
+from cyber_worker.infra.web.repeated import Boxes, fold
 
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
       "Version/18.0 Safari/605.1.15")  # 常见浏览器的标识：不带任何用户信息
@@ -295,7 +296,8 @@ class _Text(HTMLParser):
         self.title = ""
         self.in_title = False
         self.parts: list[str] = []
-        self.main_parts: list[str] = []
+        self.in_main: list[bool] = []  # 和 parts 一一对应：在不在 <article> / <main> 里
+        self.boxes = Boxes()
         self.main = 0
         self.pre = 0
 
@@ -311,10 +313,19 @@ class _Text(HTMLParser):
             self._add("\n")
         if tag in _ROW:
             self._add(ROW if tag == "tr" else CELL)
+        if tag not in _VOID and not self.skip:
+            self.boxes.opened(tag, attrs, len(self.parts))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID:
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        if not self.skip:
+            self.boxes.closed(tag, len(self.parts))
         if tag in _SKIP and self.skip:
             self.skip -= 1
         if tag in ("article", "main") and self.main:
@@ -335,8 +346,7 @@ class _Text(HTMLParser):
 
     def _add(self, text: str) -> None:
         self.parts.append(text)
-        if self.main:
-            self.main_parts.append(text)
+        self.in_main.append(self.main > 0)
 
 
 def _row(m: re.Match) -> str:
@@ -362,7 +372,8 @@ def page_text(html: str) -> tuple[str, str]:
     """（标题, 正文）。"""
     p = _Text()
     p.feed(html)
-    main, whole = _lines(p.main_parts), _lines(p.parts)
+    fold(p.parts, p.boxes.done(len(p.parts)))
+    main, whole = _lines([x for x, inside in zip(p.parts, p.in_main, strict=True) if inside]), _lines(p.parts)
     return _squeeze(p.title), main if len(main) >= max(MIN_TEXT, len(whole) // 4) else whole
 
 
@@ -501,6 +512,15 @@ class HttpWebLookup:
                 raise
             final, title, text, source = got
             text, day, items = _lines([text]), None, priced_links(source, final)
+        if _GATE.search(title) or (len(text) < 600 and _GATE.search(text)):
+            raise WebUnavailable("这个网站要先过人机验证，读不了，换一个来源")
+        today = date.today()
+        return WebPage(final, title, text[:max_chars], cut=len(text) > max_chars, items=items,
+                       published=freshness.trusted(final, day or freshness.published(final, text, today), today))
+
+    def peek(self, url: str, max_chars: int = 6000) -> WebPage:
+        """只直接下载读一眼，读不出不换后台网页窗口：搜索时顺手打开前几页用。"""
+        final, title, text, day, items = self._direct(url)
         if _GATE.search(title) or (len(text) < 600 and _GATE.search(text)):
             raise WebUnavailable("这个网站要先过人机验证，读不了，换一个来源")
         today = date.today()
