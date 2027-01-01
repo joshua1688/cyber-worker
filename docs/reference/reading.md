@@ -59,6 +59,8 @@ Range reads that reach the bottom of the page (2026-12-26): `range_report(bottom
 - 按钟点读（`clock_span.ClockSpan`）：`from` / `to` 写钟点（12:00、18:00）时按每一条的钟点认，先一次几屏地跳到开头，跳过头往回翻，整屏都过了结尾就停；钟点没有越往下越晚的（按价格排的）不提前停。
 - 滚到上限（`LONG_MAX` 40 屏，按钟点 `CLOCK_MAX` 80 屏）还没完：说读到了几点，让模型写 `more: true`，从停着的地方接着读，编号接着往下编。
 - 前后两屏接不上时滚回去一截重截（`_rejoin`），以后每下少滚些；重截两次还不行才硬接，记一处缺口。
+- 读画面上的字（`read`）：先按聊天、评论整理；认出说话人的不到两条、字又丢了一半以上，就是普通网页，改用原样的字，同一行写在一起（`studio/server._blocks`）。
+- 课表、排班、日程这类有空格子的小表（`agent/screen_table.py` 的 `_grid`）：程序按列写清楚哪一格是空的，切换过几个人、几页的分开写、标上是做完哪一步看到的。
 - 一条条格式一样的记录（车次、航班、账单、排片，`vision/records.py`）：一行并排几格、上下对齐、反复出现的长列表，按行拼成一条一条，不按聊天的头像、名字整理。只看排版；长图不够长、格子对不齐、聊天里夹着表格截图的照原来的整理。
 
 Reading the whole list for a superlative (2026-12-28, `agent/whole_list.read_instead`, devices only): when the request asks for the most / least of something (`skim.claims_beyond`) and the screen is a list of comparable rows (`row_facts.is_list`: three rows with the same kind of number, not all equal, counting the rows of earlier screens when this one shows at least one), the first one-screen scroll, or a `finish` before anything was read, becomes one `read_all` that first returns to the top (`from_top`, set by the program only). Sending the answer back with a reminder was not enough: the model scrolled once more and answered, and the row it missed was the winner. Once per task; a `finish` after a click is left alone (usually a detail page). The read stops early (`ranking.settled`) when it began at the very top, the list turns out to be sorted by what was asked (each item's smallest value, in reading order, at most `STRAY` out of order) and the asked number of winners is already below the last values read; the result then says so and no 「没读全」 is added. A read that used its whole time budget is not sent back to read on (`finish.read_long_enough`): the answer gets the 「没读到底」 note instead. Fares are attached to their row by height on the card (`row_facts.prices_near`): one train can have a card per boarding station and the reading order inside a card varies. A `web_search` for what one screen happens to show is replaced the same way when the request names the device and the app was opened in this task. An opening line that corrects the withheld draft is dropped (`drop_correction`). Contents guessed from a title or cast are sent back to be looked up (`voice/guessed.by_name`). When the replaced step was `finish`, its draft is kept (`TaskState.returned`) and the model is told the user has not seen it; a later answer that only points up at it is replaced by that draft (`whole_answer`).
@@ -80,3 +82,9 @@ The page swapped while reading (2026-12-28, `agent/page_left.py`): opening 「�
 One-character lines (葱, 盐, a score) are kept in what was seen (`common.says_something`); single letters and symbols are icons and are dropped.
 
 读长内容选哪条路：一次能拿到全文的直接读（命令行）；要滚才加载的边滚边读文字；读不到文字的才截长图认字；用户要看原样的才发长图。命令行见 `screen-control.md`。
+
+## 分页的列表
+
+`read_all` 读完一页自己点「下一页」（`agent/page_turn.py`）：下面没有这张列表的内容了才点，翻过来回到顶上接着读；按钮灰了、点了内容没换就是最后一页。模型自己一页页点「下一页」、每次都有新内容，不算原地重复。 「加载更多」点完还是同一个按钮：上面接出了新的几条就接着点，没接出来就停（`page_turn.key`）。
+
+Tables stay tables (`agent/feed_table.py`): when `read_all` finds a header row (one line, or one cell per line) and at least `ROWS_MIN` rows with exactly as many cells, each row becomes a feed item with `cells`, and the `read` / `page` blocks of `show` draw it as a table with the page's own columns. A row whose cell count differs, or reply / like buttons in the rows, leaves the page on the comment road. The pager glued to the last item (`without_pager`) is not content, and a bare number counts as likes only when the item also shows a like word or a like / reply button (`feed_record.record_of`).

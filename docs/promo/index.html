@@ -1,104 +1,75 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>赛博打工人 · 宣传片</title>
-<!-- 宣传视频和宣传图的画面。每一幕是时间的函数：window.seek(幕, 秒) 画出那一刻，render.py 一帧帧截下来。
-     直接用浏览器打开就会循环播放；改字改这里，再跑一次 render.py。 -->
+<!-- 宣传视频的画面。整片是时间的函数：window.seek(秒) 画出那一刻，render.py 一帧帧截下来；
+     window.CUES 是音效的时间点，sound.py 照着合成。直接用浏览器打开会循环播放（没有声音）。 -->
 <style>
 @font-face{font-family:Cover;src:url(../../src/cyber_worker/automation/media/fonts/CoverBlack.otf)}
-:root{--bg:#0a0e0d;--card:#141a18;--up:#1c2422;--line:#29332f;--text:#f1f6f4;--dim:#94a39d;--on:#2fcd90;--soft:#123a2b;--gold:#e8b84a}
-*{box-sizing:border-box;margin:0}body{background:#000;color:var(--text);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
-#stage{position:relative;width:1280px;height:720px;background:var(--bg);overflow:hidden}
-section{position:absolute;inset:0;display:none}section.on{display:block}
-.say{position:absolute;left:84px;top:0;height:100%;width:410px;display:flex;flex-direction:column;justify-content:center;gap:22px}
-h2{font-size:56px;line-height:1.2;font-weight:700;letter-spacing:-.5px}.say p{text-wrap:balance;font-size:23px;line-height:1.6;color:var(--dim)}
-.view{position:absolute;left:556px;top:84px;width:640px;height:552px}
-.box{background:var(--card);border:1px solid var(--line);border-radius:20px}
-.me{background:var(--on);color:#06281b;border-radius:20px;padding:13px 20px;font-size:20px;width:max-content;max-width:100%}
-.it{background:var(--up);border-radius:20px;padding:13px 20px;font-size:20px;width:max-content;max-width:100%;line-height:1.5}
-.abs{position:absolute}.mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px}
-.pill{border-radius:99px;padding:7px 16px;font-size:17px;background:var(--soft);color:var(--on)}
-.step{display:flex;gap:12px;font-size:19px;color:var(--dim);align-items:center}.step b{color:var(--on);width:20px}
-.key{border-radius:14px;background:#343b3a;display:grid;place-items:center;font-size:25px}.key.op{background:#1d4a38;color:#6fe3b4}
-table{border-collapse:collapse;width:100%;font-size:20px}td,th{padding:19px 24px;text-align:left;border-top:1px solid var(--line)}th{color:var(--dim);font-weight:400;border:0;font-size:18px}
-.best td{color:var(--on);background:#102c21}
-.btn{border-radius:12px;padding:12px 26px;font-size:20px;background:var(--on);color:#06281b;font-weight:600}.btn.no{background:var(--up);color:var(--text);font-weight:400}
-.tile{padding:26px 26px;display:flex;flex-direction:column;gap:10px}.tile i{font-style:normal;font-size:34px}.tile b{font-size:23px}.tile span{font-size:17px;color:var(--dim)}
+:root{--bg:#080c0b;--card:#121816;--up:#1d2523;--line:#2a3430;--text:#f2f7f5;--dim:#93a29c;--on:#2fcd90;--soft:#123a2b;--red:#ff6257}
+*{box-sizing:border-box;margin:0}body{background:#000;color:var(--text);font:20px/1.45 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
+#film{position:relative;width:1280px;height:720px;background:radial-gradient(760px 460px at var(--ax,60%) var(--ay,40%),#10291f,transparent 75%),radial-gradient(620px 420px at calc(100% - var(--ax,60%)) 80%,#0f1d27,transparent 75%),var(--bg);overflow:hidden}
+.a{position:absolute}.full{position:absolute;inset:0}canvas{display:block}b{font-weight:600}
+.mid{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.win{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 24px 60px #0009}
+.bar{height:46px;display:flex;align-items:center;gap:8px;padding:0 18px;border-bottom:1px solid var(--line);font-size:17px;color:var(--dim)}.bar i{width:12px;height:12px;border-radius:50%;background:#3a4541}.bar span{margin-left:8px}
+.chat{left:24px;top:24px;width:392px;height:584px}.head{height:70px;display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid var(--line)}.head small{display:block;font-size:15px;color:var(--on);line-height:1.2}
+.log{position:absolute;left:0;right:0;top:70px;bottom:76px;overflow:hidden}.log>div{position:absolute;left:16px;right:16px;bottom:14px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;width:max-content;border-radius:18px;padding:10px 16px;background:var(--up);align-self:flex-start}.m.me{background:var(--on);color:#04261a;align-self:flex-end}
+.m.do{background:none;padding:0 4px;color:var(--dim);font-size:18px}.m.do::before{content:"✓ ";color:var(--on)}.m.pick{background:none;padding:0;display:flex;gap:10px}.m.pick span{border:1.5px solid var(--on);color:var(--on);border-radius:99px;padding:6px 18px}.m.pick span+span{border-color:var(--line);color:var(--dim)}
+.in{position:absolute;left:14px;right:14px;bottom:14px;min-height:50px;border-radius:25px;border:1.5px solid var(--line);background:#0c1110;padding:10px 18px;color:var(--dim);z-index:2}.in.on{border-color:var(--on);color:var(--text)}
+.work{left:436px;top:24px;width:820px;height:584px}.pane{position:absolute;left:0;right:0;top:46px;bottom:0}
+.rail{left:24px;right:24px;bottom:22px;height:68px;display:flex;gap:10px}.rail span{flex:1;display:flex;align-items:center;justify-content:center;gap:10px;border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--dim);font-size:21px;position:relative;overflow:hidden}.rail u{position:absolute;left:0;bottom:0;height:4px;background:var(--on)}
+.rail .now{background:var(--on);color:#04261a;font-weight:600;border-color:var(--on)}.rail .ok{color:var(--on);border-color:#1f5a42}
+.pill{border-radius:99px;padding:6px 16px;background:var(--soft);color:var(--on);font-size:18px;white-space:nowrap}
+.track{height:12px;border-radius:9px;background:var(--up);overflow:hidden}.track i{display:block;height:100%;background:var(--on);border-radius:9px}
+.cv{font-family:Cover;white-space:nowrap;line-height:1.12;paint-order:stroke;-webkit-text-stroke:.22em #0b0b0b;color:#fff}.cv em{font-style:normal;color:#ffe100}
+.r{border-radius:14px;overflow:hidden}.num{font-variant-numeric:tabular-nums}
+.app{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-weight:700;font-size:22px;color:#fff;flex:none}
+.big{font-size:84px;line-height:1.15;font-weight:700;letter-spacing:-1px}
 </style>
-<div id="stage">
-<section data-len="3.2"><div class="mid"><img src="../assets/logo.svg" width="190" data-in="0" data-zoom>
-  <h2 style="font-size:92px" data-in=".5">你动嘴，它动手。</h2><p style="font-size:28px;color:var(--dim)" data-in="1.1">赛博打工人：说一句话，电脑和手机上的活它替你做完</p></div></section>
+<div id="film"><div id="world" class="full">
+<div id="intro" class="full mid"><img src="../assets/logo.svg" width="190" data-s="0"><h1 class="big" data-s=".35" style="margin-top:22px">只属于你的「贾维斯」</h1><p data-s=".95" style="font-size:30px;color:var(--dim);margin-top:14px">一句话，自动操控一切</p></div>
+<div id="card" class="full mid"><h1 id="ct" class="big" style="margin-bottom:12px"></h1><p id="cs" style="font-size:30px;color:var(--dim)"></p></div>
 
-<section data-len="6" data-name="computer"><div class="say"><h2 data-in="0">真的动手<br>不是光说</h2><p data-in=".3">自己看屏幕、点鼠标、打字，每一步你都看得见</p></div>
- <div class="view"><div class="me abs" style="right:0;top:0" data-in=".5">打开计算器，算一下 128 × 36</div>
-  <div class="box abs" style="left:0;top:84px;width:270px;padding:24px;display:grid;gap:18px"><b style="font-size:20px" data-in="1">算 128 × 36</b>
-   <div class="step" data-in="1.3"><b>✓</b>打开计算器</div><div class="step" data-in="3.6"><b>✓</b>输入 128 × 36</div><div class="step" data-in="4.4"><b>✓</b>看结果</div></div>
-  <div class="it abs" style="left:0;top:330px" data-in="4.8">算好了，是 4608</div>
-  <div class="box abs" id="calc" style="right:0;top:84px;width:340px;height:468px;padding:22px" data-in="1.3" data-zoom>
-   <div id="num" style="height:88px;font-size:62px;text-align:right;font-weight:300"></div><div id="keys" style="display:grid;grid-template-columns:repeat(4,1fr);gap:11px;grid-auto-rows:58px"></div></div>
-  <svg id="cur" class="abs" width="44" height="44" viewBox="0 0 24 24"><path d="M4 2l16 9.5-7 1.8L9.5 21z" fill="#2fcd90" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div></section>
-
-<section data-len="5" data-name="search"><div class="say"><h2 data-in="0">帮你查<br>帮你挑</h2><p data-in=".3">上网找最新的，比好了直接给你结论</p></div>
- <div class="view"><div class="me abs" style="right:0;top:0" data-in=".5">3000 块以内的手机，帮我挑三个</div>
-  <div class="it abs" style="left:0;top:80px" id="find" data-in="1"></div>
-  <div class="box abs" style="left:0;right:0;top:160px;overflow:hidden" data-in="2.2"><table><tr><th>型号<th>价格<th>续航<th>适合谁</tr>
-   <tr class="best" data-in="2.5"><td>手机 A<td>2699<td>两天<td>最均衡，推荐</tr><tr data-in="2.8"><td>手机 B<td>2399<td>一天半<td>爱拍照</tr><tr data-in="3.1"><td>手机 C<td>1999<td>两天<td>预算紧</tr></table></div>
-  <div class="it abs" style="left:0;top:490px" data-in="3.7">不玩大型游戏的话，选 A 就行</div></div></section>
-
-<section data-len="5.4" data-name="phone"><div class="say"><h2 data-in="0">手机<br>它也会用</h2><p data-in=".3">安卓手机插上线，它替你刷、替你点；躺着用手机也能叫它干活</p></div>
- <div class="view"><div class="abs" style="left:20px;top:-24px;width:290px;height:600px;border-radius:44px;border:9px solid #2a3330;background:#000;overflow:hidden" data-in=".3"><div id="feed"></div></div>
-  <div class="me abs" style="left:350px;top:20px;max-width:290px" data-in=".6">帮我刷 10 分钟抖音，好笑的留给我</div>
-  <div class="abs" style="left:350px;top:150px;width:290px;display:grid;gap:14px"><div class="it" data-in="1.1">😂 猫把主人关在门外</div><div class="it" data-in="2.1">🤣 狗装瘸不想洗澡</div><div class="it" data-in="3.1">😆 鹦鹉学会了催下班</div><span class="pill" style="width:max-content" data-in="4.3">挑了 3 条好笑的</span></div></div></section>
-
-<section data-len="6.4" data-name="video"><div class="say"><h2 data-in="0">视频剪好<br>封面也配好</h2><p data-in=".3">去掉停顿和废话，标题起得让人想点</p></div>
- <div class="view"><div class="me abs" style="right:0;top:0" data-in=".4">这个视频太长，剪短点</div>
-  <div class="box abs" style="left:0;right:0;top:78px;height:150px;padding:24px" data-in=".9"><div style="display:flex;justify-content:space-between;font-size:20px;margin-bottom:20px"><span id="clip"></span><span style="color:var(--on)" data-in="3">省下 7 分 42 秒</span></div><div id="line" style="display:flex;gap:4px;height:54px"></div></div>
-  <div class="abs" style="left:0;top:252px;width:400px;height:300px;border-radius:18px;overflow:hidden" data-in="3.3" data-zoom><svg width="400" height="300" viewBox="0 0 800 600" preserveAspectRatio="none"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#16324f"/><stop offset=".55" stop-color="#3f7f8c"/><stop offset=".8" stop-color="#f0b98a"/></linearGradient></defs><rect width="800" height="600" fill="url(#s)"/><circle cx="600" cy="330" r="46" fill="#fff3d6"/><path d="M0 420Q170 300 330 400T640 380T800 400V600H0Z" fill="#2f6a70"/><path d="M0 500Q200 420 400 500T800 480V600H0Z" fill="#0f343a"/></svg><div class="cv" style="left:22px;top:28px;font-size:84px">凌晨四点</div><div class="cv" style="left:22px;top:150px;font-size:98px;color:#ffe100">等到了！</div></div>
-  <div class="abs" style="left:424px;top:252px;width:216px;height:300px;border-radius:18px;overflow:hidden;background:linear-gradient(#16324f,#3f7f8c 55%,#f0b98a 80%,#0f343a 80%)" data-in="3.7" data-zoom><div class="cv" style="left:15px;top:44px;font-size:45px">凌晨四点</div><div class="cv" style="left:15px;top:108px;font-size:45px;color:#ffe100">等到了！</div></div></div></section>
-<style>.cv{position:absolute;font-family:Cover;white-space:nowrap;line-height:1.2;paint-order:stroke;-webkit-text-stroke:14px #0b0b0b}</style>
-
-<section data-len="5.4" data-name="voice"><div class="say"><h2 data-in="0">直接开口<br>随时打断</h2><p data-in=".3">像打电话一样聊，你一出声它就停下来听</p></div>
- <div class="view" style="display:grid;align-content:center;gap:18px"><div class="me" style="justify-self:end" data-in=".5">周末去哪儿玩好？</div><div class="it" id="cut" data-in="1.3"></div><div class="me" style="justify-self:end" data-in="2.6">等下，我膝盖不太好</div><div class="it" data-in="3.4">那挑个缓坡，带根登山杖，下山慢点走</div>
-  <div class="box" id="wave" style="height:88px;display:flex;align-items:center;gap:6px;padding:0 30px;margin-top:14px" data-in=".2"></div></div></section>
-
-<section data-len="5.6" data-name="persona"><div class="say"><h2 data-in="0">有脾气<br>会成长</h2><p data-in=".3">性格、口头禅、长相你来定，活干得越多等级越高</p></div>
- <div class="view"><div id="role" class="box abs" style="left:120px;top:0;width:400px;height:552px;display:flex;flex-direction:column;align-items:center;padding:44px 34px;gap:18px" data-in=".2" data-zoom><div id="halo" style="width:210px;height:210px;border-radius:50%;display:grid;place-items:center"><img src="../assets/logo.svg" width="140"></div><b style="font-size:34px">小打工</b><span class="pill" id="rank" style="font-size:21px"></span><p style="font-size:20px;color:var(--dim)">「活我干，锅你背，公平」</p><div style="width:100%;height:12px;border-radius:9px;background:var(--up);margin-top:auto"><div id="xp" style="height:100%;border-radius:9px"></div></div><span id="xpt" style="font-size:17px;color:var(--dim)"></span></div></div></section>
-
-<section data-len="5" data-name="post"><div class="say"><h2 data-in="0">写好了<br>你点头才发</h2><p data-in=".3">评论和回复按你的语气拟好，发之前先核对是不是那个人</p></div>
- <div class="view"><div class="box abs" style="left:0;right:0;top:50px;padding:34px;display:grid;gap:22px" data-in=".5"><div style="display:flex;gap:14px;align-items:center;font-size:21px"><span style="width:46px;height:46px;border-radius:50%;background:#35506b;display:grid;place-items:center">张</span>张三<span style="color:var(--dim)">周末一起爬山吗？</span></div>
-   <div style="background:var(--up);border-radius:16px;padding:22px;font-size:23px;line-height:1.6;min-height:118px" id="draft"></div><div style="display:flex;gap:14px" data-in="2.9"><span class="btn" id="send">现在发</span><span class="btn no">改一改</span><span class="btn no">先不发</span></div></div>
-  <div class="abs" style="left:0;top:456px;display:flex;gap:12px" data-in="4"><span class="pill">✓ 确认过，是张三</span><span class="pill">✓ 发好了</span></div></div></section>
-
-<section data-len="4.6" data-name="daily"><div class="say"><h2 data-in="0">说一次<br>天天帮你盯</h2><p data-in=".3">到点自动做，结果发到你常用的聊天软件</p></div>
- <div class="view" style="display:grid;align-content:center;gap:16px"><div class="box tile" style="flex-direction:row;align-items:center;gap:20px" data-in=".6"><i>⛅️</i><div><b>早上 9:00</b><br><span>今天 12 度，下午有雨，带把伞</span></div></div><div class="box tile" style="flex-direction:row;align-items:center;gap:20px" data-in="1.4"><i>💬</i><div><b>下午 2:10</b><br><span>家庭群有人找你，回复拟好了，等你看一眼</span></div></div><div class="box tile" style="flex-direction:row;align-items:center;gap:20px" data-in="2.2"><i>💡</i><div><b>晚上 8:00</b><br><span>该交电费了</span></div></div><div style="display:flex;gap:10px" data-in="3"><span class="pill">飞书</span><span class="pill">钉钉</span><span class="pill">QQ</span><span class="pill">企业微信</span><span class="pill">Telegram</span></div></div></section>
-
-<section data-len="5" data-name="more"><div class="say"><h2 data-in="0">还会<br>这么多</h2><p data-in=".3">内容可以全留在自己电脑上，不用交账号密码</p></div>
- <div class="view" style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><div class="box tile" data-in=".5"><i>🎮</i><b>玩游戏、开直播</b><span>自己看画面自己玩，全程录下来</span></div><div class="box tile" data-in=".8"><i>🔁</i><b>录一遍，反复用</b><span>重复的活一键搞定，能分享</span></div><div class="box tile" data-in="1.1"><i>🤝</i><b>指挥别的 AI</b><span>写代码派给 Claude Code、Codex</span></div><div class="box tile" data-in="1.4"><i>🔌</i><b>接各种工具</b><span>支持 MCP，常用的都列好了</span></div><div class="box tile" data-in="1.7"><i>🏠</i><b>能用本地模型</b><span>聊天内容留在自己家</span></div><div class="box tile" data-in="2"><i>✋</i><b>随时叫停</b><span>你一动鼠标，它就让开</span></div></div></section>
-
-<section data-len="3.6"><div class="mid"><img src="../assets/logo.svg" width="150" data-in="0" data-zoom><h2 style="font-size:72px" data-in=".3">今天的活，让它上</h2><p style="font-size:26px;color:var(--dim)" data-in=".8">免费开源 · macOS 和 Windows</p><span class="pill" style="font-size:24px;padding:12px 26px" data-in="1.2">github.com/joshua1688/cyber-worker</span></div></section>
+<div id="desk" class="full">
+ <div class="win chat"><div class="head"><img src="../assets/logo.svg" width="44"><div><b>赛博打工人</b><small id="mood"></small></div></div><div class="log"><div id="log"></div></div><div class="in" id="in"></div></div>
+ <div class="win work" id="work"><div class="bar"><i></i><i></i><i></i><span id="title"></span></div>
+  <div class="pane mid" id="idle"><canvas class="full" id="c-idle" width="1230" height="807" style="width:820px;height:538px;opacity:.45"></canvas><h2 id="idle-t" style="position:relative;font-size:44px;text-shadow:0 2px 20px #000"></h2></div>
+  <!-- 智力测试：做题、出成绩 -->
+  <div class="pane" id="p-iq"><div class="a" style="left:36px;right:36px;top:20px;display:flex;align-items:center;gap:18px"><b id="iq-n" class="num" style="font-size:26px;width:112px"></b><div id="iq-d" style="flex:1;display:flex;gap:6px"></div><span class="pill" style="font-weight:600">千问3.8 · 27B</span></div><div id="iq-q" class="full"></div><p id="iq-s" class="a" style="left:36px;right:36px;bottom:36px;font-size:24px;color:var(--on)"></p></div>
+  <div class="pane" id="p-score"><div class="a" style="left:36px;top:22px"><span style="font-size:22px;color:var(--dim)">智商得分</span><b id="sc-n" class="num" style="display:block;font-size:128px;line-height:1.05;font-weight:800;letter-spacing:-4px;transform-origin:0 60%"></b></div>
+   <div id="sc-w" class="a" style="right:36px;top:34px;display:grid;justify-items:end;gap:12px"><b style="font-size:32px">1500 人里，才出 1 个</b><div style="display:flex;gap:10px"><span class="pill">数字 100%</span><span class="pill">语言 100%</span></div><div style="display:flex;gap:10px"><span class="pill">抽象 100%</span><span class="pill">空间 95%</span></div></div>
+   <svg id="sc-g" class="a" style="left:0;bottom:8px" width="820" height="318"></svg></div>
+  <!-- 剪视频：找回放、下载、剪、字幕封面、文案发布 -->
+  <div class="pane" id="p-find" style="padding:26px"><div style="display:flex;align-items:center;gap:14px;margin-bottom:22px"><span class="app" style="background:#00a1d6">B</span><b style="font-size:26px">我的主页 · 直播回放</b></div><div id="videos" style="display:grid;grid-template-columns:repeat(3,1fr);gap:18px"></div>
+   <div id="dl" class="a" style="left:26px;right:26px;bottom:26px;padding:22px 26px;border-radius:18px;background:var(--up)"><div style="display:flex;justify-content:space-between;margin-bottom:14px;font-size:24px"><b>雪山日出直播.mp4</b><b class="num" id="dl-n" style="color:var(--on)"></b></div><div class="track"><i id="dl-b"></i></div><p id="dl-s" class="num" style="margin-top:12px;color:var(--dim)"></p></div></div>
+  <div class="pane" id="p-cut"><canvas id="c-cut" class="a r" width="930" height="522" style="left:24px;top:22px;width:530px;height:298px"></canvas><b id="cut-tag" class="a" style="left:40px;top:36px;border-radius:10px;padding:5px 14px;font-size:20px"></b>
+   <div class="a" style="left:578px;top:22px;width:218px;height:298px;display:flex;flex-direction:column;justify-content:space-between"><div><span style="color:var(--dim)">成片长度</span><b id="len" class="num" style="display:block;font-size:50px;line-height:1.2;white-space:nowrap"></b></div><div id="cnt" style="display:grid;gap:10px"></div></div>
+   <div id="tl" class="a" style="left:24px;right:24px;top:350px;height:112px;display:flex;align-items:center"></div><i id="ph" class="a" style="top:338px;width:4px;height:136px;background:#fff;border-radius:4px;box-shadow:0 0 14px #fff"></i><p id="cut-s" class="a" style="left:24px;top:486px;font-size:22px;color:var(--dim)"></p></div>
+  <div class="pane" id="p-cover"><div id="sub" class="full"><canvas id="c-sub" width="1230" height="807" style="width:820px;height:538px"></canvas><p id="sub-t" class="a cv" style="left:0;right:0;bottom:46px;text-align:center;font-size:52px"></p></div>
+   <div id="covers" class="full" style="background:var(--card)"><div id="cw" class="a r" style="left:28px;top:46px;width:548px;height:411px"><canvas id="c-w" width="822" height="617" style="width:548px;height:411px"></canvas><p class="a cv" style="left:26px;top:30px;font-size:78px">零下 15 度<br><em>等到了！</em></p></div><div id="ch" class="a r" style="left:602px;top:46px;width:190px;height:411px"><canvas id="c-h" width="308" height="617" style="width:190px;height:411px;object-fit:cover"></canvas><p class="a cv" style="left:14px;top:40px;font-size:40px">零下15度<br><em>等到了！</em></p></div><p class="a" style="left:28px;top:474px;font-size:22px;color:var(--dim)">封面自己挑、标题自己想，横版竖版各一张</p></div></div>
+  <div class="pane" id="p-post" style="padding:20px 24px;display:grid;gap:11px;align-content:start"></div>
+  <!-- 看剧：猜片名、下载整理 -->
+  <div class="pane" id="p-guess" style="padding:26px"><div style="border:1.5px solid var(--on);border-radius:99px;padding:12px 24px;font-size:23px" id="q"></div><p id="q-s" class="num" style="margin:14px 6px 18px;color:var(--dim)"></p><div id="posters" style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px"></div></div>
+  <div class="pane" id="p-eps"><div style="position:absolute;left:24px;right:24px;top:20px;display:flex;align-items:center;gap:16px"><b id="ep-t" style="font-size:26px"></b><b id="ep-n" class="num" style="margin-left:auto;font-size:26px;color:var(--on)"></b></div><div id="eps"></div></div>
+ </div>
+ <div class="a rail" id="rail"></div>
+ <div id="mind" class="full mid" style="z-index:20;background:#06100cec"><div id="mind-c" class="mid" style="width:190px;height:150px;border-radius:34px;background:linear-gradient(150deg,#1c5a43,#0b2a1f)"><span style="font-size:24px;color:#b9f5dc">千问3.8</span><b style="font-size:62px;line-height:1.05;font-weight:800">27B</b></div><h1 id="mind-t" class="big" style="margin:24px 0 34px;font-size:104px;background:linear-gradient(90deg,#5ff2ea,#fff 40%,#8dffd0 75%,#2fcd90);-webkit-background-clip:text;color:transparent">小模型，大能耐</h1><div id="mind-w" style="display:flex;gap:20px"><div class="mid" style="width:336px;height:142px;border-radius:24px;background:#0f2a20"><b style="font-size:46px;line-height:1.2;font-weight:800">智商 148</b><span style="font-size:23px;color:#b9f5dc;margin-top:6px">1500 人里才出 1 个</span></div><div class="mid" style="width:336px;height:142px;border-radius:24px;background:#0f2a20"><b style="font-size:46px;line-height:1.2;font-weight:800">无限 Token</b><span style="font-size:23px;color:#b9f5dc;margin-top:6px">跑在自己电脑上，随便用</span></div><div class="mid" style="width:336px;height:142px;border-radius:24px;background:#0f2a20"><b style="font-size:46px;line-height:1.2;font-weight:800">你说了算</b><span style="font-size:23px;color:#b9f5dc;margin-top:6px">做一切你想做的</span></div></div></div>
+ <div id="done" class="full mid" style="z-index:20;background:#06100ce8"><div id="logos" class="full"></div><h1 class="big" style="margin-top:130px;font-size:96px;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">全网平台，一键齐发</h1><p style="font-size:32px;color:var(--on);margin-top:18px">你只说了 1 句话，点了 1 下</p></div>
+ <div id="tv" class="a" style="z-index:20;background:#000;overflow:hidden"><canvas id="c-tv" width="1600" height="900" style="width:100%;height:100%"></canvas><div id="tv-t" class="a mid" style="inset:0"><h1 class="cv" style="font-size:170px">狂飙</h1><p style="font-size:32px;margin-top:10px;text-shadow:0 2px 10px #000">第 1 集</p></div><p id="tv-s" class="a" style="left:0;right:0;bottom:100px;text-align:center;font-size:36px;font-weight:600;text-shadow:0 2px 8px #000,0 0 3px #000"></p>
+  <!-- 和软件里全屏播放器的控制条一样（studio/static/video-controls.js、css/videos.css 的 .vid-bar），整体放大 1.4 倍 -->
+  <div class="a" style="left:0;right:0;bottom:0;zoom:1.4;display:flex;align-items:center;gap:12px;padding:40px 24px 18px;background:linear-gradient(to top,#000000b8,#0000);color:#fff"><span style="width:32px;height:32px;display:grid;place-items:center;flex:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect fill="currentColor" stroke="none" x="6" y="4.5" width="4" height="15" rx="1.2"/><rect fill="currentColor" stroke="none" x="14" y="4.5" width="4" height="15" rx="1.2"/></svg></span><span style="width:32px;height:32px;display:grid;place-items:center;flex:none;margin-left:-8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" d="M5 6.2c0-.8.9-1.3 1.6-.9l8.5 5.8c.6.4.6 1.3 0 1.7l-8.5 5.8c-.7.5-1.6 0-1.6-.8z"/><rect fill="currentColor" stroke="none" x="16.5" y="5" width="2.6" height="14" rx="1.2"/></svg></span><div style="position:relative;flex:1;height:6px;border-radius:6px;background:#ffffff47"><i id="tv-b" class="a" style="left:0;top:0;bottom:0;border-radius:6px;background:#2fc98e"></i></div><span class="num" id="tv-n" style="width:76px;flex:none;font-size:12.5px;line-height:1;white-space:nowrap"></span><span class="num" style="min-width:44px;text-align:center;font-size:12.5px;line-height:1;font-weight:600">1×</span><span style="width:32px;height:32px;display:grid;place-items:center;flex:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" d="M4 9.5h3.2L12 5.3c.6-.5 1.5-.1 1.5.7v12c0 .8-.9 1.2-1.5.7L7.2 14.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z"/><path d="M16.2 8.7a4.6 4.6 0 0 1 0 6.6M18.8 6.2a8.2 8.2 0 0 1 0 11.6"/></svg></span><span style="width:32px;height:32px;display:grid;place-items:center;flex:none"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V6a3 3 0 0 1 3-3h2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2"/></svg></span></div>
+  <div id="ph2" class="a" style="right:70px;bottom:96px;width:480px;height:236px;border-radius:34px;border:9px solid #20272a;background:#000;overflow:hidden;box-shadow:0 20px 60px #000"><canvas id="c-ph" width="800" height="380" style="width:462px;height:218px"></canvas><span class="pill a" style="left:14px;top:14px;background:#04261acc">躺床上，手机接着看</span></div></div>
 </div>
-<script>
-const $=(s)=>document.querySelector(s),S=[...document.querySelectorAll("section")],ease=(x)=>1-(1-Math.min(1,Math.max(0,x)))**3,part=(t,a,b)=>Math.min(1,Math.max(0,(t-a)/(b-a)));
-const type=(s,t,a,cps=16)=>s.slice(0,Math.max(0,Math.floor((t-a)*cps)));
-const KEYS="AC,±,%,÷,7,8,9,×,4,5,6,−,1,2,3,+,0,00,.,=".split(",");
-$("#keys").innerHTML=KEYS.map((k)=>`<span class="key ${"÷×−+=".includes(k)?"op":""}" data-k="${k}">${k}</span>`).join("");
-const PRESS=[["1",2,"1"],["2",2.25,"12"],["8",2.5,"128"],["×",2.8,"128 ×"],["3",3.1,"3"],["6",3.35,"36"],["=",4,"4608"]];
-const FEED=[["#35506b","🐱","猫把主人关在门外"],["#6b4a35","🐶","狗装瘸不想洗澡"],["#35664f","🦜","鹦鹉学会了催下班"],["#5a3f6b","🐹","仓鼠囤了一床粮"]];
-$("#feed").innerHTML=FEED.map(([c,e,t])=>`<div style="height:582px;background:linear-gradient(${c},#0b0f0e);display:grid;place-items:center;position:relative"><span style="font-size:130px">${e}</span><b style="position:absolute;left:20px;bottom:44px;font-size:19px">${t}</b></div>`).join("");
-const CUTS=[1,0,1,1,0,1,0,0,1,1,0,1,0,1,0,0,1,0,1,1];
-$("#line").innerHTML=CUTS.map((k,i)=>`<i data-keep="${k}" style="border-radius:6px;background:${k?"var(--on)":"#b3524c"}"></i>`).join("");
-$("#wave").innerHTML=Array.from({length:44},()=>`<i style="flex:1;border-radius:9px"></i>`).join("");
-const DRAW={
- computer(t){const hit=PRESS.filter((p)=>t>=p[1]).pop();$("#num").textContent=hit?hit[2]:"0";
-  let i=PRESS.findIndex((p)=>t<p[1]);if(i<0)i=PRESS.length-1;const at=(p)=>{const k=$(`[data-k="${p[0]}"]`),r=k.getBoundingClientRect(),v=$("#calc").parentNode.getBoundingClientRect();return[r.left-v.left+r.width*.66,r.top-v.top+r.height*.6]};
-  const to=at(PRESS[i]),from=i?at(PRESS[i-1]):[200,500],a=i?PRESS[i-1][1]:1.4,m=ease(part(t,a,PRESS[i][1])),c=$("#cur");c.style.left=from[0]+(to[0]-from[0])*m+"px";c.style.top=from[1]+(to[1]-from[1])*m+"px";c.style.opacity=part(t,1.4,1.6);
-  document.querySelectorAll(".key").forEach((k)=>{const p=PRESS.find((p)=>p[0]===k.dataset.k),d=p?t-p[1]:-1;k.style.boxShadow=d>=0&&d<.22?"0 0 0 4px #2fcd90aa":"none"})},
- search(t){$("#find").textContent=t<2.1?`正在比价，看了 ${Math.floor(part(t,1,2.1)*12)} 个网页…`:"看了 12 个网页，挑好了"},
- phone(t){let y=0;[1.6,2.6,3.6].forEach((a)=>{y+=ease((t-a)/.45)});$("#feed").style.transform=`translateY(${-582*y}px)`},
- video(t){const g=ease(part(t,1.6,2.9));document.querySelectorAll("#line i").forEach((i)=>{const k=+i.dataset.keep;i.style.flex=k?"1 1 0":`${1-g} 1 0`;i.style.opacity=k?1:1-g;i.style.marginRight=k?0:-4*g+"px"});const s=Math.round(760-462*g);$("#clip").textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`},
- voice(t){$("#cut").textContent=type("想动就去爬山，山顶能看日落，早点出发的话还能",Math.min(t,2.6),1.3,17)+(t>2.6?"——":"");const me=(t>.4&&t<1.2)||(t>2.5&&t<3.3);document.querySelectorAll("#wave i").forEach((e,i)=>{const h=.18+.82*Math.abs(Math.sin(t*7+i*.55)*Math.sin(t*3.1+i*.23));e.style.height=8+h*50+"px";e.style.background=me?"var(--on)":"#5d6d67"})},
- persona(t){const R=[["炼气 · 初期","#2fcd90"],["筑基 · 中期","#41b7e6"],["金丹 · 后期","#e8b84a"],["元婴 · 后期","#b07cf2"],["飞升","#ff8f6b"]],p=part(t,.8,4.8)*4.999,i=Math.min(4,Math.floor(p)),[n,c]=R[i];$("#rank").textContent=n;$("#rank").style.cssText=`font-size:21px;color:${c};background:color-mix(in srgb,${c} 20%,transparent)`;$("#halo").style.background=`radial-gradient(circle,color-mix(in srgb,${c} ${25+i*9}%,transparent),transparent 70%)`;$("#role").style.borderColor=c;$("#xp").style.cssText=`height:100%;border-radius:9px;background:${c};width:${i===4?100:(p-i)*100}%`;$("#xpt").textContent=i<4?"再干几件就升级":"满级了"},
- post(t){$("#draft").textContent=type("走啊，周六早上八点老地方见，这次我带水你带吃的",t,1,15);$("#send").style.boxShadow=t>3.5&&t<3.9?"0 0 0 6px #2fcd9066":"none"}};
-window.LENS=S.map((s)=>+s.dataset.len);window.NAMES=S.map((s)=>s.dataset.name||"");
-window.seek=(n,t,still)=>{S.forEach((s,i)=>s.classList.toggle("on",i===n));const s=S[n],len=LENS[n];
- s.querySelectorAll("[data-in]").forEach((e)=>{const k=ease((t-+e.dataset.in)/.45);e.style.opacity=k;e.style.transform=k===1||e.tagName==="TR"?"none":"zoom" in e.dataset?`scale(${.92+.08*k})`:`translateY(${(1-k)*18}px)`});
- s.style.opacity=still?1:Math.min(1,(len-t)/.25,t/.15+.0001);DRAW[s.dataset.name]?.(t)};
-if(!location.hash){const all=LENS.reduce((a,b)=>a+b);const t0=performance.now();(function f(){let t=((performance.now()-t0)/1000)%all,n=0;while(t>=LENS[n])t-=LENS[n++];seek(n,t);requestAnimationFrame(f)})()}
-</script></html>
+
+<!-- 有脾气 -->
+<div id="night" class="full"><div class="win" style="left:40px;top:36px;width:690px;height:648px"><div class="head"><img src="../assets/logo.svg" width="44"><div><b>赛博打工人</b><small id="nmood"></small></div><span class="num" style="margin-left:auto;color:var(--dim)">23:47</span></div><div class="log" style="bottom:0"><div id="nlog" style="left:26px;right:26px;bottom:24px;gap:13px;font-size:26px"></div></div></div>
+ <div class="a mid" style="left:760px;top:36px;width:480px;height:648px;gap:22px"><div id="face"></div><h2 id="ftxt" style="font-size:44px;line-height:1.2"></h2><div style="width:380px"><div style="display:flex;justify-content:space-between;color:var(--dim);margin-bottom:10px"><span>温柔</span><b style="color:var(--text)">脾气</b><span>暴躁</span></div><div class="track" style="height:16px"><i id="temper"></i></div></div><div id="tags" style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;width:420px"></div></div></div>
+
+<!-- 你睡觉，他打工 -->
+<div id="sleep" class="full"></div>
+
+<div id="end" class="full mid"><img id="end-i" src="../assets/logo.svg" width="140"><div style="position:relative;margin:18px 0 12px"><h1 id="end-t" class="big" style="font-size:124px;white-space:nowrap">你躺好，让他来</h1><h1 class="big a ghost" style="inset:0;font-size:124px;white-space:nowrap">你躺好，让他来</h1><h1 class="big a ghost" style="inset:0;font-size:124px;white-space:nowrap">你躺好，让他来</h1></div><p id="end-s" style="font-size:30px;color:var(--dim)">牛马终于换人了</p></div>
+<div id="wall" class="full" style="z-index:12"></div>
+<div id="reach" class="full mid" style="z-index:20;background:#06100cb8"><h1 id="reach-t" class="big" style="position:relative;font-size:104px;white-space:nowrap"><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">一</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">句</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">话</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">，</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">全</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">都</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">动</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">起</span><span style="display:inline-block;background:linear-gradient(90deg,#5ff2ea,#fff 35%,#ffd76a 65%,#ff6f86);-webkit-background-clip:text;color:transparent">来</span></h1><p id="reach-s" style="font-size:34px;margin-top:22px;color:var(--on)">电脑、手机、平板，一个助手同时管</p></div>
+<div id="dart" class="full" style="z-index:15"></div><div id="five" class="full" style="z-index:16"></div>
+</div><canvas id="fx" class="a" width="1920" height="1080" style="inset:0;width:1280px;height:720px;z-index:40;mix-blend-mode:screen"></canvas></div>
+<script src="scenery.js"></script><script src="sparks.js"></script><script src="wish.js"></script><script src="devices.js"></script><script src="game.js"></script><script src="sleep.js"></script><script src="film.js"></script></html>

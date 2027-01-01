@@ -6,7 +6,7 @@ It holds only what every session needs: rules, commands, architecture, and where
 
 ## Project
 
-「赛博打工人」 (UI name; `cyber-worker` is only the repo, package and CLI name): a desktop assistant that operates the computer and plugged-in phones for the user, on macOS and Windows, with the user's local model. **`docs/product.md` (Chinese, the full product design) is the source of truth**. `README.md` (Chinese, what GitHub shows first) is a short introduction for new users: keep it under 150 lines, core points only, never per-feature details. `README.en.md` is its English translation, synced only once the whole project is finished. When the design changes, update `docs/product.md`, then the matching `docs/reference/` file; touch the README only when a core capability or a setup step changes. Its video and pictures come from `docs/promo/index.html` (`uv run --with playwright --with pillow python docs/promo/render.py`). The 「目录结构」 in `docs/product.md` is the target layout: build toward it.
+「赛博打工人」 (UI name; `cyber-worker` is only the repo, package and CLI name): a desktop assistant that operates the computer and plugged-in phones for the user, on macOS and Windows, with the user's local model. `README.md` (Chinese, what GitHub shows first) introduces the product to new users: keep it under 150 lines, core points only, never per-feature details. `docs/product.md` (Chinese) is the developer document: architecture diagrams, tech stack, what each page does, code structure, how to add things; no promotion, and only what the code really does today. **How each feature must behave is written in `docs/reference/`, the source of truth**; the assistant's own rules are in `assistant-rules.md`. `README.en.md` is its English translation, synced only once the whole project is finished. When a behaviour changes, update the matching `docs/reference/` file; update `docs/product.md` when a page's features, the tech stack, a key file or a folder changes; touch the README only when a core capability or a setup step changes. Its video and pictures come from `docs/promo/index.html` (`uv run --with playwright --with pillow python docs/promo/render.py`).
 
 ## Commands
 
@@ -33,7 +33,7 @@ uv run mypy                               # type check (config in pyproject.toml
 Code lives under `src/cyber_worker/`. **Dependency direction:** `engine` depends only on `engine/ports/`; `adapters` and `infra` implement those ports; `automation` is platform-agnostic; `bootstrap.py` is the single wiring point, called by both `cli.py` and studio. Don't construct dependencies anywhere else. Child-process entry points (`python -m …`: `automation/media/video_brief.py`, `automation/media/auto_edit/__main__.py`) are their own process's composition root and may use `infra`. `tests/test_layers.py` enforces the direction (engine imports only engine; workflow not studio / adapters / infra / game; infra and adapters not studio); pass outer pieces in as arguments (e.g. `video_find.find(compose=grid_image.compose)`) instead of importing them. A leading underscore means module-private (PEP 8): a name another module imports is public and has no underscore (also checked in `tests/test_layers.py`).
 
 - **engine/** decides *what* (planner, chat, voice, review, monitor, memory; ports in `engine/ports/`). **automation/** decides *how*: `executor.py` is the only path to the real mouse and keyboard; `automation/agent/` is the assistant's loop, tools and guards. **adapters/** decides *where*: a platform is a declarative pack, not code. **infra/** implements the ports. **studio/** is FastAPI + WebSocket with vanilla HTML / JS / CSS: web only, no frontend framework, no desktop UI framework.
-- Comment / post workflow: `engine/workflow/comment.py` drives: watch hit → ① extract (adapter) + decide (rules: relationship lists, frequency caps, random threshold) → ② LLM draft (minimum context) → ③ pending queue → ④ execute via executor → ⑤ record (audit gets the screenshot and log; feedback gets the final text, diff and choice). The states are `pending → approved / edited / rejected → executed / failed`, and confirmation can take hours. After approval, the workflow triggers execution; **studio never calls workflow directly.** Posting uses the same queue but is triggered by `policy_post` timing, not by the monitor. Feedback signals: an approval reinforces the style, an edit's diff is the strongest signal, and a rejection is routed by its reason ("shouldn't comment" → decision, "not like me" → phrasing).
+- Reply / post workflow: a monitor hands new content to `engine/workflow/reply.py` (`ReplyDrafter`: worth replying? draft with minimum context) → `engine/review.py` queue → the user approves, edits or rejects (this can take hours) → `Review` hands it to the assistant, which checks the target and sends → the result is recorded. Posts and moments written for the user (`engine/voice/compose.py`) use the same queue. Statuses: `pending → approved → sending → sent / failed`, plus `rejected` and `held` (代聊 waiting to speak first). **Studio never sends anything itself.** An edit's diff feeds later drafts; a rejection is routed by its reason (「不该回」 → whether to reply, 「不像我」 → phrasing).
 
 ## Rules for code
 
@@ -43,8 +43,9 @@ Code lives under `src/cyber_worker/`. **Dependency direction:** `engine` depends
 - Every app operation is one command in `studio/commands/`; each clickable control has `data-command` or `data-ui` with a reason (`tests/studio/test_command_contract.py`). Anything a button can do, the assistant can do too, and what a command needs to be told is listed by a `@state`.
 - UI is Chinese only: no i18n. Every user-visible string says 工作流 / 应用, never macro / script / platform, and never shows internal ids, paths, tool names or model jargon. Every problem says what to do about it.
 - `css/` uses design tokens only (dark and light). Inline edits save on Enter or click-away, Esc cancels. Things that can be undone are done at once with 撤销; only what can't be undone uses the two-click `confirmClick()`; never `confirm()`.
+- Debounce, throttle and repeat clicks come only from `static/rate-limit.js` (`debounce`, `throttle`, `singleFlight`); a `data-command` button already ignores repeat clicks while its command is running, so never write per-button guards. Anything that can also be triggered outside the page is made idempotent in the backend too.
 - Every number box is wrapped by `stepper.js`; there is one video control bar (`video-controls.js`) and one share dialog: reuse them.
-- Comments say what and why only; names use industry terms. Never name the projects an idea came from.
+- Comments say what and why only; names use industry terms.
 
 ## Rules for tests
 
@@ -68,6 +69,7 @@ Longer design documents: `docs/agent-architecture.md`, `commands.md`, `desktop.m
 
 | File | What it covers | Main code |
 |---|---|---|
+| `docs/reference/assistant-rules.md` | 助手的行为规矩：确认、核对、什么时候问、会哪些本事 | automation/agent/, engine/planner/, prompts/ |
 | `docs/reference/assistant-window.md` | 助手小窗、直播窗、全屏、目标卡片、迎宾和动作、选项、多标签页同步 | static/assistant/, automation/live.py |
 | `docs/reference/workers.md` | 几个帮手同时干活：总管派活、排队、切换、存聊天记录 | automation/workers.py, engine/coordinator.py |
 | `docs/reference/planner.md` | 规划器：提示词分层、技能、工具规则、拒答、教训、续问建议、计时、交差检查 | engine/planner/, automation/agent/loop.py, guards/, prompts/ |

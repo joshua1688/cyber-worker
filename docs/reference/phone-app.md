@@ -45,3 +45,5 @@ The ⋯ menu closes itself when the save it is showing finishes (`saveButton`'s 
 - 聊天里的卡片和电脑同一套，按钮在手机上要么能用、要么藏起来（`phone.css`），不留点了没反应的。手机页面要的新接口、新命令都得加进 `phone_access.py` 的名单；导出聊天截图要取的由 `test_exporting_the_chat_asks_only_for_what_a_phone_may_have` 守着。
 - 能用：退回智能体的改动（`agent.revert`）、「我来操作」（`live.take`，窗口在电脑屏幕上，手机提示去电脑上弄）、下载进度（`GET /api/files/{编号}`，只读）。
 - 有意不放：智能体的终端画面、「在终端里打开」、打开文件 / 在文件夹中显示、核对剪辑、完整设置。
+
+看直播时右上角的小喇叭（`phone/speaker.js`）和电脑直播窗上的是同一个图标、同一套颜色和声波动效（`css/live.css`）：正在念时两道声波依次亮起。什么时候在念由电脑告诉手机（`/api/assistant/audio` 的文字帧 `speaking`，`LiveAudio.speaking`），等那段声音放到了才动；按住说话、免打扰、没出声时不动。

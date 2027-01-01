@@ -65,6 +65,8 @@ Grounding of posts about a video (2026-12-24): the writer also gets up to `FRAME
 
 After 「先不发」 (2026-12-24): `TaskState.put_off_said` keeps that answer; until the user speaks again `tools/app._against_put_off` refuses `review.send` / `schedule.*` (a time named earlier is not consent). A claim without a basis that survives every retry is cut out (`compose.without`); a post whose text could not be written is reported, never queued empty (moments may be picture-only).
 
+A refusal is never read as the button it contains (2027-01-01): `choice.pick` turns 「不要发布」 into the 先不… option (none there = no match), and `publish.settle` and form submission read the answer with `choice.confirmed`, which accepts only the button itself.
+
 Watermarks are not names (2026-12-24): an analysed video is shown to the writer as its shot grids only (`post.looks`; the cover is often a bare first frame plus our own watermark); names and tags go through the grounding check too.
 
 **分享窗口发给人、发到群**：平台前面多了微信、QQ（`routes/share.py` 的 `CHATS`），填名字或群名、可以跟一句话，点「发送」走 `share.send`，把这句话交给助手去发，发之前照样核对是不是那个人。图片可以一次几张（`source.more`）。几张图在左边上下接着放，角上写着第几张，点它跳到下一张（`ShareDialog.open` 的 `pics`）。`choose_file` 认图片库里的截图编号，用户发来的图也能转发。
@@ -72,3 +74,15 @@ Watermarks are not names (2026-12-24): an analysed video is shown to the writer 
 **聊天截图的文案、换一版**（2026-12-27）：长图缩小以后模型看不清，`source.keys` 带着选中的是哪几块聊天，`chat_export.words_of` 取打过码的原文给它写（`Brief.transcript`），不给图；数字和说法对着原文查，玩笑、比喻不算编（`grounded.unsupported(joking=True)`）。换一版时页面把写过的几版都带上（`past`）：每版只看聊天里的另一件事、换一个切入点（`ANGLES`），和旧版连着 `SAME_RUN` 个字一样就重写。只告诉模型旧版的开头，给全文它会照着抄。
 
 **配好的封面一起传**：剪好的视频放进发帖（`post.media_row`）时，审核条目的 media 带上 `covers`（横版、竖版两张图的路径）；交给助手的话里由 `publish_road.cover_how` 写明：平台有设封面的地方，横的位置传横版、竖的位置传竖版，电脑上用 `choose_file`，手机上到了那一步再用 `to_tablet` 放进相册（先放会和视频混在「最新的那几个」里）；没有设封面的地方就跳过。朋友圈不写。
+
+## 评论、发帖、分享的行为
+
+从原来的产品设计搬来，写的是用户看得到的行为。和代码对不上时以代码为准，顺手改掉。
+
+**跟助手说一句就能评、能发**（已接上）：「在张三那条下面评论一句」「把今天拍的海发个朋友圈」「发个小红书 / 抖音 / B站 / 微博 / 推特」。各平台是同一套流程：助手只定想说什么、配哪几张图或哪段视频（纯文字、图文、视频都行，照你的话和刚做过的事挑，拿不准先问），成稿由写作模块照你的人格、场合和那个平台的规格写（`engine/voice/platforms.py` 一个平台一行：有没有标题、多长、话题怎么写、必须带视频吗、那里大家怎么写；认不出的平台按通用帖子写），写完查 AI 腔（套话、广告腔、喊话读者、编出来的数字和名字），有就改掉。写好的先放进审核，聊天里同时给一张照发出去样子的预览卡（评论连着被评论的那条一起摆），字、标题、话题、图和视频都能直接在卡上改（每张图左上角标着第几张，就是发出去的顺序，按住拖动调；也能跟助手说「把第三张放第一」），下面问你「现在发 / 先不发」，想定时就在「其他」里写几点；审核页也是同一张卡，标着评论 / 朋友圈 / 发帖。你点了才去发，发之前照样核对对象；抖音、B站这类没配视频就先问你要，不白写。评论、发帖、朋友圈每次的字、图、视频、谁能看都不一样，助手发这些时不存成工作流，也不拿现成工作流来回放（存下来会把上次的正文又发一遍）；别的活存工作流时，打进去的字如果就是你这次说的内容，也只存到这一步之前。交给助手去发时，配的文件写完整路径；视频超过平台的时长上限（朋友圈 5 分钟）就先问你要不要剪短，不白去发。配了图或视频，正文里提到它就说「这个」，不说「那个视频」（看的人会以为是别处的），写成「那个」会退回去重写。你选了它推荐的做法，它一步没做就想收尾或放弃，会被退回去一次让它先照做。
+
+**导出聊天截图**：⋯ 菜单里点「导出聊天截图」，在聊天里勾要留的，也可以按日期选：今天、昨天、近 7 天，或者在月历上点一天、一段日子，点「导出」画成一张完整窗口的长图，接着打开分享窗口：发给微信、QQ 上的人或群，发朋友圈和各个平台，或者存下来。也可以直接跟助手说「把爬山那段截一下，别带工资的」，说得模糊它自己判断，真分不清才问你；接着说「再去掉清单」就在上一张上改。密码、证件号、银行卡号自动打码。电脑和手机都有。
+
+**分享**（12-23 新做）：视频页的「分享」和人格页的「晒一下」是同一个窗口：选平台（抖音、小红书、B站、朋友圈、快手、微博、YouTube、X），助手按那个平台的写法写好文案，能改、能换一版；点「去小红书发布」，助手直接打开它的上传页，选好视频、填好文案，停在发布前，聊天里给你一张卡片，你点「发布」才发。在聊天里直接说「把这个发到抖音」的，写好就发，不再问；定时任务、评论、回别人消息照旧先问你。从哪发由程序定：有上传网页的走网页；朋友圈没有网页，手机用数据线接着就从手机发，没接用电脑版微信；说「用手机发」就用手机。网页没登录时会问你怎么登录：直接扫聊天里的二维码、把账号密码给它填、或者你自己来，登录好接着发，之后记住。
+
+**判断用规则**（关系名单、频率上限、随机门槛），**生成用 LLM**（带上下文和你的历史评论）。你的三种动作各学各的：**通过**强化这个风格，**修改**的 diff 是最强信号，**拒绝**按原因分别调整判断（不该评）或否定表达（不像我）。
