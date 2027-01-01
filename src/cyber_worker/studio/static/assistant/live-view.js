@@ -85,9 +85,8 @@ export function drawLive() {
   const fit = Math.min(W / img.width, H / img.height), fill = Math.max(W / img.width, H / img.height);
   const k = fill / fit < 1.03 ? fill : fit;
   ctx.imageSmoothingQuality = "high";  // 放大到全屏时字边更清楚
-  const cast = S.backdrop?.(ctx, W, H, img);  // 新手引导：只取正在用的窗口，放在风景前面（onboard-scene.js）
-  const { iw, ih, ox, oy } = cast || { iw: img.width * k, ih: img.height * k, ox: (W - img.width * k) / 2, oy: (H - img.height * k) / 2 };
-  if (!cast) ctx.drawImage(img, ox, oy, iw, ih);
+  const iw = img.width * k, ih = img.height * k, ox = (W - iw) / 2, oy = (H - ih) / 2;
+  ctx.drawImage(img, ox, oy, iw, ih);
   placeOver(ox, oy, iw, ih);
   const d = S.run?.data;
   if (!d) return;

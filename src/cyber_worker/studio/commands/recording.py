@@ -160,7 +160,7 @@ def revealedit_id(ctx, a: dict) -> Done:
     return Done([], "在文件夹里打开了")
 
 
-@command("edit.delete", "删掉一个剪好的视频（挪进废纸篓，原片不动）", risk="delete", params={
+@command("edit.delete", "删掉一个剪好的视频（挪进回收站，原片不动）", risk="delete", params={
     "properties": {"id": EID}, "required": ["id"]})
 def deleteedit_id(ctx, a: dict) -> Done:
     from cyber_worker.automation.media import library
@@ -169,7 +169,7 @@ def deleteedit_id(ctx, a: dict) -> Done:
     binned = library.trash(folder)
     ctx.st.hub.publish({"type": "edits"})
 
-    def undo() -> None:  # 从废纸篓挪回来
+    def undo() -> None:  # 从回收站挪回来
         if binned is not None:
             library.untrash(binned, folder)
         ctx.st.hub.publish({"type": "edits"})

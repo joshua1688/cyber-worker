@@ -7,7 +7,7 @@ import { goBtn } from "./stream.js";
 import { mine, ponder } from "./talk.js";
 import { youSent, youTyped } from "./you_keys.js";
 // ---------- 直播场景：你看到的样子（全屏没有、聊天开没开、输入框里的字）报给后台，场景页照着显示 ----------
-export const view = { sent: "", timer: 0, said: null };
+export const view = { sent: "", said: null };
 const composing = new Set();  // 正在用输入法选字的输入框
 for (const box of [input, fsInput]) {
   box.addEventListener("compositionstart", () => composing.add(box));
@@ -23,19 +23,19 @@ export const saidHere = (text) => !!text && !!S.sceneSaid?.delete(text);
 function reportView() {
   // 后台标签页、没在用的另一个窗口、被全屏窗口盖住的这一页都不报：以你正在用的那一页为准（全屏窗口自己会报）
   if (SCENE || PHONE || S.covered || (!COVER && (document.hidden || !document.hasFocus()))) return;
-  clearTimeout(view.timer);
-  view.timer = setTimeout(() => {
-    // 直播画面一律是全屏的样子：只有你在全屏里拉出了聊天窗，直播里才拉出来；不在全屏时打的字显示在底下的输入栏
-    // 帮手录像的场景另外看 worker：只有你正看着的那个帮手的录像照你此刻的样子
-    const box = S.full && !S.chat ? fsInput : input;
-    if (composing.has(box)) return;  // 正在选字：等选完（compositionend 会再报）
-    const v = JSON.stringify({ full: !!S.full, chat: !!S.full && !!S.chat, draft: box.value,
-      worker: S.run?.data?.worker || "", said: view.said });
-    if (v === view.sent) return;
-    view.sent = v;
-    fetch("/api/assistant/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: v }).catch(() => {});
-  }, 100);
+  sendView();
 }
+const sendView = debounce(() => {
+  // 直播画面一律是全屏的样子：只有你在全屏里拉出了聊天窗，直播里才拉出来；不在全屏时打的字显示在底下的输入栏
+  // 帮手录像的场景另外看 worker：只有你正看着的那个帮手的录像照你此刻的样子
+  const box = S.full && !S.chat ? fsInput : input;
+  if (composing.has(box)) return;  // 正在选字：等选完（compositionend 会再报）
+  const v = JSON.stringify({ full: !!S.full, chat: !!S.full && !!S.chat, draft: box.value,
+    worker: S.run?.data?.worker || "", said: view.said });
+  if (v === view.sent) return;
+  view.sent = v;
+  fetch("/api/assistant/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: v }).catch(() => {});
+}, 100);
 // 开始报你看到的样子（场景页自己：照报来的样子显示）
 export function startScene() {
   if (PHONE) return;  // 录像、直播跟电脑上的页面，不跟手机

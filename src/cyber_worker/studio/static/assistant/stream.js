@@ -91,7 +91,7 @@ function openGoPop() {
   placeGoPop();
   Go.pop.querySelector("[data-go-field]")?.focus();
 }
-addEventListener("resize", placeGoPop);
+addEventListener("resize", throttle(placeGoPop));
 async function goStart(body) {
   Go.busy = true; renderGoPop();
   try {

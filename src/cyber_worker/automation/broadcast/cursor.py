@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from cyber_worker.automation.io import sounds
+
 from . import shot_frame, touch_points
 
 REF_WIDTH = 900           # 直播窗里看整块屏大概这么宽：拖动、转向这些判断按它换算
@@ -133,6 +135,7 @@ class CursorTrack:
         self.ops = ops  # 做过的每一个真实操作（live.Run.ops）：声音只按它出，一下一声
         self._ops_seen: int | None = None
         self.rng = rng or random.Random()
+        self._pace, self._you_pace = sounds.KeyPace(self.rng), sounds.KeyPace(self.rng)  # 帮手打的字、你打的字
         self.cur: dict | None = None        # 和页面 S.cursor 一样：有 keys 是照路线游，没有是滑过去
         self.ripples: list[tuple[float, float, float]] = []
         self.typed: dict | None = None      # 打字标签 {text, t, last, step}
@@ -205,7 +208,8 @@ class CursorTrack:
             gap = TYPE_GAP if o.get("kind") == "type" else KEY_GAP
             # 记着发生时刻的按那一刻放；你打的字排在接下来几秒里（照人打字的速度，和场景页上一个一个打出来对得上）
             at = o.get("t") if isinstance(o.get("t"), float) and now - 1.0 <= o["t"] <= now + AHEAD else now + n * gap
-            made = self._sound(o.get("kind", "click"), at, label=o.get("label", ""), text=o.get("text", ""),
+            pace = self._you_pace if o.get("you") else self._pace
+            made = self._sound(o.get("kind", "click"), at, pace, label=o.get("label", ""), text=o.get("text", ""),
                                dy=int(o.get("dy") or 0) or (0 if o.get("dx") else 3), dx=int(o.get("dx") or 0),
                                button=o.get("button") or "left", count=int(o.get("count") or 1))
             out += [(t, w * YOU_GAIN) for t, w in made] if o.get("you") else made
@@ -433,14 +437,12 @@ class CursorTrack:
         return {"x": round(pos["x"], 5), "y": round(pos["y"], 5), "ox": round(ox, 2), "oy": round(oy, 2),
                 "rot": round(rot, 4), "a": alpha}
 
-    def _sound(self, kind: str, at: float, **kw) -> list[tuple[float, np.ndarray]]:
+    def _sound(self, kind: str, at: float, pace: sounds.KeyPace, **kw) -> list[tuple[float, np.ndarray]]:
         if not self.sound():
             return []
-        from cyber_worker.automation.io import sounds
-
         from .audio import resample
-        return [(at + delay, resample(sounds.pick(name, self.rng) * VOLUME, sounds.RATE))
-                for name, delay in sounds.cues(kind, kw)]
+        return [(at + delay, resample(sounds.pick(name, self.rng) * VOLUME * gain, sounds.RATE))
+                for name, delay, gain in pace.fit(sounds.cues(kind, kw), at)]
 
 
 # ---------- 录像子进程：照状态画 ----------

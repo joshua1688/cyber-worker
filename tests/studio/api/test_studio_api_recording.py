@@ -914,7 +914,8 @@ def test_recordings_list_play_export_delete(client, tmp_path, monkeypatch):
 
 def test_quiet_hours_are_saved_checked_and_reported(client):
     """夜间免打扰：时段两头一样是全天，马上生效；「8:00」也认，不是时间的不收。"""
-    assert client.get("/api/settings").json()["quiet_now"] is False
+    new = client.get("/api/settings").json()
+    assert new["quiet_hours"] and not new["quiet_now"]  # 默认开着，白天照常出声
     r = client.patch("/api/settings", json={"quiet_hours": True, "quiet_from": "8:00", "quiet_to": "08:00"}).json()
     assert (r["quiet_from"], r["quiet_now"]) == ("08:00", True)
     assert client.patch("/api/settings", json={"quiet_to": "25:00"}).status_code == 422

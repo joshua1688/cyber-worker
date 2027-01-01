@@ -244,7 +244,7 @@ def test_videos_lists_finished_downloads_with_shots_and_deletes_them(env):
     assert client.get("/api/videos/file/徒步/徒步.mp4").status_code == 200
     with mock.patch("cyber_worker.automation.media.library.trash", side_effect=lambda p: __import__("shutil").rmtree(p)) as bin_:
         assert client.delete("/api/videos/徒步/徒步.mp4").status_code == 200
-    assert bin_.call_args.args[0].name == "徒步" and not (root / "徒步").exists()   # 整个文件夹一起（挪进废纸篓）
+    assert bin_.call_args.args[0].name == "徒步" and not (root / "徒步").exists()   # 整个文件夹一起（挪进回收站）
     assert client.get("/api/videos/file/徒步/徒步.mp4").status_code == 404
 
 
