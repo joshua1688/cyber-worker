@@ -96,3 +96,16 @@ def test_words_carried_over_from_the_chat_do_not_count_as_begun():
     carried = Situation(task="起 10 个名字，每个说清出处", done=(KEPT_NOTE, READ_AS + "起名", SAID_FIRST + "「我想想」"))
     assert not thinks_first(carried)
     assert "直接 web_search" in describe(carried)
+
+
+def test_finishing_with_nothing_after_a_return_hands_in_the_draft():
+    assert finish({"sure": True}, DRAFT)["result"] == DRAFT
+
+
+def test_an_edit_copied_from_an_older_draft_is_told_what_the_line_says_now():
+    now = "1. **新年贺词**（第1名）\n主席发表二〇二七年新年贺词，回顾今年经济、油价物价稳定[13]。\n\n" \
+          "2. **股市收官**\n三大股指全线收涨"
+    with pytest.raises(Rejected, match="油价物价稳定"):
+        draft_edits.apply(now, [{"old": "国家主席发表二〇二七年新年贺词，全文公布，还举行了茶话会", "new": "x"}])
+    with pytest.raises(Rejected, match="一字不差"):
+        draft_edits.apply(now, [{"old": "香蕉苹果梨子", "new": "x"}])

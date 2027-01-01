@@ -1,18 +1,24 @@
 // 引用回复：对着一条消息说话。电脑上右键或双击一条消息，手机上长按；引的那句先摆在输入框上方，跟着下一句一起发。
 // 发出去写成「（引用助手说的：「…」）你的话」，和聊天软件里来的引用同一种写法（engine/notify.quoted_head），画法在 cards.js
-import { saidIn } from "./bubbles.js";
+import { cardText, saidIn } from "./bubbles.js";
 import { el, esc, me, PHONE, S, SCENE } from "./core.js";
 import { assist, body, input } from "./dom.js";
 
 const MAX = 300;       // 引的那句最多带多少字（engine/notify.QUOTE_MAX）
 const HOLD_MS = 450;   // 手机上按多久算长按
 const SLOP = 10;       // 按着时手指挪了这么多：是在滚动
-const BUBBLE = ".assist-you:not(.assist-file):not(.sec), .assist-result.bub";
+const BUBBLE = ".assist-you:not(.assist-file):not(.sec), .assist-result.bub, .assist-result.quotable";
+// 结果卡片里的一条：在哪条上点，就只引哪条；点在标题、空白处引整张
+const ITEM = ".sh-row, .sh-cards > div, .va-hit, .sh-big figure, tr:has(td), .ui-list > li, .ui-msg, .ui-st";
 
 let now = null;   // 正引着的 { mine, text }
 let menu = null;
 const bar = el(`<div class="assist-reply" hidden>${icon("undo")}<div><b></b><span></span></div><button type="button" class="icon-btn" data-ui="close" aria-label="不引用了">${icon("x")}</button></div>`);
 const clean = (t) => t.replace(/\s+/g, " ").trim();
+function itemAt(e, n) {
+  const one = n.matches(".quotable") && e.target.closest(ITEM);
+  return one && n.contains(one) ? cardText(one).trim() : "";
+}
 
 function quote(one, focus = true) {
   now = one;
@@ -41,7 +47,7 @@ function closeMenu() {
 }
 function openMenu(bubble, part, x, y) {
   closeMenu();
-  const text = part || clean(saidIn(bubble));
+  const text = clean(part || saidIn(bubble));
   if (!text) return;
   menu = el(`<div class="menu assist-msg-menu" role="menu"><button type="button" role="menuitem" data-ui="pick" data-do="reply">${icon("undo")}回复</button><button type="button" role="menuitem" data-ui="copy" data-do="copy">${icon("copy")}复制</button></div>`);
   menu.addEventListener("click", (e) => {
@@ -62,7 +68,7 @@ async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("复制好了"); } catch { toast("没复制成，再试一次", true); }
 }
 const bubbleAt = (e) => { const n = e.target.closest?.(BUBBLE); return n && body.contains(n) ? n : null; };
-const CONTROL = "a, button, input, textarea, video, summary";  // 气泡里自己能点的
+const CONTROL = "a, button, input, textarea, video, summary, [role=button]";  // 气泡里自己能点的
 
 function onComputer() {
   let part = "";  // 按下右键之前选中的字：有的浏览器一按右键就自己选中一个词，那个不算
@@ -76,13 +82,13 @@ function onComputer() {
     if (!n || e.target.closest("a, img, input, textarea")) return;
     e.preventDefault();
     if (!part) getSelection().removeAllRanges();
-    openMenu(n, part, e.clientX, e.clientY);
+    openMenu(n, part || itemAt(e, n), e.clientX, e.clientY);
   });
   body.addEventListener("dblclick", (e) => {
     const n = bubbleAt(e);
     if (!n || e.target.closest(CONTROL)) return;
     getSelection().removeAllRanges();
-    const text = clean(saidIn(n));
+    const text = clean(itemAt(e, n) || saidIn(n));
     if (text) quote({ mine: n.classList.contains("assist-you"), text });
   });
 }
@@ -95,10 +101,11 @@ function onPhone() {
     const n = bubbleAt(e);
     if (!n || !e.isPrimary) return;
     from = [e.clientX, e.clientY];
+    const item = itemAt(e, n);
     timer = setTimeout(() => {
       held = true;
       window.CwShell?.buzz?.();
-      openMenu(n, "", from[0], from[1] + 12);
+      openMenu(n, item, from[0], from[1] + 12);
     }, HOLD_MS);
   });
   body.addEventListener("pointermove", (e) => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > SLOP) off(); });

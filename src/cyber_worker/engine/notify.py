@@ -15,7 +15,6 @@ from cyber_worker.engine.markup import without_images
 from cyber_worker.engine.open_asks import ASIDE as ASIDE_ASK
 from cyber_worker.engine.open_asks import OpenAsks
 from cyber_worker.engine.outbox import Outbox
-from cyber_worker.engine.planner.checks import closed
 from cyber_worker.engine.ports.notify import (
     ASK,
     DONE,
@@ -29,6 +28,7 @@ from cyber_worker.engine.ports.notify import (
     Notice,
     RateLimited,
 )
+from cyber_worker.engine.quote_marks import closed
 from cyber_worker.engine.units import span_text
 from cyber_worker.engine.voice import bubbles
 from cyber_worker.engine.voice.humanize import STICKER_MARK, plain, without_mark

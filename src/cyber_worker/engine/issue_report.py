@@ -13,6 +13,7 @@ from cyber_worker.engine import privacy
 from cyber_worker.engine.links import find_links
 from cyber_worker.engine.ports.llm import LLM
 from cyber_worker.engine.privacy import Piece
+from cyber_worker.engine.quote_marks import closed
 
 FAILED, UNMET, STOPPED = "failed", "unmet", "stopped"
 # 没登录的人先被带去登录，登录后回到填好的这一页；地址再长（实测 6000 个字符）GitHub 就不带回来了
@@ -95,7 +96,7 @@ def heading(text: str) -> str:
         if len(got.strip("，。！？；：,;!? ")) >= HEAD_MIN:
             break
     got = got.strip("，。；：,; ") or " ".join(text.split())
-    return got if len(got) <= HEAD_MAX else got[:HEAD_MAX - 1] + "…"
+    return closed(got if len(got) <= HEAD_MAX else got[:HEAD_MAX - 1] + "…")
 
 
 def _short(pieces: list[Piece], cut: Callable[[str], str]) -> list[Piece]:
@@ -143,23 +144,23 @@ def _listed(fields: dict[str, str]) -> dict[str, str]:
             **({"log": f"```\n{log}\n```"} if log else {})}
 
 
-def _body(fields: dict[str, str]) -> str:
-    return "\n\n".join(f"### {name}\n{fields[k]}" for k, name in FIELDS if fields.get(k))
+def _body(fields: dict[str, str], picture: bool, waiting: bool) -> str:
+    """一个大框里的全部内容。不用分栏的表单（issue form）：往它的框里贴图，传完 GitHub 会把框恢复成网址里带的字，图就没了。"""
+    parts = [f"### {name}\n{fields[k]}" for k, name in FIELDS if fields.get(k)]
+    if picture:
+        parts.append(f"{PICTURE}\n" + (f"\n{WAITING}" if waiting else ""))
+    return "\n\n".join(parts)
 
 
 def _url(repo: str, title: str, fields: dict[str, str], template: str, picture: bool = False, waiting: bool = False) -> str:
-    fields, hold = _listed(fields), WAITING if picture and waiting else ""
-    body = _body(fields) + (f"\n\n{PICTURE}\n" + (f"\n{hold}" if hold else "") if picture else "")
-    if hold and template:  # 反馈表里最后一栏是补充，图贴在那里
-        fields = {**fields, "note": f"{fields.get('note', '')}\n\n{hold}".strip()}
-    q = {"template": template, "title": title, **fields} if template else {"title": title, "body": body}
+    q = {"template": template, "title": title, "body": _body(_listed(fields), picture, waiting)}
     return f"https://github.com/{repo}/issues/new?{urlencode(q, quote_via=quote)}"
 
 
-def link(repo: str, title: str, fields: dict[str, str], template: str = "", picture: bool = False,
+def link(repo: str, title: str, fields: dict[str, str], template: str, picture: bool = False,
          waiting: bool = False) -> str:
-    """填好的新建页面地址。template：仓库里有反馈表时按表填（分类标签由表加），没有就写进正文。
-    picture：带截图，正文最后留出贴它的地方（网址带不了图片）。太长就从出错记录开始缩短。"""
+    """填好的新建页面地址。template：仓库里的反馈模板（分类标签由它加；仓库不收空白的）。
+    picture：带截图，最后留出贴它的地方（网址带不了图片）；waiting：程序会替用户贴，先写上占位的一行。太长就从出错记录开始缩短。"""
     title = privacy.seal(" ".join(title.split()))[:TITLE_MAX * 2]
     fields = {k: privacy.seal(str(fields.get(k) or "").strip()) for k, _ in FIELDS}
     fields = {k: v for k, v in fields.items() if v}

@@ -455,7 +455,7 @@ def test_after_not_yet_nothing_is_sent_or_scheduled_until_the_user_speaks_again(
     rt = SimpleNamespace(_wait_answer=lambda *a, **k: "先不发", _unread=lambda run: False, put_off=lambda i: None,
                          _picked=lambda run, q, o, reply, about: reply,
                          _app_tool=lambda run, tool, a, said: did.append(a["action"]) or "改了：好")
-    run = SimpleNamespace(text="明晚 8 点发到B站，先给我看", steps=[])
+    run = SimpleNamespace(text="明晚 8 点发到B站，先给我看", steps=[], offer=None)
     st = TaskState({}, threading.Event(), [])
     _do_ask_user(rt, Turn(run, Decision("", "ask_user", {"question": "发吗？", "options": post.options("B站", item_id=9)}),
                           st, ()))

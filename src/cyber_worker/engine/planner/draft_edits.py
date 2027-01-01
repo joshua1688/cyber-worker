@@ -17,6 +17,8 @@ ONLY_EDIT = ("你写的这份程序留着：能只改几处就 finish 里只写 
 KEEP_FROM = 400   # 这么长的回答才留着改，短的重写更快
 NEARLY = 90       # 抄错一两个字也认得出是原稿里的哪一段（0–100）
 NEARLY_FROM = 12  # 这么长才放宽，短的容易认错地方
+ALIKE = 40        # 像到这个程度（0–100）才说是同一处
+LINE_SHOWN = 160  # 告诉它现在那一行时最多给几个字
 OLD_SHOWN = 30  # 退回的话里引原文最多几个字
 _LOOSE = r"(?:\s|\*|[\[【［]\d{1,2}[\]】］])*"  # 抄原稿时常漏掉的：空格、加粗的星号、出处编号
 _SKIP = re.compile(_LOOSE)
@@ -64,6 +66,15 @@ def _swap_nearly(draft: str, old: str, new: str) -> str | None:
     return draft[:a] + new + draft[b:]
 
 
+def _now(draft: str, old: str) -> str:
+    """原稿里和它最像的那一行：前一稿整篇换过时，模型还照更早的那稿抄，光说「没有」它会一遍遍猜。"""
+    lines = [x.strip() for x in draft.splitlines() if len(x.strip()) >= 4]
+    best = max(lines, key=lambda x: fuzz.partial_ratio(old, x), default="")
+    if not best or len(old) < NEARLY_FROM or fuzz.partial_ratio(old, best) < ALIKE:  # 太短的容易指错地方
+        return ""
+    return best[:LINE_SHOWN]
+
+
 def apply(draft: str, edits: object) -> str:
     """edits：[{old, new}]。对不上的那处跳过（多半已经被前面那处一起换掉了），一处都对不上才退回，说清是哪一处。"""
     if not isinstance(edits, list) or not all(isinstance(e, dict) for e in edits):
@@ -79,5 +90,8 @@ def apply(draft: str, edits: object) -> str:
             continue
         draft, done = got, done + 1
     if missed and not done:
-        raise Rejected(f"原稿里没有「{missed[:OLD_SHOWN]}」：old 要一字不差地抄原稿，短一点更好对上")
+        now = _now(draft, missed)
+        raise Rejected(f"原稿里没有「{missed[:OLD_SHOWN]}」" + (
+            f"：原稿后来换过，现在最接近的一行是「{now}」。要改就从这一行里抄 old；已经是对的就写 edits: []" if now
+            else "：old 要一字不差地抄原稿，短一点更好对上"))
     return draft

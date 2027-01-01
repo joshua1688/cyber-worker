@@ -23,14 +23,13 @@ from cyber_worker.studio.task_log import FRAMES, TaskLog
 from cyber_worker.studio.updates import REPO
 from cyber_worker.studio.workflow_log import WorkflowLog, is_workflow
 
-TEMPLATE = "problem.yml"  # .github/ISSUE_TEMPLATE/ 里的反馈表；项编号和 issue_report.FIELDS 一致
+TEMPLATE = "problem.md"  # .github/ISSUE_TEMPLATE/ 里的反馈模板；小标题和 issue_report.FIELDS 一致
 ISSUE_PAGE = f"https://github.com/{REPO}/issues/new"
 PASTE_YOURSELF = "点到内容最下面，自己粘贴一下"
-TEMPLATE_URL = f"https://raw.githubusercontent.com/{REPO}/main/.github/ISSUE_TEMPLATE/{TEMPLATE}"
 LOOKUP_TIMEOUT = 3
 GROUP_URL = f"https://raw.githubusercontent.com/{REPO}/main/.github/feedback-group.json"  # 交流群写在仓库里：换群不用发新版本
-# 仓库里还没写、查不到时用的。TODO 发布前换成真的群号和加群链接：现在是占位，链接只到 QQ 加群的首页，不会进到别人的群
-GROUP_DEFAULT = {"app": "QQ", "number": "123456", "url": "https://qm.qq.com/"}
+# 查不到仓库里那份（没联网）时用的；换群两处一起改
+GROUP_DEFAULT = {"app": "QQ", "number": "799897016", "url": "https://qm.qq.com/q/DaNPObXmeG"}
 SHOT_WIDTH = 1920  # 录像原来的宽：手机只占五分之一，再缩就看不清了
 GRAB_TIMEOUT = 40
 
@@ -131,15 +130,6 @@ def masked(st, jpg: bytes, window=None) -> tuple[bytes, bool]:
     return png.tobytes(), whole
 
 
-def template(open_url=urllib.request.urlopen) -> str:
-    """仓库里已经放了反馈表就用它（分类标签由表加）；没有、查不到就把内容写进正文。"""
-    try:
-        with open_url(TEMPLATE_URL, timeout=LOOKUP_TIMEOUT) as r:
-            return TEMPLATE if r.status == 200 else ""
-    except (OSError, ValueError):
-        return ""
-
-
 def group(open_url=urllib.request.urlopen) -> dict | None:
     """交流群：{app: QQ / 微信, number: 群号, url: 加群链接}；仓库里没写、查不到就用 GROUP_DEFAULT；
     写得不对是 None（页面上不出按钮）。"""
@@ -157,10 +147,9 @@ def group(open_url=urllib.request.urlopen) -> dict | None:
             "join": url if app == "QQ" else ""}  # QQ 的加群链接在电脑上能拉起 QQ；微信群只能扫码
 
 
-def github_link(title: str, fields: dict[str, str], picture: bool = False, waiting: bool = False) -> tuple[str, bool]:
-    """填好的新建页面地址；仓库里有没有反馈表（截图该贴在哪要看它）。waiting：程序会替用户贴截图，先写上占位的一行。"""
-    form = template()
-    return issue_report.link(REPO, title, fields, form, picture, waiting), bool(form)
+def github_link(title: str, fields: dict[str, str], picture: bool = False, waiting: bool = False) -> str:
+    """填好的新建页面地址。picture：带截图；waiting：程序会替用户贴，先写上占位的一行。"""
+    return issue_report.link(REPO, title, fields, TEMPLATE, picture, waiting)
 
 
 PASTED = {page_paste.DONE: "截图贴好了，看一眼再点提交",
@@ -172,12 +161,12 @@ PASTED = {page_paste.DONE: "截图贴好了，看一眼再点提交",
 
 
 def filled_lines(url: str) -> list[str]:
-    """填进正文框的内容（小标题每份都有，不算）：贴的时候认是不是这一份。"""
+    """填进正文的内容（每份都有的小标题、占位行不算）：贴的时候认是不是这一份。"""
     body = parse_qs(urlsplit(url).query).get("body", [""])[0]
     return [x for line in body.splitlines() if (x := line.strip()) and not x.startswith("#") and x != issue_report.WAITING]
 
 
-def paste_picture(app, mark: int, form: bool, lines: list[str]) -> str:
+def paste_picture(app, mark: int, lines: list[str]) -> str:
     """把剪贴板里打好码的截图贴进刚打开的页面，不提交。返回给用户看的话。"""
-    target = page_paste.Target(ISSUE_PAGE, issue_report.WAITING, "" if form else issue_report.PICTURE, tuple(lines))
+    target = page_paste.Target(ISSUE_PAGE, issue_report.WAITING, issue_report.PICTURE, tuple(lines))
     return PASTED[page_paste.paste_picture(app.page_form, app.executor, target, mark)]

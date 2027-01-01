@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import datetime
 import sqlite3
-import threading
 from dataclasses import fields
 
 from cyber_worker.engine.ports.review import STATUSES, ReviewItem
+from cyber_worker.infra.sqlite.db import lock_of
 
 _COLUMNS = [f.name for f in fields(ReviewItem) if f.name != "id"]
 
@@ -15,7 +15,7 @@ _COLUMNS = [f.name for f in fields(ReviewItem) if f.name != "id"]
 class SqliteReviewQueue:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def add(self, item: ReviewItem) -> int:
         row = {c: getattr(item, c) for c in _COLUMNS}

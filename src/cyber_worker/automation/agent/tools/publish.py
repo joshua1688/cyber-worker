@@ -134,7 +134,7 @@ def settle(rt, c) -> None:
         run.publish = LATE
         c.end({"note": "填好了，没等到你点发布，先没发。这条放在审核里了，想发的时候在那里点。"})
         return
-    picked = choice.pick(reply, options)
+    picked = choice.confirmed(reply, options)
     with rt._lock:
         run.choices.append({"question": QUESTION, "options": options, "picked": picked})
         rt.version += 1
