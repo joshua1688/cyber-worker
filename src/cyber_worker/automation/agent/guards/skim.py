@@ -14,6 +14,8 @@ _MOVED_ON = ("点击 ", "按看到的点", "打开", "借用", "后退", "前进
 MIDWAY = "这个应用停在上次划到的中段，程序先回到了最上面：从这里往下看"  # 往下划换成回顶时写的
 FROM_TOP = "这个列表看不出停在哪，程序先回到了最上面：从这里往下看"  # 不报位置的
 UNKNOWN = "滚动位置：看不出来"  # 触屏上的画面不报位置
+_ON_SCREEN = ("点击 ", "按看到的点", "打开", "重新打开", "借用", "后退", "前进", "刷新", "换到", "输入 ", "按 ",
+              _SCROLLED, "手指", "按范围读", "截长图读", "滚动读", "抽取", "读列表", "读画面", "找「")
 _OPENED = ("打开「", "重新打开「", "借用 ")
 _READ = ("按范围读", "截长图读", "读列表", "滚动读")
 _WENT_ON = re.compile(r"接着划了 (\d+) 屏")  # 程序接着划的那几屏（keep_scrolling）
@@ -66,6 +68,8 @@ def not_scrolled(done: list[str], note: str) -> str:
     if "下面还有" not in note and "下面都还有" not in note and note != UNKNOWN:
         return ""
     since: list[str] = []
+    if not any(line.startswith(_ON_SCREEN) for line in done):  # 只在后台搜、读网页：屏幕上是什么和这件事无关
+        return ""
     for i, line in reversed(list(enumerate(done))):
         if line.startswith(_MOVED_ON):
             # 刚读到底过、又滚回来的，或者程序看出不用再读的；不报位置的，读过一段就由 finish.read_short 管读没读全

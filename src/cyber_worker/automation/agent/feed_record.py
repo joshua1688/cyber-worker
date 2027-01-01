@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from cyber_worker.automation.agent import feed_table
 from cyber_worker.automation.agent.continuation import count_of
 from cyber_worker.automation.agent.timebound import time_of
 from cyber_worker.automation.feed import when
@@ -17,7 +18,8 @@ _BADGE = re.compile(r"^(LV|Lv|lv)\s*\d+$|^\d+楼$|^#\d+$|^(UP主|作者|楼主|�
 # 名字旁的装扮编号（「NO. 004411」「CD.」「011745」）：不是正文、不是赞数
 DECOR = re.compile(r"^[A-Z]{1,4}\.(\s*\d{3,})?$|^0\d{3,}$")
 _LIKES = re.compile(r"^(赞|点赞|like[sd]?)?\s*(\d[\d,.]*\s*[万wk]?)$", re.I)
-_ACTION = re.compile(r"^(回复|点赞|赞|分享|转发|举报|评论|删除|复制|更多|reply|share|like|report|past|favorite|hide|flag|"
+_ACTION = re.compile(r"^(?:[👍👎💬❤♡♥🤍]\ufe0f?\s*)?"  # 按钮字前面常带个图标
+                     r"(回复|点赞|赞|分享|转发|举报|评论|删除|复制|更多|reply|share|like|report|past|favorite|hide|flag|"
                      r"parent|context|next|prev|root|edit|permalink|\[[-+–]\])$", re.I)
 
 
@@ -101,10 +103,11 @@ def _pieces(line: str) -> list[str]:
     return out
 
 
-def record_of(line: str, now: datetime | None = None) -> dict:
-    """一条连起来的字 → {who, time, text, likes, replies}。正文 = 剩下最长的那段（再加上它后面的短句）。"""
+def record_of(line: str, now: datetime | None = None, acted: bool = False) -> dict:
+    """一条连起来的字 → {who, time, text, likes, replies}。正文 = 剩下最长的那段（再加上它后面的短句）。
+    acted：这一条旁边有赞、回复这些按钮（字里没写出来的）。"""
     now = now or datetime.now()
-    parts = _pieces(line)
+    parts = _pieces(feed_table.without_pager(line))
     rec: dict = {"who": "", "time": "", "text": "", "likes": None, "replies": None}
     rest: list[str] = []
     buttons = 0  # 按钮字、回复数有几段：只剩一个短词时它是名字（帖子标题行：「名字 | past | favorite | 71 comments」）
@@ -113,13 +116,15 @@ def record_of(line: str, now: datetime | None = None) -> dict:
     decor = [bool(DECOR.match(p)) for p in parts]
     parts = [p for i, p in enumerate(parts) if not decor[i] and not (  # 装扮编号挨着的没写名字的图是装扮本身
         AVATAR.match(p) and ((i > 0 and decor[i - 1]) or (i + 1 < len(parts) and decor[i + 1])))]
+    liked = acted or any(_ACTION.search(p) for p in parts)
     for p in parts:
         if not rec["time"] and len(p) <= when.LONGEST and (time_of(p, now) is not None or when.parse(p, now)):
             rec["time"] = p
         elif rec["replies"] is None and (n := count_of(p)) is not None and len(p) <= WHO_MAX:
             rec["replies"] = n
         elif (m := _LIKES.search(p)) and rec["likes"] is None and (rest or rec["time"] or buttons):  # 正文、时间、按钮后的数：赞
-            rec["likes"] = m.group(2)
+            if m.group(1) or liked:  # 光一个数、旁边没有「赞」「回复」的说不清是什么（页码、序号），不当赞数
+                rec["likes"] = m.group(2)
         elif _BADGE.search(p) or _ACTION.search(p):
             buttons += 1
             continue

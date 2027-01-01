@@ -34,6 +34,24 @@ def test_take_over_lends_the_window_and_hand_back_tells_the_assistant():
         r.take_over()
 
 
+def test_clicking_hand_back_twice_is_one_hand_back():
+    """窗口挪回去要一两秒，又点了一下；或者它还没动手就再接管、再交还：聊天里一条，助手也只听到一遍。"""
+    from cyber_worker.automation.live import Run
+    from cyber_worker.automation.workers import Worker
+    r = LiveRunner(None)
+    driver = type("D", (), {"lend": lambda self, back: "QQ", "take_back": lambda self: r.hand_back()})()  # 挪的时候又点了一下
+    w = Worker("w1", run=Run("r1", "设置群资料"), driver=driver)
+    r._workers, r._focus = {"w1": w}, "w1"
+    for _ in range(2):
+        r.take_over()
+        assert r.hand_back() and not w.run.taken
+    assert len(w.run.talk) == 1 and w.inbox.qsize() == 1
+    w.run.talk[0]["heard"] = True  # 它听到了、接着做了：再来一次是新的一次
+    r.take_over()
+    r.hand_back()
+    assert len(w.run.talk) == 2
+
+
 def test_taking_over_pauses_a_job_that_plays_on_screen_and_hand_back_lets_it_go_on():
     """你接手（比如想自己玩那个游戏）：在画面上按键的后台活整组暂停，不跟你抢；交还后接着跑。不碰画面的照常跑。"""
     import subprocess

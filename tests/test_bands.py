@@ -1,6 +1,9 @@
 """按范围归档、算之前列条件：换一种东西（志愿、体检、价格）走的是同一套。"""
+from types import SimpleNamespace as NS
+
 import pytest
 
+from cyber_worker.automation.agent.guards.finish import content_problems
 from cyber_worker.engine import bands
 from cyber_worker.engine.cite import Sources
 from cyber_worker.engine.givens import checked, unknown
@@ -98,4 +101,8 @@ def test_money_with_conditions_says_whether_they_are_met():
     assert "够不够条件" in entitlement.flaw(ask, "按最低基数交，每月约 1198 元")[0]
     assert entitlement.flaw(ask, "现在还领不了：最少要交满 15 年，你差 3 年。补上以后每月约 1500 元") is None
     assert entitlement.flaw(ask, "没查到计发基数，算不了") is None
+    run = NS(text="出差发票在文件夹里，看看 12 月能报多少", sources=NS(items=[]))
+    assert not content_problems(run, "能报 1181.10 元", ["读了「发票1.txt」"])
+    assert not content_problems(run, "能报 1181.10 元", ["看了图片「IMG_2201.jpg」：出租车发票"])  # 拍的照也是他自己的单据
+    assert content_problems(run, "能报 1181.10 元", ["算：1"])
     assert not entitlement.hint("买房贷 120 万，等额本息，每个月还多少") and not entitlement.hint("今天晚饭能吃多少")

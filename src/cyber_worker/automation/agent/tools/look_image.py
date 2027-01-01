@@ -149,7 +149,34 @@ def fit_into(img: np.ndarray, patch: np.ndarray, mover, goal,
         hit = _best_fit(img, patch, (goal[0] - w, goal[1] - h, goal[2] + w, goal[3] + h))
     else:
         return None
-    return (hit[0], hit[1]) if hit is not None and hit[2] >= DRAG_FIT else None
+    if hit is None or hit[2] < DRAG_FIT:
+        return None
+    if goal is not None and free[0] == free[1] and not alike(patch, goal) \
+            and not (goal[0] <= hit[0] <= goal[2] and goal[1] <= hit[1] <= goal[3]):
+        return None  # 大小对不上的不是缺口（裁剪框套住照片里的猫）：比出的位置不在目标上就是碰巧像
+    if goal is not None and free[0] == free[1] and itself(hit, mover) and not itself(_middle(goal), mover):
+        return None  # 比中的是它自己现在的位置，目标在别处
+    return hit[0], hit[1]
+
+
+def _middle(box) -> tuple[float, float]:
+    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+
+def itself(point, mover, share: float = 0.1) -> bool:
+    """这一点就在要挪的那块自己的正中（差不到它大小的一成）。"""
+    x, y = _middle(mover)
+    return abs(point[0] - x) <= share * (mover[2] - mover[0]) and abs(point[1] - y) <= share * (mover[3] - mover[1])
+
+
+ALIKE = 0.7  # 两样东西宽、高的比例都不低于这么多，才可能是一块对一个缺口
+
+
+def alike(patch: np.ndarray, box) -> bool:
+    """要挪的那块和目标大小差不多。"""
+    h, w = patch.shape[:2]
+    gw, gh = max(1.0, box[2] - box[0]), max(1.0, box[3] - box[1])
+    return min(w / gw, gw / w) >= ALIKE and min(h / gh, gh / h) >= ALIKE
 
 
 def beyond(box: Rect, spot: Rect, slack: float = 4.0) -> bool:

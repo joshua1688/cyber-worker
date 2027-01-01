@@ -178,3 +178,27 @@ def test_a_question_that_wants_proof_is_handed_over_to_be_looked_up():
 def test_asking_which_rule_applies_needs_looking_up():
     from cyber_worker.engine.voice.deliverable import wants_proof
     assert wants_proof("看看我占不占理、依据是哪条规定") and not wants_proof("定几条规矩")
+
+
+def test_a_follow_up_with_made_up_numbers_goes_back_to_the_source():
+    from cyber_worker.engine.chat import Hunch
+    before = (("帮我挑一套", "| 月租 | A 4200 | D 4400 |\n| 面积 | 58㎡ | 66㎡ |\n落选的：C 没电梯，E 月租 5200"),)
+    made, known = "C 也行：月租 4300，62㎡", "A 便宜 200，D 大 8 平"
+    for answer, back in ((made, True), (known, False)):
+        llm = type("L", (), {"chat": lambda self, *_a, answer=answer, **_k: json.dumps(
+            {"asks": "追问", "route": "chat", "answer": answer}, ensure_ascii=False)})()
+        got = quick_chat(llm, "没有电梯也行呢", before, deai=False)
+        assert isinstance(got, Hunch) is back, got
+
+
+def test_a_table_keeps_its_rows():
+    from cyber_worker.engine.chat import say
+    table = "放宽以后：\n\n| 小区 | 月租 |\n|---|---|\n| A | 4200 |"
+    assert say(table) == table
+
+
+def test_a_bracketed_your_name_is_a_blank():
+    from cyber_worker.engine.voice.deliverable import blank
+    assert blank("申请人：[您的姓名]") and blank("部门：【部门】")
+    assert not blank("【通知】本周五停水") and not blank("见 [官网](http://a.cn)")
+

@@ -27,6 +27,7 @@ from cyber_worker.engine.planner.tools import (
     TOOLS,
     merged,
 )
+from cyber_worker.engine.quote_marks import closed, unquoted
 
 NOTE_MAX = 300  # 一次最多记多少字
 
@@ -95,6 +96,24 @@ def claims_change(result: str, words: str) -> bool:
     return bool(CLAIMED.search(both_ends(result))) and (len(result) <= SHORT_CLAIM or bool(CHANGE_WORD.search(words)))
 
 
+SAVE_WORD = re.compile(r"存(?:成|到|进|在|为|一份|下来|个|张)|保存|导出"
+                       r"|(?:做|生成|写|整理|合)成?一?[张份个]?\s*(?:Word|Excel|文档|表格|PDF)"
+                       r"|放(?:到|在|进)[^，。\n]*(?:文件夹|桌面|下载|/)", re.I)  # 用户要的是一个文件
+SAVED = re.compile(r"(?:存|保存|导出|放)(?:到|在|进|成)了?[^。！\n]{0,60}了"
+                   r"|(?:存|保存|导出|生成)好了|已经?(?:存|保存|导出|生成)")
+# 这件事里只看过、读过、查过：这样开头的几种结果都存不出文件
+READ_ONLY = re.compile(r"读了|看了|看网页|看文件|读不了|搜|「[^」]*」里(?:有|是空的|没有|符合)|算|提醒|找「|滚动|打开"
+                       r"|read_file 失败|save_file 失败")
+NOT_SAVED = ("回答里说存好了，可这件事里还没有存过文件："
+             "先用 save_file 存（文字写 text，表格写 rows；图片、PDF 用 convert_files），成了再说")
+
+
+def claims_saved(answer: str, s: Situation) -> bool:
+    """用户要存成文件，回答说存好了，可做过的只有看和查。"""
+    return bool(SAVED.search(both_ends(answer))) and bool(SAVE_WORD.search(" ".join([s.task, *s.steers]))) \
+        and all(READ_ONLY.match(x) for x in s.done)
+
+
 def both_ends(answer: str) -> str:
     """说自己做没做的，在回答的头一句和末一句；长回答中间是写给用户的正文，里面的「删了」「接下来再」不是在说自己。"""
     if len(answer) <= SHORT_CLAIM:
@@ -105,13 +124,14 @@ def both_ends(answer: str) -> str:
 
 RECORD_WORD = re.compile(r"记(?:成|下|住|到|进|录|一下|一笔|着|起来)")  # 用户要的是把什么记下来
 RECORDED = re.compile(r"记(?:好|住|下|下来|进去|录好|到[^，。]{1,8})(?:了|啦)|(?:已|已经|全|都)记(?:好|住|下)")
+RECORDING = re.compile(r"改了：|(?:^|\s)输入 |存好了：|改好另存了：")  # 真往哪里写了东西
 NOT_RECORDED = "回答里说记好了，可这件事里一条都没有真的记：先用 app_do 的 memory.add 记下（几条用 more 一次记完），记成了再说"
 
 
 def claims_recorded(answer: str, s: Situation) -> bool:
-    """用户要记下来，回答说记好了，可软件里什么都没改过。"""
+    """用户要记下来，回答说记好了，可软件里什么都没改过、也没往哪个网页、程序里写过字。"""
     return bool(RECORDED.search(answer)) and bool(RECORD_WORD.search(" ".join([s.task, *s.steers]))) \
-        and not any("改了：" in x for x in s.done)
+        and not any(RECORDING.search(x) for x in s.done)
 
 
 # 结尾说「下面讲……」，后面却没有了
@@ -140,7 +160,13 @@ RISKY = re.compile(r"删|清空|卸载|付|买|下单|转账")  # 这些事问�
 PAY_WORD = re.compile(r"支付|付款|付钱|提交订单|确认订单并|转账|pay", re.I)
 
 
+# 按下去钱就出去的按钮，整个按钮的字就是它；「支付方式」「支付宝」、聊天里的「转账」入口不算
+PAY_BUTTON = re.compile(r"(?:提交|确认)订单|(?:立即|马上|确认|继续|去)(?:支付|付款|转账|下单)[¥￥\s\d.,元]*"
+                        r"|(?:支付|付款)\s*[¥￥\d][\d.,\s元]*")
+
+
 ENTER = {"enter", "return", "回车"}
+PRESSING = ENTER | {"space", "空格"}  # 焦点停在按钮上时，按这几个键等于点它
 
 
 UNSURE = "（画面没有变化）"  # 按下去了但看不出结果：可能没按上，也可能程序还没反应过来
@@ -165,20 +191,6 @@ OP_WORDS = re.compile(r"乘以|除以|加上|减去")
 
 OPS = str.maketrans({"乘": "×", "*": "×", "x": "×", "除": "÷", "/": "÷", "加": "+", "减": "-"})
 
-
-
-PAIRS = {"「": "」", "【": "】", "《": "》", "（": "）", "(": ")", "“": "”", "『": "』"}
-
-
-def closed(text: str) -> str:
-    """截短后没配对的括号、引号补上收尾（「下载「英伟达巨变…」），不留半边。"""
-    tail = []
-    for ch in text:
-        if ch in PAIRS:
-            tail.append(PAIRS[ch])
-        elif tail and ch == tail[-1]:
-            tail.pop()
-    return text + "".join(reversed(tail))
 
 def _combo_in(combo: str, table) -> bool:
     parts = [p.strip().casefold() for p in combo.replace("＋", "+").split("+") if p.strip()]
@@ -256,6 +268,8 @@ SPOT_NAME = "图标"  # 读不到控件时检测模型找到、框里没字的�
 KIND_NAMES = frozenset({SPOT_NAME, "勾选圈", "图片", "输入框", "按钮", "复选框", "单选", "链接", "下拉框", "滑块", "开关"})
 
 
+# 列画面时程序写在名字后面的状态，不是「哪一个」：同名的两个勾选框，一个勾了一个没勾，不用问用户
+STATE_NOTES = re.compile(r"（(?:已选|没选|选中|收着的[^）]*|展开着|灰的[^）]*|第 \d+ 个，共 \d+ 个)）")
 QUALIFIED = re.compile(r"^(.+?)\s*[（(]([^）)]+)[）)]")
 
 
@@ -388,8 +402,8 @@ def decided(raw: dict, s: Situation, tool: str, args: dict, note: str) -> Decisi
 
 def task_title(raw: dict) -> str:
     """短标题：一行、去引号和网址；超长的不截半句（截出来常是半句话），就当没给。"""
-    text = " ".join(str(raw.get("task_title") or "").split()).strip("「」“”\"'《》 。")
-    text = re.sub(r"https?://\S+", "", text).strip()
+    text = " ".join(str(raw.get("task_title") or "").split())
+    text = unquoted(re.sub(r"https?://\S+", "", text))
     return text if len(text) <= TITLE_MAX else ""
 
 
@@ -406,7 +420,7 @@ def objective(raw: dict, s: Situation) -> tuple[str, tuple[str, ...], tuple[int,
     """卡片上的目标（objective tracker）：goal 一句（截短、去引号，和现在的一样就当没给），
     parts 只在还没有目标时收（≤ PARTS_MAX 件，少于两件不算清单），part_done 是哪几件做完了（写一个数也认）。"""
     def short(x, room: int) -> str:
-        text = " ".join(str(x or "").split()).strip("「」“”\"'《》 。")
+        text = unquoted(" ".join(str(x or "").split()))
         return text if len(text) <= room else closed(text[:room - 1] + "…")
 
     goal = short(raw.get("goal"), GOAL_MAX)
@@ -471,6 +485,25 @@ def rule(*tools: str) -> Callable[[FormCheck], FormCheck]:
     return add
 
 
+def with_listed(args: dict, s: Situation) -> Situation:
+    """用到的编号是前面列过、翻过去了的：当成画面上有，后面每条规矩都看得到它的名字（付钱、发送照样拦）。"""
+    if not s.listed:
+        return s
+    here = {r for r, _ in s.screen}
+    back = tuple((t, s.listed[t]) for t in named_refs(args) if t in s.listed and t not in here)
+    return replace(s, screen=(*s.screen, *back)) if back else s
+
+
+def named_refs(args: dict) -> list[str]:
+    """这一步（连着做的就是每一步）要动的是哪几个编号。"""
+    steps = [x.get("args") for x in args.get("list") or [] if isinstance(x, dict)]
+    return list(dict.fromkeys(t for a in (args, *steps) for t in _targets(a)))
+
+
+def _targets(args) -> list[str]:
+    return [str(args[k]) for k in ("target", "to") if args.get(k)] if isinstance(args, dict) else []
+
+
 def check(raw: dict, s: Situation) -> Decision:
     """把模型的回答变成能执行的决定；不合规矩就抛 Rejected。"""
     tool = raw.get("tool")
@@ -483,6 +516,7 @@ def check(raw: dict, s: Situation) -> Decision:
     raw = {**raw, "tool": tool, "args": args}
     if tool not in TOOLS:
         raise Rejected(f"没有这个工具：{tool}")
+    s = with_listed(args, s)
     thinking = replace(s, thoughts=(*s.thoughts, str(raw.get("think") or "")))  # 参数漏写的，照这一步的想法补
     for f in FORM.get(tool, ()):
         args = f(tool, args, thinking)

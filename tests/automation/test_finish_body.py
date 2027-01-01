@@ -12,6 +12,7 @@ def test_a_second_answer_that_only_explains_has_lost_the_body():
     assert lost_body("6.5 是我自己打的分，不是读来的。", body)
     assert not lost_body(body[:-20], body)
     assert not lost_body("好了", "做完了，一共三条")  # 本来就短
+    assert not lost_body("三笔结清。", body + "\n等等，不对，差了 104，再算一遍。")  # 删的是自言自语
 
 
 def test_an_answer_written_from_your_words_read_nothing():
@@ -32,7 +33,7 @@ def test_a_404_page_is_told_apart_from_a_slow_one():
 
 def test_a_phone_number_seen_on_screen_is_masked_unless_asked_for():
     from cyber_worker.engine.shown import mask_phones
-    assert mask_phones("微信没登录（手机号 186 0000 2892）", "分享到朋友圈") == "微信没登录（手机号 186****2892）"
+    assert mask_phones("微信没登录（手机号 186 0000 2892）", "分享到朋友圈") == "微信没登录（手机号 186••••2892）"
     assert mask_phones("店里电话 13800000000", "查一下这家店的电话") == "店里电话 13800000000"
     assert mask_phones("给 13800000000 发了", "给 13800000000 发短信") == "给 13800000000 发了"
     assert mask_phones("单号 9138000000001", "查快递") == "单号 9138000000001"

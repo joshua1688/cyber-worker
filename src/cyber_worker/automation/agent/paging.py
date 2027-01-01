@@ -6,9 +6,11 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
+from cyber_worker.automation.observation import SCROLL_EDGE
 from cyber_worker.engine.planner.checks import squeeze
 
 RETRY, RETRY_GAP = 3, 0.3  # 刚翻完控件可能还没换过来：没看出换页就隔一会儿再读
@@ -140,3 +142,28 @@ def scroll_target(seen: dict[str, str], target: str) -> str | None:
     want = squeeze(target)
     hits = [r for r, t in seen.items() if want and want in squeeze(t)]
     return hits[0] if len(hits) == 1 else None
+
+
+SLIVER = 0.15  # 翻一屏以后剩下的不到这一屏的这么多：顺手滚完
+
+
+def turn(driver: Any, direction: str, amount: int, target: str | None) -> None:
+    """滚一屏。只差一条边就到头的滚到头：不然会停在 99%，页面还有没有新内容要加载也看不出来。"""
+    where = getattr(driver, "scroll_fraction", None) if direction in ("up", "down") else None
+
+    def at() -> float | None:
+        with suppress(Exception):  # 读不出位置不影响滚
+            return where(direction, target) if where else None
+        return None
+
+    before = at()
+    driver.scroll(direction, amount, target)
+    after = at() if before is not None else None
+    if before is None or after is None:
+        return
+    left = 1 - after if direction == "down" else after
+    if SCROLL_EDGE < left < abs(after - before) * SLIVER:
+        moved = getattr(driver, "scroll_moved", None)
+        driver.scroll(direction, amount, target)
+        if moved is not None:
+            driver.scroll_moved = moved

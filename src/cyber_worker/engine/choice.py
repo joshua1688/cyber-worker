@@ -28,6 +28,8 @@ _DIGITS = {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "一": 1, "二": 2, "两": 2,
 _BY_NUMBER = re.compile(r"(?:我)?(?:选|要|就|用|是)?(?:第)?([1-5一二两三四五])(?:个|项|号|种)?(?:吧|啊|呀|的|那个|这个)?")
 _ONLY_LINK = re.compile(r"\s*https?://\S+\s*")
 _ONLY_FILE = re.compile(r"\s*(?:~?/\S+|[A-Za-z]:\\\S+)\.\w{1,5}\s*")
+_REFUSE = r"(?:不要|不用|不想|不能|别|不|甭|暂不|取消)(?:再|急着|现在|马上|直接|先|给我)?"
+_OFF = re.compile(r"先不|不|别|算了|取消")  # 这一项本身就是「不做」
 SITUATIONS = {"link": "只发来一个链接、没说要做什么", "file": "只发来一个本机文件、没说要做什么"}
 
 
@@ -91,11 +93,25 @@ def pick(reply: str, options: list[dict]) -> int | None:
         exact = [i for i, o in enumerate(options) if _norm(o["title"]) == said]
         return exact[0] if exact else None
     named = [i for i, o in enumerate(options) if _norm(o["title"]) and _norm(o["title"]) in said]
+    refused = [i for i in named if re.search(_REFUSE + re.escape(_norm(options[i]["title"])), said)
+               and not any(i != j and _norm(options[i]["title"]) in _norm(options[j]["title"]) for j in named)]
+    if refused:  # 「不要发布」：说的是不做那一项，正好有一项是「先不发」就是它
+        off = [i for i, o in enumerate(options) if i not in refused and _OFF.match(_norm(o["title"]))]
+        return off[0] if len(off) == 1 and len(refused) == len(named) else None
     if len(named) == 1:
         return named[0]
     short = re.sub(r"^(?:我)?(?:选|要|就|用)?|(?:吧|啊|呀|的|就行|好了)+$", "", said)  # 「打开网页吧」→ 打开网页
     inside = [i for i, o in enumerate(options) if len(short) >= 2 and short in _norm(o["title"])]
     return inside[0] if len(inside) == 1 else None
+
+
+def confirmed(reply: str, options: list[dict]) -> int | None:
+    """往外发、收不回的那种问题用：只认序号、按钮上的字、明说不要；带了别的话（「发布，标题改一下」）→ None。"""
+    at = pick(reply, options)
+    if at is None or by_number(reply) or _OFF.match(_norm(options[at]["title"])):
+        return at
+    bare = re.sub(r"^(?:我)?(?:选|要|就|用|好|行|可以|确认)?|(?:吧|啊|呀|了|就行|好了)+$", "", _norm(reply))
+    return at if bare == _norm(options[at]["title"]) else None
 
 
 def by_number(reply: str) -> bool:

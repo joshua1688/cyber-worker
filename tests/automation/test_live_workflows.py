@@ -22,6 +22,7 @@ from live_fakes import (
     wait_end,
 )
 
+from cyber_worker.automation import control
 from cyber_worker.automation.io.base import WindowGeometry
 from cyber_worker.automation.live import (
     LiveRunner,
@@ -49,6 +50,7 @@ def test_no_workflow_builds_records_and_saves():
     assert "新建工作流「计算器算术」" in names(st) and names(st)[-1] == "保存工作流"
     assert t.pressed == ["全部清除", "字:1", "字:+", "字:1", "等于"]
     # 存下来的是固定步骤 + 变量，不是这次的 1+1
+    assert soon(lambda: lib.saved)  # 交差以后在后台存
     assert lib.saved[3] == [("按 AC", "", True), ("输入 {算式}", "{算式}", False), ("按 =", "", True)]
     assert t.closed and d.stopped
 
@@ -128,6 +130,7 @@ def test_new_workflow_is_really_saved_with_the_steps_that_worked():
     r.start("写一句你好")
     st = wait_end(r)
     assert st["status"] == "done"
+    assert soon(lambda: lib.saved)  # 交差以后在后台存
     name, app, anchor, steps = lib.saved
     assert (name, app) == ("写点字", "测试程序") and anchor == (0.0, 0.0, 100.0, 28.0)
     assert [s[0] for s in steps] == ["点「1」", "输入 {内容}", "按 Enter"]  # 按不下去的 e2 没存
@@ -152,6 +155,7 @@ def test_a_submit_click_is_saved_even_when_nothing_visible_changed():
                                D("save_workflow"), D("finish", result="好")], driver, lib)
     r.start("注册")
     wait_end(r)
+    assert soon(lambda: lib.saved)  # 交差以后在后台存
     assert lib.saved and [s[0] for s in lib.saved[3]] == ["点「注册」"]
 
 
@@ -173,6 +177,7 @@ def test_input_box_is_saved_by_position_not_by_image():
     r, _, _, _ = agent_runner(answers, driver, lib)
     r.start("写一句好")
     wait_end(r)
+    assert soon(lambda: lib.saved)  # 交差以后在后台存
     assert [(s[0], s[2]) for s in lib.saved[3]] == [("点「输入框」", False), ("点「保存」", True)]  # 第二项：有没有按图
 
 
@@ -213,6 +218,7 @@ def test_only_steps_the_tidy_keeps_are_saved():
     r = tidied_runner(lib, keep)
     r.start("写")
     wait_end(r)
+    assert soon(lambda: lib.saved)  # 交差以后在后台挑步骤、存
     assert seen["goal"] == "写" and len(seen["labels"]) == 2
     assert lib.saved and lib.saved[0] == "写" and len(lib.saved[3]) == 1
 
@@ -258,6 +264,7 @@ def test_workflow_keeps_only_the_fixed_path():
     r, _, _, _ = agent_runner(answers, driver, lib)
     r.start("搜外滩")
     wait_end(r)
+    assert soon(lambda: lib.saved)  # 交差以后在后台存
     assert [s[0] for s in lib.saved[3]] == ["点「搜索」", "输入 {地点}"]
 
 
@@ -299,7 +306,7 @@ def test_a_run_of_only_arrow_keys_is_not_kept_as_a_workflow():
 def test_a_named_workflow_runs_without_asking_the_model():
     """起始窗口的例子点名要跑的工作流：先打开工作流的起点（网址），在虚拟屏里回放，不问模型；工作流自己的「结束」照实交回。"""
     class Named(FakeLibrary):
-        def replay(self, workflow_id, variables, io, gate):
+        def replay(self, workflow_id, variables, io, gate, task=""):
             self.replayed = (workflow_id, variables)
             return self.result
 
@@ -311,11 +318,83 @@ def test_a_named_workflow_runs_without_asking_the_model():
     st = wait_end(r)
     assert st["status"] == "done" and st["note"] == "已经赞过了" and asked == []
     assert ("open", "https://github.com/x/y") in driver.calls and lib.replayed == ("github/workflows/star.yaml", {})
+    lib.back["搜"] = ("a/workflows/s.yaml", "https://a.test/?q={词}")
+    lib.result = ("ok", "搜好了")
+    r.dispatch("用工作流「搜」做一遍", "搜", {"词": "天气"})
+    wait_end(r)
+    assert ("open", "https://a.test/?q=天气") in driver.calls and lib.replayed == ("a/workflows/s.yaml", {"词": "天气"})
+    r.say("搜：下雨", workflow="搜", inputs={"词": "下雨"})  # 新手引导的例子：在聊天里点名，也带着变量
+    wait_end(r)
+    assert lib.replayed == ("a/workflows/s.yaml", {"词": "下雨"})
+    lib.replays.clear()
+    lib.replays.append(True)
     lib.result = ("ended", "要先登录 GitHub")
     r.say("打开 GitHub，给本项目点个赞", workflow="给本项目点个赞")
     st = wait_end(r)
     assert st["status"] == "failed" and st["error"] == "要先登录 GitHub"
     assert lib.replays == [True, True]  # 工作流自己判断该停：不算回放对不上，不会被停用
+
+
+def test_a_named_workflow_that_needs_a_login_asks_the_usual_way_then_runs_again():
+    """停在没登录：接到平常的登录流程（问你怎么登），登好了再跑一遍工作流；不登就到这里。"""
+    class Named(FakeLibrary):
+        def replay(self, workflow_id, variables, io, gate, task=""):
+            self.times = getattr(self, "times", 0) + 1
+            return ("login", "要先登录 GitHub 才能点赞。") if self.times == 1 else ("ok", "点好了")
+
+    lib = Named()
+    lib.back = {"点赞": ("github/workflows/star.yaml", "https://github.com/x/y")}
+    ask = D("ask_user", question="登录 GitHub 才能点赞，怎么登？",
+            options=[{"title": "我来操作", "takeover": True}, {"title": "不登了"}])
+    r, _, _, asked = agent_runner([ask, D("reuse_workflow", workflow="点赞"), D("finish", result="点好了")], library=lib)
+    r.say("打开 GitHub 点个赞", workflow="点赞")
+
+    def until(status):
+        end = time.monotonic() + 3
+        while r.state()["status"] != status and time.monotonic() < end:
+            time.sleep(0.02)
+        return r.state()["status"] == status
+    assert until("waiting")
+    assert any("要先登录 GitHub" in x and "ask_user" in x and "reuse_workflow" in x for x in asked[0]["done"])
+    r.say("我来操作")
+    assert until("done") and lib.times == 2 and lib.replays == [True, True]
+
+
+def test_a_named_workflow_without_its_own_result_is_looked_at_before_saying_done():
+    lib = FakeLibrary()
+    lib.back = {"搜": ("a/workflows/s.yaml", "https://a.test/?q={词}")}
+    lib.replay = lambda *a: ("ok", "")
+    r, _, _, asked = agent_runner([D("finish", result="搜到 3 条：甲、乙、丙")], library=lib)
+    r.dispatch("用工作流「搜」做一遍", "搜", {"词": "天气"})
+    st = wait_end(r)
+    assert st["note"] == "搜到 3 条：甲、乙、丙" and st["workflow_id"] == "a/workflows/s.yaml"
+    assert any("先对照用户要的看画面" in x for x in asked[0]["done"])
+    driver = FakeDriver()
+    driver.elements = lambda: [("e1", "系统安全验证"), ("e2", "请输入验证码：")]
+    r, *_ = agent_runner([D("finish", result="没搜到，卡在安全验证")], driver, library=lib)
+    r.dispatch("用工作流「搜」做一遍", "搜", {"词": "天气"})
+    st = wait_end(r)
+    assert st["status"] == "failed" and st["error"] == "没搜到，卡在安全验证"
+    driver.frame = lambda: (2000.0, 80.0, 900.0, 600.0)  # 那几个字在窗口最上面：是另一个标签页的名字，不算
+    r, *_ = agent_runner([D("finish", result="搜到 3 条")], driver, library=lib)
+    r.dispatch("用工作流「搜」做一遍", "搜", {"词": "天气"})
+    assert wait_end(r)["status"] == "done"
+
+
+def test_a_workflow_stopped_by_a_check_goes_on_another_way():
+    """停在安全验证：交给助手换别的办法，弄到了就算做成，那个网页还停在验证上也不管。"""
+    lib = FakeLibrary()
+    lib.back = {"搜": ("a/workflows/s.yaml", "https://a.test/?q={词}")}
+    lib.replay = lambda *a: ("ended", f"步骤走完了，但画面上是「系统安全验证」：{control.HELD_UP}，这次没做成")
+    driver = FakeDriver()
+    driver.elements = lambda: [("e1", "系统安全验证")]
+    plans = [D("click", target="e1"), D("finish", result="在另一个网站找到 2 条：甲、乙")]
+    r, _, _, asked = agent_runner(plans, driver, library=lib)
+    r.dispatch("用工作流「搜」做一遍", "搜", {"词": "天气"})
+    st = wait_end(r)
+    told = next(x for x in asked[0]["done"] if "先对照用户要的看画面" in x)
+    assert "系统安全验证" in told and "换个网站" in told and "takeover" in told and "不要去填" not in told
+    assert st["status"] == "done" and st["note"] == "在另一个网站找到 2 条：甲、乙"
 
 
 def test_every_real_operation_is_recorded_for_the_sounds():

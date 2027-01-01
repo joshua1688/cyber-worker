@@ -2,7 +2,17 @@
 import pytest
 
 from cyber_worker.engine.voice.deliverable import flaws
-from cyber_worker.engine.voice.health_figures import DAY_MIN, energy_line, is_advice, lowest_day, mend, without
+from cyber_worker.engine.voice.health_figures import (
+    DAY_MIN,
+    dose,
+    drug_question,
+    energy_line,
+    is_advice,
+    label_dose,
+    lowest_day,
+    mend,
+    without,
+)
 
 
 @pytest.mark.parametrize("answer", [
@@ -116,3 +126,48 @@ def test_how_long_it_takes_fits_the_pace(answer, wrong):
     asked = "一周最多瘦一斤左右，60 公斤，想瘦 5 公斤"
     assert "10 周" in pace_line(asked) and not pace_line("60 公斤，想瘦 5 公斤")
     assert ("算错了" in flaws(asked, answer)) == wrong
+
+
+def test_trying_a_new_food_is_not_testing_a_drug():
+    assert not flaws("宝宝第一次吃花生，怕过敏怎么办", "先吃一点点，观察三天没反应再加。")
+
+
+@pytest.mark.parametrize(("task", "ours"), [
+    ("医生开了左氧氟沙星，能和牛奶一起吃吗", True), ("我爸吃阿托伐他汀能吃西柚吗", True), ("查查附近哪家药店开着", False)])
+def test_a_question_about_the_drugs_someone_takes_is_ours_to_guard(task, ours):
+    assert is_advice(task, True) == ours
+
+
+@pytest.mark.parametrize(("task", "asked"), [
+    ("布洛芬和感冒药能一起吃吗", True), ("降压药可以停吗", True), ("怀孕能用红霉素软膏吗", True), ("头孢怎么吃", True),
+    ("晚上八点提醒我吃药", False), ("帮我买一盒感冒药，能用券就用", False), ("这个视频说阿司匹林能天天吃吗，总结一下", False)])
+def test_only_a_question_about_taking_a_drug_must_be_looked_up(task, asked):
+    assert drug_question(task) == asked
+
+
+def test_a_dose_in_a_line_without_the_drug_name_is_taken_out_too():
+    answer = "选对乙酰氨基酚。\n\n- 间隔 4–6 小时，一天不超过 3000mg（6 片）\n- 饭后吃\n- 多喝水，一天 1500–2000ml"
+    left = without("家里有布洛芬和对乙酰氨基酚，能吃哪个", answer)
+    assert "3000" not in left and "饭后吃" in left and "2000ml" in left and "说明书" in left
+    assert not flaws("能吃哪个", left)
+
+
+@pytest.mark.parametrize(("line", "found"), [
+    ("一般 20mg/kg/天，分 2–3 次吃", True), ("每公斤体重 10–15 毫克", True), ("每次 5ml", True),
+    ("一天喝水 2000 毫升", False), ("一次大概 200ml 白开水", False)])
+def test_doses_by_body_weight_count_and_drinking_water_does_not(line, found):
+    assert bool(dose(line)) == found
+
+
+LEAFLET = "读了「/a/说明书.txt」第 1–2 行（共 2 行）：\n1\t规格 100 毫升：2 克\n2\t每次每公斤 5–10 毫克，24 小时内不超过 4 次"
+WORKED = "算好了：\n一次最少：18*5/20 = 4.5\n一次最多：18*10/20 = 9"
+
+
+def test_a_dose_worked_out_from_the_users_own_leaflet_is_kept():
+    task, answer = "照说明书一次喝几毫升", "布洛芬混悬液：一次 4.5–9 毫升"
+    label = label_dose(answer, [LEAFLET, WORKED])
+    assert label and mend({"result": answer}, f"{task} {label}")["result"] == answer
+    assert not label_dose("布洛芬：一次 12 毫升", [LEAFLET, WORKED])  # 说明书上没有、也不是算出来的
+    assert not label_dose("布洛芬：每次两片", [LEAFLET, WORKED])
+    assert not label_dose(answer, ["搜索「布洛芬 剂量」：每次每公斤 5–10 毫克", WORKED])  # 网上查来的不算
+    assert not label_dose("布洛芬：每次 1 片", ["读了「/a/菜单.txt」第 1–2 行：\n1\t米饭\n2\t汤"])

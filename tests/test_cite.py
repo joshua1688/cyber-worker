@@ -1,3 +1,5 @@
+import pytest
+
 from cyber_worker.engine import cite
 
 PAGE = "香山公园开放时间。自 11 月 1 日起，市属公园执行冬季开放时间，香山公园 6:30 开园，17:00 停止入园，18:00 闭园。门票 10 元。"
@@ -143,8 +145,13 @@ def test_a_mark_used_as_a_name_becomes_the_name():
     def shown(text):
         return cite.strip(cite.name_sources(text, s))
     assert shown("按 [1] 的公式推算") == "按「计发月数百科」 的公式推算"
+    assert shown("再叠一层接着按[1]。别松手") == "再叠一层接着按。别松手"
+    assert shown("用干净的布使劲按[1]\n") == "用干净的布使劲按\n"
+    assert shown("持续按[1]，别松手") == "持续按，别松手"
     assert shown("（国发 38 号， [2] 里也列了）") == "（国发 38 号，「科普文」 里也列了）"
+    assert shown("按梯次收（[1] 只说梯次）") == "按梯次收（「计发月数百科」 只说梯次）"
     assert shown("查到数据 [1]，很常见[2]") == "查到数据，很常见"
+    assert shown("他拿不出任何依据[1]。") == "他拿不出任何依据。" and shown("没有法律依据[1]") == "没有法律依据"
     assert shown("基数 8433 元 [1]，涨了 [2]。") == "基数 8433 元，涨了。"
 
 
@@ -159,3 +166,19 @@ def test_a_page_title_with_site_names_in_it_does_not_break_the_table():
     s.add("门票多少钱一张？|风景区|某省_某某网", "https://a.cn/1", "门票 150 元")
     got = cite.strip(cite.name_sources("| 项目 | 价 | 备注 |\n|---|---|---|\n| 门票 | 150 | [1] |", s))
     assert got.endswith("| 门票 | 150 | 门票多少钱一张？ |")
+
+
+@pytest.mark.parametrize(("said", "there", "ok"), [
+    ("宽 79.2cm", "宽度 792mm", True), ("宽 79.2 厘米", "尺寸 1830×792×600", True), ("宽 79.2cm", "宽度 833mm", False),
+    ("重 1.5kg", "重量 1500g", True), ("重 1.5kg", "长 1500mm", False)])
+def test_the_same_size_in_another_unit_is_backed(said, there, ok):
+    s = cite.Sources()
+    s.add("参数", "https://a.example.com/1", there)
+    assert (cite.missing_figures(said, (1,), s) == []) is ok
+
+
+def test_a_page_of_headlines_asks_for_the_stories_right_away():
+    ask, board = "挑 5 条热搜，讲清楚是怎么回事", "\n".join(f"{i} 某地发生第 {i} 件事 热" for i in range(1, 12))
+    assert "备着" in cite.titles_note(ask, board)
+    assert cite.titles_note(ask, f"{board}\n{STORY}") == ""  # 有正文
+    assert cite.titles_note("看看热搜榜前十", board) == ""  # 只要标题

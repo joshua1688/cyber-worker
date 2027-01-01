@@ -102,8 +102,8 @@ def test_next_message_remembers_the_conversation():
 def test_workflow_the_assistant_built_replays_backstage_without_the_model():
     lib, driver = FakeLibrary(), FakeDriver()
     lib.ops, lib.back = ("写点字",), {"写点字": ("x/workflows/写点字.yaml", "记事本")}
-    lib.replay = lambda workflow_id, variables, io, gate: (io.move_mouse(2030.0, 120.0), io.click("left"), io.type_char("好"),
-                                                       io.press_combo("enter"), ("ok", ""))[-1]
+    lib.replay = lambda workflow_id, variables, io, gate, task="": (
+        io.move_mouse(2030.0, 120.0), io.click("left"), io.type_char("好"), io.press_combo("enter"), ("ok", ""))[-1]
     driver.press_at = lambda x, y: driver.calls.append(("press_at", x, y))
     r, _, _display, asked = agent_runner([D("reuse_workflow", workflow="写点字", inputs={"内容": "好"}), D("finish",
                                                                                                      result="写好了")],
@@ -210,13 +210,16 @@ def test_finish_saves_the_workflow_without_another_question():
     r, _, _, _ = agent_runner(answers, driver, lib)
     r.start("写")
     wait_end(r)
+    end = time.time() + 3
+    while not lib.saved and time.time() < end:  # 收尾之后才在后台存
+        time.sleep(0.005)
     assert lib.saved and lib.saved[0] == "写"
 
 
 def test_model_continues_from_the_screen_after_a_replay_stops_midway():
     lib, driver = FakeLibrary(), FakeDriver()
     lib.back = {"搜": ("x.yaml", "地图")}
-    lib.replay = lambda workflow_id, variables, io, gate: ("failed", "第 3 步没找到")
+    lib.replay = lambda workflow_id, variables, io, gate, task="": ("failed", "第 3 步没找到")
     answers = [D("reuse_workflow", workflow="搜", inputs={"内容": "好"}), D("click", target="e1"), D("finish", result="好")]
     r, _, _, asked = agent_runner(answers, driver, lib)
     r.start("搜好")
@@ -935,7 +938,8 @@ def test_a_replay_as_the_first_step_records_its_operations_on_this_task():
     stale: list[str] = []
     driver.on_op = lambda kind, info: stale.append(kind)  # 留着的屏上的驱动：还接着上一件事
     driver.press_at = lambda x, y: driver.on_op("click", {"button": "left"})
-    lib.replay = lambda workflow_id, variables, io, gate: (io.move_mouse(2030.0, 120.0), io.click("left"), ("ok", ""))[-1]
+    lib.replay = lambda workflow_id, variables, io, gate, task="": (
+        io.move_mouse(2030.0, 120.0), io.click("left"), ("ok", ""))[-1]
     r, _, _display, _asked = agent_runner([D("reuse_workflow", workflow="写点字", inputs={}), D("finish", result="写好了")],
                                           driver, lib)
     r.start("写一句")

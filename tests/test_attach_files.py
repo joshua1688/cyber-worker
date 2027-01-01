@@ -27,7 +27,7 @@ def test_only_plain_files_in_home_can_be_sent(tmp_path):
     assert "隐藏" in attach.refused(str(hidden), home=tmp_path)
     assert "数据库" in attach.refused(str(db), home=tmp_path)
     assert "没找到" in attach.refused(str(tmp_path / "没有.mp4"), home=tmp_path)
-    assert "主文件夹" in attach.refused("/etc/hosts", home=tmp_path)
+    assert "系统放东西的地方" in attach.refused("/etc/hosts", home=tmp_path)
 
 
 def test_attached_files_land_on_the_files_card(tmp_path, monkeypatch):

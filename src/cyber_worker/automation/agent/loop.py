@@ -12,7 +12,7 @@ from contextlib import suppress
 from cyber_worker.automation import crash as crashes
 from cyber_worker.automation import run_trace
 from cyber_worker.automation import walk as walking
-from cyber_worker.automation.agent import flip_pages, keep_scrolling, named_app, registry
+from cyber_worker.automation.agent import flip_pages, keep_scrolling, listed_refs, named_app, registry
 from cyber_worker.automation.agent.base import (
     Display,
     LiveCancelled,
@@ -56,7 +56,7 @@ from cyber_worker.automation.agent.state import (
     history_words,
     retro,
 )
-from cyber_worker.automation.agent.tools import attachment, console, publish, qr_login, run_agent, touch_gestures
+from cyber_worker.automation.agent.tools import ask_form, attachment, console, publish, qr_login, run_agent, touch_gestures
 from cyber_worker.automation.agent.tools import control as _control  # noqa: F401  登记交差、提问、交给审核这几个工具
 from cyber_worker.automation.agent.tools.workflows import (  # noqa: F401
     MOVE_KEYS,
@@ -74,7 +74,8 @@ from cyber_worker.engine.chat import Hunch, wanted_length
 from cyber_worker.engine.links import complete_links
 from cyber_worker.engine.planner.tools import traits
 from cyber_worker.engine.ports.llm import LLMError, cancel_on, meter_on
-from cyber_worker.engine.voice import urgent
+from cyber_worker.engine.voice import left_out, urgent
+from cyber_worker.engine.voice.health_figures import drug_question
 from cyber_worker.engine.voice.humanize import STICKER_MARK, plain, without_mark
 
 LINGER = 0.5  # 做完以后虚拟屏再留多久，让最后一帧是结果
@@ -474,8 +475,7 @@ class AgentLoop:
         self._next(stopped)
         if run.status == "done" and not run.one_off:
             self._offer_next(run.id, run.text, run.trace)
-        if run.asks:  # 后台还有要问的：由最后一个问完的去预热
-            self._rewarm()
+        self._after_run(bool(run.asks))
 
     def _close_ask(self, run: Run) -> None:
         """上一次问完模型以后动手用了多久、做了什么，补进那一条。"""
@@ -547,16 +547,20 @@ class AgentLoop:
         if run.resumed is not None:
             st.pick_up(run.resumed)
             self._begin(run, "接着做", "刚才程序重启了，从断的地方接着做")
+        if run.lead:  # 点名的工作流做到一半交过来的：从它停下的地方接着做
+            done.extend(run.lead)
         if (not (run.unattended or run.one_off or run.hunch or run.resumed)
                 and (now := urgent.first_words(run.text, self.is_urgent))):
             with self._lock:  # 急症等不了查资料：这句马上出现在页面上，然后照常往下做
                 run.urgent, self.version = now, self.version + 1
             self._emit("reach", text=now, sticker=None, to_chat=self._from_chat)  # 从聊天软件来的，那边也马上说
         operations = () if run.one_off else tuple(self._library.operations(run.text))  # 一次性的活：不给它看、不让它挑现成工作流
-        if (self._chat is not None and not (run.resumed or run.hunch or run.intent or run.post)
+        careful = False
+        if (self._chat is not None and not (run.resumed or run.hunch or run.intent or run.post or run.lead)
                 and not tasky(run.text, operations) and not goes_on(run.text, self._last_was_task)):  # 看着像闲聊、提问：先走短路
             answer = self._chat(run.text, tuple(self._history), self._persona)
             if isinstance(answer, Hunch):  # 要动手（拿不准的先把印象说出来）：切去干活，读懂的意思一起带过去
+                careful = answer.careful
                 with self._lock:
                     run.hunch, run.intent = "" if run.urgent else answer.text, answer.intent
                     self.version += 1
@@ -567,14 +571,20 @@ class AgentLoop:
                 done.append("直接回答（不用操作电脑）")
                 sticker = getattr(answer, "sticker", None)
                 return {"note": str(answer), **({"sticker": sticker} if sticker else {})}
+        if not (run.intent or run.resumed) and left_out.picks_again(run.text, [said for _, said in self._history[-3:]]):
+            done.append(left_out.LOOK_BACK)  # 没经过闲聊那条路的，也提醒它回原来的材料里看
         if run.urgent:
             done.append(f"已经先告诉用户：「{run.urgent}」。尽快交差：开头还是打 120，后面只写等救护车时做什么、"
                         "带什么去，最多查一次")
+        run.careful = run.careful or careful or drug_question(run.text)
+        if careful and not run.urgent:
+            done.append(planner.CAREFUL)
         if run.intent and run.resumed is None:
             done.append(f"{planner.READ_AS}{run.intent}（当线索：对照用户原话和手头的东西，对得上就直接做，不再问一遍）")
         if run.hunch and run.resumed is None:
-            done.append(f"{planner.SAID_FIRST}「{run.hunch}」（还没查）。现在就去查，查清楚再回答，不要再问用户要不要查；"
-                        "刚才说了印象、和查到的不一样就直说刚才记错了")
+            done.append(f"{planner.SAID_FIRST}「{run.hunch}" + (planner.DO_NOW if careful else (
+                "」（还没查）。现在就去查，查清楚再回答，不要再问用户要不要查；"
+                "刚才说了印象、和查到的不一样就直说刚才记错了")))
         if not looks_only(run.text):
             with self._lock:  # 走到这里就是要认真做的事（一看就要动手，或者闲聊短路交回来了）：告诉页面
                 run.task = True
@@ -631,6 +641,8 @@ class AgentLoop:
             lost = False
             try:
                 seen = tuple(st.driver.elements()) if reads else ()
+                if seen and (table := getattr(st.driver, "table_rows", list)()):
+                    run.screen_table.add(table, run.steps[-1].name if run.steps else "")
             except WindowGone as e:  # 窗口没了：告诉模型，由它问用户要不要重新借，不把这句话原样甩给用户
                 seen, lost = (), True
                 self._window_gone(run, st, e)
@@ -639,6 +651,7 @@ class AgentLoop:
             remember_viewed(viewed, seen)
             self._note_downloads(run, done, seen, st.driver)
             moved = guards.acted_on_screen()
+            run.screen_cards.look(seen, getattr(st.driver, "groups", dict)(), run.steps[-1].name if run.steps else "", moved)
             look = self._look_now(st.driver) if moved and seen else None  # 刚动过手：截一张，打转和换场都按它比
             guards.after_look(done, seen, (self._map.pos, self._map.head) if self._map.on else None,
                               run.steps[-1].name if run.steps else "", look)
@@ -649,7 +662,7 @@ class AgentLoop:
             self._scene_change(run, st.driver, done, thoughts, guards, moved, look)
             refs = {r for r, _ in seen}
             fresh = frozenset(refs - before) if before else frozenset()  # 第一眼全是新的，不用标
-            before = refs
+            before = run.told_refs = frozenset(refs)
             if not self._running_jobs():  # 后台任务在跑：那一步还在做（页面照旧显示游戏），回插话的「思考中」在头像气泡上
                 self._phase(run, "think")
             thinking = time.monotonic()
@@ -667,6 +680,7 @@ class AgentLoop:
             run.asks.append({"at": round(decided - run.began, 1), "read": round(thinking - looking, 1),
                              "think": round(decided - thinking, 1), "gear": getattr(self._plan, "gear", ""),
                              "llm": getattr(self._plan, "stats", None) or {},
+                             **({"sent_back": [x[:200] for x in why]} if (why := getattr(self._plan, "sent_back", None)) else {}),
                              "tool": d.tool if d else "", "thought": (d.think if d else "")[:200],
                              "args": run_trace.brief_args(d.args) if d else {},
                              **({"window": at} if (at := window_share(st.driver, held.get("screen"))) else {})})
@@ -686,6 +700,7 @@ class AgentLoop:
             self._phase(run, "act")
             if d is None:
                 raise LiveError("模型没有给出能做的下一步", "换个说法再试一次。")
+            seen = listed_refs.with_listed(d.args, seen, st.driver)
             self._objective(run, d)
             renamed = self._strategy(run, d, done)
             if run.publish == publish.HOLD and self.review_card:  # 改过的话，卡片上摆的是审核里现在的样子
@@ -920,7 +935,8 @@ class AgentLoop:
         return not self._inbox.empty()
 
     def _wait_answer(self, run: Run, question: str, options: list[dict] | None = None,
-                     questions: list[dict] | None = None, qr=None, wait: float = ANSWER_WAIT) -> str | None:
+                     questions: list[dict] | None = None, qr=None, wait: float = ANSWER_WAIT,
+                     fields: list[dict] | None = None) -> str | None:
         """问了用户：任务不结束，等他回答。等太久（wait 秒）就算了（返回 None）。
         它还在想的时候你已经又说了一句（排着队的）：那就是回答，不让你对着问题干等到超时。"""
         with self._lock:
@@ -934,7 +950,9 @@ class AgentLoop:
                 self.version += 1
                 return "\n".join(text for text, _ in early)
             run.status, run.note = "waiting", question  # 画面不换过来：页面用橙点和气泡提醒，用户点了才换
-            run.options, run.questions = list(options or []), list(questions or [])
+            run.options, run.questions, run.fields = list(options or []), list(questions or []), list(fields or [])
+            for card in run.cards:  # 在第几次回答之前就摆出来的：回看时照原来的先后
+                card.setdefault("asked", sum(bool(t.get("answer")) for t in run.talk))
             self.version += 1
         # 要登录的提问：聊天软件里要知道是哪个帮手、哪个网站（局域网输密码的链接用）；扫码的码跟着问题发过去
         driver = getattr(self._w, "driver", None)
@@ -942,7 +960,8 @@ class AgentLoop:
             site = driver.where()[1] if driver is not None and hasattr(driver, "where") else ""
         except Exception:  # noqa: BLE001 - 读不到网址就不写
             site = ""
-        self._emit("ask", run_id=run.id, title=run.shown or run.text, text=question, options=list(options or []),
+        told = ask_form.in_words(question, fields) if fields else question  # 聊天软件里没有开关、输入框：写成字
+        self._emit("ask", run_id=run.id, title=run.shown or run.text, text=told, options=list(options or []),
                    questions=list(questions or []), worker=self._w.id, site=site, qr=qr.path if qr else "",
                    **self._push_cards(run))
         deadline = time.monotonic() + wait
@@ -962,7 +981,7 @@ class AgentLoop:
             except queue.Empty:
                 continue
         with self._lock:
-            run.status, run.note, run.options, run.questions, run.qr = "running", "", [], [], None
+            run.status, run.note, run.options, run.questions, run.fields, run.qr = "running", "", [], [], [], None
             if reply is not None:
                 run.heard += 1
                 for t in [t for t in run.talk if not t["heard"]][:1]:

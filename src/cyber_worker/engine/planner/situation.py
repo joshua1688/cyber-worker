@@ -10,6 +10,7 @@ from cyber_worker.engine import grit as effort
 from cyber_worker.engine.ports.agents import AgentInfo
 from cyber_worker.engine.ports.mcp import ToolInfo
 from cyber_worker.engine.ports.platform import Operation
+from cyber_worker.engine.quote_marks import unquoted
 from cyber_worker.engine.taste import NO_TASTE, Taste
 
 STRATEGY_MAX = 12  # 策略名最多几个字（模型报的办法名，卡片上悬停看得到）
@@ -26,8 +27,10 @@ class Situation:
     done: tuple[str, ...] = ()  # 已经做过的步骤（含失败的）
     viewed: tuple[str, ...] = ()  # 这件事里看过、现在不在画面上的内容：翻走的也不用回头看
     screen: tuple[tuple[str, str], ...] = ()  # 当前画面：（编号, 文字）
+    listed: dict = field(default_factory=dict)  # 这件事里列过的控件（编号 → 当时的字）：翻过去的也能直接用编号
     screen_note: str = ""  # 当前画面没列全时的说明
     groups: dict = field(default_factory=dict)  # 编号 → 第几组（同一条帖子、同一行）
+    same_name: dict = field(default_factory=dict)  # 编号 → 同名的有几处、这是哪一处（没有同名的不带）
     reply_optional: bool = False  # 提醒过要回插话了，还是没带：这一步不再要求
     draft: str = ""  # 交差被退回的那份原稿：finish 只写 edits 时改在它上面
     read_enough: bool = False  # 为没读到底退回过几次了：放行，回答里写明只看了一部分
@@ -46,6 +49,7 @@ class Situation:
     tolerant: bool = False  # 这一类错了能重来（技能的「出错代价」）：少想，快速决定
     turn_based: bool = False  # 不赶时间（回合制、轮流）：错了能重来也照常想
     memory: tuple[str, ...] = ()  # 用户以前说过的、以后用得上的事
+    memory_new: tuple[str, ...] = ()  # 刚记下、还没并进固定提示的几条：跟着这件事的消息走
     persona: str = ""  # 用户设定的个性
     taste: Taste = NO_TASTE  # 用户爱看什么、不看什么：浏览和推荐时用
     model: str = ""  # 设置 › 模型服务 里接的模型（问到时照实说）
@@ -76,6 +80,9 @@ class Situation:
     zooms: int | None = None  # 上次有进展以来放大看了几次（程序数）；None = 没数，按整件事算
     unattended: bool = False  # 定时任务替用户开口的：没人回答，不问
     tried: tuple[str, ...] = ()  # 这件事里用过的策略，按先后，每行「名字（为什么换掉）」；最后一行是现在用的
+
+
+FILES_AT_ONCE = 12  # read_file 的 paths 一次最多几个文件
 
 
 @dataclass(frozen=True)
@@ -113,5 +120,5 @@ class NotReadThrough(Rejected):
 
 def strategy(raw: dict) -> str:
     """模型报的策略名：一行、去引号、截到 STRATEGY_MAX 字。"""
-    text = " ".join(str(raw.get("strategy") or "").split()).strip("「」“”\"'《》 。")
+    text = unquoted(" ".join(str(raw.get("strategy") or "").split()))
     return text if len(text) <= STRATEGY_MAX else text[:STRATEGY_MAX - 1] + "…"

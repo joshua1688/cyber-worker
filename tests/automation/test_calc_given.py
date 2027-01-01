@@ -24,3 +24,12 @@ def test_sorting_into_bands_is_kept_and_checked_in_the_answer():
     done = asked[1]["done"]
     assert any(x.startswith(bands.HEAD) and "一样都没有" in x for x in done)
     assert "乙耳机" in bands.flaw("## 中等\n- 乙耳机 1299 元", done)[0]
+
+
+def test_a_day_worked_out_in_the_head_is_sent_back_to_the_starting_date():
+    exprs = [{"name": "超期", "expr": "今天 - 2026-12-21"}, {"name": "到期", "expr": "2026-12-01 + 30"}]
+    r, _, _, asked = agent_runner([D("calc", exprs=exprs), D("finish", result="好了")], FakeDriver())
+    r.start("2026年12月1日借的书，借期 30 天，超期了吗")
+    wait_end(r)
+    told = next(x for x in asked[1]["done"] if x.startswith("算好了"))
+    assert "2026-12-21 在用户的话和读到的内容里都没有" in told and "2026-12-01 在" not in told

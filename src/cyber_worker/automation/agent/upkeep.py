@@ -28,6 +28,7 @@ class Upkeep:
 
     def _upkeep_init(self) -> None:
         self._upkeeping = 0  # 正在问、马上要问的后台请求有几个
+        self.unread = False  # 启动时没预热（新用户）：回完第一句再读
 
     def _upkeep(self, fn: Callable[..., object], *args) -> Callable[[], None]:
         """登记一个后台请求，给出真正去做的函数（交给线程跑）。登记在开线程之前：不然前一个刚问完，
@@ -69,6 +70,13 @@ class Upkeep:
             return
         with suppress(Exception):
             self.free_context()
+
+    def _after_run(self, asked: bool) -> None:
+        """一件事收完尾。asked：它用过那段长提示，后台还有要问的，由最后一个问完的去预热。
+        闲聊用不到那段，不用重读；只有启动时没读过的，回完第一句补上。"""
+        if asked or self.unread:
+            self.unread = False
+            self._rewarm()
 
     def _rewarm(self) -> None:
         """后台请求都问完了、没有帮手在干活：预热。你又说话了就不预热，先回你；那件做完会再来一次。"""

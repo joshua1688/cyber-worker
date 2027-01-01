@@ -12,11 +12,13 @@ from dataclasses import replace
 from typing import Any
 
 from cyber_worker.automation.act.gestures import STROKE_MAX
-from cyber_worker.automation.agent import paging
+from cyber_worker.automation.agent import paging, scroll_ahead
 from cyber_worker.automation.agent.base import LiveError
 from cyber_worker.automation.agent.common import remember_viewed
+from cyber_worker.automation.agent.guards.skim import claims_beyond
 from cyber_worker.automation.agent.tools import pulse
 from cyber_worker.automation.agent.tools.places import ScreenPlaces, program_of
+from cyber_worker.engine import row_facts
 
 SCREENS = 6          # 一次最多接着划几屏
 PAGE_AMOUNT = 5      # scroll 的 amount 这么多算一屏
@@ -38,16 +40,24 @@ def asked_screens(d: Any) -> int:
     return max(1, min(FAR_MOST, round(amount / PAGE_AMOUNT)))
 
 
-def wanted(run: Any, d: Any, driver: Any, done: list[str]) -> bool:
+def whole_needed(run: Any, driver: Any) -> bool:
+    """要从一整列里比出来、数出来的，又正停在一列能比的东西上：滚第一下就接着滚到底，不一屏一屏地想。"""
+    return claims_beyond(run.text) and row_facts.is_list(t for _, t in driver.elements())
+
+
+def wanted(run: Any, d: Any, driver: Any, done: list[str], whole: bool = False) -> bool:
     """刚做完的这一步是不是「同一边又划了一屏」、或者一次要划好几屏，而且划动了。"""
     a = d.args
     if d.tool != "scroll" or a.get("direction") not in ("up", "down") or a.get("edge") or a.get("to") is not None:
         return False
-    if not getattr(driver, "touch", lambda: False)() or not hasattr(driver, "scroll_by") or not run.steps:
+    if not (getattr(driver, "touch", lambda: False)() or scroll_ahead.can(driver)) or not hasattr(driver, "scroll_by") \
+            or not run.steps:
         return False
     now, prev = run.steps[-1], run.steps[-2] if len(run.steps) > 1 else None
     again = prev is not None and not prev.failed and now.name == prev.name
-    if now.failed or not (again or asked_screens(d) > 1) or not done or "失败" in done[-1] or "到头了" in done[-1]:
+    if now.failed or not (again or whole or asked_screens(d) > 1) or not done or "失败" in done[-1]:
+        return False
+    if "到头了" in done[-1] and not (whole and scroll_ahead.more_button(driver, driver.elements())):
         return False
     if "程序数的" in done[-1] or paging.counts_pages(run.text) or _TIMES.search(run.text):
         return False
@@ -57,9 +67,17 @@ def wanted(run: Any, d: Any, driver: Any, done: list[str]) -> bool:
 def go_on(rt: Any, run: Any, d: Any, driver: Any, done: list[str], viewed: dict[str, None],
           rec: Any = None) -> None:
     """接着划几屏，看到的字记进 viewed，在这一步的结果后面写一句。"""
-    if not wanted(run, d, driver, done):
+    whole = d.tool == "scroll" and d.args.get("direction") == "down" and scroll_ahead.can(driver) \
+        and whole_needed(run, driver)
+    if not wanted(run, d, driver, done, whole):
         return
     way = d.args["direction"]
+    if not getattr(driver, "touch", lambda: False)():
+        if d.args.get("target") or not (screens := scroll_ahead.go_on(rt, driver, way, done, viewed, whole, run)):
+            return
+        if rec is not None and rec.steps and rec.steps[-1].label == run.steps[-1].name:
+            rec.steps += [replace(rec.steps[-1]) for _ in range(screens)]
+        return
     step = driver.view_height() * SHARE
     if step <= 0:
         return

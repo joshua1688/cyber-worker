@@ -19,12 +19,15 @@ from cyber_worker.engine.planner.checks import (
     KIND_NAMES,
     LINK,
     MAX_UNSURE_SENDS,
+    PAY_BUTTON,
     PAY_WORD,
     PRESS,
+    PRESSING,
     QUALIFIED,
     REPEAT_MAX,
     SECRET_NAME,
     SEND_WORD,
+    STATE_NOTES,
     SUBMIT,
     UNSURE,
     VAR,
@@ -114,7 +117,9 @@ def _device_form(tool: str, args: dict, s: Situation) -> dict:
     if args["action"] == "open_app" and not str(args.get("app") or "").strip():
         if name := _the_app(s):
             return {**args, "app": name}
-        raise Rejected('open_app 还要写打开哪个应用，两个参数都要：{"action": "open_app", "app": "应用在设备上的名字"}')
+        apps = "、".join(sorted(_installed(s))[:APPS_LISTED])
+        raise Rejected('open_app 还要写打开哪个应用，两个参数都要：{"action": "open_app", "app": "应用在设备上的名字"}'
+                       + (f"。app 从装着的里挑一个照抄：{apps}；没有能做这件事的就 ask_user 问用户东西在哪" if apps else ""))
     if args.get("again") and not any(x.startswith(f"打开「{args.get('app')}」") for x in s.done):
         raise Rejected("只能关掉重开这次你自己打开的应用；用户原来就开着的不能关，先不带 again 打开它")
     return args
@@ -123,11 +128,15 @@ def _device_form(tool: str, args: dict, s: Situation) -> dict:
 _OPENS = re.compile(r"(?<!不)(?<!没)(?<!别)(?:打开|启动|进入|切到|切换到)(?:手机上的|手机里的|设备上的)?")
 
 
+def _installed(s: Situation) -> set[str]:
+    """接着的设备上装了哪些应用。"""
+    return {a.strip() for line in s.devices for a in line.partition("：")[2].split("、") if len(a.strip()) >= 2}
+
+
 def _the_app(s: Situation) -> str:
     """没写打开哪个应用：想法里说了「打开某某」的就是它（先看这一步的，再看上一步的）；
     没说的，用户的话里只提到设备上的一个应用，就是它。"""
-    installed = {a.strip() for line in s.devices for a in line.partition("：")[2].split("、")}
-    installed = {a for a in installed if len(a) >= 2}
+    installed = _installed(s)
     for thought in reversed(s.thoughts[-2:]):
         after = [x.lstrip("「“\"'《") for x in _OPENS.split("".join(thought.split()))[1:]]
         opened = {max(hit, key=len) for x in after if (hit := [a for a in installed if x.startswith("".join(a.split()))])}
@@ -139,6 +148,7 @@ def _the_app(s: Situation) -> str:
     return named[0] if len(named) == 1 else ""
 
 
+APPS_LISTED = 60  # 没写打开哪个应用时，最多列这么多个给它挑
 SWITCH_NOTE = ("不用切换程序的键：你在自己的屏幕上干活，按了没用。要用哪个程序就 open 它；"
                "用户开着的窗口、用户同意借的，用 open 带 borrow: true 借过来")
 
@@ -230,7 +240,10 @@ def on_screen(tool: str, args: dict, s: Situation) -> dict:
         shown = dict(s.screen).get(str(args.get("target", "")), str(args.get("target", "")))
         if PAY_WORD.search(shown):  # 钱的事一律交给用户，这条不靠模型自觉
             raise Rejected(f"「{shown}」是付钱的动作，不能替用户点。用 ask_user 交给用户")
+    check_not_paying(tool, args, s)
     names = {r for r, _ in s.screen} | {t for _, t in s.screen}
+    if tool == "hover" and not str(args.get("target") or "").strip():
+        raise Rejected("hover 要写 target：停在哪个编号上；看图表上弹出来的数就写 look：哪张图")
     if tool in ("click", "hover", "drag") and s.screen and args.get("target") not in names:
         raise Rejected(f"画面上没有「{args.get('target')}」，只能点当前画面里的编号或文字")
     if tool == "click" and (label := dict(s.screen).get(str(args.get("target", "")), str(args.get("target", "")))):
@@ -323,6 +336,36 @@ def unsure_send(text: str) -> bool:
     return text.endswith(UNSURE) and (bool(SUBMIT.search(action)) or action.startswith(tuple(f"按 {k}" for k in ENTER)))
 
 
+TURNED_DOWN = re.compile(r"繁忙|稍后再试|稍后重试|请重试|超时|错误码")
+_RED = re.compile(r"([^、（）\n]+)（红字）")
+_RED_FINE = re.compile(r"成功|完成|(?:保存|提交|添加|发送|登记|修改|更新|删除|领取|预约|收藏|存)好?了(?!.*失败)|"
+                       r"已(?!经|被|满|约满|过期|失效|售罄|抢光|结束|存在|停|关|取消)|"
+                       r"^[\s¥￥$+\-−\d.,，:%元起/xX×件折券省减免共合计实付到手价优惠]+$")
+WENT_THROUGH = re.compile(r"成功|已提交|已发|已下单|已预约|已报名|(?<!订)单号")
+
+
+def red_alert(line: str) -> bool:
+    """这一步冒出来的红字里有没有像报错的：「已保存」「预约成功」、价钱也常是红的，不算。"""
+    return any(not _RED_FINE.search(x.split("新出现：")[-1].strip()) for x in _RED.findall(line))
+
+
+def turned_down(line: str) -> bool:
+    """按了提交，页面当场说没成（红字报错、系统繁忙），又没有一处说成了：这一下不算交过，改好可以再交。"""
+    return bool(PRESS.match(line)) and (bool(TURNED_DOWN.search(line)) or red_alert(line)) and not WENT_THROUGH.search(line)
+
+
+def check_not_paying(tool: str, args: dict, s: Situation) -> None:
+    """付钱的按钮不许绕着按：画面上有它时用回车、空格去按（焦点可能就在它上面）。搜索框里的回车不拦。"""
+    if tool != "press_key" or str(args.get("key", "")).strip().casefold() not in PRESSING:
+        return
+    texts = [STATE_NOTES.sub("", t).strip() for _, t in s.screen]
+    if any(t.startswith("输入框") and "已选中" in t and "搜" in t for _, t in s.screen):
+        return
+    if pay := next((t for t in texts if PAY_BUTTON.fullmatch(t)), ""):
+        raise Rejected(f"画面上有「{pay}」，按{args.get('key')}可能就把钱付了，不能替用户按。"
+                       "别的都弄好了就用 ask_user 交给用户点；用户说「直接做」也一样，花钱的这一下要他自己来")
+
+
 def check_not_again(tool: str, args: dict, s: Situation) -> None:
     """提交一类的按钮做成过一次，同样的内容不再按：发两遍、加两遍好友收不回来。这条不靠模型自觉。"""
     enter = tool == "press_key" and str(args.get("key", "")).strip().casefold() in ENTER
@@ -339,6 +382,12 @@ def check_not_again(tool: str, args: dict, s: Situation) -> None:
             continue
         if line.startswith("输入 ") and "失败" not in line:
             typed = line[3:].removesuffix(UNSURE)
+            continue
+        if line.startswith("下拉框「") and "」选了「" in line:  # 改了选项：交的已经不是同样的内容
+            typed = line
+            continue
+        if turned_down(line):
+            typed = ""
             continue
         m = PRESS.match(line)
         if m and "失败" not in line and SUBMIT.search(m[2]):
@@ -376,14 +425,15 @@ def check_which_one(tool: str, args: dict, s: Situation) -> None:
     if tool != "click":
         return
     label = dict(s.screen).get(str(args.get("target", "")), "")
-    m = QUALIFIED.match(label.strip())
+    shown = [STATE_NOTES.sub("", t).strip() for _, t in s.screen]
+    label = STATE_NOTES.sub("", label).strip()
+    m = QUALIFIED.match(label)
     if not m:
         return
     name, which = m[1].strip(), m[2].strip()
     if name in KIND_NAMES:
         return
-    others = [t for _, t in s.screen if t.strip() != label.strip()
-              and (o := QUALIFIED.match(t.strip())) and o[1].strip() == name and o[2].strip() != which]
+    others = [t for t in shown if t != label and (o := QUALIFIED.match(t)) and o[1].strip() == name and o[2].strip() != which]
     answers = [m2.group(2) for line in s.done if (m2 := ASKED.match(line))]  # 问过以后用户答的也算他说的
     said = squeeze(" ".join([s.task, *s.steers, *answers]))
     if others and squeeze(which) not in said:

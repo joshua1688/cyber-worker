@@ -25,6 +25,7 @@ from cyber_worker.automation.live import (
 )
 from cyber_worker.engine import planner
 from cyber_worker.engine.cite import Sources
+from cyber_worker.engine.voice.figures import derived, gaps, percents
 
 
 def test_result_compares_as_numbers():
@@ -93,9 +94,19 @@ def test_a_number_never_seen_is_not_typed_without_a_second_look():
     assert any("2024" in x and "没有" in x for x in asked[2]["done"])
 
 
+def test_a_year_filled_in_from_today_is_not_made_up():
+    from datetime import date
+    year = date.today().year + 1
+    said = ["从 1 月 5 日开始"]
+    assert typed_unseen({"tool": "type", "args": {"text": f"{year}-01-05"}}, {}, said) == []
+    assert typed_unseen({"tool": "type", "args": {"text": "2019-01-05"}}, {}, said) == ["2019"]
+    assert typed_unseen({"tool": "type", "args": {"text": f"{year}"}}, {}, said) == [str(year)]  # 不是日期里的照查
+
+
 def test_typed_unseen_fills_in_variables():
     assert typed_unseen({"tool": "type", "args": {"text": "{单号}"}}, {"单号": "123456"}, ["随便"]) == ["123456"]
     assert typed_unseen({"tool": "type", "args": {"text": "{单号}"}}, {"单号": "123456"}, ["单号 123456"]) == []
+    assert typed_unseen({"tool": "type", "args": {"text": "2027-01-09"}}, {}, ["2027 年 1 月 9 日入住"]) == []
     assert typed_unseen({"tool": "click", "args": {"target": "e1"}}, {}, []) == []
 
 
@@ -179,6 +190,7 @@ def test_saying_done_while_the_screen_says_not_yet_is_sent_back():
     hud = ["6×6 数独：每行、每列、每个宫里 1-6 各出现一次。还空着 10 格。先点一个空格"]
     assert left_on_screen("数独填完了，全部正确。", hud) == "还空着 10 格"
     assert left_on_screen("拼好了", ["剩余：3"]) == "剩余：3"
+    assert left_on_screen("删了 3 条", ["您本月流量已用 80%，剩余4.2GB", "剩余 30 天"]) == ""
     assert left_on_screen("数独填完了", ["还空着 0 格"]) == ""  # 真做完了
     assert left_on_screen("占位", hud) == "还空着 10 格"  # 没说做完也是交差：核对一次
     assert left_on_screen("全部正确", ["第 3 关"]) == ""
@@ -329,7 +341,7 @@ def test_a_result_that_differs_from_what_was_expected_is_a_mismatch():
 def test_claiming_done_when_every_hands_on_step_failed_is_sent_back_once():
     lib, driver = FakeLibrary(), FakeDriver()
     lib.ops, lib.back = ("验证",), {"验证": ("x/workflows/验证.yaml", "记事本")}
-    lib.replay = lambda workflow_id, variables, io, gate: ("failed", "s01 没找到要点的目标")
+    lib.replay = lambda workflow_id, variables, io, gate, task="": ("failed", "s01 没找到要点的目标")
     r, _, _, asked = agent_runner([D("reuse_workflow", workflow="验证", inputs={}), D("finish", result="通过了"),
                                    D("fail", reason="没做成")], driver, lib)
     r.start("把验证做完")
@@ -371,6 +383,7 @@ def test_a_result_that_copies_the_pages_you_is_sent_back_once_to_say_i():
     from cyber_worker.automation.agent.guards.finish import borrowed_you
     assert borrowed_you("IQ 测试做完了，你的分数是 145", ["Your IQ score: 145"]) == "你的分数是"
     assert borrowed_you("做完了，你的 IQ 是 97", ["Your IQ is 97"]) == "你的 IQ"
+    assert borrowed_you("交卷了，页面显示「谢谢，已收到你的答卷」", ["谢谢，已收到你的答卷"]) == ""
     assert borrowed_you("我做完了，得分 145", ["Your IQ score: 145"]) == ""
     assert borrowed_you("你的待办有 3 条", ["待办", "买菜"]) == ""  # 画面上没有对操作的人说话：不管
     driver = FakeDriver(page=(("e1", "Your IQ score: 145"),))
@@ -574,3 +587,60 @@ def test_a_page_scrolled_from_top_to_bottom_counts_as_read_through():
     assert scrolled_through([top, "滚动 down（滚到了：在 40% 处，上面下面都还有）", end])
     assert not scrolled_through([top, "滚动 down（滚到了：在 40% 处，上面下面都还有）"])
     assert not scrolled_through([top, "点击 e3（下一页）", end]) and not scrolled_through([end])
+
+
+def test_a_trailing_zero_is_the_same_number():
+    assert unseen_numbers("合计 466.30 元", ["算：39.50 + 62.00 = 466.3"]) == []
+    assert unseen_numbers("合计 466.35 元", ["算：39.50 + 62.00 = 466.3"]) == ["466.35"]
+    assert unseen_numbers("人情 24,685 元，占 36.6%", ["合计 24684.9，36.57%"]) == []  # 四舍五入过的
+    assert unseen_numbers("7、8 月都在 2,600 以上，平时 1,500–3,100 之间", ["2603.56 2638.4 1529.97 3090.15"]) == []  # 概数
+    assert unseen_numbers("7 月 2,600 元", ["2503.56"]) == ["2,600"]
+    assert unseen_numbers("人情 24,690 元", ["合计 24684.9"]) == ["24,690"] and unseen_numbers("96 件", ["95.7"]) == ["96"]
+
+
+def test_the_gap_between_two_numbers_read_is_not_made_up():
+    assert gaps("F114 ¥2718，比 F131（¥3047）省 329", ["329"]) == {"329"}
+    assert gaps("F114 ¥2718，省 330", ["330"]) == set()
+
+
+def test_numbers_worked_out_from_a_short_document_are_not_made_up():
+    read = ["月租金 3800 元，押二付三", "每日按欠付金额的 0.05% 支付", "每日按欠付金额的 0.5% 支付", "支付 2 个月租金"]
+    assert derived(["1.9", "19", "7600", "4321", "13800001234"], read) == {"1.9", "19", "7600"}
+    assert derived(["7600"], [*read, " ".join(str(n) for n in range(100, 200))]) == set()  # 一大堆数：什么都凑得出
+
+
+def test_dates_and_versions_are_not_taken_for_amounts():
+    said = "租期到 2028.1.9，旧版 4200，新版 4100"
+    assert gaps(said, ["2028.1.9", "100"]) == {"100"}
+    assert derived(["2028.1.9", "8300"], ["4200", "4100"]) == {"8300"}
+
+
+def test_a_check_that_crashes_does_not_lose_the_answer(monkeypatch):
+    """核对的程序自己出错：写好的回答照样交，写明没核对完。"""
+    from cyber_worker.automation.agent.tools import control
+
+    def broken(*_):
+        raise ValueError("算不了")
+
+    monkeypatch.setattr(control, "before_finish", broken)
+    r, _, _, _ = agent_runner(_built(D("click", target="e1"), D("finish", result="一共改了 5 处")))
+    r.start("试试")
+    st = wait_end(r)
+    assert st["status"] == "done" and st["note"].startswith("一共改了 5 处") and control.UNCHECKED in st["note"]
+
+
+def test_a_percentage_worked_out_from_its_own_row_is_not_made_up():
+    table = "| 201 | 69 | 124 | +79.7% |\n| 102 | 145 | 210 | 44.8% |\n| 604 | 131 | 117 | -10.7% |"
+    assert percents(table, ["79.7", "44.8", "10.7"]) == {"79.7", "44.8", "10.7"}
+    assert percents("| 201 | 69 | 124 | +97.7% |", ["97.7"]) == set()  # 算错的
+    assert percents("201 这户 69\n本月 124，涨 79.7%", ["79.7"]) == set()  # 不在同一行，看不出是拿谁算的
+
+
+def test_the_same_answer_is_fine_when_this_run_really_read_it():
+    from cyber_worker.automation.agent.guards.finish import grounded
+    answer = "报名成功，编号 V-3108。填的是林小满、周六下午，简历用的「简历-林小满-最新.pdf」，还有一寸照"
+    read = ["输入 林小满", "选了「周六下午」", "选好了文件「简历-林小满-最新.pdf」", "选好了文件「一寸照.jpg」",
+            "报名成功", "编号 V-3108"]
+    assert grounded(answer, read)
+    assert not grounded(answer, ["报名成功", "编号 V-4000", "林小满"])  # 编号对不上：是抄的
+    assert not grounded("大家都说好看，还有人问链接、问尺码、问能不能便宜一点", ["评论区", "发货太慢了", "客服不理人"])

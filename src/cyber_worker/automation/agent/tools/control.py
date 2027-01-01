@@ -4,31 +4,38 @@ from __future__ import annotations
 
 import re
 import time
+import traceback
+from contextlib import suppress
 from datetime import date
 from functools import partial
 
 from cyber_worker.automation.agent import keep_steps, other_ways, ranked_rows, whole_list
-from cyber_worker.automation.agent.base import LiveError
+from cyber_worker.automation.agent.base import LiveCancelled, LiveError
 from cyber_worker.automation.agent.draft import Draft
+from cyber_worker.automation.agent.guards import conflicts
 from cyber_worker.automation.agent.guards.finish import (
     REST_IS_FINE,
     add_long_shot_gap,
     add_mixed_note,
     add_read_gap,
+    add_sum_note,
     before_finish,
     drop_pointers,
     place_note,
     unread_numbers,
 )
-from cyber_worker.automation.agent.guards.weekday import put_weekdays_right
 from cyber_worker.automation.agent.registry import Turn, tool
 from cyber_worker.automation.agent.shown_cards import shown_cards
-from cyber_worker.automation.agent.tools import attach, post, publish
+from cyber_worker.automation.agent.tools import ask_form, attach, post, publish
 from cyber_worker.automation.agent.tools.qr_login import NO_PAGE, NOT_FOUND, QrLogin
 from cyber_worker.automation.agent.tools.workflows import just_moves
 from cyber_worker.engine import choice, cite, days_off, page_sources, planner, touch_up
+from cyber_worker.engine.markup import close_bold
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.engine.shown import mask_phones
+from cyber_worker.engine.today import DAY_TALK
 from cyber_worker.engine.voice.occasions import WRITTEN
+from cyber_worker.engine.weekday import add_mismatch_note, put_weekdays_right, wrong_dates, wrong_days
 
 NO_ANSWER_NOTE = "等了一阵没等到你回答，这件事先停在这儿；想接着做再跟我说"
 
@@ -62,6 +69,20 @@ def touched_up(rt, c: Turn, marked: str) -> str:
     return got.answer
 
 
+UNCHECKED = "这份回答没能核对完，要紧的数字用之前再看一眼。"
+
+
+def _checked(rt, c: Turn, marked: str, answer: str) -> tuple[str, bool]:
+    """交差前核对：（要退回的话，核对完了没有）。核对的程序自己出错时不退回也不算这件事失败：写好的回答照样交，写明没核对完。"""
+    try:
+        return before_finish(rt, c, marked, answer) or "", True
+    except (LiveError, LiveCancelled):
+        raise
+    except Exception:  # noqa: BLE001 —— 核对规则很多，哪条出错都不能丢掉用户等了半天的回答
+        traceback.print_exc()
+        return "", False
+
+
 @tool("finish")
 def _do_finish(rt, c: Turn) -> None:
     """交差：先等在下的文件、过一遍交差前核对；新建的工作流做成了顺手存下。"""
@@ -75,17 +96,28 @@ def _do_finish(rt, c: Turn) -> None:
         st.done.append(bad)
         return
     result = whole_list.whole_answer(str(a.get("result", "")), st)
+    check = wrong_days if DAY_TALK.search(run.text) else wrong_dates  # 没在排日子的：单单星期写错，下面直接改对
+    if (wrong := check(result, "\n".join([*st.done, *st.viewed]))) and st.first("weekday"):
+        st.done.append(f"{'；'.join(wrong)}。日子是照错的星期推的：对着日历重新排一遍再答，别只改这几个字（用户还没看到这份）")
+        run.sent_back = str(a.get("result", ""))
+        return
     marked = cite.put_year_right(result, run.sources, date.today())  # 带出处编号的原样：核对出处、配引用原文用
     marked = cite.name_sources(put_weekdays_right(marked, "\n".join([*st.done, *st.viewed])), run.sources)
     if run.sources.items:  # 在浏览器里读到的那几句，模型没有编号可标：程序对上
         shown = "\n".join([*(t for _, t in c.seen), *st.viewed])
         opened = page_sources.pages(st.done, planner.DATA_OPEN)
         marked = page_sources.mark(marked, opened, shown, run.sources)
+        # 算出来的、用户文件里的数不用网上的出处
+        own = [x for x in [*st.done, *st.viewed] if not x.startswith((planner.SEARCHED, planner.FETCHED))]
+        marked = page_sources.mark_searched(marked, run.sources, page_sources.own_facts("\n".join([run.text, *st.steers]), own))
     answer = mask_phones(cite.strip(marked), " ".join([run.text, *st.steers]))
     st.unsettled = ()
-    if note := before_finish(rt, c, marked, answer):
+    note, checked_all = _checked(rt, c, marked, answer)
+    if note:
         run.draft = Draft(marked, st.unsettled) if st.unsettled else None
         st.returned = max(st.returned, answer, key=len)
+        if getattr(run, "asks", None):
+            run.asks[-1]["returned"] = note[:200]  # 为什么退回，写进运行记录
         run.sent_back = str(a.get("result", ""))  # 模型自己写的原样：它照这份抄要改的字
         st.done.append(note + FULL_AGAIN + (CARDS_KEPT if run.cards else ""))
         return
@@ -101,8 +133,14 @@ def _do_finish(rt, c: Turn) -> None:
         checked = rt.attribution(marked, run.sources, " ".join([run.text, *st.steers]))
         if checked != marked:
             marked, answer = checked, mask_phones(cite.strip(checked), " ".join([run.text, *st.steers]))
+    if run.sources.items and getattr(rt, "opinions", None):  # 转述的好评差评：没标编号的上面查不到，这里对着原文逐行核对
+        with suppress(LLMError, LLMUnavailable, LLMTooLong):
+            marked = rt.opinions(marked, run.sources, [*(t for _, t in c.seen), *st.viewed])
+            answer = mask_phones(cite.strip(marked), " ".join([run.text, *st.steers]))
     if a.get("attach") == "found" and run.found:  # 找到的原文由程序附上：不让模型一个字一个字抄（又慢又可能抄错）
         answer = f"{answer.rstrip()}\n\n" + "\n".join(run.found)
+    if not checked_all:
+        answer = f"{answer.rstrip()}\n\n{UNCHECKED}"
     goal = "；".join([run.text, *st.steers])  # 用户中途改了主意，按改过的算
     rec = st.rec
     building_done = st.building and rec.steps and not rec.mixed and not rec.unreplayable and not just_moves(rec.steps)
@@ -118,6 +156,9 @@ def _do_finish(rt, c: Turn) -> None:
         attach.attach(rt, run, files)
     if run.cards:
         answer = drop_pointers(answer)
+    answer = add_sum_note(answer)
+    answer = add_mismatch_note(answer, "\n".join([run.text, *st.steers, *(x for x in st.done if x.startswith("读了「"))]))
+    answer = conflicts.add_note(rt, run, st, answer, marked)
     answer = add_long_shot_gap(answer, st.done)
     answer = add_mixed_note(run, c, answer)
     answer = whole_list.drop_correction(answer, run.text, st)
@@ -126,6 +167,7 @@ def _do_finish(rt, c: Turn) -> None:
         answer = f"{answer.rstrip()}\n\n{way}"
     if REST_IS_FINE not in st.once:
         answer = add_read_gap(answer, st.done, place_note(st.driver))
+    answer = close_bold(answer)
     with rt._lock:
         run.cites = cite.cites(marked, run.sources)
     c.end({"result": answer, "note": answer or "做完了。", "workflow_id": st.saved_workflow or st.used_workflow, **judged})
@@ -133,7 +175,7 @@ def _do_finish(rt, c: Turn) -> None:
 
 @tool("fail")
 def _do_fail(rt, c: Turn) -> None:
-    if back := c.task.ignored_pick(len(c.run.steps)):
+    if back := c.task.ignored_pick(c.task.worked(c.run)):
         c.task.done.append(back)
         return
     raise LiveError(str(c.args.get("reason", "做不了")))
@@ -178,9 +220,15 @@ def _do_ask_user(rt, c: Turn) -> None:
                 c.done.append(NOT_FOUND)
                 return
     st.asked.append(question)
-    reply = rt._wait_answer(run, question, options, questions, qr=scan)
+    fields = list(a.get("fields") or [])
+    reply = (ask_form.ask(rt, run, question, options, fields) if fields
+             else rt._wait_answer(run, question, options, questions, qr=scan))
     if reply is None:  # 等太久没等到：问题已经在聊天里了，收尾不再照抄一遍
         c.end({"note": NO_ANSWER_NOTE})
+        return
+    if fields:
+        st.steers.append(reply)
+        st.done.append(f"问了用户「{question}」，用户回答：{reply}")
         return
     if questions:
         reply = rt._picked_many(run, question, questions, reply,
@@ -197,7 +245,7 @@ def _do_ask_user(rt, c: Turn) -> None:
     st.steers.append(reply)
     st.done.append(f"问了用户「{question}」，用户回答：{reply}")
     first = str(options[0].get("title", "")) if options and isinstance(options[0], dict) else ""
-    st.pick = (first, len(run.steps)) if first and reply.strip() == first.strip() else None
+    st.pick = (first, st.worked(run)) if first and reply.strip() == first.strip() else None
 
 
 @tool("to_review")

@@ -36,3 +36,21 @@ def test_the_narration_is_mixed_in_and_let_go():
     assert np.frombuffer(audio.take(), np.int16).max() == 2000
     audio.stop()
     assert not bus.active and not speech.active
+
+
+def test_it_knows_when_someone_is_speaking_and_program_sounds_do_not_count():
+    now, bus, speech = [100.0], AudioBus(), AudioBus()
+    audio = LiveAudio(bus, lambda: ("", {}), lambda: False, speech, clock=lambda: now[0])
+    audio.start()
+    bus.push(now[0], np.full((RATE, 2), 1000, np.int16))
+    now[0] += DELAY + 0.05
+    assert not audio.speaking
+    for i in range(5):  # 一小段一小段来：中间不闪
+        speech.push(now[0] + i * 0.2, np.full((RATE // 5, 2), 1000, np.int16))
+    seen = []
+    for _ in range(30):
+        now[0] += 0.05
+        seen.append(audio.speaking)
+    first, last = seen.index(True), len(seen) - seen[::-1].index(True)
+    assert all(seen[first:last]) and 18 <= last - first <= 25 and not seen[-1]
+    audio.stop()

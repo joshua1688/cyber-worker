@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 from cyber_worker.automation.agent.context import TaskState
-from cyber_worker.automation.agent.guards.finish import before_finish
+from cyber_worker.automation.agent.guards.finish import add_sum_note, before_finish
 from cyber_worker.engine.cite import Sources
 from cyber_worker.engine.eligibility import flaw, unfit
 from cyber_worker.engine.ports.llm import LLMUnavailable
@@ -116,3 +116,29 @@ def test_an_answer_sent_back_for_a_condition_is_checked_once_more():
     said = "年限不够领不了，补上以后按现在的标准一个月大约拿得到这些，具体以那边算的为准"
     assert before_finish(rt, c, said, said) == before_finish(rt, c, said, said) == "条件不够"
     assert before_finish(rt, c, said, said) is None and len(answers) == 2
+
+
+def test_a_draft_handed_in_unchanged_is_not_sent_back_twice():
+    run = SimpleNamespace(text="能领多少", steps=[], task=True, cards=[], found=None, sources=Sources(), talk=[], asks=[],
+                          sent_back="")
+    st = TaskState(held={}, stop=None, done=["读到 1198"], driver=SimpleNamespace(borrowed=lambda: []))
+    rt = SimpleNamespace(keep_display=False, _history=[], _video_facts=lambda: [], eligibility=lambda *_: None)
+    said = "按最低基数交，每个月大约 1198 元"
+    c = SimpleNamespace(run=run, task=st, seen=[], args={"result": said})
+    assert "够不够条件" in before_finish(rt, c, said, said)
+    run.sent_back = said
+    assert before_finish(rt, c, said, said) is None
+
+
+def test_a_new_draft_with_a_new_wrong_sum_is_caught_too():
+    """第一稿为别的事退回，改出来的新稿才算错：照样查；一直不改的，对的数写在最后。"""
+    run = SimpleNamespace(text="预算 500 挑三样", steps=[], task=True, cards=[], found=None, sources=Sources(), talk=[], asks=[])
+    st = TaskState(held={}, stop=None, done=["读到 179 268 100 447"], driver=SimpleNamespace(borrowed=lambda: []))
+    rt = SimpleNamespace(keep_display=False, _history=[], _video_facts=lambda: [], eligibility=lambda *_: None)
+    c = SimpleNamespace(run=run, task=st, seen=[], args={})
+    st.once |= {"review", "content", "content_again"}
+    bad = "三样都买，179 + 268 + 100 = 447 元，护腰带和钓箱是刚需，伞是锦上添花，加起来在预算里。"
+    assert "547" in before_finish(rt, c, bad, bad) and "547" in before_finish(rt, c, bad, bad)
+    assert before_finish(rt, c, bad, bad) is None
+    good = bad.replace("447", "547")
+    assert add_sum_note(bad).endswith("应该是 547，不是 447。") and add_sum_note(good) == good

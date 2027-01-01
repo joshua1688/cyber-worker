@@ -51,3 +51,42 @@ def test_a_total_table_must_agree_with_the_details_above_it():
     "| 不含看塔 | 330 元 |\n| 看塔 | 80 元 |\n| 总计 | 410 元 |"])
 def test_subtotals_and_optional_rows_are_not_added_twice(tail):
     assert wrong("| 项目 | 金额 |\n|---|---|\n| 车 | 30 元 |\n| 午饭 | 150 元 |\n| 晚饭 | 150 元 |\n" + tail) == []
+
+
+GIFTS = ("三样加起来 455 元，在预算里：\n\n**1. 钓椅**\n- 价格：约 399 元\n\n**2. 坐垫**\n"
+         "- 价格：178 元（2 月的价）\n\n**3. 杯子**\n- 价格：约 {} 元起")
+
+
+def test_the_prices_of_a_numbered_list_are_added_up():
+    assert "583.89" in " ".join(wrong(GIFTS.format("6.89")))
+    assert not wrong(GIFTS.format("6.89").replace("455", "584"))
+    assert not wrong(GIFTS.format("6.89").replace("- 价格：178 元（2 月的价）", "- 价格没查到"))  # 有一样没价
+    assert not wrong(GIFTS.format("6.89").replace("三样加起来 455", "前两样加起来 577").replace("前两样", "两样"))
+    assert not wrong(GIFTS.format("6.89").replace("178 元", "100-178 元"))
+
+
+@pytest.mark.parametrize("text", [
+    "90680 ÷ 158 ≈ 574：每月这么多", "8.26 × 50 − 7.77 × 50 = 413 − 388.5 = 24.5 元",
+    "年应税 = 15000×12 − 2600×12 − 5000×12 = 180000 − 31200 − 60000 = 88800"])
+def test_a_right_sum_worked_out_in_stages_is_left_alone(text):
+    assert not wrong(text)
+
+
+def test_a_wrong_stage_is_still_found():
+    assert wrong("8.26 × 50 − 7.77 × 50 = 413 − 300 = 113 元")
+
+
+
+def test_results_worked_out_right_are_told_apart():
+    from cyber_worker.engine.voice.arithmetic import right_results
+    assert right_results("合计 12080 ÷ 24 人 = 503 元，不是 480 元；13×320=4160，2×3=7") == {"503", "4160"}
+
+
+def test_two_columns_that_only_stand_side_by_side_are_no_sum():
+    from cyber_worker.engine.voice import arithmetic
+    specs = "| 型号 | 内存 | 评分 |\n|---|---|---|\n| 白鹭 S | 12+512 | 4.5 |\n| 云雀 9 | 12+256 | 4.7 |"
+    assert not arithmetic.wrong(specs)
+    # 写明是算式的、别的行算得对的：照旧查
+    assert arithmetic.wrong("| 项目 | 计算 | 金额 |\n|---|---|---|\n| 台灯 | 15×78.5 | 1487.5 |")
+    plain = "| 样 | 单子 | 数 |\n|---|---|---|\n| 甲 | 2×30 | 60 |\n| 乙 | 3×40 | 150 |"
+    assert arithmetic.wrong(plain) == ["3×40 应该是 120，不是 150"]

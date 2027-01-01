@@ -125,9 +125,9 @@ class Library(Protocol):
     def discard(self, workflow_id: str) -> None: ...  # 这次没办成：刚存的工作流不留
     def note_replay(self, workflow_id: str, ok: bool) -> None: ...  # 记回放成败，老失败的就不再用
     def operations(self, said: str = "") -> list: ...  # 模型能复用的现有工作流（名字、说明、变量）；said 里点了名的，停用了也给
-    def run_workflow(self, name: str, inputs: dict[str, str], cancelled: threading.Event) -> tuple[str, str]:
+    def run_workflow(self, name: str, inputs: dict[str, str], cancelled: threading.Event, task: str = "") -> tuple[str, str]:
         """回放现有工作流（和点「执行」一样排队）。返回（ok / cancelled / 别的, 原因或读到的内容）。"""
         ...
-    def replay(self, workflow_id: str, variables: dict[str, str], io, gate) -> tuple[str, str]:
-        """填上变量，回放存下来的步骤。返回（ok / cancelled / 别的, 原因）。"""
+    def replay(self, workflow_id: str, variables: dict[str, str], io, gate, task: str = "") -> tuple[str, str]:
+        """填上变量，回放存下来的步骤。task：在做哪件事（run.id）。返回（ok / cancelled / 别的, 原因）。"""
         ...

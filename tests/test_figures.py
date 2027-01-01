@@ -105,3 +105,24 @@ def test_an_errand_that_says_everything_itself_is_a_new_one(text):
     "这个项目要多少钱，公立和私立差在哪里，帮我都查清楚"])
 def test_long_words_may_still_point_back(text):
     assert not stands_alone(text)
+
+
+def test_a_total_of_the_amount_column_is_not_an_unread_number():
+    from cyber_worker.engine.voice.figures import column_total
+    said = "1. **耳机**：4030.18 元（10 笔）\n2. **跑鞋**：3403.36 元（9 笔）\n3. **键盘**：2645.21 元（6 笔）\n\n" \
+           "三样加起来 10078.75 元"
+    assert column_total(said, ["10078.75"]) == {"10078.75"}
+    assert column_total(said, ["10079.75", "7433.54"]) == set()  # 差一点的、只加了两行的不算
+
+
+HOUSES = "| 月租 | 4200 | 4400 |\n| 面积 | 58㎡ | 66㎡ |\n| 通勤 | 25 分钟 | 38 分钟 |\n落选的：C 没电梯，E 月租 5200 超了 700"
+
+
+def test_numbers_never_shown_are_caught_in_a_follow_up():
+    from cyber_worker.engine.voice.figures import UNSEEN_MIN, unseen
+    made = unseen("没有电梯也行，不超过 6 楼呢", "C 小区月租 4300、62㎡，比 A 贵 100", HOUSES)
+    assert "4300" in made and "62" in made and len(made) >= UNSEEN_MIN
+    assert unseen("那 D 呢", "D 月租 4400，比 A 贵 200，大 8 平，合每平 66.7", HOUSES) == []
+    assert unseen("一公里等于多少英里，跑一个马拉松大概要消耗多少热量", "42.195 公里约 2800 大卡", HOUSES) == []
+    # 随便两个数一减凑得出来的不算有依据（5200 − 1400、58 − 13）
+    assert set(unseen("没有电梯也行呢", "C 小区也进来了：3800 块、4 楼、45 分钟通勤", HOUSES)) == {"3800", "45"}

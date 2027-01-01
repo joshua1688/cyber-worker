@@ -88,7 +88,8 @@ def test_steps_keep_the_words_the_goal_already_shows_and_go_out_as_a_list():
                 log="TypeError：x\nautomation/a.py:3 go", version="v1")
     r = issue_report.build(f, Finds())
     assert privacy.flat(r.title) == "[程序出错] 给我手机装一个闲鱼：TypeError（a.go）"
-    text = unquote(issue_report.link("a/b", privacy.flat(r.title), {k: privacy.flat(v) for k, v in r.fields.items()}))
+    fields = {k: privacy.flat(v) for k, v in r.fields.items()}
+    text = unquote(issue_report.link("a/b", privacy.flat(r.title), fields, "problem.md"))
     assert "1. 找「闲鱼」的安装包\n2. 装「闲鱼」（没成）" in text and "```\nTypeError：x\nautomation/a.py:3 go\n```" in text
 
 
@@ -100,7 +101,7 @@ def test_quoted_words_and_known_names_are_masked_everywhere():
 def test_locked_kinds_never_reach_the_page_and_are_sealed_again_before_sending():
     secret = next(p for p in privacy.redact("密码：hunter2abc") if p.kind)
     assert secret.as_dict() == {"mask": "密钥", "locked": True}
-    url = issue_report.link("a/b", "标题", {"note": "我的密码是 hunter2abc", "goal": "身份证 110101199003078515"})
+    url = issue_report.link("a/b", "标题", {"note": "我的密码是 hunter2abc", "goal": "身份证 110101199003078515"}, "problem.md")
     assert "hunter2abc" not in url and "110101199003078515" not in url
 
 
@@ -132,16 +133,17 @@ def test_report_has_a_fixed_shape():
     assert issue_report.kind_of(FAILED, "下一步该怎么做没想出来") == "想不出下一步"
 
 
-@pytest.mark.parametrize("template", ["", "problem.yml"])
-def test_link_is_short_enough_to_survive_sign_in(template):
+@pytest.mark.parametrize("waiting", [False, True])
+def test_link_is_short_enough_to_survive_sign_in(waiting):
     long = "字" * 900
-    url = issue_report.link("a/b", long, dict.fromkeys(("goal", "result", "steps", "log", "note"), long), template)
+    fields = dict.fromkeys(("goal", "result", "steps", "log", "note"), long)
+    url = issue_report.link("a/b", long, fields, "problem.md", waiting, waiting)
     assert len(url) <= URL_MAX
-    assert ("template=problem.yml" in url) == bool(template)
+    assert "template=problem.md" in url
 
 
 def test_long_steps_keep_the_last_ones():
-    url = issue_report.link("a/b", "t", {"steps": "甲" * 600 + "END", "log": "x"})
+    url = issue_report.link("a/b", "t", {"steps": "甲" * 600 + "END", "log": "x"}, "problem.md")
     assert "END" in url
 
 
@@ -162,7 +164,7 @@ def test_a_report_keeps_chats_nicknames_and_accounts_and_masks_what_matters():
 def test_a_report_keeps_paths_and_links_but_not_the_secret_inside(text, kept):
     r = issue_report.build(Failure(text, FAILED, "没成", version="v1"), Finds())
     assert privacy.flat(r.fields["goal"]) == (kept or text)
-    assert "hunter2" not in issue_report.link("a/b", "t", {"goal": text})
+    assert "hunter2" not in issue_report.link("a/b", "t", {"goal": text}, "problem.md")
 
 
 def test_a_nickname_the_model_calls_a_real_name_stays():

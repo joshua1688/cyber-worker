@@ -23,7 +23,7 @@ MERGED: dict[str, tuple[dict, list[str]]] = {
 }
 # 不再单独露出来的
 HIDDEN = frozenset({*NAVIGATE.values(), *TABS.values(), "get_dropdown_options", "select_option",
-                    "read_clipboard", "write_clipboard", "hold_key", "list_files"})
+                    "read_clipboard", "write_clipboard", "hold_key", "list_files", "hover_look"})
 IN_STEPS = ("navigate", "tabs", "dropdown")  # 能放进 steps 连着做的
 
 
@@ -49,6 +49,8 @@ def split(tool: object, args: dict) -> tuple[object, dict]:
         return "get_dropdown_options", {k: v for k, v in args.items() if k != "option"}
     if tool == "clipboard":
         return ("write_clipboard", args) if str(args.get("text") or "") else ("read_clipboard", {})
+    if tool == "hover" and str(args.get("look") or "").strip() and not str(args.get("target") or "").strip():
+        return "hover_look", args
     if tool == "press_key":
         rest = {k: v for k, v in args.items() if k != "seconds"}
         return ("hold_key", args) if args.get("seconds") else (tool, rest)

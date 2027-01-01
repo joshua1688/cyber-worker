@@ -9,6 +9,8 @@ GRAM = 8        # 几个字一组，看这一组前面写过没有
 WINDOW = 400    # 看最近这么多字
 STUCK = 0.85    # 这么多成是写过的 = 卡住。实测正常的长回答最高 0.6，卡住的是 1.0
 FRESH = 0.06    # 后面的新内容不到这么多：从这里起都是在绕
+NEW_NUMBERS = 4  # 最后一段里有这么多个前面没出现过的数：是在写新的记录
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _KEY = re.compile(r'"\w+"\s*:|https?://[^\s"\\]+|\\[nrt]')  # JSON 的字段名、网址、换行：重复是正常的
 _SKIP = re.compile(r"[\s\d\W_]")
 
@@ -26,7 +28,7 @@ def stuck_at(text: str) -> int:
         gram = words[i:i + GRAM]
         old.append(gram in seen)
         seen.add(gram)
-    if len(old) < WINDOW or sum(old[-WINDOW:]) < WINDOW * STUCK:
+    if len(old) < WINDOW or sum(old[-WINDOW:]) < WINDOW * STUCK or _new_records(text, where[len(old) - WINDOW]):
         return -1
     start, share = len(old) - WINDOW, sum(old[-WINDOW:])
     while start > 0:  # 往回找到这一段开始重复的地方
@@ -40,6 +42,12 @@ def stuck_at(text: str) -> int:
         fresh -= not old[start]
         start, left = start + 1, left - 1
     return where[start]
+
+
+def _new_records(text: str, start: int) -> bool:
+    """最后这一段是一条条格式一样的记录（日程、流水、名单）：字是重复的，日期、金额一直是新的，不是卡住。"""
+    before = set(_NUMBER.findall(text[:start]))
+    return len(set(_NUMBER.findall(text[start:])) - before) >= NEW_NUMBERS
 
 
 _ANSWER = re.compile(r'"(?:result|answer)"\s*:\s*"')

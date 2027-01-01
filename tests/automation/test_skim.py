@@ -114,3 +114,11 @@ def test_going_back_for_details_after_a_whole_read_is_not_an_unread_list():
     assert not left_unfinished([*whole, *back])
     assert left_unfinished([*whole, "打开「大众点评」", *back[2:]])  # 换了应用，是另一个列表
     assert left_unfinished([whole[0], *back[2:]])
+
+
+def test_a_task_done_by_searching_in_the_background_says_nothing_about_the_screen():
+    """只在后台搜、读网页：屏幕上停着什么都不关这件事。"""
+    searched = ["搜索「保温杯 价格」：8 条结果（只有摘要）", "看网页 https://a.example.com：正文"]
+    assert not over_claims("最便宜的是第一款", searched, UNKNOWN)
+    assert over_claims("最便宜的是第一款", ["借用 手机（Pixel 6） 的窗口", *searched[:1]], UNKNOWN)
+

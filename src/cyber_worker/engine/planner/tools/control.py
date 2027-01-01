@@ -6,7 +6,8 @@ import re
 from collections.abc import Sequence
 
 from cyber_worker.engine import choice
-from cyber_worker.engine.planner import app_first, draft_edits
+from cyber_worker.engine import form as input_form
+from cyber_worker.engine.planner import app_first, blocks, draft_edits
 from cyber_worker.engine.planner.checks import (
     ASKED,
     ASKED_MIN,
@@ -16,6 +17,7 @@ from cyber_worker.engine.planner.checks import (
     LISTED,
     NEEDLESS,
     NOT_RECORDED,
+    NOT_SAVED,
     NOT_TOLD,
     OFFER_LOOKUP,
     PLACEHOLDER,
@@ -35,6 +37,7 @@ from cyber_worker.engine.planner.checks import (
     both_ends,
     claims_change,
     claims_recorded,
+    claims_saved,
     context,
     form,
     promised_only,
@@ -45,6 +48,7 @@ from cyber_worker.engine.planner.prompt import only_input
 from cyber_worker.engine.planner.reading_scope import span_of, wants_all
 from cyber_worker.engine.planner.situation import NotReadThrough, Rejected, Situation
 from cyber_worker.engine.planner.tools import SECRET_KINDS
+from cyber_worker.engine.planner.tools.screen import red_alert
 from cyber_worker.engine.voice import occasions, platforms
 
 
@@ -55,6 +59,8 @@ def _ask_user_form(tool: str, args: dict, s: Situation) -> dict:
     if again := asked_before(str(args.get("question") or ""), s.done):
         raise Rejected(f"这个问题这件事里已经问过，用户答了「{again}」：照这个答案去做，别换个说法再问。"
                        "答案对应画面上哪一项想不清，就 zoom 放大对照着看")
+    if args.get("fields"):
+        return _with_fields(args)
     confirm = str(args.get("confirm") or "").strip()
     if confirm and s.actions and not s.screen and not any(x.startswith("查 ") for x in s.done):
         # 删软件里的东西：提示里的清单可能不全
@@ -114,6 +120,50 @@ def _ask_user_form(tool: str, args: dict, s: Situation) -> dict:
     return args
 
 
+FORM_BUTTONS = [{"title": "确定"}, {"title": "先不做"}]
+SECRET_FIELD = re.compile(r"密码|口令|验证码|密钥|银行卡|CVV", re.I)
+
+
+def _shown(block: dict, n: int) -> dict:
+    """夹在要填的中间给人看的一块：和 show 的积木过同一道检查。"""
+    try:
+        got = blocks.check([block])
+    except blocks.BlockError as e:
+        raise blocks.BlockError(f"第 {n} 个没写 label，按给他看的积木算：{e}") from e
+    if block.get("type") in ("images", "read", "page") or blocks.image_refs(got):
+        raise blocks.BlockError(f"第 {n} 个：图和读到的内容先用 show 给他看，fields 里只放字")
+    return got[0]
+
+
+def _with_fields(args: dict) -> dict:
+    """模型自己挑输入积木拼的表。密码不走这里（填的会原样留在聊天里），删除、登录、付款各有自己的卡片。"""
+    if any(args.get(k) for k in ("confirm", "takeover", "qr", "secrets")):
+        raise Rejected("fields 不和 confirm、takeover、qr、secrets 一起用：分两次问")
+    if not isinstance(args["fields"], list) or not all(isinstance(f, dict) for f in args["fields"]):
+        raise Rejected("fields 是一组输入积木，每个写 type、label")
+    raw = args["fields"]
+    asked = [f for f in raw if f.get("label")]
+    if not asked:
+        raise Rejected("fields 里没有要填的（写了 label 的）：只是给他看就用 show，只挑做法就用 options")
+    if len(asked) > input_form.FIELDS_MAX:
+        raise Rejected(f"要填的最多 {input_form.FIELDS_MAX} 样：只留做这件事少不了的")
+    try:
+        clean = iter(input_form.clean_fields(asked))
+        mixed = [next(clean) if f.get("label") else {"show": _shown(f, n)} for n, f in enumerate(raw, 1)]
+    except ValueError as e:
+        raise Rejected(f"fields 不对：{e}") from e
+    fields = input_form.inputs(mixed)
+    if any(SECRET_FIELD.search(f["label"]) for f in fields):
+        raise Rejected("账号密码、验证码不能写在 fields 里：用 secrets 要")
+    rest = {k: v for k, v in args.items() if k not in ("fields", "questions")}
+    if len(mixed) == 1 and fields[0]["type"] == "choice" and not args.get("options"):  # 只有一道单选：就是平常的选择题
+        return {**rest, "options": choice.clean_options([{"title": o} for o in fields[0]["options"]])}
+    buttons = [{"title": o["title"]} for o in choice.clean_options(args.get("options"))]
+    if len(buttons) == 1:
+        buttons.append(FORM_BUTTONS[1])
+    return {**rest, "fields": mixed, "options": buttons or [dict(b) for b in FORM_BUTTONS]}
+
+
 SAME_WAY = re.compile(r"验证码|短信|密码")  # 模型又写了一遍的登录方式：上面固定的几项已经有了
 SAME_WEB = re.compile(r"网页版|网站")
 SECRET_BOX = re.compile(r"密码|账号|账户|手机号|邮箱|验证码")
@@ -135,8 +185,29 @@ def unopened_scan(args: dict, s: Situation) -> str:
                  and not any(t in x for x in s.done)), "")
 
 
+WHERE_KEPT = re.compile(r"(?:邮件|邮箱|文件|附件|合同|通知|材料|文档|表格|单据|发票|录音|简历|证件|报告)[^。！？?\n]{0,10}"
+                        r"(?:在哪|哪里|哪儿|哪个(?:邮箱|程序|软件|应用|App|地方|文件夹|位置))")
+THING = re.compile(r"照片|图片|截图|相片|文件|表格|名单|合同|文档|简历|发票|录音|视频|压缩包|报告|清单|邮件|"
+                   r"pdf|word|excel|ppt", re.I)
+SEND_ME = re.compile(r"发(?:过来|给我|我|一下|来)|拖(?:进|到|过)|贴(?:过来|一下|出来)|"
+                     r"传(?:上来|过来|给我|一下)|没(?:收到|看到|附)")
+FOUND_BY_NAME = "找文件「"
+FIND_FIRST = ("先自己找一遍再问：read_file 只写 find（名字里最可能有的一两个词）、不写 path；"
+              "照片的名字常常是编号，写 kind: 图片 加 days（最近几天）；"
+              "电脑、移动硬盘、接着的手机几秒就找完；没有再问")
+EMPTY_HANDED = 160  # 交差的话这么短、说东西没收到：是空着手回来的，不是一份写好的回答
+
+
+def _kept_somewhere(question: str, task: str) -> bool:
+    """问东西放在哪，或者用户说了有这样东西（拍了张照片）、却要他再发一遍。"""
+    return bool(WHERE_KEPT.search(question) or (THING.search(task) and THING.search(question) and SEND_ME.search(question)))
+
+
 @rule("ask_user")
 def _ask_user(tool: str, args: dict, s: Situation) -> dict:
+    if _kept_somewhere(str(args.get("question") or ""), s.task) \
+            and not any(x.startswith(FOUND_BY_NAME) for x in s.done):
+        raise Rejected(FIND_FIRST)
     if app := app_first.needless(args, s):
         raise Rejected(f"设备上装着{app}，不用问用哪种：open 借那台设备（borrow: true），再用 device 的 open_app 打开它")
     if (NEEDLESS.search(str(args.get("question", ""))) and not RISKY.search(context(s))
@@ -157,6 +228,8 @@ def _finish_form(tool: str, args: dict, s: Situation) -> dict:
             args["result"] = draft_edits.apply(s.draft, edits or [])
         elif not str(args.get("result") or "").strip():
             raise Rejected("没有退回的原稿可改：把完整的回答写进 result")
+    elif s.draft and not str(args.get("result") or "").strip():  # 核对过没错、什么都没写：就交原稿
+        args = {**args, "result": s.draft}
     if "files" in args:
         args = {**args, "files": files_form(args["files"])}
     return args
@@ -179,12 +252,16 @@ ONLY_LOOKED = ("滚动", "后退", "打开", "切到", "从头读", "搜索「",
 @rule("finish")
 def _finish(tool: str, args: dict, s: Situation) -> dict:
     result = str(args.get("result", ""))
-    if s.done and "红字" in s.done[-1] and not s.done[-1].startswith(ONLY_LOOKED):
+    if s.done and red_alert(s.done[-1]) and not s.done[-1].startswith(ONLY_LOOKED):
         raise Rejected("刚做完的那一步冒出了红字提示，多半是没成功：先看清楚它说了什么。能重试就换个办法再试；"
                        "真的做不下去再用 fail 说明卡在哪")
     if not s.done and claims_change(result, " ".join([s.task, *s.steers])):
         raise Rejected("这件事里你什么都还没做，却说删了 / 改了 / 发了：没做过的不能说做了。用户的话是要你做就去做；"
                        "拿不准是让你做还是告诉你已经做过了，先查一下（比如 app_query 看还在不在），还拿不准就问")
+    if not s.done and len(result) < EMPTY_HANDED and _kept_somewhere(result, s.task):
+        raise Rejected(FIND_FIRST)
+    if claims_saved(result, s):
+        raise Rejected(NOT_SAVED)
     if claims_recorded(result, s):
         raise Rejected(NOT_RECORDED)
     if promised_only(result):

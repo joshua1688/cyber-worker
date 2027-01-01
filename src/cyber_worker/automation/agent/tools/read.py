@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import datetime
 import itertools
 import queue
 import re
+import tempfile
 import threading
 import time
 from contextlib import suppress
+from pathlib import Path
 
-from cyber_worker.automation import kit
+from cyber_worker.automation import date_math, kit, table_pivot, table_query
 from cyber_worker.automation import walk as walking
+from cyber_worker.automation.agent import screen_table
 from cyber_worker.automation.agent.base import (
     Driver,
     LiveError,
@@ -30,7 +34,9 @@ from cyber_worker.automation.agent.state import (
     said,
 )
 from cyber_worker.automation.agent.timebound import is_label, label_order
-from cyber_worker.engine import bands, givens, planner
+from cyber_worker.automation.agent.tools import local_files
+from cyber_worker.automation.agent.wait_settle import Settle, pressable
+from cyber_worker.engine import bands, expense_split, givens, planner, today
 from cyber_worker.engine.voice import calc_match
 
 _FOLD = re.compile(r"展开|点击查看|查看更多|更多回复|条回复|加载更多|下一页")
@@ -67,6 +73,7 @@ BLIND_CHARS = 30  # 控件里读到的字不到这么多，就是读不到控件
 
 
 WAIT_POLL = 0.3
+WAIT_ENABLED_MAX = 600.0  # 等按钮开放最多等多久（秒）
 
 
 END_MARK = "到头了"  # 滚不动时告诉模型的话；planner 认这个字
@@ -442,23 +449,34 @@ class ReadTools:
         if d.tool == "walk":
             return self._walk(run, d, driver, rec)
         if d.tool == "wait_for":  # 和 Playwright 的 wait_for 一样：等出现（visible）、等消失（hidden）、等加载完（load）
-            text, left = str(a.get("text", "")), min(float(a.get("seconds") or 30), 60.0)
+            text, left = str(a.get("text", "")), float(a.get("seconds") or 30)
             state = str(a.get("state") or "visible")
+            left = min(left, WAIT_ENABLED_MAX if state == "enabled" else 60.0)
             loading = getattr(driver, "loading", None)
             if state == "load" and loading is None:
                 return "wait_for 失败：这里看不出网页加载完没有，等画面上的某段字"
-            want = {"visible": f"等「{text}」出现", "hidden": f"等「{text}」消失", "load": "等网页加载完"}.get(state)
+            named = dict(driver.elements()).get(text, text) if state == "enabled" else text
+            want = {"visible": f"等「{text}」出现", "hidden": f"等「{text}」消失", "load": "等网页加载完",
+                    "enabled": f"等「{named}」能按"}.get(state)
             if want is None:
-                return "wait_for 失败：state 只能是 visible / hidden / load"
+                return "wait_for 失败：state 只能是 visible / hidden / load / enabled"
             self._begin(run, want, d.think)
             began = time.monotonic()
+            settle = Settle([t for _, t in driver.elements()], began)
             while time.monotonic() - began < left:
                 self._check()
                 if state == "load":
                     ok = not loading()
+                elif state == "enabled":  # 倒计时、到点才开放：一直在数数，不看页面停没停；用户说话就先回来
+                    ok = pressable(text, dict(driver.elements()))
+                    if not ok and not self._inbox.empty():
+                        return f"{want}的时候用户说话了，先停下来看他说什么"
                 else:
-                    shown = any(text in t for _, t in driver.elements())
+                    texts = [t for _, t in driver.elements()]
+                    shown = any(text in t for t in texts)
                     ok = shown if state == "visible" else not shown
+                    if not ok and (other := settle.gone_elsewhere(texts, time.monotonic(), loading and loading())):
+                        return f"{want}：没等到，页面停在了别的结果上（新出现：{other}）。照它说的做"
                 if ok:
                     return f"{want.removeprefix('等')}了（{time.monotonic() - began:.0f} 秒）"
                 self._sleep(WAIT_POLL)
@@ -634,13 +652,89 @@ def _chain(c: Turn, exprs: list, given: list | None) -> str:
     return out
 
 
+def _pivot(rt, c: Turn, path: Path) -> str:
+    """汇总表：每一格都由程序照文件算；写了 save 就直接存成文件，数不经过模型的手。"""
+    a = c.args
+    if not a.get("by") and a.get("save") and not a.get("across"):  # 不汇总：整张表（或者筛出来的行）另存
+        head, kept, lines = table_query.picked(path, sheet=str(a.get("sheet") or ""), where=a.get("where"),
+                                               add=str(a.get("add") or ""))
+        if a.get("of") and a.get("count"):  # 排好了再存
+            kept = table_query.sorted_by(kept, table_query.column(head, str(a["of"])), int(a["count"]))
+        return f"{lines[0]}。{_save_table(rt, c, [head, *kept])}"
+    if not a.get("by"):
+        raise ValueError("要写 by：按哪一列分组（日期按月合并写「日期:月」）")
+    rows = table_pivot.grid(path, by=str(a["by"]), across=str(a.get("across") or ""), of=str(a.get("of") or ""),
+                            sheet=str(a.get("sheet") or ""), where=a.get("where"))
+    said = "照文件算好的汇总表：\n" + planner.as_data("\n".join("\t".join(r) for r in rows))
+    if rows[0][-1] in ("合计", "行数") and (part := table_pivot.shares(rows)):
+        said += f"\n{part}"
+    if not a.get("save"):
+        return said + "\n（要存成文件：同样的参数加 save 再调一次，不用自己抄进 save_file）"
+    return f"{said}\n{_save_table(rt, c, rows)}"
+
+
+def _save_table(rt, c: Turn, rows: list[list[str]]) -> str:
+    target = Path(str(c.args["save"])).expanduser()
+    if target.suffix.lower() not in table_query.KINDS or not target.is_absolute():
+        raise ValueError("save 要写完整路径，后缀是 .xlsx 或 .csv")
+    d = planner.Decision(c.d.think, "save_file", {"name": target.name, "folder": str(target.parent), "rows": rows})
+    return rt._save_local(c.run, d)
+
+
+def _table_file(c: Turn) -> Path:
+    """calc 要算的表格文件；写「画面」就是画面上那张表。"""
+    name = str(c.args["file"]).strip()
+    if name == screen_table.NAME:
+        head, cards = c.run.screen_cards.table()
+        real = c.run.screen_table.rows if getattr(c.driver, "table_rows", list)() or not cards else []
+        if not real and not cards:
+            raise ValueError("画面上没认出表格：file 写表格文件的完整路径；画面上的内容用 read_all 读")
+        folder = Path(tempfile.gettempdir()) / f"cw-table-{c.run.id}"
+        folder.mkdir(exist_ok=True)
+        path = c.run.screen_table.write(folder) if real else screen_table.write_rows(folder, [head, *cards])
+        if path not in c.run.tables:
+            c.run.tables.append(path)
+        return path
+    path, why = local_files.checked(name)
+    if path is None or path.is_dir():
+        raise ValueError(why or "file 要写到具体的表格文件")
+    return path
+
+
 @tool("calc")
 def _do_calc(rt, c: Turn) -> None:
     a = c.args
+    guessed: list[str] = []
+    if not a.get("file") and not a.get("op"):
+        exprs = [str(x.get("expr") or "") for x in a.get("exprs") or [] if isinstance(x, dict)] + [str(a.get("expr") or "")]
+        told = today.said_days(c.run.text, datetime.datetime.now())
+        guessed = date_math.unseen(exprs, "\n".join((c.run.text, told, *c.done)))
+    _calculate(rt, c)
+    if guessed and " 失败：" not in c.done[-1]:
+        c.done[-1] += (f"\n（{'、'.join(guessed[:4])} 在用户的话和读到的内容里都没有。是自己推出来的，就从原来的日期算起"
+                       "（开始那天 + 天数），同一批的每一项都这样算）")
+
+
+def _calculate(rt, c: Turn) -> None:
+    a = c.args
     try:
+        if a.get("file"):
+            path = _table_file(c)
+            several = a.get("by") and re.search("[、,，]", str(a.get("of") or ""))
+            if a.get("across") or a.get("save") or several or re.search("[:：]", str(a.get("by") or "")):
+                c.done.append(_pivot(rt, c, path))
+                return
+            c.done.append("照文件算的：" + planner.as_data(table_query.query(
+                path, sheet=str(a.get("sheet") or ""), where=a.get("where"), by=str(a.get("by") or ""),
+                of=str(a.get("of") or ""), top=int(a.get("count") or 0), add=str(a.get("add") or "")))
+                          + (f"\n（{screen_table.EACH}）" if str(a["file"]).strip() == screen_table.NAME else ""))
+            return
         if a.get("op") == "top":
             got = kit.top(a.get("items"), int(a.get("count") or 0))
             c.done.append(f"从大到小排好了（一共 {len(a.get('items') or [])} 个）：\n{got}")
+            return
+        if a.get("bills"):
+            c.done.append(f"分好了：\n{expense_split.report(a['bills'])}")
             return
         if a.get("op") == "band":
             c.done.append(f"{bands.HEAD}：\n{bands.sort(a.get('items'), a.get('bands'))}")

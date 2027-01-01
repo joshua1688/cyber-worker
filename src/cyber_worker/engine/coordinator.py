@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -20,6 +21,16 @@ SHORT_MAX = 4
 RECENT_MAX = 160  # 做完的事每句最多给这么多字：只用来看懂用户指的是什么
 MAX_SECONDS = 45.0  # 别的帮手正占着模型、刚重启没缓存时 20 秒常常不够；超时就把新的事塞给了正在干别的的帮手
 WAITING_SECONDS = 60.0  # 有帮手在等用户回答：判断错了会把一句新问题当成回答，多等一会儿也要判断出来
+
+
+_REPLY = re.compile(r"(?:直接(?:做|弄|来)|就(?:行|好|这样)|你?看着(?:办|来|弄)|随便|都(?:行|可以|好)|可以|行|好的?|嗯+|对|是的?|"
+                    r"不用了?|不要|算了|继续|没有|没了|不知道|不清楚|不确定|忘了|(?:按|照|听)你(?:说)?的(?:来|办)?|来吧?|做吧?|"
+                    r"你|我|就|那|先|也|吧|了|呀|啊|呢|哦|ok)+", re.I)
+
+
+def just_a_reply(words: str) -> bool:
+    """只是应一声、让它看着办（「直接做就行」「随便」「不知道」）：单拿出来不是一件事，只能是在回它问的问题。"""
+    return bool(_REPLY.fullmatch(re.sub(r"[\W_]+", "", words)))
 
 
 @dataclass(frozen=True)

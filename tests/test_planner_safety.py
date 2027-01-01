@@ -82,6 +82,21 @@ def test_a_submit_button_is_not_pressed_twice_for_the_same_content():
     assert check({"tool": "click", "args": {"target": "e3"}}, twice).tool == "click"
 
 
+@pytest.mark.parametrize(("result", "again"), [
+    ("（新出现：房号格式不对，要写成 3-1-502（红字））", True),
+    ("（新出现：系统繁忙，请稍后再试（错误码 503））", True),
+    ("（新出现：已提交，单号 BX-3308、¥58（红字））", False),  # 说了成了：旁边有红字也算交过
+    ("（画面没有变化）", False),
+])
+def test_a_submit_the_page_turned_down_can_be_pressed_again(result, again):
+    s = Situation(task="报修", building="报修", screen=(("e1", "提交"),), done=("输入 3-2-601", "点击 e1（提交）" + result))
+    if again:
+        assert check({"tool": "click", "args": {"target": "e1"}}, s).tool == "click"
+    else:
+        with pytest.raises(Rejected, match="已经按过了"):
+            check({"tool": "click", "args": {"target": "e1"}}, s)
+
+
 def test_same_content_is_not_run_twice_but_new_content_is():
     def args(text):
         return {"tool": "reuse_workflow", "args": {"workflow": "群里发消息", "inputs": {"群名": "家庭群", "消息内容": text}}}
@@ -202,7 +217,7 @@ def test_delete_confirmation_and_option_changes():
     ask = {"question": "确认删除「手冲咖啡」？", "confirm": "视频和分镜一起删"}
     got = check({"tool": "ask_user", "think": "删之前问", "args": ask}, s)
     assert [o["title"] for o in got.args["options"]] == ["删除", "算了"] and got.args["options"][0]["danger"] is True
-    which = {"question": "有两个 wsyzym3u8 的视频，删哪个？", "confirm": "挪进废纸篓"}
+    which = {"question": "有两个 wsyzym3u8 的视频，删哪个？", "confirm": "挪进回收站"}
     with pytest.raises(Rejected, match="不带 confirm"):   # 还没定下哪个：先列候选让用户挑
         check({"tool": "ask_user", "think": "问删哪个", "args": which}, s)
     options = [{"title": "温和一点", "detail": "不冲你", "changes": ["脾气 −2"]},
@@ -222,13 +237,13 @@ def test_saying_it_was_deleted_without_doing_anything_is_refused():
     s = Situation(task="【華語成人AI-短劇】唐羽茉莉花的桃色直播間系列 [結束]删除了")
     with pytest.raises(Rejected, match="没做过的不能说做了"):
         check({"tool": "finish", "think": "用户说删了", "args": {"result": "收到，那个视频已经删了。"}}, s)
-    s = Situation(task=s.task, done=("改了：视频「唐羽茉莉花」挪进了废纸篓",))
+    s = Situation(task=s.task, done=("改了：视频「唐羽茉莉花」挪进了回收站",))
     assert check({"tool": "finish", "think": "删好了", "args": {"result": "删了。"}}, s).tool == "finish"
 
 
 def test_a_delete_confirm_needs_a_full_lookup_first():
     acts = (("video.delete", "删视频", "delete"),)
-    ask = {"question": "确认删这两个？", "confirm": "挪进废纸篓"}
+    ask = {"question": "确认删这两个？", "confirm": "挪进回收站"}
     with pytest.raises(Rejected, match="app_query"):   # 提示里只列了分析过的视频：先查全
         check({"tool": "ask_user", "think": "", "args": ask}, Situation(task="把茉莉花的视频都删了", actions=acts))
     looked = Situation(task="把茉莉花的视频都删了", actions=acts, done=("查 videos：\n- a\n- b",))

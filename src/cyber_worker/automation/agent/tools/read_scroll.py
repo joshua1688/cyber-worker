@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from cyber_worker.automation.act.gestures import STROKE_MAX
-from cyber_worker.automation.agent import ranked_rows
+from cyber_worker.automation.agent import feed_table, page_turn, ranked_rows, screen_cards
 from cyber_worker.automation.agent.base import Driver, LiveError
 from cyber_worker.automation.agent.clock_jump import TreeSight, seek
 from cyber_worker.automation.agent.clock_span import ClockSpan, many_clocks
@@ -541,6 +541,7 @@ class ScrollReadTools:
             last_spots: dict[str, float] = {}
             for _ in range(READ_ALL_MAX):
                 self._check()
+                screen_cards.keep(run, driver, seen.items())
                 body = in_view(seen, getattr(driver, "rect", lambda _r: None), view)
                 got = main_column(self._entries_of(driver, body), getattr(driver, "rect", lambda _r: None), view,
                                   column, self._boxes_of(driver, body, column))
@@ -616,7 +617,12 @@ class ScrollReadTools:
                 folds = [r for r in self._folds(seen, kinds, cap, opened, skipped)
                          if (not column or self._in_column(driver, r, column[0]))  # 旁边栏（推荐、导航）的展开不点
                          and not self._leaves(driver, r, seen[r], page_url)] if NO_FOLDS not in notes else []
+                turns = [r for r in folds if page_turn.is_next(seen[r])]
+                folds = [r for r in folds if r not in turns] or [r for r in turns if page_turn.due(driver, r, got)][-1:]
                 if folds and self._open_folds(driver, folds, seen, opened):
+                    if folds[0] in turns:
+                        self._quick_settle(driver, seen)
+                        page_turn.to_top(driver)
                     was, seen = seen, self._quick_settle(driver, seen)
                     if replaced(was, seen):  # 跳去登录了：退回来，后面的不再点开
                         back = come_back(driver, was, lambda s: self._quick_settle(driver, s))
@@ -657,7 +663,8 @@ class ScrollReadTools:
         keep_in_order(viewed, page)
         items = [line for line in page if is_item(line)]  # 接着读的也连上前面读过的：卡片放这件事读到的全部
         records = with_facts([{**record_of(line), "pics": []} for line in items], items, facts)
-        run.feed = distinct(same_list_edges(dated_only(inside_list(records))))
+        table = feed_table.table_of(page)
+        run.feed = feed_table.to_feed(table) if table else distinct(same_list_edges(dated_only(inside_list(records))))
         if limit is not None and not base:
             run.feed = up_to(run.feed, limit)
         run.page = None  # 新读的：页面模型重新出（有抓包数据时 _with_api 里出）
@@ -768,7 +775,7 @@ class ScrollReadTools:
         out = []
         for i, ref in enumerate(refs):
             kind = kinds.get(ref)
-            if kind not in (FULL_TEXT, MORE, REPLIES) or f"{ref}{texts[i]}" in opened:
+            if kind not in (FULL_TEXT, MORE, REPLIES) or page_turn.key(ref, texts, texts[i]) in opened:
                 continue
             if kind == REPLIES:
                 n = fold_count(texts, i)
@@ -801,7 +808,7 @@ class ScrollReadTools:
                     r = None
                 if r is None or r[1] + r[3] > frame[1] + frame[3] or r[1] < frame[1]:
                     break  # 被推出窗口了：下一屏再点
-            opened.add(f"{ref}{seen[ref]}")
+            opened.add(page_turn.key(ref, list(seen.values()), seen[ref]))
             part = clickable_words(seen[ref])
             try:
                 click_part = getattr(driver, "click_part", None)
@@ -920,7 +927,8 @@ class ScrollReadTools:
         count = COUNT_NOTE.format(n=new) + (f"，接着上次读的，前面已读 {base} 段" if base else "")
         shown = [f"{f['who']}：{f['text']}" if f.get("who") else f["text"] for f in run.feed]
         ranked = ranked_rows.told(run, lines=page, prices=getattr(self, "_prices", {}))
-        place = (f"{ranked}看过的内容都在「这件事里看过的内容」里（按页面从上到下排），照着回答{both_ends(shown or page)}"
+        place = (f"{ranked}看过的内容都在「这件事里看过的内容」里（按页面从上到下排），"
+                 f"{screen_cards.how_to_answer(run)}{both_ends(shown or page)}"
                  + (READ_BLOCK.format(n=len(run.feed)) if run.feed else ""))
         if why == "settled":
             return f"滚动读（{SETTLED}；{count}）：{place}。直接照它回答，不用再往下读，也不用说没读全{tail}"

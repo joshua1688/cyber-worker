@@ -100,14 +100,17 @@ from cyber_worker.engine.planner.checks import (  # noqa: F401
 from cyber_worker.engine.planner.conversation import DECISION_KEYS, Conversation, static_system
 from cyber_worker.engine.planner.prompt import (  # noqa: F401
     BARE_INPUT,
+    CAREFUL,
     DATA_CLOSE,
     DATA_OPEN,
+    DO_NOW,
     PROMPT,
     READ_AS,
     SAID_FIRST,
     as_data,
     clean,
     describe,
+    look_first,
     not_begun,
     only_input,
     screen_lines,
@@ -183,14 +186,14 @@ from cyber_worker.engine.planner.tools.web import (  # noqa: F401
     seen_link,
 )
 from cyber_worker.engine.ports.llm import LLM, LLMTooLong, Message
+from cyber_worker.engine.quote_marks import closed, unquoted
 from cyber_worker.engine.ranking import SETTLED
-from cyber_worker.engine.voice.deliverable import wants_proof
 
 
 def step_name(args: dict) -> str:
     """模型给这一步的短名字（放大看「哪一块」、找「什么」）：去掉引号和结尾标点，太长截断；没给是空。"""
-    text = " ".join(str(args.get("name") or "").split()).strip("「」“”\"'《》，,。.；;、：:！!？? ")
-    return text[:NAME_MAX]
+    text = unquoted(" ".join(str(args.get("name") or "").split()), "，,。.；;、：:！!？? ")
+    return closed(text[:NAME_MAX])
 
 
 CARD_FIELDS = ("goal", "task_title", "parts", "part_done", "strategy")  # 每个工具都能带、写到卡片上的字段
@@ -271,7 +274,7 @@ SLOW_TIMES = 2  # 同一件事里想超时这么多次，后面的步骤就不�
 def thinks_first(s: Situation) -> bool:
     """这一步要不要先想。错了能重来的不想（回合制的例外）；要凭据的事第一步只是去搜，也不想：
     一想就把整篇答案凭记忆编出来了，常常想到超时。"""
-    if not_begun(s) and wants_proof(s.task):
+    if not_begun(s) and look_first(s.task, s.done):
         return False
     return not s.tolerant or s.turn_based
 

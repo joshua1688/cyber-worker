@@ -80,3 +80,11 @@ def test_words_explaining_the_name_are_not_taken_as_the_quoted_text():
         '2. **林予清**\n- 出处：《诗经·郑风》"有美一人，清扬婉兮"。"予清"：给予一份清爽。',
         '3. **林书瑶**\n- 出处：《楚辞·九歌》"瑶席兮玉瑱"。'])
     assert unrelated_quotes("给孩子起 3 个名字，姓林", answer) == ["林知许"]
+
+
+def test_records_with_the_same_shape_and_new_numbers_are_not_a_loop():
+    def events(days):
+        return "".join(f"BEGIN:VEVENT\\nUID:book-{d}@calendar\\nDTSTART:202701{d}T090000\\nDTEND:202701{d}T103000\\n"
+                       "SUMMARY:硬笔书法\\nLOCATION:302教室\\nEND:VEVENT\\n" for d in days)
+    assert repetition.stuck_at(events(range(10, 30))) == -1
+    assert repetition.stuck_at(events([18] * 20)) >= 0  # 同一条一直写：还是卡住

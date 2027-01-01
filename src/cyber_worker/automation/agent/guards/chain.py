@@ -102,6 +102,8 @@ class Guards:
             return tries, hold
         if seen and (hold := self.waits.hold(d.tool, d.args, (tuple(t for _, t in seen), self.look))):
             return tries, hold
+        if hold := self.lookups.hold(d.tool, d.args):
+            return tries, hold
         if hold := self.rereads.hold(d.tool, d.args, done):
             return tries, hold
         self.reread.acted(d, seen)

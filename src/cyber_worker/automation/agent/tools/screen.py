@@ -15,7 +15,7 @@ import numpy as np
 
 from cyber_worker.automation import glide
 from cyber_worker.automation.act import human
-from cyber_worker.automation.agent import paging
+from cyber_worker.automation.agent import click_notes, listed_refs, paging, same_name, scroll_ahead, step_merge
 from cyber_worker.automation.agent.background_io import (
     MOVE_TIME,
 )
@@ -43,12 +43,12 @@ from cyber_worker.automation.agent.common import (
     new_texts,
     on_screen,
     plain_key,
-    states_of,
     submits,
 )
 from cyber_worker.automation.agent.guards import skim
 from cyber_worker.automation.agent.guards.consent import consent_held
 from cyber_worker.automation.agent.guards.progress import WAIT_MAX
+from cyber_worker.automation.agent.labels import SELECTED_MARK, STATES, TOGGLE_OFF, TOGGLE_ON  # noqa: F401  别的模块从这里拿
 from cyber_worker.automation.agent.recording import (
     Recording,
 )
@@ -60,6 +60,7 @@ from cyber_worker.automation.agent.state import (
     Run,
     Step,
 )
+from cyber_worker.automation.agent.target_match import relocated, target_moved, unmark
 from cyber_worker.automation.agent.tools import confirm_pick, console, pulse, touch_gestures
 from cyber_worker.automation.agent.tools.read import (
     END_MARK,
@@ -70,7 +71,6 @@ from cyber_worker.automation.agent.tools.read import (
 from cyber_worker.automation.agent.tools.web import (
     READ_MAX,
 )
-from cyber_worker.automation.observation import scroll_words
 from cyber_worker.engine import planner
 from cyber_worker.engine.planner.tools import traits
 from cyber_worker.engine.planner.tools.screen import IN_USE
@@ -130,44 +130,6 @@ WATCH = 2.5  # 界面变了以后再盯多久（连着两次一样就提前停�
 UNTIL_MAX = 1800.0  # 提前到了等开始：最多等这么多秒，再久该用定时任务
 
 
-TOGGLE_ON, TOGGLE_OFF = "（已选）", "（没选）"  # 勾选框的状态写在字后面，步骤名和比较时不算
-SELECTED_MARK = "（选中）"  # 一排、一列里现在选中的那个
-
-
-def unmark(text: str) -> str:
-    return text.removesuffix(TOGGLE_ON).removesuffix(TOGGLE_OFF).removesuffix(SELECTED_MARK)
-
-
-def _same_thing(label: str) -> str:
-    """比较是不是同一个东西：框里的字、勾选状态本来就会变。"""
-    return "输入框" if label.startswith("输入框") else unmark(label)
-
-
-def target_moved(args: dict, planned: dict, now: dict) -> str:
-    """模型决定时看到的控件现在还是不是它。列表滚动、重新排序后，同一个位置可能已经是别的东西（点错人比不点更糟）。"""
-    for key in ("target", "to"):
-        ref = str(args.get(key) or "")
-        if ref not in planned:  # 按字写的目标，到时候按字找
-            continue
-        was, is_now = planned[ref], now.get(ref)
-        if is_now is None or _same_thing(was) != _same_thing(is_now):
-            shown = f"现在是「{is_now}」" if is_now is not None else "已经不在画面上了"
-            return f"操作 {ref}（{was}）失败：界面变了，它{shown}。看当前画面重新决定"
-    return ""
-
-
-def relocated(args: dict, planned: dict, now: dict) -> tuple[dict, dict]:
-    """有的程序每动一下就把控件整个重画，编号全换了，可东西还在原处（棋盘的格子、手里的牌）。
-    原来的编号不在了、画面上又只有一个和它同名的，就是它：换成新编号接着做，不算界面变了。
-    同名的有好几个就分不清是哪一个，照旧不做。返回（改过的参数, 改过的画面记录）。"""
-    for key in ("target", "to"):
-        ref = str(args.get(key) or "")
-        if ref not in planned or ref in now or not _same_thing(planned[ref]).strip():
-            continue
-        same = [r for r, label in now.items() if _same_thing(label) == _same_thing(planned[ref])]
-        if len(same) == 1:
-            args, planned = {**args, key: same[0]}, {**planned, same[0]: now[same[0]]}
-    return args, planned
 
 
 NOT_FOUND = "这台电脑上没找到"  # 打开程序失败里只有这一种该换个叫法再试（其余的照实说）
@@ -519,7 +481,7 @@ class ScreenTools:
         if getattr(d, "quick", False):  # 连按不看控件，也不等反应：这一串的最后一下才看结果
             self._tap(run, d, driver, done, rec)
             return
-        now = dict(driver.elements())
+        now = listed_refs.recall(d.args, dict(driver.elements()), driver)
         if held := consent_held(d.tool, d.args, now, done, bool(getattr(driver, "using_borrowed", lambda: False)())):
             done.append(held)
             self._touch()
@@ -589,7 +551,7 @@ class ScreenTools:
             elif tool == "get_dropdown_options":
                 return f"下拉框「{label}」的选项：" + "、".join(act(ref))
             elif tool == "select_option":
-                return f"下拉框「{label}」选了「{act(ref, str(a.get('option', '')))}」"
+                return f"下拉框「{label}」选了「{act(ref, str(a.get('option', '')))}」，选好了，不用再点它"
             else:
                 act(str(a.get("key", "")), float(a.get("seconds") or 1))
         except (LiveError, ValueError, TypeError) as e:
@@ -658,7 +620,8 @@ class ScreenTools:
             verb = "+".join(mods) + "+" if mods else ""
             verb += "长按" if hold else "右键点" if button == "right" else "双击" if count == 2 else "点"
             step = self._begin(run, f"{verb}「{label}」", d.think, "click")
-            what = f"{'点击' if verb == '点' else verb} {ref}（{label}）"
+            which = same_name.on_screen(seen, driver).get(ref)  # 同名的有几处：说清点的是哪一处，没点对它自己看得出来
+            what = f"{'点击' if verb == '点' else verb} {ref}（{label}）" + (f"（{which}）" if which else "")
         elif d.tool in ("hover", "drag"):
             ref = str(a.get("target", ""))
             ref = next((r for r, t in seen.items() if ref in (r, t)), ref)
@@ -813,7 +776,7 @@ class ScreenTools:
                         what += f"（{END_MARK}）"
                     moved = getattr(driver, "scroll_moved", None)
                 else:
-                    driver.scroll(str(a.get("direction", "down")), int(a.get("amount") or 5), target)
+                    paging.turn(driver, str(a.get("direction", "down")), int(a.get("amount") or 5), target)
                     moved = getattr(driver, "scroll_moved", None)
                 step.hit = True
         except LiveError as e:
@@ -835,6 +798,8 @@ class ScreenTools:
                 turned = [] if looked else flipped(seen.values(), getattr(self, "_after", {}).values())
                 same = not looked and not turned
                 what += f"（{'、'.join(turned[:NEW_TEXTS])}）" if turned else ""
+        elif same and d.tool == "click" and (quiet := click_notes.quiet_change(driver, driver_rect)):
+            same, what = False, what + quiet
         if gone():  # 有的程序过一会儿才退出
             done.append(f"{what}：{QUIT_NOTE}")
             return
@@ -842,7 +807,7 @@ class ScreenTools:
             with suppress(Exception):
                 at = driver.scroll_fraction(str(a.get("direction", "down")), target)
                 if at is not None:
-                    what += f"（滚到了：{scroll_words(at)}）"
+                    what += f"（滚到了：{scroll_ahead.place_words(driver, driver.elements(), at)}）"
         if paged is not None:
             before = run.pages.most
             what += paged(run.pages)
@@ -857,10 +822,8 @@ class ScreenTools:
             done.append(f"{what}（{ALREADY_CLEAR}）")
         else:
             note = "" if same else getattr(driver, "change_note", lambda: "")()  # 弹出了什么、网页加载完了……
-            if same and d.tool == "click" and "勾上了" in states_of([label]).values():
-                what += "（它本来就是勾上的，不用再点）"
-            elif same and d.tool == "click" and label.endswith(SELECTED_MARK):
-                what += "（它本来就是选中的，不用再点：现在显示的就是它的内容）"
+            if d.tool == "click":
+                what += (click_notes.unmoved(label, driver) if same else "") + click_notes.grown(driver)
             done.append(f"{what}（画面没有变化）" if same
                         else what + (f"（{note}）" if note else "")
                         + new_texts(seen, getattr(self, "_after", {}), getattr(self, "_flashes", {})))
@@ -966,7 +929,7 @@ def _do_steps(rt, c: Turn) -> None:
     """一次决定好几步，中间不再问模型：错了就停，把情况交回去。"""
     run, done = c.run, c.done
     planned, areas = dict(c.seen), {}
-    batch = c.args.get("list") or []  # 不限步数：失败、点了没反应、用户插话、急停都会停下
+    batch = step_merge.tidy(c.args.get("list") or [], planned)  # 不限步数：失败、点了没反应、用户插话、急停都会停下
     for i, one in enumerate(batch):
         if submits(one, planned) and not rt._inbox.empty():
             done.append(HOLD_NOTE)
@@ -981,14 +944,17 @@ def _do_steps(rt, c: Turn) -> None:
             c.rec.unreplayable = True  # 连着做里有当场看画面、描线的：存成工作流回放不了
         if sub.tool == "click_look":  # 按看到的点也能连着做（「依次点击：足球、甜甜圈、蝴蝶」）
             done.append(rt._click_look(run, sub, c.driver, c.screen, areas))
+        elif sub.tool == "wait_for":  # 等到开放、等到出现，下一步马上做
+            done.append(rt._kit(run, sub, c.driver, c.viewed, c.recording))
         elif sub.tool == "screenshot":  # 几张图一口气截完（一条条带图的内容）
             done.append(rt._screenshot(run, sub, c.driver))
         else:
             rt._act(run, sub, c.driver, c.screen, c.variables, done, planned, c.recording)
-        if "没找到这样的东西" in done[-1]:
+        if "没找到这样的东西" in done[-1] or (sub.tool == "wait_for" and "了（" not in done[-1]):
             break
         # 点了没反应就停下重新看；点进输入框本来就看不出变化，接着往里打字
         into_field = "（输入框" in done[-1].split("（画面没有变化）")[0]
-        if (done[-1].endswith(("（画面没有变化）", f"（{BLIND}）")) and sub.tool == "click" and not into_field) \
+        if (done[-1].endswith(("（画面没有变化）", f"（{BLIND}）")) and sub.tool == "click"
+                and not into_field and click_notes.WRITING not in done[-1]) \
                 or "失败" in done[-1]:
             break

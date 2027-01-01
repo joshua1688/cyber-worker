@@ -15,6 +15,25 @@ ALERTS = {"NOTE": ("ℹ️", "说明"), "TIP": ("💡", "小贴士"), "IMPORTANT
           "WARNING": ("⚠️", "注意"), "CAUTION": ("⛔", "小心")}
 
 
+_CODE = re.compile(r"(?s)```.*?(?:```|$)|`[^`\n]*`")
+_STARS = re.compile(r"(?<!\*)\*\*(?!\*)")
+
+
+def close_bold(text: str) -> str:
+    """一行里落单的 ** 去掉：改句子、截引文时常丢了另一半，页面上会露出星号。代码里的不动。"""
+    code = [m.span() for m in _CODE.finditer(text)]
+    lone, start = [], 0
+    for line in text.split("\n"):
+        marks = [m.start() + start for m in _STARS.finditer(line)
+                 if not any(a <= m.start() + start < b for a, b in code)]
+        if len(marks) % 2:
+            lone.append(marks[-1])
+        start += len(line) + 1
+    for at in reversed(lone):
+        text = text[:at] + text[at + 2:]
+    return text
+
+
 @dataclass
 class Heading:
     level: int

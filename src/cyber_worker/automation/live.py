@@ -80,7 +80,7 @@ from cyber_worker.automation.agent.state import (  # noqa: F401
     retro,
     step_progress,
 )
-from cyber_worker.automation.agent.tools import publish
+from cyber_worker.automation.agent.tools import hover_scan, publish  # noqa: F401  hover_scan 登记工具
 from cyber_worker.automation.agent.tools.app import (
     AppTools,
 )
@@ -185,7 +185,7 @@ from cyber_worker.automation.workers import SHORT_MAX, Worker, short_of
 from cyber_worker.engine import choice, planner
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import Hunch
-from cyber_worker.engine.coordinator import Route
+from cyber_worker.engine.coordinator import Route, just_a_reply
 from cyber_worker.engine.links import find_links
 from cyber_worker.engine.ports.agents import AgentHost
 from cyber_worker.engine.ports.llm import LLMCancelled
@@ -261,6 +261,7 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
         self._quiet = quiet  # 后台整理（记忆、经验）等你这么久不说话再做，不挡你的下一句
         self._said_at = 0.0
         self._from_chat = False  # 你最近一句是在聊天软件里说的：它主动说的、顺口问的、记忆更新也发到那里
+        self.said_on = "computer"  # 你最近一句在哪说的：computer / phone（手机 App）/ chat（聊天软件）
         self._reach_waiting = False  # 它主动说了一句、你还没回：不再说
         self._reaching = False  # 正在想要不要主动说：几个标签页同时来问只有一个算数
         self._read_text = read_text  # 认字：控件读不到的程序（比如微信）靠它看画面
@@ -320,9 +321,12 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
         self.is_urgent: Callable[[str], bool] | None = None  # 字面像急症的话，按意思看是不是真在发生（engine/voice/urgent）
         self.check_sources: Callable | None = None  # 重放一次出处核对（调试模式用）：→（对不上的, 改好的回答）
         self.touch_up: Callable | None = None  # 出处、数字对不上的句子定点改（engine/touch_up.repair 接好模型）
+        self.opinions: Callable | None = None  # 去掉没人说过的好评差评（engine/voice/opinions）
+        self.unsaid: Callable[[str, str], list[str]] | None = None  # 代写的稿子里替用户编的事（engine/voice/grounded）
         # 交差前对着用户的要求核对（engine/final_check）：（用户的话, 回答, 查过没有）→ 哪几处
         self.final_review: Callable | None = None
         self.eligibility: Callable | None = None  # 几种做法比金额时，逐个核对够不够年限
+        self.source_conflicts: Callable | None = None  # 答错会出事的：查到的资料里有没有更严的说法
         self.unseen_rest: Callable[..., bool] | None = None  # 页面没看到尽头：没看的会不会让结论变
         self.attribution: Callable | None = None  # 交差前核对出处（engine/attribution）：（回答, 来源, 用户的话）→ 改好的
         self.rethink: Callable[[str, list[str], str], Any] | None = None  # 卡住时换个思路（engine/second_opinion）
@@ -499,6 +503,9 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
                       if x is not None and x.run is not None and x.run.taken), None)
             if w is None:
                 return False
+            if w.run.returning:  # 窗口正在挪回去（要一两秒）：又点了一下，不再交还一遍
+                return True
+            w.run.returning = True
             driver = w.driver
         try:
             if driver is not None and hasattr(driver, "take_back"):
@@ -507,14 +514,19 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
             self._freeze(w, False)
             with self._lock:
                 run = w.run
-                run.taken = False
+                run.taken = run.returning = False
                 asked = run.status == "waiting"
-                run.told += 1
-                # 聊天里是你的一句短话（每交还一次一条气泡，思考链从这里接新卡片），交给它的是 HANDED_BACK
-                run.talk.append({"you": HANDED_BACK, "shown": HANDBACK_SHOWN, "at": len(run.steps), "heard": asked,
-                                 "reply": "", "answer": True, "q": run.note if asked else ""})
+                last = run.talk[-1] if run.talk else {}
+                # 刚交还、它还没动手又接管交还一次：上一句它还没听到，一句就够
+                again = last.get("shown") == HANDBACK_SHOWN and not last["heard"]
                 self.version += 1
-            w.inbox.put(HANDED_BACK)
+                if not again:
+                    run.told += 1
+                    # 聊天里是你的一句短话（每交还一次一条气泡，思考链从这里接新卡片），交给它的是 HANDED_BACK
+                    run.talk.append({"you": HANDED_BACK, "shown": HANDBACK_SHOWN, "at": len(run.steps), "heard": asked,
+                                     "reply": "", "answer": True, "q": run.note if asked else ""})
+            if not again:
+                w.inbox.put(HANDED_BACK)
         return True
 
     def _hold(self, run: Run) -> None:
@@ -665,9 +677,10 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
 
     def said_away(self) -> None:
         """刚才那句是在手机 App 里说的：它主动说的、顺口问的、记忆更新也发到手机（同聊天软件）。"""
-        self._from_chat = True
+        self._from_chat, self.said_on = True, "phone"
 
-    def say(self, text: str, persona: str = "", workflow: str = "") -> tuple[str, bool | str]:
+    def say(self, text: str, persona: str = "", workflow: str = "",
+            inputs: dict[str, str] | None = None) -> tuple[str, bool | str]:
         """用户说了一句话。没有帮手在干活：开始新任务。有帮手在问你问题：回的是选项就是回答，否则总管看是回答还是
         另一件事（拿不准、总管没接都当回答）。它还在想怎么回你上一句：排队。
         其余（有帮手在干活）都由总管看意图：闲聊、问常识自己直接回；说的是哪个帮手的事就交给它；要动手的另一件事
@@ -676,6 +689,7 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
         "answered" 总管直接回了 / "asked" 总管问你 / False 新开的）；回的、问的那句在 self.spoken。"""
         self._said_at = time.monotonic()
         self._from_chat, self._reach_waiting = text in self._sources, False
+        self.said_on = "chat" if self._from_chat else "computer"
         self._persona = persona or self._persona
         if not workflow and self._answer_aside(text):  # 回的是它顺口问的那道（要不要留一条经验）：照办
             self._drop_next()
@@ -685,11 +699,12 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
         with self._lock:
             busy = self._busy()
         if not busy or self._plan is None or workflow:
-            return self.start(text, persona, workflow), False
+            return self.start(text, persona, workflow, inputs=inputs), False
         waiting = [w for w in busy if w.run.status == "waiting"]
         asker = waiting[0] if waiting else None
         if asker is not None:  # 它问了你问题：多半是回答，但也可能是另一件事（总管看意图）
-            if self._route is None or (asker.run.options and choice.pick(text, asker.run.options) is not None) or (
+            if self._route is None or just_a_reply(text) or (
+                    asker.run.options and choice.pick(text, asker.run.options) is not None) or (
                     asker.run.questions and choice.answers_all(text, asker.run.questions)):
                 return self._tell(asker, text), True  # 回的是选项（「2」「选二」）：一看就是回答，不用问模型
         else:
@@ -845,32 +860,33 @@ class LiveRunner(LookTools, ClickLookTools, SweepTools, ListingReadTools, Scroll
         self._next_video()
 
     def start(self, text: str, persona: str = "", workflow: str = "", *, one_off: bool = False, unattended: bool = False,
-              post: dict | None = None, shown: str = "", review_item: int = 0) -> str:
+              post: dict | None = None, shown: str = "", review_item: int = 0,
+              inputs: dict[str, str] | None = None) -> str:
         """post：要发的那条，填好了先问用户、点了才按发布；shown：聊天里显示成用户说的哪句；
         review_item：待审队列交过来去发的是第几条。"""
         with self._lock:
             if self._busy():
                 raise LiveBusy
         return self._spawn(text, persona, workflow, one_off=one_off, unattended=unattended, post=post, shown=shown,
-                           review_item=review_item)
+                           review_item=review_item, inputs=inputs)
 
-    def dispatch(self, text: str, workflow: str = "") -> str:
+    def dispatch(self, text: str, workflow: str = "", inputs: dict[str, str] | None = None) -> str:
         """不管手上有没有活，直接另派一个帮手做这件（每日小任务的「去做」）：不经过总管猜意图。
-        workflow：照这个存好的工作流做，不经过模型。返回任务编号。"""
-        return self._spawn(text, workflow=workflow)
+        workflow：照这个存好的工作流做，不经过模型；inputs：它的变量填什么。返回任务编号。"""
+        return self._spawn(text, workflow=workflow, inputs=inputs)
 
     def _spawn(self, text: str, persona: str = "", workflow: str = "", *, kind: str = "", short: str = "",
                title: str = "", hunch: str = "", intent: str = "", one_off: bool = False,
                unattended: bool = False, post: dict | None = None, shown: str = "", review_item: int = 0,
-               resumed: tuple[str, dict] | None = None) -> str:
+               resumed: tuple[str, dict] | None = None, inputs: dict[str, str] | None = None) -> str:
         """新的一件事：派一个新帮手（不管别的帮手在不在干）。resumed：重启前没做完的（编号, 存的那份），接着做。"""
         if self._make is None or self._library is None:
             raise LiveError("这台电脑上助手还不能动手", "现在只支持 Mac，Windows 版之后会加上。")
         kind = kind if kind in self._icons else "desktop"
         with self._lock:
             self._persona = persona or self._persona  # 没带（定时任务、聊天软件、接口）：沿用上次的，最初是存着的人格
-            run = Run(uuid.uuid4().hex, text, workflow=workflow, hunch=hunch, intent=intent, one_off=one_off,
-                      unattended=unattended, post=post, publish=publish.HOLD if post else "", shown=shown,
+            run = Run(uuid.uuid4().hex, text, workflow=workflow, inputs=dict(inputs or {}), hunch=hunch, intent=intent,
+                      one_off=one_off, unattended=unattended, post=post, publish=publish.HOLD if post else "", shown=shown,
                       review_item=review_item, task=bool(post),  # 交过来去发的：一开始就知道是要动手的活，你补的话马上给它
                       model=self.model_of() if callable(self.model_of) else {}, source=self._sources.get(text, ""))
             if resumed is not None:

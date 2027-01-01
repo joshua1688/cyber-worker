@@ -67,7 +67,7 @@ def platforms(tool: str, args: dict) -> tuple[str, ...]:
 
 def _let_go(s: Situation, wanted: tuple[str, ...]) -> bool:
     said = [s.task, *s.steers, *s.new_words, *(you for you, _ in s.history),
-            *(m for m in s.memory if m.startswith(HABIT))]  # 连着三次都选了网站：记成习惯，不再问
+            *(m for m in (*s.memory, *s.memory_new) if m.startswith(HABIT))]  # 连着三次都选了网站：记成习惯，不再问
     return (s.unattended or any(x.startswith(ASKED) for x in s.done)
             or any(_PICKED_WEB.search(x) for x in said)
             or any(_site(url) in wanted for url in re.findall(r"[\w./:?=&%-]+", s.task) if "." in url)
@@ -129,6 +129,9 @@ def check(tool: str, args: dict, s: Situation) -> None:
     if shown := login_gate.blocked(tool, args, s, _platform_open(s)):
         raise Rejected(login_gate.ASK.format(shown=shown))
     wanted = platforms(tool, args)
+    if tool == "web_search":  # 搜索词里的平台名是它自己加的：读的是搜到的文章，没有要去那个平台
+        said = " ".join([s.task, *s.steers, *s.new_words, *(you for you, _ in s.history)])
+        wanted = tuple(n for n in wanted if _short(n) in said)
     if name := _leaving_app(tool, args, s, wanted):
         raise Rejected(f"「{name}」的 App 已经打开了，不要自己换成网页。它要登录就 ask_user 问登录："
                        "先在登录页上找扫码（带 qr: true），没有再用短信验证码、账号密码；"

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from difflib import SequenceMatcher
 
 from cyber_worker.automation.agent import list_table
 from cyber_worker.automation.agent.clock_seek import asked_span
 from cyber_worker.automation.agent.clock_span import minutes_of
+from cyber_worker.automation.agent.guards import conflicts, lookups
 from cyber_worker.automation.agent.guards.progress import SCREEN_ACTS
 from cyber_worker.automation.agent.guards.skim import UNKNOWN, claims_beyond, left_unfinished, not_scrolled, skimmed, unseen_above
 from cyber_worker.automation.agent.paging import counts_pages
@@ -26,6 +27,7 @@ from cyber_worker.engine import (
     ranking,
     row_facts,
     stale_claims,
+    todays,
 )
 from cyber_worker.engine.chat import LIVE_HINT
 from cyber_worker.engine.planner import login_gate
@@ -34,7 +36,10 @@ from cyber_worker.engine.voice import (
     article_numbers,
     calc_match,
     entitlement,
+    given_terms,
     guessed,
+    health_figures,
+    limits,
     list_check,
     quotations,
     thinking_aloud,
@@ -44,11 +49,11 @@ from cyber_worker.engine.voice.budget import over_budget
 from cyber_worker.engine.voice.deliverable import (
     INVENTED,
     OVER_BUDGET,
+    OVER_UNSAID,
     invented_experience,
     unread_sources,
-    wants_proof,
 )
-from cyber_worker.engine.voice.figures import added_up, estimated
+from cyber_worker.engine.voice.figures import added_up, column_total, derived, estimated, gaps, percents
 
 _NUMBER = re.compile(r"\d[\d,.]*\d|\d{2,}")
 
@@ -102,14 +107,32 @@ def rounded(answer: str, material: str) -> set[str]:
     return out
 
 
+# 概数：「都在 2,600 以上」「1,500–3,100 之间」「约 300」，本来就不会原样写在材料里。只认末尾是 0 的
+_ABOUT = re.compile(r"(?:约|大概|将近|接近|近|不到|超过|至少|最多)\s*(\d[\d,]*0)(?![\d.])"
+                    r"|(\d[\d,]*0)\s*(?:元|块|度|公里)?\s*(?:以上|以下|以内|左右|上下|出头|多(?=[元块个度公，。]))"
+                    r"|(\d[\d,]*0)\s*[-–—~～至到]\s*(\d[\d,]*0)\s*(?:元|块|度|公里)?\s*(?:之间|左右)")
+
+
 def unseen_numbers(answer: str, read: list[str]) -> list[str]:
     """回答里的数（两位以上）在读到的内容里有没有。算出来的结果要显示在屏幕上才算。列表序号不算。"""
     material = "".join(read).replace(",", "").replace(" ", "")
     missing = [n for n in dict.fromkeys(_NUMBER.findall(_ORDINAL.sub(" ", answer))) if n.replace(",", "") not in material]
     if not missing:
         return []
-    near = rounded(answer, "\n".join(read).replace(",", ""))
-    return [n for n in missing if n.replace(",", "") not in near]
+    text = "\n".join(read).replace(",", "")
+    near = rounded(answer, text) | {x.replace(",", "") for found in _ABOUT.findall(answer) for x in found if x}
+    values = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", text)}  # 466.3 写成 466.30、39.00 写成 39 是同一个数
+
+    def same(n: str) -> bool:
+        if not re.fullmatch(r"\d+(?:\.\d+)?", n):
+            return False
+        places = len(n.partition(".")[2])
+        if not places and float(n) < 100:  # 小的整数碰巧对上的太多，要原样有
+            return False
+        # 24684.9 写成 24,685、36.57 写成 36.6：四舍五入过的也是它
+        return float(n) in values or any(x >= 10 and abs(x - float(n)) <= 0.5 * 10 ** -places + 1e-9 for x in values if x % 1)
+
+    return [n for n in missing if (plain := n.replace(",", "")) not in near and not same(plain)]
 
 
 # 说做完了：画面上却还写着「还空着 10 格」「剩余 3 个」—— 没做完就交差，比做不成还糟
@@ -118,10 +141,11 @@ _DONE_CLAIM = re.compile(r"(?:都|全|已经?|已)(?:部|都)?(?:完成|做完|�
 
 
 # 「还剩 3 条命」「还有 2 次机会」是剩下的本钱（游戏的命、机会、血），不是没做完的活
-_RESOURCE = r"(?!\s*(?:命|生命|条命|机会|血|滴血|颗心|心|金币|钱))"
+_RESOURCE = r"(?!\s*(?:命|生命|条命|机会|血|滴血|颗心|心|金币|钱|名额|空位|座位|座|位|库存|现货|优惠|券|房|车位))"
+_AMOUNT = r"(?![\d.]|\s*(?:[KMGT]B?\b|元|块|%|％|天|分|秒|小时|公里|km))"  # 剩多少流量、钱、时间：不是没做完的活
 _LEFT = re.compile(r"(?:还|仍|尚)(?:有|剩|空着|差|没\S{0,2}|未\S{0,2})?\s*(\d+)\s*(?:格|个|步|处|项|题|条|张|关|块|次)"
                    + _RESOURCE
-                   + r"|(?:剩余|剩下|未完成|待完成)[：:\s]*(\d+)" + r"(?!\s*(?:条|次|颗|滴)?\s*(?:命|生命|机会|血|心))")
+                   + r"|(?:剩余|剩下|未完成|待完成)[：:\s]*(\d+)" + _AMOUNT + r"(?!\s*(?:条|次|颗|滴)?\s*(?:命|生命|机会|血|心))")
 
 
 _FINISHED = re.compile(r"你赢了|完成[！!了]|已完成|通关|全部正确|胜利|大功告成")
@@ -130,12 +154,12 @@ _FINISHED = re.compile(r"你赢了|完成[！!了]|已完成|通关|全部正确
 def left_on_screen(answer: str, screen: list[str]) -> str:
     """要交差了，画面上却还写着没做完的数（大于 0）：返回那段字，好告诉模型。
     说了「做完了」的一定要核对；没说也核对（回答只有几个字、像「占位」这样的也算交差）。"""
-    del answer  # 只要是交差（finish）就核对；照实说没做完的该用 fail
+    told = re.sub(r"\s", "", answer)  # 回答里已经写了这句（「还剩 2 个名额」）：用户知道了，不用再退
     if any(_FINISHED.search(text) for text in screen):  # 画面上已经写着做成了（「你赢了！」）：「还剩 5 张」是对手的，不是没做完
         return ""
     for text in screen:
         for m in _LEFT.finditer(text):
-            if int(m.group(1) or m.group(2)) > 0:
+            if int(m.group(1) or m.group(2)) > 0 and re.sub(r"\s", "", m.group(0)) not in told:
                 return m.group(0).strip()
     return ""
 
@@ -158,7 +182,7 @@ _YOUR_ANSWER = re.compile(r"(?:你|您)的\s*[^，。,.；;\s]{1,8}")  # 「你�
 def borrowed_you(answer: str, screen: list[str]) -> str:
     """交差的话里有「你的……」，而这次画面上有对操作的人说的「你 / Your」：多半是照搬了画面上的话（人称没换），
     返回那几个字；没有返回空。真的是说用户自己的东西时模型可以坚持，只退回一次。"""
-    hit = _YOUR_ANSWER.search(answer)
+    hit = _YOUR_ANSWER.search(re.sub(r"「[^」]*」|“[^”]*”", "", answer))  # 引号里是画面上的原话：本来就该照抄
     if not hit or not any(_YOUR_SCREEN.search(x or "") for x in screen):
         return ""
     return hit.group(0)
@@ -175,6 +199,18 @@ def repeated_answer(answer: str, earlier: list[str]) -> bool:
     # 历史里的回答后面接着「（给用户看了一张卡片…）」：只拿开头同样长的一段比
     return any(SequenceMatcher(None, a, " ".join(e.split())[:len(a) + 10], autojunk=False).ratio() >= SAME_ANSWER
                for e in earlier if e and len(e) >= 30)
+
+
+GROUNDED = 0.5  # 回答里这么多的字这次都读到过：是照这次写的，和以前像是因为事情本来就一样
+
+
+def grounded(answer: str, material: list[str]) -> bool:
+    """回答是照这次读到的写的：数都读到过，三个字三个字地看，多数也在这次的内容里。"""
+    if unseen_numbers(answer, material):
+        return False
+    said, seen = (re.sub(r"[\W_]+", "", x) for x in (answer, "".join(material)))
+    grams = {said[i:i + 3] for i in range(len(said) - 2)}
+    return bool(grams) and sum(g in seen for g in grams) / len(grams) >= GROUNDED
 
 
 _API_TOTAL = re.compile(r"接口说一共 (\d+) 条")
@@ -357,8 +393,9 @@ SHRUNK = 0.5  # 重交的不到原来的这么多，算正文丢了
 
 
 def lost_body(answer: str, returned: str) -> bool:
-    """重交的回答比退回的那份短了一大截：多半只解释了退回的原因，正文没写。"""
-    return len(returned) >= SHRUNK_FROM and len(answer) < len(returned) * SHRUNK
+    """重交的回答比退回的那份短了一大截：多半只解释了退回的原因，正文没写。
+    原来那份夹着边写边改主意的话，本来就该删短，不算。"""
+    return not thinking_aloud.slips(returned) and len(returned) >= SHRUNK_FROM and len(answer) < len(returned) * SHRUNK
 
 
 def nothing_looked_up(run, done: list[str]) -> bool:
@@ -387,7 +424,9 @@ def unread_numbers(rt, c, answer: str) -> list[str]:
     if unseen:  # 分析过的视频的名字和总结也给模型看过（视频清单）：从那里答的数不算编的
         unseen = unseen_numbers(answer, [*read, *rt._video_facts()])
     if unseen:  # 合计是程序核对过、确实由各行加出来的：不算没读到
-        summed = added_up(answer)
+        summed = added_up(answer) | column_total(answer, unseen) | gaps(answer, unseen) | percents(answer, unseen)
+        summed |= arithmetic.right_results(answer)
+        summed |= derived(unseen, [run.text, *st.steers, *st.done, *st.viewed])
         unseen = [n for n in unseen if n not in summed]
     if unseen:  # 照直说了是估的，不是冒充读来的
         guessed = set(_NUMBER.findall(estimated(answer)))
@@ -398,12 +437,18 @@ def unread_numbers(rt, c, answer: str) -> list[str]:
     return unseen
 
 
-def content_problems(run, marked: str, done: Sequence[str] = ()) -> list[tuple[str, str]]:
+def content_problems(run, marked: str, done: Sequence[str] = (),
+                     first: Callable[[str], bool] = lambda _: True) -> list[tuple[str, str]]:
     """改几个字救不了、要模型重做内容的：超了预算、只有标题没有经过、查过网却一个出处都没标。
     （要模型改的话，没改成时告诉用户的话）"""
     out = []
     if over := over_budget(run.text, marked):
-        out.append((OVER_BUDGET.format(over), "加起来超了你的预算"))
+        out.append((OVER_BUDGET.format(over), "加起来超了你给的上限"))
+    if silent := limits.silent_over(run.text, marked):
+        out.append((OVER_UNSAID.format("；".join(f"「{x}」" for x in silent)), "有一样超了你给的上限"))
+    if skipped := given_terms.unused(run.text, marked, " ".join(done)):
+        out.append((f"用户给的「{'」「'.join(skipped[:4])}」没算进去：{given_terms.WEIGH_ALL}，结论照重新算的写",
+                    f"「{'」「'.join(skipped[:4])}」没算进去"))
     if listed := list_check.flaw(run.text, marked):
         out.append(listed)
     if guessed.after_not_found(marked, ()):  # 用户说的、算出来的不算猜；长网页里什么数都有，碰巧对上不算依据
@@ -425,7 +470,9 @@ def content_problems(run, marked: str, done: Sequence[str] = ()) -> list[tuple[s
                     "写进同一次 web_search 的 queries 补搜，搜不到的打开卖它的网站在站内搜；链接要是它自己的商品页，"
                     "首页、列表、品牌页、文章都不算。补不到的在那一条里写「没查到商品链接」「没查到价格」，不要拿别的网址顶上",
                     f"{'；'.join(lacking[:4])}"))
-    if unqualified := entitlement.flaw(run.text, marked):
+    # 只把用户自己的单据加起来：没有外面的条件
+    own_papers = not run.sources.items and any(map(health_figures.OWN_FILE.search, done))
+    if not own_papers and (unqualified := entitlement.flaw(run.text, marked)):
         out.append(unqualified)
     if run.sources.items and (misquoted := quotations.flaw(cite.strip(marked), [
             run.text, *done, *(f"{s.title}\n{s.text}" for s in run.sources.items)])):
@@ -441,12 +488,16 @@ def content_problems(run, marked: str, done: Sequence[str] = ()) -> list[tuple[s
         out.append((INVENTED.format("」「".join(extra)), f"「{'」「'.join(extra)}」你没说过，不是真的就删掉"))
     if stale := stale_claims.flaw(marked, run.sources, date.today(), sum(x.startswith(planner.SEARCHED) for x in done) > 1):
         out.append(stale)
-    if thin := cite.headlines_only(run.text, marked, run.sources):
+    if late := todays.flaw(run.text, marked, run.sources, done, date.today()):
+        out.append(late)
+    if (thin := cite.headlines_only(run.text, marked, run.sources)) and first("headlines"):  # 再退多半还是搜不到
         out.append((f"用户要讲清楚是怎么回事，可这 {len(thin)} 条标的来源里只有标题，没有经过：{'；'.join(thin)}。"
                    "把这几条的关键词写进一次 web_search 的 queries 一起搜，再把每条讲得最清楚的那个网址"
                    "写进一次 web_fetch 的 urls 一起读，"
-                   "照读到的写；搜不到的那条写「只看到标题」，不要照标题猜经过",
+                   "照读到的写；搜不到的那条写「只看到标题」，不要照标题猜经过；别的条不动",
                     f"「{'」「'.join(thin)}」只看到标题，经过没查到"))
+    if early := lookups.gave_up_early(marked, done):
+        out.append(early)
     if bare := cite.uncited(marked, run.sources):
         out.append((bare, "没标出处，里面的数字和说法请再核实一下"))
     elif priced := price_check.unsourced(run.text, marked, run.sources):
@@ -502,13 +553,25 @@ def not_eligible(rt, run, whole: str) -> tuple[str, str] | None:
     return check(run.text, whole) if check is not None else None
 
 
+SUMS = "数算错了：{}。用到它的地方一起改，别的数也用 calc 再算一遍；用户给了预算、上限的，照算对的数重看超没超，超了就换便宜的"
+
+
+def add_sum_note(answer: str) -> str:
+    """退回过还是算错的：把对的数写在最后，不让错的合计就这么交出去。"""
+    sums = arithmetic.certain(answer)
+    return f"{answer.rstrip()}\n\n更正：{'；'.join(sums)}。" if sums else answer
+
+
+TALKED = 3  # 交差核对时，最近几轮对话里说过的也算有依据
+
+
 def review_problems(rt, c, answer: str) -> list[tuple[str, str]]:
     """交差前核对一次：写明白的算式、合计由程序重算；漏了哪样、前后矛盾、没查就写死的问一次模型（engine/final_check）。"""
     run, st = c.run, c.task
     whole = f"{answer}\n\n{cards_text(run.cards)}".strip()
     out = []
     if sums := arithmetic.wrong(whole):
-        out.append((f"数算错了：{'；'.join(sums)}。用到它的地方一起改，别的数也用 calc 再算一遍", "有的数没算准，用之前再算一遍"))
+        out.append((SUMS.format("；".join(sums)), "有的数没算准，用之前再算一遍"))
     if same := item_links.shared("；".join([run.text, *st.steers]), whole):
         out.append((f"{'；'.join(same)}。至少有一条的链接不是它的：从查到的里换成它自己的，没有就写「没查到链接」，"
                     "或者换一样有链接的", "有两条用了同一个链接，点开前看一眼对不对"))
@@ -519,7 +582,9 @@ def review_problems(rt, c, answer: str) -> list[tuple[str, str]]:
         opened = any(planner.DATA_OPEN in x or x.startswith(LOOKED_IN_APP) for x in st.done)
         idle = nothing_looked_up(run, st.done) and not opened  # 上一件事留在画面上的网页不算这次查过
         looked = bool(run.sources.items or opened or ((c.seen or st.viewed) and not idle))
-        on_screen = "\n".join(dict.fromkeys([*(t for _, t in c.seen), *st.viewed])) if idle else ""
+        # 接着上一句改的：他刚说过的不用再查
+        talked = [x for pair in list(getattr(rt, "_history", ()))[-TALKED:] for x in pair if x]
+        on_screen = "\n".join(dict.fromkeys([*(t for _, t in c.seen), *st.viewed, *talked])) if idle else ""
         read = tuple(f"{s.title}\n{s.text}" for s in run.sources.items)
         if found := check("；".join([run.text, *st.steers]), whole, looked, idle, on_screen, read):
             out.append((found.told(), ""))
@@ -561,14 +626,14 @@ def before_finish(rt, c, marked: str, answer: str) -> str | None:
         return (f"回答里说只有这些、没有别的了，可最近一次读的结果写着「{short}」。先往没看到边界的那头再读；"
                 "还读不到就照实说读到了哪几条、哪一段没看到，不要说没有")
     words = (run.text, *(x.get("you", "") for x in getattr(run, "talk", ())))
-    asked_proof = getattr(run, "hunch", "") or wants_proof(run.text) or unread_sources(answer, words)
-    unlooked = nothing_looked_up(run, done) if wants_proof(run.text) else nothing_read(run, seen, viewed, done)
+    asked_proof = getattr(run, "hunch", "") or planner.look_first(run.text, done) or unread_sources(answer, words)
+    unlooked = nothing_looked_up(run, done) if planner.look_first(run.text, done) else nothing_read(run, seen, viewed, done)
     if asked_proof and unlooked and st.first("looked_up"):
         return ("这件事说好了要去查、要有凭据的，可你什么都没查。先用 web_search 查（要紧的再 web_fetch 读原文），"
                 "照查到的写、标上出处；这次没读到的研究、机构、年份、法条一个都不要写，查不到就照实说没查到")
     if getattr(run, "urgent", "") and (first := urgent.missing(answer)) and st.first("urgent"):
         return first
-    if back := st.ignored_pick(len(run.steps)):  # 用户选了推荐的做法，一步没做就交差
+    if back := st.ignored_pick(st.worked(run)):  # 用户选了推荐的做法，一步没做就交差
         return back
     if note := not_seen_posted(run, st, answer, [t for _, t in seen]):
         return note
@@ -591,7 +656,8 @@ def before_finish(rt, c, marked: str, answer: str) -> str | None:
                 "不能当成这次的：自己动手做一遍，看到这次做出来的结果再交差；做不了、或者用户说不用做了 / 他自己来，"
                 "就用 fail 照实说")
     if (getattr(run, "feed", None) or any(planner.DATA_OPEN in x for x in done)) and repeated_answer(
-            answer, [said for _you, said in rt._history]) and st.first("repeated"):  # 这次读了新内容，回答却和以前的一样
+            answer, [said for _you, said in rt._history]) and not grounded(answer, evidence) \
+            and st.first("repeated"):  # 这次读了新内容，回答却和以前的一样
         return ("这个回答和以前某次的回答几乎一字不差，可这次读到的内容是新的。"
                 "照这次读到的内容重新写（名字、说了什么都从这次读到的里面来），不要沿用以前的回答")
     left = left_on_screen(answer, [t for _, t in seen])
@@ -606,16 +672,25 @@ def before_finish(rt, c, marked: str, answer: str) -> str | None:
                 "（抓到的清单用 list + links），只有几句话就直接写进回答")
     # 内容要重做的几样一次说全；程序自己查得准的（超预算、重样、缺出处）没改好再退一次，模型挑的只退一次。
     # 数字、出处对不上的在交的时候定点修补（engine/touch_up）
-    redo = sure = [*content_problems(run, marked, done), *mixed_rows(run, c, answer), *beaten_claims(run, c, answer)]
+    sent = getattr(run, "sent_back", "")
+    stands_by = bool(sent) and str(c.args.get("result", "")) == sent  # 核对过、一字没改又交来
+    redo = sure = [*content_problems(run, marked, done, st.first), *mixed_rows(run, c, answer), *beaten_claims(run, c, answer)]
     if st.first("review"):
         redo = [*sure, *review_problems(rt, c, answer)]
     elif "ineligible" in st.once and st.first("ineligible_again"):  # 条件不够的常常只改了表、没改结论：改完再核一次
         whole = f"{answer}\n\n{cards_text(run.cards)}".strip()
         if still := not_eligible(rt, run, whole):
             redo = sure = [*sure, still]
-    if redo and (st.first("content") or (sure and st.first("content_again"))):
+    if redo and (st.first("content") or (sure and not stands_by and st.first("content_again"))):
         st.unsettled = tuple(told for _, told in redo if told)
         return "；".join(ask for ask, _ in redo)
+    # 每一稿都重算：为别的事退回、改出来的新稿一样会算错
+    sums = arithmetic.wrong(f"{answer}\n\n{cards_text(run.cards)}".strip())
+    if sums and not stands_by and (st.first("sums") or st.first("sums_again")):
+        st.unsettled = ("有的数没算准，用之前再算一遍",)
+        return SUMS.format("；".join(sums))
+    if back := conflicts.sent_back(rt, run, st, answer):
+        return back
     unseen = [] if run.sources.items else unread_numbers(rt, c, answer)
     if unseen and st.first("checked"):  # 交出之前核对一次：数字要是真读到的
         st.unsettled = (f"{'、'.join(unseen)} 没核对到",)

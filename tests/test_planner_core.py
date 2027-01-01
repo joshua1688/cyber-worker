@@ -111,6 +111,8 @@ def test_which_one_of_two_same_names_must_come_from_this_request():
     assert check({"tool": "click", "args": {"target": "e1"}}, replace(s, steers=("同事那个",))).tool == "click"
     assert check({"tool": "click", "args": {"target": "e2"}}, replace(s, task="给大学同学张伟发：周末聚聚")).tool == "click"
     assert check({"tool": "click", "args": {"target": "e3"}}, s).tool == "click"
+    toggles = (("e1", "牛奶（已选）"), ("e2", "牛奶（没选）"))  # 勾没勾是状态，不是哪一个
+    assert check({"tool": "click", "args": {"target": "e2"}}, replace(s, screen=toggles)).tool == "click"
 
 
 def test_batch_steps_go_through_the_same_rules():

@@ -6,12 +6,15 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from cyber_worker.automation.agent.base import (
     Rect,
 )
 from cyber_worker.automation.agent.paging import PageCount, wanted_pages
+from cyber_worker.automation.agent.screen_cards import ScreenCards
+from cyber_worker.automation.agent.screen_table import ScreenTable
 from cyber_worker.engine import cite, planner
 from cyber_worker.engine.links import find_links
 from cyber_worker.engine.planner.compact import ResultStore
@@ -151,8 +154,12 @@ class Run:
     result: str = ""
     note: str = ""  # 做完告诉你的话
     options: list[dict] = field(default_factory=list)  # 正在问你的问题的选项（{title, detail}，最可能的在前）
+    fields: list[dict] = field(default_factory=list)  # 这次提问里要填的（engine/form.clean_fields）：开关、填字、挑几项
+    offer: Any = None  # 工具刚给出来、等着问用户的（agent/offer.Offer）
+    agreed: dict[str, dict] = field(default_factory=dict)  # 点过头、还没交上去的（停在登录）：哪一份 → 填了什么
     questions: list[dict] = field(default_factory=list)  # 一次问几道题时的那几道（choice.clean_questions），页面画成表单
     qr: dict | None = None  # 正在等你扫的登录二维码（{pic, state show / scanned, n}，换了新码 n 加一），页面画在问题下面
+    returning: bool = False  # 你点了交还，窗口正在挪回去
     taken: bool = False  # 你接管了（take over）：窗口在你的屏幕上，你在操作；助手停着、不看画面，交还后接着做
     choices: list[dict] = field(default_factory=list)  # 问过的选择题：{question, options, picked（第几项，None = 没对上）}
     picks: list[tuple[str, str, str]] = field(default_factory=list)  # 选好的（情况, 选的那项, 原话）：这件事做完再学偏好
@@ -162,6 +169,7 @@ class Run:
     facts_refused: list = field(default_factory=list)  # 原文里对不上、没收的那几条和原因（只写进运行记录）
     cites: list[dict] = field(default_factory=list)  # 回答用到的出处（页面「N 个来源」）：{n, title, url, site, claims, quotes}
     intent: str = ""  # 聊天时读懂的要做什么（切过来干活时带着），当线索用
+    careful: bool = False  # 答错了会伤身体、出危险、吃官司、亏钱：查过资料才能答
     source: str = ""  # 你这句从哪个聊天软件发来的（Telegram、飞书……），在这里打的是空
     hunch: str = ""  # 拿不准的事先凭印象回的那句（「好像是…我查一下」），接着真去查；页面放在你那句和卡片之间
     sent_back: str = ""  # 刚退回的那份回答，模型写的原样：finish 只写 edits 时改在它上面
@@ -186,6 +194,8 @@ class Run:
     auto_show: dict | None = None  # 找到很多处、模型还没用 show 给用户看：做完时程序自动放这张（按出场分段的拼图）
     workflow_id: str = ""  # 用到的工作流，页面上能点开
     workflow: str = ""  # 点名要跑的工作流（起始窗口的例子）：不经过模型，直接在虚拟屏里回放
+    inputs: dict[str, str] = field(default_factory=dict)  # 点名的工作流的变量填什么
+    lead: list[str] = field(default_factory=list)  # 点名的工作流没登录、走完要看结果，交给模型：做到哪、接着干什么
     one_off: bool = False  # 发帖、评论、朋友圈：内容、配图、可见范围每次都不同，不存工作流也不复用工作流
     ordered: dict | None = None  # 你在聊天里直接让发的那条（平台、标题、正文）：交差前核对真发出去了没有
     chat: Any = None  # 连着聊天的计时和记录（tools/chat_along.ChatSession）
@@ -205,6 +215,11 @@ class Run:
     wrong_files: int = 0  # 交之前核对出附件不对几次
     kept: bool = False  # 做完以后虚拟显示器留着（设置里「任务结束后保留虚拟显示器」）：直播窗也留着
     clipboard: str | None = None  # 这件事往剪贴板里放过字：用户原来剪贴板里的，做完放回去
+    tables: list[Path] = field(default_factory=list)  # 这件事里读过的表格文件：存新表时对照，看丢没丢行
+    screen_cards: ScreenCards = field(default_factory=ScreenCards)  # 滚着看过的一列卡片
+    saved_files: dict[Path, tuple[int, int]] = field(default_factory=dict)  # 这件事里自己存的文件 → 存完时的（修改时间，大小）
+    told_refs: frozenset[str] = frozenset()  # 最近一次给模型看的那屏有哪些编号
+    screen_table: ScreenTable = field(default_factory=ScreenTable)  # 画面上的表格，翻过的页接在一起
     found: list[str] = field(default_factory=list)  # 最近一次 find 找到的每一段原文：finish 带 attach 时原样附在回答后面
     live: bool = False  # 虚拟屏开了：页面这时才出现直播窗，只是聊天、问问题不开
     recorded: float | None = None  # 录像开始的时刻（time.monotonic）：过程记录里每一步算成录像里第几秒
@@ -288,6 +303,7 @@ class Run:
             "xp": self.xp, "cites": self.cites, "hunch": self.urgent or self.hunch, "sticker": self.sticker,
             "taken": self.taken, "qr": dict(self.qr) if self.qr else None,
             "options": [dict(o) for o in self.options], "questions": [dict(q) for q in self.questions],
+            "fields": [dict(f) for f in self.fields],
             "choices": [dict(c) for c in self.choices],
             "objective": for_user(self.objective) or (fallback_objective(self.shown or self.text) if self.task else ""),
             "objective_n": self.objective_n, "progress": self.card_progress(),

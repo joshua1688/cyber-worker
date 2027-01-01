@@ -21,8 +21,7 @@ def test_message_leaves_out_what_is_not_known_and_cuts_long_lines():
 def test_a_picture_on_its_way_leaves_a_placeholder_where_it_will_go():
     from urllib.parse import parse_qs, urlsplit
     fields = {"goal": "查票", "note": "补充一句"}
-    body = parse_qs(urlsplit(link("a/b", "t", fields, "", True, True)).query)["body"][0]
-    assert body.endswith(f"{PICTURE}\n\n{WAITING}")
-    form = parse_qs(urlsplit(link("a/b", "t", fields, "problem.yml", True, True)).query)
-    assert form["note"] == [f"补充一句\n\n{WAITING}"]
-    assert "WAITING" not in body and WAITING not in parse_qs(urlsplit(link("a/b", "t", fields, "", True)).query)["body"][0]
+    def filled(picture, waiting):
+        return parse_qs(urlsplit(link("a/b", "t", fields, "problem.md", picture, waiting)).query)["body"][0]
+    assert filled(True, True).startswith("### 想做什么") and filled(True, True).endswith(f"{PICTURE}\n\n{WAITING}")
+    assert filled(True, False).endswith(f"{PICTURE}\n") and PICTURE not in filled(False, False)

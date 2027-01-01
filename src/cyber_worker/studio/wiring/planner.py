@@ -53,22 +53,24 @@ from cyber_worker.engine.ports.llm import (
     asking_for,
     record_on,
 )
+from cyber_worker.engine.right_now import first_step
 from cyber_worker.engine.schedule import describe as describe_rule
 from cyber_worker.engine.sites import merge_by_site
 from cyber_worker.engine.taste import Taste, from_persona
 from cyber_worker.engine.voice import acts as voice_acts
-from cyber_worker.engine.voice import foreign_words
+from cyber_worker.engine.voice import emoji, foreign_words
 from cyber_worker.engine.voice.figures import stands_alone
-from cyber_worker.engine.voice.health_figures import is_advice, mend, rewriter
+from cyber_worker.engine.voice.health_figures import is_advice, label_dose, mend, rewriter
 from cyber_worker.engine.voice.humanize import Voice, humanize
 from cyber_worker.engine.voice.paragraphs import spread
 from cyber_worker.engine.voice.repeat import freshen
 from cyber_worker.engine.voice.rewrite import polish_answer
-from cyber_worker.engine.work_gate import plainly_work
+from cyber_worker.engine.work_gate import CAREFUL, COUNT, sort_out
 from cyber_worker.infra.llm import providers
 from cyber_worker.infra.llm.gate import gate_for, yielding
 from cyber_worker.studio.task_log import FRAMES, drop_day
 from cyber_worker.studio.wiring import video_index
+from cyber_worker.studio.wiring.held_memory import HeldMemory
 from cyber_worker.studio.wiring.lessons import lesson_hooks
 from cyber_worker.studio.wiring.memes import MemeKit
 from cyber_worker.studio.wiring.next_prompt import NextPromptWiring
@@ -76,6 +78,7 @@ from cyber_worker.studio.wiring.prefix_watch import PrefixWatch
 from cyber_worker.studio.wiring.stickers import (
     StickerKit,
 )
+from cyber_worker.studio.wiring.video_talk import about_videos
 
 log = logging.getLogger(__name__)
 CHAT_TIMING_KEEP = 200  # 闲聊计时留最近多少行
@@ -137,9 +140,6 @@ def open_programs() -> tuple[str, ...]:
 VIDEO_LINES = 120  # 认得的视频：分析过的都给（只给 20 个时，排在后面的被当成「没有这个视频」）
 
 
-_COMMON = {"那个", "这个", "一个", "什么", "多少", "怎么", "为什么", "一共", "视频", "里面", "的是", "是什", "么时", "时候"}
-
-
 def pace(skills: SkillStore, text: str, programs: tuple[str, ...], classes: dict[str, str],
          own: tuple[str, ...]) -> tuple[bool, bool]:
     """（错了能重来、回合制）：只看这件事自己认出来、用过的技能。前面几件事带过来的只给工具，
@@ -155,23 +155,6 @@ CHAT = "social-chat"  # 社交通讯这一类（微信、QQ、飞书、Telegram�
 def chatty(skills: SkillStore, program: str) -> bool:
     """这个程序属于社交通讯这一类吗（它自己的技能往上数，或者按名字认出的大类）。认不出是哪类：不是。"""
     return any(e.key == CHAT for e in skills.layers("", (program,)).entries)
-
-
-def about_videos(app, task: str) -> bool:
-    """这句话多半在问分析过的视频（说了「视频」，或者有两个以上的词出现在某个视频的名字、总结里）：先把视频帮手带上，
-    省掉模型「先加载技能」那一问。只是提示，模型自己判断的那条路照旧。"""
-    if "视频" in task:
-        return True
-    grams = {task[i:i + 2] for i in range(len(task) - 1)
-             if all("\u4e00" <= c <= "\u9fff" for c in task[i:i + 2])} - _COMMON
-    if len(grams) < 2:
-        return False
-    root = app.config.paths.user_data / "videos"
-    for brief in library.briefs(root):
-        text = brief.parent.name + library.about(brief.parent, 300)
-        if sum(g in text for g in grams) >= 2:
-            return True
-    return False
 
 
 def _list_lines(api_state) -> tuple[str, ...]:
@@ -282,12 +265,12 @@ def planner(app, api_state: dict | None = None):
     convos: dict[str, Conversation] = {}  # 每件事的消息历史：只往后追加，本地模型服务的缓存才用得上
     last: dict[str, Situation] = {}  # 最近一问的情况：做完一件事照它预热不变的那段
 
-    def _warm(s: Situation, now: bool = False) -> None:
+    def _warm(s: Situation, now: bool = False) -> threading.Thread | None:
         """本地服务器：后台把每件事开头都一样的那段（工具 + 不变的系统提示）读进缓存，下一件事第一步接着用。
         云端按量收钱，不预热。now：这件事正在收尾，还算在干活也照做。"""
         if (app.llm is None or not getattr(app.llm, "model", "") or not hasattr(app.llm, "warm")
                 or providers.get(app.config.llm.provider).kind != "local"):
-            return
+            return None
 
         def wanted() -> bool:  # 等的时候又做过别的事：手上这份开头旧了（记忆、口味变过），拿它预热会顶掉新的
             return (last.get("s") or s) is s and (now or not api_state.get("working", lambda: False)())
@@ -300,7 +283,19 @@ def planner(app, api_state: dict | None = None):
             except (LLMUnavailable, LLMError, LLMTooLong) as e:
                 log.warning("%s", e)  # 连不上只说一句，不打整串调用栈
 
-        threading.Thread(target=run, name="llm-warm", daemon=True).start()
+        gate_for(getattr(app.llm, "base_url", "")).refresh = lambda: rewarm(now=True)
+        reading = threading.Thread(target=run, name="llm-warm", daemon=True)
+        reading.start()
+        return reading
+
+    held = HeldMemory()
+
+    def remembered() -> dict[str, tuple[str, ...]]:
+        """关于用户的几条：固定提示里的那份，和刚记下、跟着消息走的。"""
+        if not app.config.assistant.remember:
+            return {"memory": (), "memory_new": ()}
+        old, new = held.split(book.lines(), [i["content"] for i in book.items()])
+        return {"memory": old, "memory_new": new}
 
     def steady(s: Situation) -> Situation:
         """每件事开头都一样的那几层换成现在的：刚做完的事会记下新东西，照旧的预热，下一件事开头对不上又要重读。"""
@@ -308,16 +303,16 @@ def planner(app, api_state: dict | None = None):
         return replace(s, actions=_action_list(api_state), videos=_video_lines(app), taste=taste_of(app),
                        model=model_name(app.llm), persona=getattr(live, "_persona", "") or s.persona,
                        grit=getattr(live, "grit", None) or s.grit,
-                       memory=book.lines() if app.config.assistant.remember else ())
+                       **remembered())
 
-    def rewarm(now: bool = False) -> None:
+    def rewarm(now: bool = False) -> threading.Thread | None:
         """预热下一件事的开头；刚启动还没做过事，也照现在的人格、记忆拼好。"""
         if app.llm is None:  # 还没接模型：没什么可预热的
-            return
+            return None
         s = current()
         if "s" in last:
             last["s"] = s
-        _warm(s, now)
+        return _warm(s, now)
 
     def current() -> Situation:
         return steady(last.get("s") or Situation(task="", catalog=catalog))
@@ -346,8 +341,8 @@ def planner(app, api_state: dict | None = None):
     reached: dict[str, bool] = {}  # 这件事里模型答过：之后再连不上多半是服务在重启，等它恢复
 
     def step(task, building, variables, done, screen, operations=(), history=(), steers=(), persona="", note="", viewed=(),
-             groups=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(), secrets=(), goal="", parts=(),
-             parts_quiet=0, tried=(), zooms=None, source="", unattended=False, draft=""):
+             groups=None, same_name=None, listed=None, fresh=frozenset(), thoughts=(), new_words=(), jobs=(), notices=(),
+             secrets=(), goal="", parts=(), parts_quiet=0, tried=(), zooms=None, source="", unattended=False, draft=""):
         llm = app.llm  # 设置里换了模型，下一步就用新的
         task, steers = complete_links(task), tuple(complete_links(s) for s in steers)  # 丢了 https:// 的链接补上再给模型
         if llm is None or not llm.model:
@@ -404,13 +399,14 @@ def planner(app, api_state: dict | None = None):
                 done=done, viewed=viewed, screen=screen, screen_note=note, history=history, steers=steers,
                 persona=persona, taste=taste_of(app), model=model_name(llm), source=source,
                 grit=getattr(api_state.get("live"), "grit", None) or effort.DEFAULT,
-                memory=book.lines() if app.config.assistant.remember else (),
+                **remembered(),
                 habit=habits.held_all(choice.situation_of(task), (i["content"] for i in book.items()))
                 if app.config.assistant.remember else "",
                 skills=(*layers.texts(), *learned, *taught_block),
                 allowed_tools=layers.tools, tolerant=tolerant, turn_based=turn_based,
                 catalog=catalog, loaded=tuple(e.key for e in layers.entries),
-                groups=groups or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
+                groups=groups or {}, same_name=same_name or {},
+                listed=listed or {}, fresh=fresh, thoughts=tuple(thoughts), new_words=tuple(new_words),
                 jobs=tuple(jobs), notices=tuple(notices), secrets=tuple(secrets), goal=goal, parts=tuple(parts),
                 parts_quiet=parts_quiet, tried=tuple(tried), zooms=zooms, unattended=unattended, draft=draft,
                 schedules=_schedule_lines(api_state),
@@ -434,6 +430,7 @@ def planner(app, api_state: dict | None = None):
         while len(convos) > CARRY_TASKS + 1:
             convos.pop(next(iter(convos)))
         last["s"] = situation
+        held.asked()
         try:
             if task not in slow:
                 slow.clear()
@@ -476,6 +473,7 @@ def planner(app, api_state: dict | None = None):
                     layers, situation = build()
                 else:
                     decided = None
+            step.sent_back = why
             if why:  # 被硬规矩拦过：存成一道题，以后改说明书先跑它
                 category = next((e.key for e in layers.entries if e.group), "")
                 record_miss(app.config.paths.user_data / "eval" / "auto_cases.jsonl", situation, why, category, refused)
@@ -493,7 +491,8 @@ def planner(app, api_state: dict | None = None):
             said = " ".join([task, *steers])
             settled = time.monotonic()
             if decided.tool in ("finish", "show") and is_advice(said, any(DATA_OPEN in x for x in done)):
-                decided = replace(decided, args=best_effort(lambda a: mend(a, said, rewriter(app.llm)), decided.args))
+                own = f"{said} {label_dose(str(decided.args), done)}"  # 照用户自己那份说明书算的剂量不算自己给的
+                decided = replace(decided, args=best_effort(lambda a: mend(a, own, rewriter(app.llm)), decided.args))
             # 干活路上交差的回答也去 AI 味（只在查出毛病时多问一次；有排版的排版不动）
             def refined(ans: str) -> str:
                 # 每一项都是锦上添花：模型太慢、出错就跳过那一项，写好的回答照样交
@@ -504,8 +503,8 @@ def planner(app, api_state: dict | None = None):
                     polished = best_effort(lambda t: check_memes(app.llm, task, t), polished)
                 polished = spread(polished)
                 before = [a for _, a in history]
-                # 最近说过的俏皮话不再说
-                return best_effort(lambda t: freshen(app.llm, t, before, said=task), polished)
+                # 最近说过的俏皮话不再说，用过的表情不再用
+                return emoji.vary(best_effort(lambda t: freshen(app.llm, t, before, said=task), polished), before, said)
             if decided.tool == "finish":  # 核对过了才润色：被退回重写的不白问，也不把这件事的缓存挤走
                 decided = replace(decided, refine=refined)
             elif decided.tool == "show" and isinstance(ans := decided.args.get("answer"), str) and ans.strip():
@@ -561,8 +560,9 @@ def planner(app, api_state: dict | None = None):
             videos = app.config.paths.user_data / "videos"
             asked: list[dict] = []
             began = time.monotonic()
-            if not wanted_length(text) and plainly_work(app.llm, text):
-                return Hunch("", "")
+            kind = "" if wanted_length(text) else sort_out(app.llm, text)
+            if kind and kind != COUNT:
+                return Hunch(first_step(app.llm, text) if kind == CAREFUL else "", "", careful=kind == CAREFUL)
             with record_on(asked):
                 answer = quick_chat(app.llm, text, recent_history(history, alone=stands_alone(text)), persona,
                                     book.lines() if app.config.assistant.remember else (),
@@ -573,7 +573,8 @@ def planner(app, api_state: dict | None = None):
                                     stickers=find, on_hand=_on_hand(api_state), acts=acts,
                                     abilities=_abilities(api_state or {}), likes=taste_of(app),
                                     memes=memes.book, on_unknown=memes.unknown, tones=tones,
-                                    solo=find is not None and stickers.solo(text), quirks=_quirks(app))
+                                    solo=find is not None and stickers.solo(text), quirks=_quirks(app),
+                                    work_out=kind == COUNT)
             _chat_timing(app, began, asked)
             played = acts[-1:] == [voice_acts.PLAY]
             del acts[:-ACTS_KEPT]
@@ -584,7 +585,7 @@ def planner(app, api_state: dict | None = None):
             sticker = stickers.send(answer.sticker) if isinstance(answer, Said) and answer.sticker else None
             if not sticker and find is None and answer and stickers.ask_first():  # 页面在这句后面问要不要下模型
                 sticker = {"ask": "stickers"}
-            as_is = not answer or is_piece(text, str(answer))  # 写好的一篇照原样
+            as_is = not answer or getattr(answer, "as_is", False) or is_piece(text, str(answer))  # 写好的成稿照原样
             exact = played or tones == [SERIOUS]  # 接梗的台词、正经事不打错字
             words = answer if as_is else humanize(answer, _voice(app), typos=not exact)
             return Said(str(words or ""), sticker) if sticker else words

@@ -4,20 +4,24 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+from cyber_worker.automation import user_places
+
 ATTACH_MAX = 10  # 一次最多附几个文件
 VIDEO_SUFFIXES = (".mp4", ".mov", ".m4v")
 SECRET_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".toml", ".env", ".pem", ".key", ".p12", ".keychain", ".kdbx")
 
 
 def refused(path: str, home: Path | None = None) -> str:
-    """这个路径能不能发出去：能回空，不能回一句原因。只发主目录里看得见的普通文件，不发隐藏文件夹里的和配置、数据库、密钥这类。"""
+    """这个路径能不能发出去：能回空，不能回一句原因。只发主文件夹和另外的盘里看得见的普通文件，不发隐藏文件夹里的和配置、数据库、密钥这类。"""
     home = (home or Path.home()).resolve()
     p = Path(path).expanduser()  # 相对路径（工具结果里的 user_data/…）按工作室的目录算
     try:
         p = p.resolve()
-        inside = p.relative_to(home)
+        inside = user_places.within(p, home)
     except (OSError, ValueError):
-        return f"「{p.name}」不在你的主文件夹里，不发"
+        inside = None
+    if inside is None:
+        return f"「{p.name}」是系统放东西的地方，或者那个盘没接上，不发"
     if any(part.startswith(".") for part in inside.parts):
         return f"「{p.name}」在隐藏文件夹里或是隐藏文件，不发"
     if p.suffix.lower() in SECRET_SUFFIXES:
@@ -45,7 +49,9 @@ def problems(paths: list[str]) -> str:
 def attach(rt, run, paths: list[str]) -> None:
     """把文件放上卡片（先过 problems）。"""
     for p in list(dict.fromkeys(paths))[:ATTACH_MAX]:
-        key = f"l-{uuid.uuid4().hex[:8]}"  # 和抓取清单同一套编号：卡片上的打开、在文件夹中显示照样能用
         real = Path(p).expanduser().resolve()
+        rows = (getattr(run, "files", None) or {}).get("items") or []
+        # 和抓取清单同一套编号：卡片上的打开、在文件夹中显示照样能用；同一个文件又存了一版，还是那一行
+        key = next((r["id"] for r in rows if r.get("path") == str(real)), f"l-{uuid.uuid4().hex[:8]}")
         rt._list_files[key] = str(real)
         rt._files_row(run, file_row(key, real))

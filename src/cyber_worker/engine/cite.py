@@ -26,6 +26,8 @@ class Source:
     text: str = ""  # 读到的内容（搜索结果是标题 + 摘要，读过的网页是正文）
     published: date | None = None  # 哪天发的，认不出是 None
     volatile: bool = False  # 查会变的事（价格、现任、版本）时搜到的：旧来源里的说法不能当现在的
+    opened: bool = False  # 读过那一页的正文，不只是搜索摘要
+    shown: str = ""  # 这一页交给模型看过的段落：再读一次时不重复给
     gone: bool = False  # 打开过，那一页打不开（不存在了）：只剩搜索摘要，不能当依据
 
     @property
@@ -37,6 +39,7 @@ class Source:
 class Sources:
     """这件事里查到的来源，按先后编号；同一个网址只编一个号（读了全文就换成全文）。"""
     items: list[Source] = field(default_factory=list)
+    days: str = ""  # 照放假通知算好、已经给过模型的那份日子表
 
     def add(self, title: str, url: str, text: str, published: date | None = None,
             volatile: bool = False) -> int:
@@ -72,9 +75,11 @@ def strip(answer: str) -> str:
 _ONLY_MARKS = re.compile(r"(?m)([：:]|(?<=[^\n])\|)[ \t]*((?:[\[【［]\d{1,2}[\]】］][ \t、,，]*)+)(?=\||[ \t]*$)")
 
 
-# 拿编号当名字用的：「按 [8] 的公式」「来自 [8]（科普文）」「，[4] 里也写了」
-_AS_NOUN = re.compile(r"((?:按照?|参照|参见|根据|依据|来自|出自|(?<![数证论收票])据|(?<![意常可少罕看])见)[ \t]*"
-                      r"|[，,：:（(、和][ \t]*(?=(?:\[\d{1,2}\])+[ \t]*(?:的|里|中|上|也|都|写|说|（)))"
+# 拿编号当名字用的：「按 [8] 的公式」「来自 [8]（科普文）」「，[4] 里也写了」；「用手接着按[8]。」只是编号
+_AS_NOUN = re.compile(r"((?:按照|(?<![着续力住直再别先轻重长点])按(?=[ \t]*(?:\[\d{1,2}\])+[ \t]*[^\s。！？；])"
+                      r"|参照|参见|(?<![何律有无没么学实])(?:根据|依据)|来自|出自"
+                      r"|(?<![数证论收票根依])据|(?<![意常可少罕看])见)[ \t]*"
+                      r"|[，,：:（(、和][ \t]*(?=(?:\[\d{1,2}\])+[ \t]*(?:的|里|中|上|也|都|只|还|没|写|说|（)))"
                       r"((?:\[\d{1,2}\])+)")
 NOUN_SHOWN = 20  # 写进句子里的来源名最多几个字
 
@@ -218,6 +223,27 @@ def rounded_from(figure: str, known: Iterable[float]) -> bool:
     return bool(step) and any(k and abs(k - float(figure.replace(",", ""))) <= step / 2 for k in known)
 
 
+_LENGTHS = {"mm": 1.0, "毫米": 1.0, "cm": 10.0, "厘米": 10.0, "公分": 10.0, "m": 1000.0, "米": 1000.0}
+_WEIGHTS = {"g": 1.0, "克": 1.0, "斤": 500.0, "kg": 1000.0, "公斤": 1000.0, "千克": 1000.0}
+
+
+def _other_unit(figure: str, text: str, seen: str) -> bool:
+    """回答写 79.2cm、来源写 792mm：是同一个数。来源没写单位的（参数表里的 792×600）只按毫米认。"""
+    for units in (_LENGTHS, _WEIGHTS):
+        names = "|".join(sorted(units, key=len, reverse=True))
+        own = re.search(rf"(?<![\d.]){re.escape(figure)}\s*({names})(?![a-z])", text, re.I)
+        if own is None:
+            continue
+        size = float(figure.replace(",", "")) * units[own[1].lower()]
+        sized = re.finditer(rf"(\d+(?:\.\d+)?)\s*({names})(?![a-z])", seen, re.I)
+        there = {round(float(m[1]) * units[m[2].lower()], 3) for m in sized}
+        if units is _LENGTHS:
+            there |= {float(x) for x in re.findall(r"(?<![\d.])\d{3,4}(?=\s*[×xX*])|(?<=[×xX*])\s*\d{3,4}(?![\d.])", seen)}
+        if round(size, 3) in there:
+            return True
+    return False
+
+
 def missing_figures(text: str, nums: tuple[int, ...], sources: Sources, said: str = "") -> list[str]:
     """这一句里的数，标的来源里找不到的。整个数对得上才算（7:00 不算 17:00 里的）；用户自己说的数不算。"""
     own = {x.replace(",", "") for x in _NUM.findall(said)}  # 1307 和 1,307 是同一个数
@@ -228,6 +254,7 @@ def missing_figures(text: str, nums: tuple[int, ...], sources: Sources, said: st
         there = {*(v for _, v in _amounts(seen)), *(float(x) for x in re.findall(r"\d+(?:\.\d+)?", seen))}
         said_as = dict(_amounts(text))
         missing = [x for x in missing if said_as.get(x, _value(x)) not in there]
+    missing = [x for x in missing if not _other_unit(x, text, seen)]
     worked = [v for x in own if (v := _value(x)) is not None]
     return [x for x in missing if not same_clock(x, text, seen) and not rounded_from(x, worked)]
 
@@ -270,6 +297,20 @@ def _stories(text: str) -> list[str]:
     """来源里成句的正文：够长、有逗号断开、以句号收尾的；问句、榜单、目录里一行行的标题不算。"""
     return [m.group(0) for line in text.splitlines()
             for m in re.finditer(r"[^。！？!?]+[。！!]", line) if len(m.group(0)) >= _STORY and _CLAUSE.search(m.group(0))]
+
+
+_LIST_LINES = 6  # 至少这么多行、一句成段的正文都没有，才算只有标题的榜单
+TITLES_ONLY = ("这一页只有标题，没有经过，而用户要讲清楚是怎么回事：先别交差，也别照标题猜。按用户要的条数挑，再多挑两条备着"
+               "（几个标题说的是同一件事只算一条），关键词写进同一次 web_search 的 queries 一起搜；"
+               "搜不到经过的那条，换成备着的、讲得清的")
+
+
+def titles_note(task: str, page: str) -> str:
+    """用户要讲清楚经过，读到的这一页却只是一张标题榜：当场提醒去搜，不等写完了再退回。"""
+    lines = [x for x in page.splitlines() if x.strip()]
+    if len(lines) < _LIST_LINES or _stories(page) or not EXPLAIN.search(_FILL_IN.sub("", task)):
+        return ""
+    return TITLES_ONLY
 
 
 def headlines_only(task: str, answer: str, sources: Sources) -> list[str]:

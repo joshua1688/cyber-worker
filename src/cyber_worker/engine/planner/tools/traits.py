@@ -43,9 +43,10 @@ TRAITS: dict[str, Traits] = {
     "click_look": Traits(batch=True, acts=True, rereads=True, replayable=False),
     "drag_look": Traits(acts=True, rereads=True, replayable=False),
     "sweep_look": Traits(acts=True, rereads=True, replayable=False),
+    "hover_look": Traits(replayable=False),  # 只是停着看，数是当场的
     "steps": Traits(acts=True, rereads=True),
     # 屏幕上读、找、跑小工具（能记进工作流）
-    "read": _STEP, "find": _STEP, "read_all": _STEP, "extract": _STEP, "wait_for": _STEP,
+    "read": _STEP, "find": _STEP, "read_all": _STEP, "extract": _STEP, "wait_for": Traits(step=True, batch=True),
     "list_tabs": _STEP, "close_tab": _STEP, "get_dropdown_options": _STEP,
     "grid": _STEP, "route": _STEP, "walk": _STEP, "play_game": _STEP, "open": _STEP,
     "play_cards": Traits(step=True, replayable=False),
@@ -69,6 +70,8 @@ TRAITS: dict[str, Traits] = {
     "video_download": _SAFE, "video_brief": _SAFE, "video_edit": _OFF, "video_find": _SAFE,
     "subtitle_stack": _OFF,
     "list_files": _SAFE, "read_file": _SAFE,
+    "save_file": Traits(screen=False, replayable=False), "convert_files": Traits(screen=False, replayable=False),
+    "move_files": Traits(screen=False, replayable=False),
     "find_app": _SAFE, "install_app": Traits(screen=False, replayable=False),
     "to_tablet": Traits(screen=False, replayable=False),  # 放哪个文件是这次的内容
     "ask_user": _JOB, "wait_agent": _JOB, "job_kill": _JOB,

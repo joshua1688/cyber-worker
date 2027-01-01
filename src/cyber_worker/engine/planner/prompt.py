@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import datetime
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from cyber_worker.engine import bands, taste, today
+from cyber_worker.engine import bands, taste, today, world_clock
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine.chat import history_lines, model_block, now_line, style_block
 from cyber_worker.engine.links import complete_links
@@ -85,7 +85,8 @@ def as_data(text: str) -> str:
 def screen_lines(s: Situation) -> list[str]:
     """一组一行：同一条帖子的作者、内容、按钮挨在一起。没有分组就整屏一行。"""
     def item(ref, text):
-        return f"{'＋' if ref in s.fresh else ''}[{ref}] {clean(text)}"
+        which = f"（{s.same_name[ref]}）" if ref in s.same_name else ""
+        return f"{'＋' if ref in s.fresh else ''}[{ref}] {clean(text)}{which}"
     if not s.groups:
         return [" ".join(item(r, t) for r, t in s.screen)]
     lines: list[list[str]] = []
@@ -296,11 +297,19 @@ def describe(s: Situation) -> str:
     """这一步的完整情况。几张清单很少变，放最前面：模型服务按前缀缓存，清单没变的下一件事不用重读它们。
     之后才是对话、时间、任务这些每次都变的。同一件事的后几步只追加变了的（见 conversation.update）。"""
     lines = reference_lines(s) + usage_lines(s, s.opened) + program_lines(s) + device_lines(s)
+    if s.memory_new:
+        lines.append("关于用户，最近新记的（用得上才用，和前面的冲突听这里的）：" + "；".join(s.memory_new))
     if s.history:
         lines.append("之前的对话（都已经结束了；里面的「停」「别做了」只管那时候的事，不管这次；你说过的俏皮话、感叹这次不再说）：")
         lines += history_lines(s.history)
     lines.append(now_text(s))
+    if days := today.calendar(s.task, s.now or datetime.datetime.now()):
+        lines.append(days)
+    if clocks := world_clock.line(s.task, s.now or datetime.datetime.now()):
+        lines.append(clocks)
     lines.append(f"任务（这次要做的，从头做）：{s.task}")
+    if said := today.said_days(s.task, s.now or datetime.datetime.now()):
+        lines.append(said)
     if s.source:
         lines.append(source_line(s.source))
     lines += card_lines(s)
@@ -323,9 +332,12 @@ def describe(s: Situation) -> str:
     if s.thoughts:
         lines.append("你前几步的判断（推出来的结论接着用，画面证明错了才改）：" + "；".join(s.thoughts))
     lines += [*screen_block(s), *draft_line(s)]
-    if not_begun(s) and wants_proof(s.task):  # 放最末尾：最后读到的最照做
-        lines.append("这件要有凭据：这一步别想答案、别写成稿，直接 web_search 把要用的几处一次查完（写进同一次的 queries），"
-                     "查到了再照着写")
+    if not_begun(s) and look_first(s.task, s.done):  # 放最末尾：最后读到的最照做
+        lines.append("这件要有凭据：这一步别想答案、别写成稿。用户问的是他自己那份东西里写的（合同、协议、说明书、单据、通知），"
+                     "先 read_file 读那份（没说在哪就写 find 找），不要拿里面的名字上网搜，读完还缺外面的规定再搜；"
+                     "别的直接 web_search 把要用的几处一次查完（写进同一次的 queries），查到了再照着写；"
+                     "规定、标准、收费这类，queries 里有一条写主管部门或文件的名字去搜原文，条件、数字、例外都照原文，"
+                     "转载的和原文不一样就信原文")
     if not_begun(s) and (sorting := bands.hint(s.task)):
         lines.append(sorting)
     if not_begun(s) and (gate := entitlement.hint(s.task)):
@@ -344,6 +356,14 @@ def draft_line(s: Situation) -> list[str]:
 
 # 「已做」里开头交代的几句：还没真的动手
 READ_AS, SAID_FIRST, SCREEN_KEPT = "聊天时读懂的意思：", "已经先回了用户：", "屏上还开着"
+DO_NOW = ("」，让他先做这一步。现在去查，回答要完整，这一步也照样写进去；"
+          "他做没做你不知道，不说他已经在做，也不提刚才说过什么、说得对不对")
+CAREFUL = f"{READ_AS}答错了会出事：先查资料再答，不凭记忆"
+
+
+def look_first(task: str, done: Sequence[str]) -> bool:
+    """这件事得先查过才能答：用户自己要凭据，或者认出来答错了会出事。"""
+    return CAREFUL in done or wants_proof(task)
 
 
 def not_begun(s: Situation) -> bool:

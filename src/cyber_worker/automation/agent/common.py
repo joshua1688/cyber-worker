@@ -17,6 +17,8 @@ PRESS_GAP = 0.15  # 按完一下留点时间，看得清
 
 
 NEW_TEXTS = 3  # 一步做完，新出现的字最多记几段
+LOST_TEXTS = 5  # 没有新字、只少了这么几段：说出少了哪几段（删掉、恢复、归档的那一条）
+LOST_CHARS = 40  # 不见了的字每段最多写多长
 
 
 NEW_TEXT_CHARS = 24  # 太长的不算（是整段内容，不是结果）
@@ -135,7 +137,11 @@ def new_texts(before: dict, after: dict, flashes: dict | None = None) -> str:
     tag = lambda t: f"{t}（{flashes[t]['color']}）" if flashes.get(t, {}).get("color") else t  # noqa: E731
     fresh = [tag(t) for t in list(dict.fromkeys(fresh))[:NEW_TEXTS]]
     gone = [f"「{t}」" + (f"（{i['color']}）" if i.get("color") else "") for t, i in flashes.items() if i.get("gone")][:NEW_TEXTS]
-    return (f"（新出现：{'、'.join(fresh)}）" if fresh else "") + (f"（一闪就没了：{'、'.join(gone)}）" if gone else "")
+    now = {t.strip() for t in after.values() if t}
+    was = dict.fromkeys(x.strip() for x in before.values() if x) if after else {}
+    lost = [t for t in was if t not in now and says_something(t)]
+    left = f"（不见了：{'、'.join(t[:LOST_CHARS] for t in lost)}）" if not fresh and 0 < len(lost) <= LOST_TEXTS else ""
+    return (f"（新出现：{'、'.join(fresh)}）" if fresh else left) + (f"（一闪就没了：{'、'.join(gone)}）" if gone else "")
 
 
 VIEWED_MAX = 12000  # 看过的内容最多留多少字给模型

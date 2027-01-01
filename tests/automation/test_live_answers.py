@@ -3,6 +3,8 @@ import time
 
 from live_fakes import D, agent_runner, wait_end
 
+from cyber_worker.engine.planner import as_data
+
 
 def test_the_same_answer_arriving_twice_is_told_once():
     r, *_ = agent_runner([D("ask_user", question="算什么？"), D("open", target="计算器"), D("finish", result="好")])
@@ -94,3 +96,32 @@ def test_words_said_right_after_a_share_starts_go_to_it_and_are_not_the_next_job
         time.sleep(0.01)
     assert "设成私密" in asked[1]["steers"]
     assert not any(t["answer"] for t in r.state()["talk"])
+
+
+def test_a_one_line_answer_written_with_a_change_does_not_swallow_what_was_read():
+    r, _, _, _ = agent_runner([D("read_file", path="体检.txt"), D("app_do", action="schedule.add", args={}, answer="提醒设好了"),
+                               D("finish", result="1 月 14 日 7:30 去，提醒也设好了")])
+    r._read_local = lambda *_: "读了「体检.txt」：\n" + as_data("市场部 1 月 14 日 7:30")
+
+    class Reg:
+        def run(self, name, args, said=""):
+            return {"say": "新建了定时任务", "card": None}
+
+        def query(self, what, name=""):
+            return ""
+    r.actions = Reg()
+    r.start("体检哪天去？再加个提醒")
+    assert wait_end(r)["result"].startswith("1 月 14 日 7:30 去")
+
+
+def test_go_ahead_goes_to_the_one_asking_even_if_the_coordinator_would_start_a_new_job():
+    from cyber_worker.engine.coordinator import Route
+    r, *_ = agent_runner([D("ask_user", question="照片没收到"), D("finish", result="好")])
+    r.say("帮我算一下")
+    assert wait_end(r)["status"] == "waiting"
+    r._route = lambda *_a: Route("dispatch", title="直接做就行")
+    assert r.say("直接做就行")[1] is True
+    end = time.time() + 3
+    while r.state()["status"] != "done" and time.time() < end:
+        time.sleep(0.01)
+    assert r.state()["status"] == "done"

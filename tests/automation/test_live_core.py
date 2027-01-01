@@ -513,6 +513,20 @@ def test_each_step_in_a_batch_reports_what_newly_appeared():
     assert new_texts(before, before) == ""
 
 
+def test_what_disappeared_is_named_when_nothing_new_shows_up():
+    from cyber_worker.automation.live import new_texts
+    before = {"e1": "回收站", "e2": "报税材料", "e3": "12-30 22:14 删的", "e4": "恢复"}
+    assert new_texts(before, {"e1": "回收站", "e4": "恢复"}) == "（不见了：报税材料、12-30 22:14 删的）"
+    assert new_texts({f"e{i}": f"第 {i} 条" for i in range(20)}, {"e1": "第 1 条"}) == ""  # 整块换掉了：不一一列
+
+
+def test_seats_left_are_not_unfinished_work():
+    from cyber_worker.automation.agent.guards.finish import left_on_screen
+    assert left_on_screen("飞鱼班合适", ["本期还剩 2 个名额"]) == ""
+    assert left_on_screen("还剩 3 个没填，你来填", ["还剩 3 个"]) == ""  # 回答里已经说了
+    assert left_on_screen("都填好了", ["还空着 3 格"]) == "还空着 3 格"
+
+
 def test_app_do_changes_the_app_and_leaves_a_card_that_can_be_undone():
     r, _, _, asked = agent_runner([
         D("app_query", what="persona"),

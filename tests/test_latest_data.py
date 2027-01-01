@@ -147,6 +147,8 @@ def test_only_a_task_that_did_nothing_hands_over_the_open_page():
     assert ask(steps=[SimpleNamespace(name="点了一下")]) == (True, False, "")
     assert ask(done=[f"搜索：{planner.DATA_OPEN}……"]) == (True, False, "") == ask(found=sources(NEW))
     assert ask(done=["查 记忆：……"]) == (True, False, "")
+    rt._history = [("地址解放路 18 号", "写好了")]  # 上一句亲口说的不算没查过
+    assert ask() == (False, True, "旧网页\n翻过的\n地址解放路 18 号\n写好了")
 
 
 def test_a_standing_page_that_was_read_is_not_old_either():

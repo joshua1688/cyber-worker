@@ -34,7 +34,8 @@ PATTERNS: dict[str, str] = {
           r"查看更多|更多评论|显示更多|下一页|再看\d+条|load more|show more|more comments|next page|see more comments",
 }
 
-_NOT = re.compile(r"收起|上一页|折叠|^返回|^回到|hide|collapse", re.I)  # 收回去的、往回翻的、离开这一页的：不点
+# 收回去的、往回翻的、离开这一页的：不点；灰的点了也没用
+_NOT = re.compile(r"灰的，按不了|收起|上一页|折叠|^返回|^回到|hide|collapse", re.I)
 _NEXT = re.compile(r"下一页|next page|余下全文|剩余全文", re.I)  # 本来就是换一页接着读
 
 _COUNT = re.compile(rf"({_NUM})\s*条(回复|评论)|({_NUM})\s+(repl|comment)", re.I)

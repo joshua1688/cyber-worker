@@ -669,6 +669,24 @@ def test_a_hunch_is_shown_first_and_the_planner_checks_it():
     assert any("已经先回了用户：「好像是六点？我查一下」" in x for x in asked[0])
 
 
+def test_the_first_step_is_shown_and_not_taken_as_something_to_correct():
+    """等不了的事先说的那一步：查完的回答照样写全，不去对「刚才说的对不对」。"""
+    from cyber_worker.engine.chat import Hunch
+    asked = []
+
+    def plan(task, building, variables, done, *a, **k):
+        asked.append(tuple(done))
+        return D("finish", result="没用，先冲凉水。")
+
+    display = FakeDisplay()
+    r = LiveRunner(lambda: (display, FakeTarget()), FakeLibrary(), sleep=lambda s: None, agent=lambda: (display, FakeDriver()),
+                   plan=plan, chat=lambda text, history, persona: Hunch("立刻用流动冷水冲。", careful=True))
+    r.say("刚被热水烫了一下，抹牙膏有用吗")
+    assert wait_end(r)["hunch"] == "立刻用流动冷水冲。"
+    told = "\n".join(asked[0])
+    assert "立刻用流动冷水冲。" in told and "不说他已经在做" in told and "记错" not in told
+
+
 def test_an_emergency_is_answered_before_anything_is_looked_up():
     from cyber_worker.engine.chat import Hunch
     seen = []
@@ -757,7 +775,7 @@ def test_a_web_workflow_opens_its_start_url_with_the_variables_filled():
     lib, driver = FakeLibrary(), FakeDriver()
     lib.ops = ("片名搜索",)
     lib.back = {"片名搜索": ("x/workflows/片名搜索.yaml", "https://video.example/search.html?wd={关键词}")}
-    lib.replay = lambda workflow_id, variables, io, gate: ("ok", "")
+    lib.replay = lambda workflow_id, variables, io, gate, task="": ("ok", "")
     r, _, _display, _asked = agent_runner([D("reuse_workflow", workflow="片名搜索", inputs={"关键词": "海贼王"}),
                                           D("finish", result="搜到了")], driver, lib)
     r.start("搜海贼王")

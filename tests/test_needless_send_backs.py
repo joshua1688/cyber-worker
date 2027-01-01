@@ -2,6 +2,7 @@
 import pytest
 
 from cyber_worker.engine.planner import Rejected, Situation, check, draft_edits, plan
+from cyber_worker.engine.planner.tools.screen import red_alert
 from cyber_worker.engine.planner.tools.web import rehashed
 
 LONG = "先看第一眼：名字、学历、经验都在。\n" + (
@@ -16,6 +17,16 @@ def test_a_long_piece_that_talks_about_changes_is_not_a_claim():
     assert finish(LONG, task="帮我改简历，一句句改好").tool == "finish"
     with pytest.raises(Rejected, match="什么都还没做"):
         finish("那条定时已经删了。", task="把那条定时删掉")
+
+
+def test_saying_a_file_is_saved_needs_a_step_that_saved_it():
+    ask = "写张请假条，存成 Word 文档放到桌面"
+    for done in ((), ("读了「/Users/a/模板.txt」第 1–3 行",)):
+        with pytest.raises(Rejected, match="save_file"):
+            finish("写好了，存到桌面了 🫡\n\n请假条……", task=ask, done=done)
+    assert finish("写好了，存到桌面了", task=ask, done=("存好了：/Users/a/Desktop/请假条.docx",)).tool == "finish"
+    assert finish("Claude Code 存到桌面了", task=ask, done=("Claude Code 干完了（27 秒）",)).tool == "finish"
+    assert finish("微信的图默认存到「下载」文件夹了，去那里找", task="微信里的图片在哪找").tool == "finish"
 
 
 def test_red_words_on_a_page_are_not_an_error():
@@ -49,3 +60,28 @@ def test_the_same_words_in_another_order_are_pointed_out():
     assert rehashed(["三顿半 24颗 多少钱 京东 淘宝"], done) and not rehashed(["三顿半 24颗 多少钱"], done[:1])
     games = ["搜索「NBA 2026年12月27日 赛程」：3 条", "搜索「英超 12月27日 对阵」：4 条"]
     assert not rehashed(["CBA 2026年12月27日 赛程", "乒超 2026年12月27日 赛程"], games)
+
+
+@pytest.mark.parametrize(("line", "bad"), [
+    ("点击 e1（提交预约）（新出现：预约成功：2027-02-16 18:30（红字））", False),
+    ("点击 e1（保存）（新出现：已保存（红字））", False),
+    ("点击 e1（加一件）（新出现：¥58.00（红字）、合计 89 元（红字））", False),
+    ("点击 e1（报名）（新出现：名额已满（红字））", True),
+    ("点击 e1（提交）（新出现：已保存（红字）、手机号不对（红字））", True),
+])
+def test_red_text_is_judged_by_what_it_says(line, bad):
+    assert red_alert(line) is bad
+
+
+def test_saved_in_red_and_written_on_a_page_count_as_done():
+    assert not red_alert("点击 e3（保存）（新出现：保存了 4 个（红字））")
+    assert red_alert("点击 e3（保存）（新出现：保存了草稿，但提交失败（红字））")
+    done = ("点击 e1（输入框） 输入 乐乐（新出现：乐乐）", "点击 e3（保存）（新出现：保存了 4 个）")
+    assert finish("4 个孩子都登记好了", task="登记一下今天的晨检", done=done).tool == "finish"
+
+
+def test_a_forgotten_path_is_taken_from_what_the_user_said():
+    said = "/Users/me/文档/账.csv 是今年的账，和 ~/下载/旧账.xlsx 比一比"
+    ask = {"tool": "read_file", "args": {}}
+    assert check(ask, Situation(task=said)).args["paths"] == ["/Users/me/文档/账.csv", "~/下载/旧账.xlsx"]
+    assert check(ask, Situation(task="看看 /Users/me/账.csv")).args["path"] == "/Users/me/账.csv"

@@ -60,16 +60,16 @@ def test_refuses_hidden_secret_and_outside(home, tmp_path_factory):
     r = _runner()
     assert "隐藏" in r._read_local(None, _d(path=str(home / ".ssh" / "id")))
     assert "密钥" in r._read_local(None, _d(path=str(home / "config.toml")))
-    assert "不在你的主文件夹" in r._read_local(None, _d(path=str(outside)))
+    assert "系统放东西的地方" in r._read_local(None, _d(path=str(outside)))
     assert "不存在" in r._read_local(None, _d(path=str(home / "nope.txt")))
 
 
 def test_binary_and_image_files(home):
-    (home / "a.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 100)
+    (home / "a.bin").write_bytes(b"\x00\x00\x00\x18" + b"\x00" * 100)
     (home / "b.png").write_bytes(b"\x89PNGfake")
     asked = []
     r = _runner(lambda data, ask: asked.append((data, ask)) or "一张车票")
-    assert "不是文本文件" in r._read_local(None, _d(path=str(home / "a.mp4")))
+    assert "不是文本文件" in r._read_local(None, _d(path=str(home / "a.bin")))
     assert "一张车票" in r._read_local(None, _d(path=str(home / "b.png"), ask="几点"))
     assert asked == [(b"\x89PNGfake", "几点")]
 
@@ -92,3 +92,24 @@ def test_path_is_required():
         check({"think": "读", "tool": "read_file", "args": {}}, Situation(task="读一下"))
     d = check({"think": "看", "tool": "list_files", "args": {"path": "/Users/x/videos"}}, Situation(task="看看"))
     assert d.args["path"] == "/Users/x/videos"
+
+
+def test_several_files_are_read_in_one_go(home):
+    from cyber_worker.engine.planner.situation import Decision
+    for n in ("1.png", "2.png"):
+        (home / n).write_bytes(b"x")
+    r, asked = _runner(), []
+    r.see = lambda shot, ask: asked.append(ask) or f"第 {len(asked)} 张 86.40 元"
+    r._check = lambda: None
+    got = r._read_several(None, Decision("看发票", "read_file", {"paths": [str(home / "1.png"), str(home / "2.png"),
+                                                                       str(home / "没有.png")], "ask": "多少钱"}))
+    assert asked == ["多少钱"] * 2 and "第 1 张" in got and "第 2 张" in got and "不存在" in got
+
+
+def test_the_paths_form():
+    from cyber_worker.engine.planner.situation import FILES_AT_ONCE, Rejected, Situation
+    from cyber_worker.engine.planner.tools.read import _local_file_form as form
+    assert form("read_file", {"paths": "/Users/a/1.jpg"}, Situation(task="看"))["paths"] == ["/Users/a/1.jpg"]
+    for bad in ({"paths": [""]}, {"paths": ["/a"] * (FILES_AT_ONCE + 1)}, {}):
+        with pytest.raises(Rejected):
+            form("read_file", bad, Situation(task="看"))

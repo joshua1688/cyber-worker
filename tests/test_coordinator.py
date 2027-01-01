@@ -83,3 +83,11 @@ def test_what_is_being_posted_is_named_and_finished_things_are_cut_short():
     route(llm, "设成私密", roster, "", (("打开页面。" * 200, "发出去了"),))
     user = llm.seen[0][1].content
     assert "还没发出去：微信朋友圈，正文「试一下」" in user and "已经做完的" in user and len(user) < 600
+
+
+def test_go_ahead_is_a_reply_not_a_new_job():
+    from cyber_worker.engine.coordinator import just_a_reply
+    for said in ("直接做就行", "你看着办吧", "随便", "都行，你来", "不知道", "好的", "算了，不用了", "OK"):
+        assert just_a_reply(said), said
+    for said in ("查明天天气", "讲个笑话", "别玩了", "你叫什么", "打开微信", "好看吗", ""):
+        assert not just_a_reply(said), said

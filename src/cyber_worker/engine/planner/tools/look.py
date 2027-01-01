@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from cyber_worker.engine.planner.checks import RISKY, SEND_WORD, ZOOM_MAX, ZOOMED, rule
+from cyber_worker.engine.planner.checks import PAY_BUTTON, RISKY, SEND_WORD, ZOOM_MAX, ZOOMED, rule
 from cyber_worker.engine.planner.situation import Rejected, Situation
 from cyber_worker.engine.planner.tools import EN_MAX
 
@@ -62,6 +62,8 @@ def _click_look(tool: str, args: dict, s: Situation) -> dict:
         # 选图题拆成几样各自「全部」：每样都把背景里露一点的格子也选上（找小汽车选上了背景桥上有车的鱼）
         raise Rejected("选图题（几格里选出所有…）不要拆成几样各自 all：把屏幕上的题目原文一字不改抄进 task，"
                        "不写 look / looks，一次交给看图的模型按格子做完")
+    if pay := next((m[0] for x in (look, *looks) if (m := PAY_BUTTON.search(x))), ""):
+        raise Rejected(f"「{pay}」是付钱的动作，不能替用户点。用 ask_user 交给用户")
     if any(RISKY.search(x) or SEND_WORD.search(x) for x in (look, *looks)):
         raise Rejected("发送、付钱、删除这类按钮有编号就按编号点，不按看到的点")
     if "cells" in args:

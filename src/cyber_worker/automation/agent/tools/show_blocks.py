@@ -33,7 +33,7 @@ def _shot_set(rt, cache: dict, name: str) -> dict | None:
     return got
 
 
-def _capture_pic(root: Path, rel: str) -> dict:
+def capture_pic(root: Path, rel: str) -> dict:
     info = captures.meta(root, rel)
     where = info.get("where", "")
     if where and info.get("source") == "file":  # 本机图片：只写文件名
@@ -100,7 +100,7 @@ def build(rt, a: dict) -> tuple[dict | None, str]:
                 bad.append(str(e))
                 continue
             key = ("captures", rel)
-            pic = _capture_pic(root, rel)
+            pic = capture_pic(root, rel)
         if key not in seen:
             seen[key] = len(pics)
             pics.append({k: v for k, v in pic.items() if v not in (None, "")})

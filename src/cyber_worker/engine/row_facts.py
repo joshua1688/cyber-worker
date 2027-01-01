@@ -113,6 +113,14 @@ def is_list(texts: Iterable[str], before: Iterable[str] = ()) -> bool:
     return any(kind in shown and len(got) >= LIST_MIN and len(set(got)) > 1 for kind, got in kinds.items())
 
 
+def first_values(text: str) -> dict[str, str]:
+    """这段话里每一类数最先写的那个：{哪一类: 归一后的值}。"""
+    out: dict[str, str] = {}
+    for kind, value in _values(plain(text)):
+        out.setdefault(kind, value)
+    return out
+
+
 def _values(text: str) -> dict[tuple[str, str], str]:
     """这段话里的几样数：（哪一类, 归一后的值）→ 写法。"""
     out: dict[tuple[str, str], str] = {}

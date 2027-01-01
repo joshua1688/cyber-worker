@@ -36,6 +36,19 @@ def test_warms_only_after_the_last_background_ask():
     assert k.warmed == 1
 
 
+def test_a_newcomer_gets_the_first_answer_before_the_long_prompt_is_read():
+    k = Keeper()
+    k._after_run(False)  # 平时闲聊一句：不用重读
+    assert k.warmed == 0
+    k.unread = True
+    k._after_run(False)
+    assert k.warmed == 1
+    k._after_run(False)
+    assert k.warmed == 1  # 只补这一次
+    k._after_run(True)
+    assert k.warmed == 2
+
+
 def test_the_finished_task_gives_its_context_back_at_once():
     k, freed = Keeper(), []
     k.free_context = lambda: freed.append(1)

@@ -8,6 +8,7 @@ from cyber_worker.automation.agent.registry import Turn, tool
 from cyber_worker.automation.agent.state import (
     Run,
 )
+from cyber_worker.automation.agent.tools import web_form
 from cyber_worker.engine import planner
 
 
@@ -37,6 +38,7 @@ class AppTools:
             got = reg.run(str(a.get("action") or ""), a.get("args") or {}, said=said)
         except (ValueError, KeyError, TypeError) as e:
             return f"app_do 失败：{e}"
+        run.offer = got.get("offer") or run.offer
         if got["card"] and got["card"].get("kind") != "settings":  # 给用户看的（聊天截图）：单独一张
             with self._lock:
                 run.cards.append(got["card"])
@@ -70,6 +72,12 @@ def _against_put_off(c: Turn) -> str:
             "finish 说一句留在审核里了，想发的时候说一声")
 
 
+SHORT = 80  # 顺手写的回答比这短：只说了改好了，前面读到的多半没讲
+ONLY_LOCATED = ("查 ", "找文件")  # 查软件里有哪些、找文件在哪：是为了改，不是用户要看的内容
+ANSWER_REST = ("这一样改好了，还没交差：前面读过资料，用户问的、要你列的每一样都要在回答里讲到。"
+               "现在用 finish 写全；他真的只要改这一样，就写一句")
+
+
 @tool("app_query", "app_do")
 def _do_app(rt, c: Turn) -> None:
     if (why := _against_put_off(c)):
@@ -77,8 +85,14 @@ def _do_app(rt, c: Turn) -> None:
         return
     said = rt._app_tool(c.run, c.d.tool, c.args, said=" ".join([c.run.text, *c.steers]))
     c.done.append(said)
+    if (offer := c.run.offer) is not None:
+        c.run.offer = None
+        web_form.settle(rt, c, offer)
+        return
     answer = str(c.args.get("answer") or "").strip() if c.d.tool == "app_do" else ""
     failed = " 失败：" in said or said.startswith("app_do 失败")
+    if c.d.tool == "app_do" and not failed:  # 用户选的做法就是改软件里的这一项：照着做了，屏幕上没有步骤也算
+        c.task.pick = None
     if c.d.tool == "app_do" and c.args.get("action") == "review.send" and not failed:
         # 确认发送只是排上，真发是另一件事：这里由程序交差，不让模型说成「发好了」（本地模型照样会说）
         later = re.search(r"，([^，]*再发)", said)
@@ -88,6 +102,9 @@ def _do_app(rt, c: Turn) -> None:
     if c.d.tool == "app_do" and c.args.get("action") == "action.undo" and not c.args.get("more") and not failed:
         answer = answer and said  # 回答是撤之前写的，模型不知道撤到的是哪一处：照实际撤掉的说
     if not answer or failed:
+        return
+    if len(answer) < SHORT and any(planner.DATA_OPEN in x and not x.startswith(ONLY_LOCATED) for x in c.done[:-1]):
+        c.done.append(ANSWER_REST)
         return
     # 改软件、顺手写好了回答：改成了就交差，省一问
     c.redo = planner.Decision(c.d.think, "finish", {"result": answer})

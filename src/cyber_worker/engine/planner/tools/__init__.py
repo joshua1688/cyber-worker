@@ -8,8 +8,10 @@ from __future__ import annotations
 import re
 
 from cyber_worker.engine import choice
+from cyber_worker.engine import form as input_form
 from cyber_worker.engine.planner import blocks
 from cyber_worker.engine.planner.situation import (
+    FILES_AT_ONCE,
     Situation,
 )
 from cyber_worker.engine.planner.tools import merged
@@ -37,8 +39,10 @@ TOOLS = {"steps", "reuse_workflow", "create_workflow", "open", "click", "hover",
          "save_workflow",
          "to_review", "app_query", "app_do", "ask_user", "finish", "fail",
          "wait_agent", "job_kill", "use_skill", "show", "web_search", "web_fetch", "web_list", "zoom", "click_look",
-         "drag_look", "sweep_look", "read_result", "screenshot", "count_look", "listen", "chat_along", "scroll_to_item",
-         "choose_file", "see_image", "glance", "capture_desktop", "mcp_call", "run_agent", "list_files", "read_file"}
+         "drag_look", "sweep_look", "hover_look", "read_result", "screenshot", "count_look", "listen", "chat_along",
+         "scroll_to_item",
+         "choose_file", "see_image", "glance", "capture_desktop", "mcp_call", "run_agent", "list_files", "read_file",
+         "save_file", "convert_files", "move_files"}
 
 
 SHOT_TO: dict[str, dict] = {  # 截好的图另外送到哪（screenshot / capture_desktop）
@@ -70,8 +74,8 @@ SHOW_KINDS = ("blocks", "grid", "list", "table", "image")  # show 的几种给�
 
 
 APP_QUERIES = ("persona", "daily", "settings", "voices", "memory", "schedule", "review", "videos", "monitors", "apps", "audit",
-               "wingman", "rules", "device", "phones", "lessons", "things", "recordings", "edits", "failed_tasks", "services",
-               "model_usage", "editor")  # app_query 能查的
+               "wingman", "rules", "device", "phones", "lessons", "things", "recordings", "edits", "failed_tasks",
+               "failed_steps", "services", "model_usage", "editor")  # app_query 能查的
 
 
 # 后台任务（background job）：跑很久的工具（play_game、play_cards、video_download、video_brief、video_edit、video_find）
@@ -93,7 +97,7 @@ SKILL_TOOLS = {
     "install_app": "把一个安卓应用装到接着的手机 / 平板上（程序下载、核对包名和签名、装好、看装上没有）："
                    "args `app`（应用名）、`package`（包名）、`url`（安装包的下载地址，官网的或者 find_app 给的）"
                    "或 `path`（已经下好的文件）、可选 `device`（接着好几台时写叫法）。"
-                   "核对不出是不是原版时会让你先问用户，他说照装再带 `unverified_ok`: true",
+                   "核对不出是不是原版时：用户说过照装就带 `unverified_ok`: true 装，没说过先问他",
     "grid": "看格子地图：args `find`（要找的字的列表，如 [\"头\", \"果\"]）。回答每个字在第几行第几列（都从 0 数）",
     "route": "在格子地图上走过去，程序算最短路一口气按完：args `to`（目标的字，如 \"果\"）、`me`（自己的字，如 \"头\"）、"
              "`avoid`（不能走的字的列表，如 [\"墙\", \"身\"]）",
@@ -385,7 +389,10 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                     "want": {"type": "string", "description": "滑到什么样算对，照题目说具体：图片转正（天在上、地在下）、"
                                                               "里圈和外圈对上拼成完整的图"}},
                    ["look", "to_look", "watch", "want"]),
-    "hover": ({"target": STR}, ["target"]),
+    "hover": ({"target": STR, "look": {
+        "type": "string", "description": "停上去才弹出数字的图表：不写 target，这里写是哪张图（标题、样子），"
+                                         "程序从头到尾停一遍，把每一处的数都交回来"}}, []),
+    "hover_look": ({"look": STR}, ["look"]),
     "drag": ({"target": STR, "to": STR}, ["target", "to"]),
     "stroke": ({"shape": {"type": "string", "enum": ["path", "line", "rect", "ellipse", "polygon", "follow"]},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
@@ -399,7 +406,8 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                 "target": {"type": "string", "description": "可选：在哪个控件里画（画布的编号），坐标按它算；不写按整个窗口"},
                 "smooth": {"type": "boolean"}, "close": {"type": "boolean"}}, []),
     "type": ({"text": {"type": "string",
-                       "description": "要打的字。用户让你跟对方连着聊天时不要一句句 type，用 chat_along"},
+                       "description": "要打的字。验证码、取件码那种一格一个字的，点第一格、整串一次打完，不一格格点。"
+                                      "用户让你跟对方连着聊天时不要一句句 type，用 chat_along"},
               "inputs": DICT, "append": {"type": "boolean"},
               "enter": {"type": "boolean", "description": "命令行里用：打完就按 Enter，等它出完、把结果带回来"},
               "watch": {"type": "string", "description": "命令行里和 enter 一起用：新内容里一出现这几个字就回来，不等它跑完"},
@@ -437,7 +445,9 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                 "again": {"type": "boolean", "description": "open_app：关掉重开（只能是这次你自己打开的）。"
                                                             "页面卡住、一直说断网、点了重试也没用时写 true"}}, ["action"]),
     "wait": ({"seconds": {"type": "number"}, "until": STR}, []),
-    "wait_for": ({"text": STR, "state": {"type": "string", "enum": ["visible", "hidden", "load"]},
+    "wait_for": ({"text": STR, "state": {"type": "string", "enum": ["visible", "hidden", "load", "enabled"],
+                                         "description": "enabled：等灰的按钮能按（到点才开放、倒计时），text 写它的编号；"
+                                                        "和 click 一起放进 steps，一能按就按"},
                   "seconds": {"type": "number"}}, []),
     "read_all": ({"direction": {"type": "string", "enum": ["down", "up"]}, "target": STR,
                   "picture": {"type": "boolean", "description": "控件里的字不全、和画面对不上时写 true：按画面截长图认字"},
@@ -547,7 +557,7 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                       "preview": {"type": "string", "enum": list(choice.PREVIEWS),
                                   "description": "拿不准怎么排给用户看时：这一项是哪种排法，页面画个小示意图"}},
                                                          "required": ["title"]}},
-                  "questions": QUESTIONS}, ["question"]),
+                  "questions": QUESTIONS, "fields": input_form.FIELDS}, ["question"]),
     # edits 排最前：参数按这个顺序写，排在 result 后面时模型总是先把整篇重写一遍
     "finish": ({"edits": {"type": "array", "description": "只在交差被退回以后用：改原稿里的几处，写了它就不写 result",
                           "items": {"type": "object", "properties": {"old": STR, "new": STR}, "required": ["old", "new"]}},
@@ -661,7 +671,8 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
     "web_search": ({"query": {"type": "string", "description": "要搜的词：只写要查的东西，不带用户的名字、聊天内容这类个人信息"},
                     "queries": {"type": "array", "items": STR,
                                 "description": f"一起搜的别的词（一共最多 {QUERIES_MAX} 个，同时搜）：换个说法、中英文各一种，"
-                                               "或者几样东西各写一个：要查几样就一次写全，别一样一样分几次搜"},
+                                               "或者几样东西各写一个：要查几样就一次写全，别一样一样分几次搜。"
+                                               "查规定、参数、能不能、安不安全的，带一个直接找原始出处的（说明书、条文、官方公告）"},
                     "fresh": {"type": "boolean",
                               "description": "要查的事会不会随时间变：价格、现任、版本、排名、政策、行情、近况这类写 true，"
                                              "程序先给新的、标出旧的，搜索词里别加年份（加了多半搜到标题凑年份的），"
@@ -685,11 +696,58 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
                     "pattern": {"type": "string", "description": "只要符合的（glob，如 *.json；**/*.srt 连子文件夹一起找）"}},
                    ["path"]),
     "read_file": ({"path": {"type": "string", "description": "文件的完整路径；写文件夹就列出里面有什么"},
+                   "find": {"type": "string", "description": "不知道文件在哪时写这个、不写 path：名字里的字，或者从哪来的"
+                                                             "（微信、QQ、抖音、小红书、下载、截图……）。只想看某处最近收到什么，就只写来源；名字里的字都要对上"},
+                   "kind": {"type": "string",
+                            "enum": ["PPT", "Word", "表格", "PDF", "文档", "图片", "视频", "音频", "压缩包", "安装包"],
+                            "description": "找文件时只要哪一种；说了格式就写格式，不写「文档」"},
+                   "days": {"type": "integer", "description": "找文件时只要最近几天的（刚才、今天写 1）；用户没说时间就不写"},
+                   "where": {"type": "string", "enum": ["电脑", "手机"],
+                             "description": "用户说了、或听得出文件在哪边就写，先只找那边；听不出来不写，两边一起找，不用先问"},
+                   "paths": {"type": "array", "items": STR,
+                             "description": f"要读好几个文件（几张发票、几份简历）时写这个，一次读完，最多 {FILES_AT_ONCE} 个"},
                    "pattern": {"type": "string",
                                "description": "列文件夹时只要符合的（glob，如 *.json；**/*.srt 连子文件夹一起找）"},
                    "from": {"type": "integer", "description": "从第几行起，不写从头"},
                    "lines": {"type": "integer", "description": "读几行，不写读一页"},
-                   "ask": {"type": "string", "description": "图片文件：要看出什么"}}, ["path"]),
+                   "ask": {"type": "string", "description": "图片文件：要看出什么"}}, []),
+    "save_file": ({"name": {"type": "string", "description": "文件名带后缀：.docx（Word）/ .xlsx（Excel）/ .csv / .txt / .md，"
+                                                             "字幕 .srt、日历 .ics、单个文件的小脚本 .py 这类纯文字的也行"},
+                   "folder": {"type": "string",
+                              "description": "存到哪个文件夹（完整路径），没有会新建；用户没说就不写，存到「下载」"},
+                   "text": {"type": "string", "description": "正文，Markdown 写法（# 标题、- 列表、**粗体**、| 表格 |），"
+                                                             "存成 Word 时变成真的标题、列表、表格；"
+                                                             "信、通知的落款靠右写 <p align=right>…</p>"},
+                   "rows": {"type": "array", "items": {"type": "array", "items": STR},
+                            "description": "Excel、csv 的格子：一行一个数组，第一行是列名；要算的先算好填数"},
+                   "from": {"type": "string", "description": "照哪份文件改（完整路径，Word、Excel、PPT、纯文字）："
+                                                             "只换 replace 里的字，"
+                                                             "排版、表格、图片都不动。写了它就不写 text、rows"},
+                   "replace": {"type": "array", "items": {"type": "object", "properties": {"old": STR, "new": STR},
+                                                          "required": ["old", "new"]},
+                               "description": "每一处都换：old 照文件里抄"},
+                   "shift": {"type": "array", "items": {"type": "object", "required": ["by"], "properties": {
+                       "from": STR, "to": STR, "by": {"type": "number"}}},
+                             "description": "from 是字幕时，挪时间不自己逐条写，写它就行：by 挪几秒（正的往后，负的往前），"
+                                            "from / to 从哪到哪（0:10:00），不写就是整份"}}, []),
+    "convert_files": ({"files": {"type": "array", "items": STR, "description": "用哪些文件（完整路径），按要的先后顺序写"},
+                       "name": {"type": "string", "description": "做成的文件名，带后缀：.pdf / .jpg / .png / .webp；"
+                                                                 ".mp3 / .m4a / .wav 是把视频、录音的声音存出来；"
+                                                                 ".zip 是打包；解压 zip 不写"},
+                       "columns": {"type": "integer", "description": "几张图拼成一张时写：一行放几张"},
+                       "mark": {"type": "string", "description": "给图加斜着铺满的半透明水印：写什么字"},
+                       "folder": {"type": "string", "description": "存到哪个文件夹；不写就和原来的放一起"},
+                       "pages": {"type": "string", "description": "只要 PDF 的哪几页：3-5 或 1,3,8"},
+                       "width": {"type": "integer", "description": "宽几像素；只写宽或只写高就按比例缩"},
+                       "height": {"type": "integer"},
+                       "max_kb": {"type": "number", "description": "图片不超过多少 KB（1 MB 写 1024）"}}, ["files"]),
+    "move_files": ({"folder": {"type": "string", "description": "在哪个文件夹里整理（完整路径）"},
+                    "moves": {"type": "array", "description": "要动的文件一次写全",
+                              "items": {"type": "object", "properties": {
+                                  "from": {"type": "string", "description": "现在的名字（相对 folder）"},
+                                  "to": {"type": "string",
+                                         "description": "新的名字（相对 folder），带文件夹就是搬过去：图片/a.jpg"}},
+                                  "required": ["from", "to"]}}}, ["folder", "moves"]),
     "read_result": ({"id": {"type": "integer", "description": "结果编号（#后面的数）"},
                      "from": {"type": "integer", "description": "从第几个字起，不写从头"}}, ["id"]),
     "net_list": ({"site": STR, "kinds": {"type": "array", "items": STR}, "contents": {"type": "array", "items": STR},
@@ -701,16 +759,39 @@ PARAMS: dict[str, tuple[dict, list[str]]] = {
     "net_more": ({"id": STR, "pages": {"type": "integer"}, "limit": {"type": "integer"}}, ["id"]),
     "net_replay": ({"id": STR, "name": STR, "fields": {"type": "object"}, "body": STR, "url": STR, "method": STR,
                     "headers": {"type": "object"}, "save_as": STR, "send": {"type": "boolean"}}, []),
-    "calc": ({"expr": STR, "exprs": {"type": "array", "items": {"type": "object", "properties": {"name": STR, "expr": STR},
+    "calc": ({"file": {"type": "string", "description": "表格文件（.xlsx、.csv、.json 导出的记录）的完整路径，"
+                                                             "屏幕上那张表、那一列写「画面」："
+                                                             "程序照着筛、分组、合计"},
+              "of": {"type": "string", "description": "file：合计哪一列，几列用顿号隔开；不写只数行数"},
+              "by": {"type": "string", "description": "file：按哪一列分组；日期合并写「日期:月」，也能写 年 / 季度 / 周"},
+              "across": {"type": "string", "description": "file：横着再按哪一列分，做成行 × 列的汇总表（写法同 by）"},
+              "save": {"type": "string", "description": "file：直接存成这个文件（完整路径，.xlsx / .csv）；"
+                                                             "不写 by 就存整张表（写了 where 是筛出来的行）"},
+              "where": {"type": "array", "description": "file：只要符合的行，每项 col 加 is / has（含）/ not / "
+                                                         "lacks（不含）/ min / max（日期也行，写列名就是拿那一列比）",
+                        "items": {"type": "object",
+                                  "properties": dict.fromkeys(("col", "is", "has", "not", "lacks", "min", "max"), STR),
+                                  "required": ["col"]}},
+              "add": {"type": "string", "description": "file：先多算出一列再筛、再排，写「新列名=算式」，算式里用列名"},
+              "sheet": {"type": "string", "description": "file：哪张工作表，不写是第一张"},
+              "expr": STR, "exprs": {"type": "array", "items": {"type": "object", "properties": {"name": STR, "expr": STR},
                                                                 "required": ["name", "expr"]}},
+              "bills": {"type": "array", "description": "几个人分摊、垫付、结清：每笔开销一项，不用 exprs",
+                        "items": {"type": "object", "properties": {
+                            "payer": {"type": "string", "description": "掏钱的人名，不是买了什么"},
+                            "amount": {"type": "string", "description": "多少钱，退款写负数"},
+                            "for": {"type": "string", "description": "这笔由哪些人分担（掏钱的自己也分担就要写上）：小李、小王；"
+                                                                    "份数不一样写 小李*2、小王"}},
+                                  "required": ["payer", "amount", "for"]}},
               "numbers": {"type": "array", "items": {"type": "number"}},
               "given": {"type": "array", "items": {"type": "object", "properties": {"name": STR, "value": STR, "from": STR},
                                                    "required": ["name", "value", "from"]}},
               "op": {"type": "string", "enum": ["sum", "min", "max", "top", "band"]}, "count": {"type": "integer"},
               "bands": {"type": "array", "items": {"type": "object", "properties": {
                   "name": STR, "from": {"type": "number"}, "to": {"type": "number"}}, "required": ["name"]}},
-              "items": {"type": "array", "items": {"type": "object", "properties": {"name": STR, "value": STR},
-                                                   "required": ["name", "value"]}}}, []),
+              "items": {"type": "array", "description": "没有 file 时才写；有 file 程序自己读每一行，不要抄",
+                        "items": {"type": "object", "properties": {"name": STR, "value": STR},
+                                  "required": ["name", "value"]}}}, []),
 }
 
 

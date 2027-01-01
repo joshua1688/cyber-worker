@@ -4,9 +4,10 @@ from __future__ import annotations
 from types import SimpleNamespace as NS
 
 from cyber_worker.automation.agent.guards import finish
-from cyber_worker.engine import unseen_rest
+from cyber_worker.engine import planner, unseen_rest
+from cyber_worker.engine.planner import Situation
 from cyber_worker.engine.ports.llm import LLMUnavailable
-from cyber_worker.engine.work_gate import plainly_work
+from cyber_worker.engine.work_gate import CAREFUL, COUNT, YES, sort_out
 
 
 class Model:
@@ -21,11 +22,14 @@ class Model:
 
 
 def test_only_a_plain_yes_goes_straight_to_work():
-    assert plainly_work(Model("动手"), "在手机上打开天气，看看明天下不下雨")
-    assert not plainly_work(Model("其他"), "今天被老板说了一顿，心里不舒服")
-    assert not plainly_work(Model("断了"), "在手机上打开天气，看看明天下不下雨")
+    assert sort_out(Model("动手"), "在手机上打开天气，看看明天下不下雨")
+    assert not sort_out(Model("其他"), "今天被老板说了一顿，心里不舒服")
+    assert not sort_out(Model("断了"), "在手机上打开天气，看看明天下不下雨")
+    assert sort_out(Model("先查。"), "两种清洁剂能混着用吗") == CAREFUL
+    assert sort_out(Model("动手"), "提醒我八点交水电费") == YES
+    assert sort_out(Model("要算"), "四个人合租 5200，主卧多出两成，各出多少") == COUNT
     short = Model("动手")
-    assert not plainly_work(short, "你好呀") and not short.asked
+    assert not sort_out(short, "你好呀") and not short.asked
 
 
 def test_the_rest_matters_unless_the_model_says_it_does_not():
@@ -50,3 +54,13 @@ def test_a_page_seen_far_enough_is_not_sent_back_and_not_asked_twice():
     assert not finish.rest_matters(rt, run, st, "明天最适合")
     assert not finish.rest_matters(rt, run, st, "明天最适合")
     assert len(asked) == 1 and "往上划" in asked[0][2]
+
+
+def test_a_question_that_could_do_harm_cannot_be_answered_before_anything_was_looked_up():
+    run = NS(text="这两种清洁剂能混着用吗", steps=[], sources=NS(items=[]))
+    done = [planner.CAREFUL]
+    s = Situation(task=run.text, done=done)
+    assert planner.look_first(run.text, done) and finish.nothing_looked_up(run, done)
+    assert not planner.thinks_first(s) and "直接 web_search" in planner.describe(s)
+    assert "先 read_file 读那份" in planner.describe(s)  # 问的是他自己那份文件：不拿里面的名字上网搜
+    assert not planner.look_first(run.text, [])

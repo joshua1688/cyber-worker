@@ -13,17 +13,19 @@ SECONDS = 6.0
 SAID_FROM = 8      # 比这短的多半是打招呼、接话：不多问这一次
 SAID_MAX = 1500
 YES = "动手"
+CAREFUL = "先查"  # 答错了会伤身体、出危险、吃官司、亏钱：查过资料才能答
+COUNT = "要算"     # 要几步才算得出来：先想再答（分账、合租、比例，不想直接答八次错四次）
 ASK = Path(__file__).parent / "prompts" / "work_gate.md"
 
 
-def plainly_work(llm: LLM | None, said: str) -> bool:
-    """这句话单看就是要动手；问不到、拿不准都是 False。"""
+def sort_out(llm: LLM | None, said: str) -> str:
+    """这句话单看是哪一种：YES 要动手、CAREFUL 要先查、COUNT 要算；别的、问不到、拿不准都是空的。"""
     said = said.strip()
     if llm is None or len(said) < SAID_FROM:
-        return False
+        return ""
     try:
         got = llm.chat([Message("system", ASK.read_text(encoding="utf-8").strip()), Message("user", said[:SAID_MAX])],
                        temperature=0, think=False, max_seconds=SECONDS)
     except (LLMTooLong, LLMUnavailable, LLMError):
-        return False
-    return got.strip().startswith(YES)
+        return ""
+    return next((kind for kind in (YES, CAREFUL, COUNT) if got.strip().startswith(kind)), "")

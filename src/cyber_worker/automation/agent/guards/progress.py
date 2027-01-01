@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 
+from cyber_worker.automation.agent import page_turn
 from cyber_worker.engine import grit as effort
 from cyber_worker.engine import planner
 from cyber_worker.engine.planner.tools import traits
@@ -31,8 +32,10 @@ LOOK_ONLY = {"zoom", "read", "read_all", "find", "extract", "wait", "wait_for", 
 
 
 def brought_new(done: list[str]) -> bool:
-    """最近一次滚、划有没有翻出新内容（刷视频、翻长列表一连几十下都是同一个动作）。"""
-    line = next((x for x in reversed(done) if x.startswith(("滚动", "手指"))), "")
+    """最近一次滚、划、点「下一页」有没有翻出新内容（刷视频、翻长列表一连几十下都是同一个动作）。"""
+    def onward(x: str) -> bool:
+        return x.startswith(("滚动", "手指")) or (x.startswith("点击") and page_turn.is_next(x[:x.find("）") + 1]))
+    line = next((x for x in reversed(done) if onward(x)), "")
     return "（新出现：" in line
 
 

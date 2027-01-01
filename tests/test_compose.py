@@ -85,12 +85,19 @@ def test_instructions_pick_the_right_tab_and_let_the_page_win():
 
 def test_compose_writes_with_the_platform_and_retries_once_on_a_bad_answer():
     llm = FakeLLM({"text": "走完了"},
-                  {"text": "四个多小时，比想的好走", "title": "第一次走完这条海边线", "tags": ["#徒步", "海边"]})
+                  {"text": "四个多小时，比想的好走", "title": "第一次走完这条海边线", "tags": ["#徒步", "海边"]}, {"made_up": []})
     got = compose(llm, ME, brief(), deai=False)
     assert (got.text, got.title, got.tags) == ("四个多小时，比想的好走", "第一次走完这条海边线", ("徒步", "海边"))
     asked = llm.asked[0][1].content
     assert "小红书" in asked and "想表达：第一次走完海边线" in asked
     assert "标题" in llm.asked[1][-1].content  # 第二次带着哪里不对
+
+
+def test_a_post_with_only_words_is_checked_for_made_up_facts():
+    facts = Brief("post", "转让儿童自行车，八成新，150 元", "小红书")
+    llm = FakeLLM({"text": "娃长太快骑不了了，八成新，150 出", "title": "转让儿童自行车"}, {"made_up": ["娃长太快骑不了了"]},
+                  {"text": "八成新，150 出，喜欢的来", "title": "转让儿童自行车"}, {"made_up": []})
+    assert compose(llm, ME, facts, deai=False).text == "八成新，150 出，喜欢的来"
 
 
 def test_compose_never_writes_to_people_on_the_never_list():

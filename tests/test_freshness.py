@@ -35,3 +35,10 @@ def test_an_old_figure_called_current_is_marked_with_its_date():
     assert f"{old.year} 年 {old.month} 月" in got and "没查到出处" not in got
     for fine in ("目前更新到第114集[2]。", f"截至{old.month}月更新到第98集[1]。"):
         assert touch_up.repair(None, fine, s).answer == fine
+
+
+def test_the_date_in_an_address_with_a_letter_beside_it_is_read():
+    today = date(2026, 12, 31)
+    assert freshness.published("https://a.gov.cn/jg/202309/t20230927_4687720.htm", "", today) == date(2023, 9, 27)
+    assert freshness.published("https://news.example.com/rain/a/20260804A04F8800", "", today) == date(2026, 8, 4)
+    assert freshness.published("https://a.example.com/item/202309271234567", "", today) is None

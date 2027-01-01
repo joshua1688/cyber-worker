@@ -6,6 +6,7 @@ import threading
 import time
 from decimal import Decimal, DivisionByZero, InvalidOperation
 
+from cyber_worker.automation import control
 from cyber_worker.automation.agent.background_io import (
     BackgroundIO,
     Gate,
@@ -39,6 +40,22 @@ from cyber_worker.automation.agent.tools.screen import (
 from cyber_worker.engine import planner
 
 WORKFLOW_NAME = "计算器算术"
+
+
+def login_note(name: str, why: str) -> str:
+    """工作流停在没登录：怎么登交给平常的登录流程（扫码、填账号密码、我来操作），登好了再跑一遍工作流。"""
+    return (f"工作流「{name}」停下了：{why}程序还开着。现在点画面上的登录进到登录页，再 ask_user 问用户怎么登"
+            "（带 qr: true、secrets、takeover: true）；登好了用 reuse_workflow 再跑一次这个工作流，不要自己照着点；"
+            "用户说不登就到这里，照实说还没做")
+
+
+def result_note(name: str, held: str = "") -> str:
+    """工作流的步骤走完了、自己没说结果：看一眼画面再交差，不能走完就算做成；没做成的换别的办法接着做。"""
+    return (f"工作流「{name}」的步骤都走完了，程序还开着。{held}先对照用户要的看画面。做成了就把看到的结果告诉他"
+            "（搜东西就说搜到了哪几条），发过、点过、提交过的不再做一遍。没做成"
+            "（网页没打开、出错、要验证、没搜到）不要停在这：自己想别的办法把他要的弄到，换个写法、换个网站、上网查都行，不是从原来那个网站得来的，说清从哪来。"
+            "非过那道验证不可的，用 ask_user 带 takeover: true 请他来弄，弄好了接着做。"
+            "都试过还不行，才用 fail 照实说试了什么、卡在哪")
 
 
 REPLAY_MARK = "⟲ "  # 照存好的工作流做的那一步：页面把它画成回放图标，后面是工作流名和进度（计算器算术 · 3/3）
@@ -80,6 +97,7 @@ class WorkflowTools:
         if found is None:
             raise LiveError(f"没有叫「{name}」的工作流", "到应用页看看它还在不在。")
         workflow_id, start = found
+        start = self._fill(start, run.inputs)
         self._begin(run, f"用现有工作流「{name}」", "照存好的步骤做").hit = True
         display, driver = self._tools(held)
         self._wire(run, driver)
@@ -89,13 +107,35 @@ class WorkflowTools:
         place(driver, screen)
         with self._lock:
             self._w.programs.add(start)
-        status, detail = self._replay_backstage(run, screen, driver, workflow_id, start, {}, name)
-        self._library.note_replay(workflow_id, status in ("ok", "held", "ended"))
+        status, detail = self._replay_backstage(run, screen, driver, workflow_id, start, run.inputs, name)
+        self._library.note_replay(workflow_id, status in ("ok", "held", "ended", "login"))
         if status == "cancelled":
             raise LiveCancelled
+        if status == "login" and self._plan is not None:
+            run.lead = [f"打开 {start}", login_note(name, detail)]
+            return self._agent(run, held, stop)
+        blocked = status == "ended" and control.HELD_UP in detail
+        if (blocked or (status == "ok" and not detail)) and self._plan is not None:
+            run.lead = [f"打开 {start}", result_note(name, f"{detail}。" if blocked else "")]
+            walked = len(run.steps)
+            ending = {**self._agent(run, held, stop), "workflow_id": workflow_id}
+            # 还停在验证上、也没试过别的办法：话说对了，但事没做成，不标「完成」
+            if ending.get("note") and len(run.steps) == walked and self._held_up(driver):
+                return {"status": "failed", "error": ending["note"], "hint": ""}
+            return ending
         if status == "ok":
-            return {"note": detail or f"「{name}」做完了。", "workflow_id": workflow_id}
+            return {"note": detail or f"「{name}」的步骤走完了。", "workflow_id": workflow_id}
         return {"status": "failed", "error": detail or f"「{name}」没做完。", "hint": ""}
+
+    @staticmethod
+    def _held_up(driver: Driver) -> str:
+        """画面停在「安全验证」「操作太频繁」上：回放刚走完时网页可能还没打开，交差时再看一次。"""
+        try:
+            top = (driver.frame() or (0.0, 0.0, 0.0, 0.0))[1] + control.TOP_BAR
+            shown = [(text, driver.rect(ref)) for ref, text in driver.elements()]
+            return control.blocked_line(text for text, at in shown if at is None or at[1] + at[3] / 2 >= top)
+        except LiveError:  # 窗口已经关了
+            return ""
 
     def _replay_backstage(self, run: Run, screen: Rect, driver: Driver, workflow_id: str, app: str, inputs: dict,
                           name: str = "") -> tuple[str, str]:
@@ -127,7 +167,7 @@ class WorkflowTools:
 
         io = BackgroundIO(driver, aim, pressed, typing, sleep=self._sleep, on_key=lambda combo: begin())
         try:
-            status, reason = self._library.replay(workflow_id, inputs, io, Gate(self._cancel, self._cancel_error))
+            status, reason = self._library.replay(workflow_id, inputs, io, Gate(self._cancel, self._cancel_error), run.id)
         except LiveError as e:  # 回放对不上：交还模型，它看当前画面接着做
             return "failed", str(e)
         self._sleep(SETTLE)
@@ -239,7 +279,8 @@ class WorkflowTools:
             self._typed(step, ch)
 
         io = BackgroundIO(target, aim, pressed, typing, sleep=self._sleep)
-        status, reason = self._library.replay(workflow_id, {VARIABLE: expr}, io, Gate(self._cancel, self._cancel_error))
+        status, reason = self._library.replay(workflow_id, {VARIABLE: expr}, io, Gate(self._cancel, self._cancel_error),
+                                              run.id)
         if status == "cancelled":
             raise LiveCancelled
         if status != "ok":
@@ -304,15 +345,18 @@ def _do_reuse_workflow(rt, c: Turn) -> None:
         except LiveError as e:
             status, detail = "failed", str(e)
         if opened and status != "cancelled":
-            rt._library.note_replay(workflow_used, status in ("ok", "held", "ended"))
+            rt._library.note_replay(workflow_used, status in ("ok", "held", "ended", "login"))
         st.used_workflow = workflow_used if status in ("ok", "held") else st.used_workflow
     else:
-        status, detail = rt._library.run_workflow(name, inputs, rt._cancel)
+        status, detail = rt._library.run_workflow(name, inputs, rt._cancel, run.id)
     if status == "cancelled":
         raise LiveCancelled
     if status == "held":
         done.append(f"回放工作流「{name}」走到发送前停下了，还没发。先看当前画面：发给的对象、要发的内容都是用户说的，"
                     "再自己按发送；对象不对就别发，从当前画面改到对的地方再发")
+        return
+    if status == "login":
+        done.append(login_note(name, detail))
         return
     if status != "ok":
         step.failed, step.think = True, detail

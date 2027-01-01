@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 # 内部编号的前缀：控件 e、帮手 w、后台任务（游戏、视频、列表、转文字、切镜头）
 ID_PREFIXES = ("e", "w", "game", "video", "list", "speech", "transnet")
@@ -52,6 +53,18 @@ def placeholders(text: str) -> str:
 _URL = re.compile(r"(?:https?|file)://[^\s「」『』\"'<>，。；：、）)]+")
 
 
+URL_SHOWN = 40  # 步骤名、想法里的网址最多显示几个字，和聊天里直接写出来的网址一样（markdown.js 的 SHOWN）
+
+
+def short_url(url: str) -> str:
+    """太长的网址缩成「github.com/…」前面一截：带着整段参数的能占满一屏。短的原样。"""
+    name = re.sub(r"^https?://(?:www\.)?", "", url, flags=re.I).rstrip("/")
+    if len(name) <= URL_SHOWN:
+        return url
+    name = unquote(name)
+    return name if len(name) <= URL_SHOWN else name[:URL_SHOWN].split("?")[0] + "…"
+
+
 def _urls(text: str) -> list[tuple[int, int]]:
     """要原样保留的网址：带协议头的，和没写协议头的（bilibili.com/video/…?from=11）。"""
     from cyber_worker.engine.links import find_links
@@ -60,8 +73,30 @@ def _urls(text: str) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
+_CODE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)")  # 还没写完的代码块也算
+
+
+_EMPTY_ITEM = re.compile(r"(?m)^[ \t]*(?:[-*•]|\d{1,2}[.、)])[ \t]*(?:\n|\Z)")  # 改稿时删了内容、圆点还在的那一行
+
+
 def for_user(text: str, strict: bool = True) -> str:
-    """网址原样保留（里面的 ?a=1、路径不是内部参数），其余部分去掉内部参数。"""
+    """网址原样保留（里面的 ?a=1、路径不是内部参数），其余部分去掉内部参数。
+    步骤名、想法（strict）里太长的网址只留前面一截，回答正文里的保持完整。
+    回答正文（strict=False）里的代码块一个字不动：空括号、JSON、对齐的空格都是代码。"""
+    if not text or strict:
+        return _shown(text, strict)
+    plain = lambda t: _shown(_EMPTY_ITEM.sub("", t), strict)  # noqa: E731
+    parts, at = [], 0
+    for m in _CODE.finditer(text):
+        parts += [plain(text[at:m.start()]), m[0]]
+        at = m.end()
+    parts.append(plain(text[at:]))
+    if len(parts) == 1:
+        return parts[0]
+    return "\n\n".join(p.strip("\n") for p in parts if p.strip())
+
+
+def _shown(text: str, strict: bool) -> str:
     if not text:
         return text
     parts, at = [], 0
@@ -69,7 +104,7 @@ def for_user(text: str, strict: bool = True) -> str:
         if a < at:
             continue
         parts.append(_clean(text[at:a], strict))
-        parts.append(text[a:b])
+        parts.append(short_url(text[a:b]) if strict else text[a:b])
         at = b
     parts.append(_clean(text[at:], strict))
     out = "".join(parts)
@@ -93,7 +128,7 @@ def _clean(text: str, strict: bool) -> str:
         t = _BARE.sub(lambda m: _bare(m, t), t)
     if strict:
         t = re.sub(r"(?<=[\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])", "", t)  # 去掉东西后中文之间剩的空格
-    t = re.sub(r"[（(]\s*[）)]", "", t)  # 里面的东西去掉后剩下的空括号
+    t = re.sub(r"(?<![A-Za-z0-9_])\(\s*\)|（\s*）", "", t)  # 里面的东西去掉后剩下的空括号；print() 这种是代码
     return re.sub(r"\s+([，。、；：！？）])", r"\1", t)
 
 
@@ -117,9 +152,10 @@ _WANTS_PHONE = re.compile(r"电话|手机号|号码|联系方式|怎么联系")
 
 
 def mask_phones(answer: str, words: str) -> str:
-    """回答里的手机号打码（186****2892）：多半是画面上顺带看到的。用户问的就是号码、或者他自己写过的照原样。"""
+    """回答里的手机号打码（186••••2892）：多半是画面上顺带看到的。用户问的就是号码、或者他自己写过的照原样。
+    不用星号：和 Markdown 的粗体记号撞上，被去掉就成了另一个号码。"""
     if _WANTS_PHONE.search(words):
         return answer
     said = re.sub(r"[ -]", "", words)
     return _MOBILE.sub(lambda m: m.group(0) if re.sub(r"[ -]", "", m.group(0)) in said
-                       else f"{m.group(1)}****{m.group(3)}", answer)
+                       else f"{m.group(1)}••••{m.group(3)}", answer)

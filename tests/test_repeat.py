@@ -62,3 +62,16 @@ def test_the_same_content_asked_for_again_is_given_whole():
     packing = "护照和签证放随身包里。充电器单独装一个小袋。常用的药各带三天的量。拖鞋塞在箱子最边上。洗漱用品分装成小瓶"
     assert stale(packing, ["今天真热", packing]) == []
     assert stale("机票订好了，周五早上出发，你就等着躺平享受吧", ["你就等着躺平享受吧"]) == ["你就等着躺平享受吧"]
+
+
+def test_the_unchanged_lines_of_a_revised_piece_stay():
+    notice = "【小饭馆元宵团圆宴】\n\n正月十五，吃口热乎的才算过年。\n\n全场 %s 折\n满 200 送汤圆一份\n\n" \
+        "解放路18号\n\n带上家人，来坐坐。"
+    assert stale(notice % "8.5", [notice % "8.8"]) == []
+
+
+def test_a_catchphrase_next_to_a_carried_over_block_is_still_one():
+    block = "地点：三楼活动室靠窗\n要带：身份证和报名表\n\n"
+    old = block + "这姐们上头得没边了哈哈哈"
+    new = block + "明天记得早点到\n另外停车要绕到后门\n找保安登记一下\n\n还是那句，这姐们上头得没边了哈哈哈"
+    assert stale(new, [old]) == ["这姐们上头得没边了哈哈哈"]

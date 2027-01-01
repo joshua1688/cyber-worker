@@ -12,6 +12,7 @@ import time
 import traceback
 from contextlib import suppress
 
+from cyber_worker.automation.agent import same_name
 from cyber_worker.automation.agent.base import (
     LiveError,
     LiveModelDown,
@@ -256,11 +257,15 @@ class JobControl:
         return self._plan(run.text, building, hide(variables), hide(run.results.fold(done)), hide(seen), operations,
                           history, steers=hide(tuple(steers)), persona=self._persona, **goal,
                           note=hide("；".join(x for x in (driver.screen_note(), self._map.summary(),
+                                                 run.screen_table.note() if getattr(driver, "table_rows", list)()
+                                                 else run.screen_cards.note(),
                                                  day_notes([t for _, t in seen])) if x)) if seen else "",
                           viewed=hide(off_screen(viewed, seen)),
                           groups=hide(getattr(driver, "groups", dict)()) if seen else {},
+                          **({"same_name": hide(twins)} if seen and (twins := same_name.on_screen(dict(seen), driver)) else {}),
                           fresh=fresh, thoughts=tuple(thoughts[-THOUGHTS:]), new_words=hide(tuple(new_words)),
                           **hide(jobs), **secrets, zooms=zooms,  # 0 也要传：不传会被当成按整件事数
+                          **({"listed": hide(listed)} if seen and (listed := getattr(driver, "listed", dict)()) else {}),
                           **({"draft": run.sent_back} if run.sent_back else {}),
                           **({"source": run.source} if run.source else {}),
                           **({"unattended": True} if run.unattended else {}))

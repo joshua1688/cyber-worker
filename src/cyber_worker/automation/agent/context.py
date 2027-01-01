@@ -27,6 +27,7 @@ class TaskState:
     unshown: bool = False  # 留着的屏还没给用户看（第一次在屏上动手时才开直播窗）
     skip_kept: bool = False  # 留着的画面和这件事无关：第一次在屏上动手之前不去读它
     returned: str = ""  # 交差时被退回的那份回答（用户没看到）
+    conflicts: tuple[str, Any] | None = None  # 对着资料核对过的那一稿、哪里打架（source_conflicts.Conflict）
     unsettled: tuple[str, ...] = ()  # 刚退回的是哪几处，写给用户看的说法；要接着操作才行的是空的
     building: str | None = None  # 正在新建的工作流名
     variables: dict = field(default_factory=dict)  # 工作流变量
@@ -46,6 +47,10 @@ class TaskState:
         self.steers += saved.get("steers") or []
         self.asked += saved.get("asked") or []
         self.once.update(saved.get("once") or [])
+
+    def worked(self, run: Any) -> int:
+        """到现在做了几步：动手、读东西的，加上只算账的（不占步骤）。"""
+        return len(run.steps) + sum(x.startswith("算") for x in self.done)
 
     def ignored_pick(self, steps: int) -> str:
         """用户选了推荐的做法，之后一步都没做：返回退回给模型的话（只退一次），否则空。"""

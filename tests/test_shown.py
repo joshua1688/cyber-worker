@@ -48,9 +48,16 @@ def test_single_word_field_names_are_dropped_only_when_named_as_such(raw, shown)
 
 
 def test_web_addresses_are_kept_as_they_are():
-    url = "http://127.0.0.1:8765/gauntlet.html?t=24590&from=1"
+    url = "http://127.0.0.1:8765/play.html?from=1"
     assert for_user(f"打开 {url}") == f"打开 {url}"
     assert for_user(f"打开 {url} ，用 e12 点开始") == f"打开 {url}，用那个点开始"
+
+
+def test_a_long_address_is_shortened_in_steps_but_kept_in_answers():
+    """带着整段参数的网址在步骤里能占满一屏：只留前面一截。回答正文里的要能点，保持完整。"""
+    url = "https://github.com/someone/project/issues/new?title=" + "%E5%81%9A" * 60
+    assert for_user(f"打开 {url}") == "打开 github.com/someone/project/issues/new…"
+    assert for_user(f"看这里 {url}", strict=False) == f"看这里 {url}"
 
 
 def test_indented_list_points_keep_their_indent():
@@ -76,3 +83,17 @@ def test_advice_for_the_model_never_reaches_the_user():
             assert for_user(fact + to_model(advice), strict=strict) == fact
     near = fuzzy.hint("记事簿", fuzzy.rank("记事簿", ["记事本", "日历"]))
     assert "记事本" in for_user(near) and "ask_user" not in for_user(near) and "告诉用户" not in for_user(near)
+
+
+def test_code_in_an_answer_is_left_exactly_as_written():
+    code = '```python\ndata = {"name": "x"}\nrows = [r for r in f if r.isdigit()]   # 只留数字\nprint(\n    len(rows),\n)\n```'
+    said = for_user(f"改成这样（e290）：\n\n{code}\n\n再跑 `main()` 就行（）", strict=False)
+    assert code in said and "`main()`" in said and "e290" not in said and "（）" not in said
+    half = "先看：\n\n```python\nprint()"
+    assert for_user(half, strict=False) == half
+
+
+def test_list_items_left_empty_by_an_edit_are_dropped():
+    assert for_user("## 限时免费\n\n- 甲，到 1 月 8 日\n- \n- \n\n## 打折\n1. 乙\n2.", strict=False).split() == \
+        ["##", "限时免费", "-", "甲，到", "1", "月", "8", "日", "##", "打折", "1.", "乙"]
+    assert "---" in for_user("上\n\n---\n\n下", strict=False)

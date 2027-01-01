@@ -9,9 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
+from cyber_worker.automation.agent import feed_table
 from cyber_worker.automation.agent.tools.screenshot import png
 from cyber_worker.automation.media import captures
 from cyber_worker.automation.pagemodel import align, present
+from cyber_worker.engine.planner.blocks import MAX_ROWS
 
 PICS_MAX = 60  # 一次最多存这么多张（和一张卡片能放的一样多）
 MIN_SIDE = 24  # 比这还小（像素）的不是配图（图标、表情）
@@ -100,6 +102,10 @@ def _counts(f: dict) -> dict:
     return out
 
 
+def _tables(feed: list[dict]) -> list[dict]:
+    return [{**x, "_read": True} for x in feed_table.to_blocks(feed, MAX_ROWS)]
+
+
 def expand_read(tree: list, feed: list[dict], page=None) -> list:
     """把 read 积木（放刚读到的第几到第几条）换成一条条 message 积木；page 积木按页面模型换成程序选的积木。
     没读过就原样留着，由检查说清。"""
@@ -111,6 +117,9 @@ def expand_read(tree: list, feed: list[dict], page=None) -> list:
         if b.get("type") == "page":
             if page is None and not feed:
                 raise ValueError("show 的 page 积木：这件事里还没 read_all 读过，没有可放的")
+            if page is None and feed[0].get("cells") and b.get("view") in (None, "", "table"):
+                out += _tables(feed[:int(b.get("top") or FEED_MAX)])
+                continue
             model = page if page is not None else align.build(feed, [])
             got = present.to_blocks(model, str(b.get("view") or ""), str(b.get("sort") or "page"), b.get("top"),
                                     bool(b.get("seen")))
@@ -121,6 +130,9 @@ def expand_read(tree: list, feed: list[dict], page=None) -> list:
                 raise ValueError("show 的 read 积木：这件事里还没 read_all 读过，没有可放的")
             lo = max(1, int(b.get("from") or 1))
             hi = min(len(feed), int(b.get("to") or len(feed)))
+            if feed[lo - 1:hi] and feed[0].get("cells"):  # 网页上本来就是表格：还放成表格
+                out += _tables(feed[lo - 1:hi][:FEED_MAX])
+                continue
             out += [{"_read": True, "type": "message", "who": f["who"], "text": _shown(f["text"], f["pics"]), "time": f["time"],
                      "images": [{"capture": p} for p in f["pics"]], **_reply_note(f, feed), **_counts(f)}
                     for f in feed[lo - 1:hi][:FEED_MAX]]

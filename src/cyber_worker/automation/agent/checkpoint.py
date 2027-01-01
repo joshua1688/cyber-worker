@@ -33,8 +33,8 @@ MAX_RESTARTS = 2  # 同一件事最多自动接几次：一做就把程序弄崩
 RESUMED = "程序中途重启过，上面这些是重启前做好的，不用重做，接着往下做"
 LOST_JOBS = "重启时正在跑的后台任务停了，没有做完：{jobs}。还需要的话用同样的参数再开始一次（下载会接着下，不从头下）"
 LOST_TOOL = "重启打断了 {tool}（{args}），没有结果，需要就再做一次"
-_COPIED = ("text", "objective", "task_title", "objective_n", "intent", "hunch", "source", "shown", "unattended", "said",
-           "retro", "parts", "choices", "facts_refused", "asks")
+_COPIED = ("text", "objective", "task_title", "objective_n", "intent", "hunch", "careful", "source", "shown", "unattended",
+           "said", "retro", "parts", "choices", "facts_refused", "asks")
 
 
 def resumable(run: Run, tool: str = "") -> bool:

@@ -77,6 +77,7 @@ PROBE_SAME = 18.0  # 挪过去以后和原来的样子平均每像素差不到�
 SERVO_MAX = 5  # 边拖边看：拖过去以后最多再看着补几下
 
 
+STAYED = 4.0  # 从按下到松手一共挪不到这么多点：等于没拖
 SERVO_DONE = 1.5  # 还差不到这么多点就算对准了
 
 
@@ -506,6 +507,9 @@ class LookTools:
             after = driver.capture()
             if redrawn(img, after, home, goal):  # 过了（进了下一关）和没过（换了新题）都会整块重画：不算失败，照页面上说的
                 off += "；松手后这一块画面整个换了（过了就是到了下一步，没过就是换了新题），看页面上的提示和现在的画面再定"
+            elif (dx * dx + dy * dy) ** 0.5 < STAYED:
+                seg.failed, seg.think = True, "几乎没挪"
+                off += "；几乎没挪：程序以为它已经对准了。看一眼现在的画面，没对准就把要对准的地方说得更具体再拖"
             elif bounced(img, after, home, goal):
                 seg.failed, seg.think = True, "拖完又弹回原处"
                 off += "；松手后它又弹回了原处，没成（多半没对准；看清它和要对准的地方差多少再拖）"
