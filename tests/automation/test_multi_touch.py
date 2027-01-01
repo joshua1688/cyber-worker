@@ -132,7 +132,7 @@ def test_a_missing_app_name_is_taken_from_the_thought(thoughts, think, app):
     raw = {"think": think, "tool": "device", "args": {"action": "open_app"},
            "goal": "查挂号", "task_title": "查挂号", "strategy": "用应用查"}
     if app is None:
-        with pytest.raises(planner.Rejected, match="open_app"):
+        with pytest.raises(planner.Rejected, match=r"装着的里挑.*微信"):
             planner.check(raw, s)
     else:
         assert planner.check(raw, s).args["app"] == app

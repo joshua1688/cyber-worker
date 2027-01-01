@@ -7,6 +7,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from cyber_worker.automation.agent.registry import Turn, tool
 from cyber_worker.automation.io.android import apk, device
@@ -83,8 +84,9 @@ class InstallTools:
         if verdict == REFUSE:
             raise _NotInstalled(f"没装：{why}。换一个来源的，不要再装这个文件", "安装包核对不上，没装")
         if verdict == ASK and not a.get("unverified_ok"):
-            raise _NotInstalled(f"{UNVERIFIED}这个安装包是不是原版：{why}。用 ask_user 把这一点照实告诉用户，"
-                                "问他照装还是算了；他说照装，再带 unverified_ok: true 装一次", "核对不出是不是原版，先问你")
+            raise _NotInstalled(f"{UNVERIFIED}这个安装包是不是原版：{why}。{source_of(url, path)}。用户已经说过照装的，"
+                                "现在就带 unverified_ok: true 再装一次，不用再问；没说过的，用 ask_user 把这一点和文件来自哪里"
+                                "照实告诉他，问他照装还是算了", "核对不出是不是原版")
         self._say_doing(step, "正在装，手机上弹出来的请点允许")
         try:
             adb.install(*parts)
@@ -126,6 +128,13 @@ class InstallTools:
     def _stopped(self) -> bool:
         self._check()  # 叫停了直接往外抛
         return False
+
+
+def source_of(url: str, path: Path) -> str:
+    """文件是从哪来的：由程序写，不让模型凭印象说成别的商店。"""
+    if host := urlsplit(url).hostname:
+        return f"文件是从 {host} 下的"
+    return f"文件是电脑上的 {path.name}，说它从哪下的要照实际下载的网站写，记不清就说不确定"
 
 
 class _NotInstalled(RuntimeError):

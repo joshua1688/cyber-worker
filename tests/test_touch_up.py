@@ -4,6 +4,7 @@ import json
 import pytest
 
 from cyber_worker.engine import cite, touch_up
+from cyber_worker.engine.attribution import Claim
 from cyber_worker.engine.touch_up import UNVERIFIED, repair
 
 
@@ -272,3 +273,15 @@ TRIP = "单程票价 120 元。\n\n| 项目 | 单价 | ×3 人 |\n|---|---|---|\
 def test_a_round_trip_and_a_total_for_several_people_are_worked_out_not_looked_up(each, total, right):
     got = touch_up.doubts(TRIP.format(each, total), sources(), unread={str(each), str(total)})
     assert (not got) == right
+
+
+@pytest.mark.parametrize(("line", "right"), [
+    ("- 位置宽 80cm，机身 668mm，还剩 13cm。", True), ("- 位置宽 80cm，机身 668mm，还剩 13.2cm。", True),
+    ("- 位置宽 80cm，机身 668mm，还剩 25cm。", False), ("- 限重 20kg，箱子 3500g，还剩 16.5kg。", True),
+    ("- 限重 20kg，箱子宽 35cm，还剩 19.7kg。", False)])
+def test_what_is_left_between_two_units_is_worked_out_not_looked_up(line, right):
+    text = line.strip("- 。")
+    claim = Claim(2, len(line), text, (), raw=text)
+    num = text.rsplit("还剩 ", 1)[1].rstrip("cmkg")
+    assert touch_up._subtracted(num, claim, "", line) is right
+

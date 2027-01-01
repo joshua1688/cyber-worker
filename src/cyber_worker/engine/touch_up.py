@@ -39,7 +39,8 @@ _SUPPOSED = re.compile(r"如果|要是|假如|的话|有没有")
 _TOTAL = re.compile(r"[\s|*#>\-•]*[^，。：:|\d]{0,8}(?:合计|总计|总共|一共|共计)")
 _ITEM_ROW = re.compile(r"^\s*(?:\||[-•*]\s|\d+[.、)]).*\d", re.M)
 # 「差 63 分」「超出 210 分」：两个数相减得来的
-_DIFF = re.compile(r"((?:还?差|超出|超过|超|高出|高|低|多出|多|少)了?(?:领|拿|花|出|付|交|赚|省)?\s*(?:约|大约)?\s*)"
+_DIFF = re.compile(r"((?:还?差|还?剩下?|余下|富余"
+                   r"|超出|超过|超|高出|高|低|多出|多|少)了?(?:领|拿|花|出|付|交|赚|省)?\s*(?:约|大约)?\s*)"
                    r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
 _FAR = 100  # 差有这么大，两个数写在回答别处（前面的表格里）也认；再小的凑巧对上的太多
 _COMING = re.compile(r"下一?[集期话回]|预计|下次")
@@ -164,11 +165,33 @@ def _next_airing(text: str, answer: str, today: date) -> set[str]:
     return out | {n for n in _EPISODE.findall(text) if str(int(n) - 1) in nums}
 
 
+# 同一种量的几个单位，换成最小的那个
+_UNITS = {"mm": 1, "毫米": 1, "cm": 10, "厘米": 10, "公分": 10, "dm": 100, "m": 1000, "米": 1000, "km": 1e6, "公里": 1e6,
+          "g": 1, "克": 1, "斤": 500, "kg": 1000, "公斤": 1000, "千克": 1000, "ml": 1, "毫升": 1, "l": 1000, "升": 1000}
+_KINDS = ({"mm", "毫米", "cm", "厘米", "公分", "dm", "m", "米", "km", "公里"}, {"g", "克", "斤", "kg", "公斤", "千克"},
+          {"ml", "毫升", "l", "升"})
+_SIZED = re.compile(rf"(\d+(?:\.\d+)?)\s*({'|'.join(sorted(_UNITS, key=len, reverse=True))})(?![a-z])", re.I)
+
+
+def _across_units(num: str, claim: Claim, text: str) -> bool:
+    """「80cm 的位置，机身 668mm，还剩 13cm」：两个数的单位不一样，换成一样再减。取整差不到一个单位算对。"""
+    own = next((m for m in _SIZED.finditer(claim.text) if m[1] == num), None)
+    if own is None:
+        return False
+    unit = own[2].lower()
+    kind = next(k for k in _KINDS if unit in k)
+    sizes = {float(m[1]) * _UNITS[m[2].lower()] for m in _SIZED.finditer(text) if m[2].lower() in kind}
+    want, near = float(num) * _UNITS[unit], 10.0 ** -len(num.partition(".")[2]) * _UNITS[unit]
+    return any(abs(a - b - want) < near for a in sizes for b in sizes if a > b)
+
+
 def _subtracted(num: str, claim: Claim, said: str, answer: str) -> bool:
     """这个数是不是这句（连前一句）里或用户说的某两个数的差：自己算的，没有出处可查。大一点的差，回答里别处的两个数也算。"""
     want = float(num.replace(",", ""))
     text = f"{claim.before} {_DIFF.sub('', claim.text)} {said} {_DIFF.sub('', answer) if want >= _FAR else ''}"
     known = {float(x.replace(",", "")) for x in _NUM.findall(text) if re.fullmatch(r"[\d,]+(?:\.\d+)?", x)}
+    if want > 0 and _across_units(num, claim, f"{text} {_DIFF.sub('', answer)}"):
+        return True
     off = cite.rounding(num) / 2 if want >= _FAR else 0  # 差 373 写成「多约 370」
     return want > 0 and any(abs(a - b - want) <= max(off, 0.005) for a in known for b in known)
 
