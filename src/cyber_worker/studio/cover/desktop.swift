@@ -27,16 +27,23 @@ let UP_WAIT = 180.0                // 秒：启动后这么久还连不上算没
 let QUIT_WAIT = 25.0               // 秒：让它自己收尾最多等多久，再不退就强制结束
 let SEND_WAIT = 120.0              // 秒：退出前等正在发的推送发完，最多这么久
 let CRASH = 15.0                   // 秒：起来没这么久就停了算没起来
+let TELL_WAIT = 3.0                // 秒：重置完了，等网页来问最多这么久
 let defaults = UserDefaults.standard
 
 // ---------- 权限 ----------
+// 系统没有接口问「完全磁盘访问权限」开没开：去读一个只有开了才读得到的系统文件。试过一次，应用就会出现在系统的列表里
+func canReadAllFiles() -> Bool {
+  let fd = open("/Library/Preferences/com.apple.TimeMachine.plist", O_RDONLY)
+  if fd >= 0 { close(fd) }
+  return fd >= 0
+}
 func permissionsNow() -> [String: Bool] {
   ["ax": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess(),
-   "input": IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted]
+   "input": IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted, "files": canReadAllFiles()]
 }
 if CommandLine.arguments.contains("--check") {
   let got = permissionsNow()
-  print(["ax", "screen", "input"].map { got[$0]! ? "1" : "0" }.joined())
+  print(["ax", "screen", "input", "files"].map { got[$0]! ? "1" : "0" }.joined())
   exit(0)
 }
 
@@ -50,6 +57,38 @@ func portOpen() -> Bool {
   addr.sin_addr.s_addr = inet_addr("127.0.0.1")
   return withUnsafePointer(to: &addr) {
     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
+  }
+}
+
+// 恢复出厂设置清完了：后台已经停了，由这边在同一个端口上回网页一声（static/reset.js 在问）。没人问就等几秒算了
+func tellPage() {
+  let fd = socket(AF_INET, SOCK_STREAM, 0)
+  guard fd >= 0 else { return }
+  defer { close(fd) }
+  var on: Int32 = 1, wait = timeval(tv_sec: 1, tv_usec: 0), addr = sockaddr_in()
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+  addr.sin_family = sa_family_t(AF_INET)
+  addr.sin_port = in_port_t(UInt16(PORT).bigEndian)
+  addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+  let bound = withUnsafePointer(to: &addr) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
+  }
+  guard bound, listen(fd, 16) == 0 else { return }
+  let began = Date()
+  while Date().timeIntervalSince(began) < TELL_WAIT {
+    let c = accept(fd, nil, nil)
+    if c < 0 { continue }
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    var buf = [UInt8](repeating: 0, count: 2048)
+    let n = recv(c, &buf, buf.count, 0)
+    let asks = n > 0 && String(decoding: buf[0..<n], as: UTF8.self).hasPrefix("GET /api/desktop/reset ")
+    let body = asks ? "{\"state\":\"done\"}" : ""
+    let out = "HTTP/1.1 \(asks ? "200 OK" : "503 Service Unavailable")\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+    _ = out.withCString { send(c, $0, strlen($0), 0) }
+    close(c)
+    if asks { return }
   }
 }
 
@@ -177,6 +216,7 @@ final class Backend {
   }
 
   func retry() { crashes = 0; start() }
+  func reopen() { phase = .off; start() }  // 停掉以后没做成别的事：再起来
 
   // 停掉自己启动的；别人启动的不动。done 在主线程叫
   func stop(_ done: @escaping () -> Void) {
@@ -260,7 +300,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     app.addItem(.separator())
     app.addItem(withTitle: "隐藏", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     app.addItem(withTitle: "退出赛博打工人", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
     win.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     for m in [app, edit, win] { let i = NSMenuItem(); i.submenu = m; main.addItem(i) }
@@ -423,8 +463,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         DispatchQueue.main.async {
           self.checking = false
           let bits = text.trimmingCharacters(in: .whitespacesAndNewlines).map { $0 == "1" }
-          if bits.count == 3 {
-            let now = ["ax": bits[0], "screen": bits[1], "input": bits[2], "notify": s.authorizationStatus == .authorized]
+          if bits.count == 4 {
+            let now = ["ax": bits[0], "screen": bits[1], "input": bits[2], "files": bits[3],
+                       "notify": s.authorizationStatus == .authorized, "notify_denied": s.authorizationStatus == .denied]  // 点过不允许的系统不再弹
             if now != self.perms { self.perms = now; self.push() }
           }
           done?()
@@ -437,10 +478,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
   func refresh() {
     if asking { return }
     asking = true
-    api("GET", "/api/desktop?after=\(lastNotice)", nil, wait: 5) { [weak self] got, _ in
+    let able = backend.mine && (PACKAGED || INFO["CWProject"] != nil)  // 不知道项目在哪时 PROJECT 是个人文件夹，绝不能清
+    api("GET", "/api/desktop?after=\(lastNotice)&can_reset=\(able)", nil, wait: 5) { [weak self] got, _ in
       guard let self else { return }
       self.asking = false
       let now = got as? [String: Any]
+      if able, now?["reset"] as? Bool == true { self.factoryReset(); return }
       if let now {
         self.data = now
         self.notify(now["notices"] as? [[String: Any]] ?? [])
@@ -462,24 +505,33 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
   func setting(_ key: String, _ none: Bool) -> Bool { (data?["settings"] as? [String: Any])?[key] as? Bool ?? none }
 
-  var applied = ""
+  // 只处理变了的那个开关。was 是空的 = 应用刚打开、不是用户点的：系统里已经拒绝过的就不再提
+  var applied: [String: Bool] = [:]
   func applySettings() {
     applyLook()
     syncItem()
-    let login = setting("desktop_login", false), tell = setting("desktop_notify", false)
-    let now = "\(login) \(tell)"
-    if now == applied { return }
-    applied = now
-    let service = SMAppService.mainApp
-    do {
-      if login && service.status != .enabled { try service.register() }
-      if !login && service.status == .enabled { try service.unregister() }
-    } catch { toast("开机启动没设成：\(error.localizedDescription)", "error") }
-    if tell {  // 打开开关才去要权限
+    let was = applied
+    applied = ["login": setting("desktop_login", false), "tell": setting("desktop_notify", false)]
+    if let login = applied["login"], login != was["login"] { applyLogin(login, byHand: !was.isEmpty) }
+    if applied["tell"] == true, was["tell"] != true {
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
-        DispatchQueue.main.async { if !ok { self.toast("系统里还没允许通知，到「权限」那页开启", "info") }; self.check(nil) }
+        DispatchQueue.main.async {
+          if !ok && !was.isEmpty { self.toast("系统里还没允许通知，到「权限」那页开启", "info") }
+          self.check(nil)
+        }
       }
     }
+  }
+
+  func applyLogin(_ on: Bool, byHand: Bool) {
+    let service = SMAppService.mainApp, path = Bundle.main.bundlePath
+    if !byHand && (path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")) { return }  // 还在安装包里打开的，装好再设
+    do {
+      if on && service.status == .requiresApproval {  // 用户在系统设置里关掉了，只能去那里打开
+        if byHand { toast("在打开的系统设置里，把「赛博打工人」的开关打开", "info"); SMAppService.openSystemSettingsLoginItems() }
+      } else if on && service.status != .enabled { try service.register() }
+      if !on && service.status != .notRegistered && service.status != .notFound { try service.unregister() }
+    } catch { toast("开机启动没设成：\(error.localizedDescription)", "error") }
   }
 
   func applyLook() {
@@ -586,6 +638,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     case "input":
       IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
       pane = "com.apple.preference.security?Privacy_ListenEvent"
+    case "files":  // 这一项系统不弹窗，只能去设置里打开
+      _ = canReadAllFiles()
+      pane = "com.apple.preference.security?Privacy_AllFiles"
     default:
       UNUserNotificationCenter.current().getNotificationSettings { s in
         if s.authorizationStatus == .notDetermined {
@@ -611,6 +666,77 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
     // 系统弹窗自己会带去设置页。这边抢着打开设置会把弹窗盖住，它不关，后面几项的弹窗都出不来
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if !self.promptUp() { show() } }
+  }
+
+  // 数据收进一个文件夹，整个移到废纸篓；中途出错就全部放回原处。
+  // 安装包：PROJECT 里全是数据。从源码运行的：代码也在 PROJECT 里，只收名单上的，签名证书留着（换了证书，系统就不认开过的权限）
+  func trashData() throws {
+    let fm = FileManager.default, box = PROJECT.deletingLastPathComponent().appendingPathComponent("赛博打工人的数据")
+    if PACKAGED {
+      try fm.moveItem(at: PROJECT, to: box)
+      do { try fm.trashItem(at: box, resultingItemURL: nil) } catch { try? fm.moveItem(at: box, to: PROJECT); throw error }
+      return
+    }
+    var names = ["config.toml", "persona.md", ".env"].filter { fm.fileExists(atPath: PROJECT.appendingPathComponent($0).path) }
+    names += try fm.contentsOfDirectory(atPath: PROJECT.appendingPathComponent("user_data").path)
+      .filter { $0 != "signing" }.map { "user_data/" + $0 }
+    try fm.createDirectory(at: box, withIntermediateDirectories: false)
+    var moved: [String] = []
+    do {
+      try fm.createDirectory(at: box.appendingPathComponent("user_data"), withIntermediateDirectories: false)
+      for name in names {
+        try fm.moveItem(at: PROJECT.appendingPathComponent(name), to: box.appendingPathComponent(name))
+        moved.append(name)
+      }
+      try fm.trashItem(at: box, resultingItemURL: nil)
+    } catch {
+      var back = true
+      for name in moved {
+        do { try fm.moveItem(at: box.appendingPathComponent(name), to: PROJECT.appendingPathComponent(name)) } catch { back = false }
+      }
+      if back { try? fm.removeItem(at: box) }  // 有一样没放回去就留着这个文件夹，里面还有数据
+      throw error
+    }
+  }
+
+  // ---------- 恢复出厂设置 ----------
+  // 停掉后台 → 数据移到废纸篓 → 收回系统权限、忘掉自己记的 → 重新打开。数据没移走就什么都不动，照旧用
+  func factoryReset() {
+    if quitting { return }
+    quitting = true  // 不再每秒去问，也不让别处把它退掉
+    hideCard()
+    backend.stop {
+      let fm = FileManager.default
+      do { try self.trashData() } catch {
+        self.quitting = false
+        self.backend.reopen()
+        self.showWindow()
+        self.toast("没重置成，数据都还在：\(error.localizedDescription)", "error")
+        return
+      }
+      // 助手那个浏览器登录过的网站（cover/browser.swift，系统按程序编号存）
+      if let library = fm.urls(for: .libraryDirectory, in: .userDomainMask).first {
+        for kind in ["WebKit", "HTTPStorages", "Caches"] {
+          try? fm.trashItem(at: library.appendingPathComponent(kind).appendingPathComponent("com.cyberworker.browser"), resultingItemURL: nil)
+        }
+        try? fm.trashItem(at: library.appendingPathComponent("HTTPStorages/com.cyberworker.browser.binarycookies"), resultingItemURL: nil)
+      }
+      try? SMAppService.mainApp.unregister()
+      let id = Bundle.main.bundleIdentifier ?? "com.cyberworker.desktop"
+      let tcc = Process()
+      tcc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+      tcc.arguments = ["reset", "All", id]
+      if (try? tcc.run()) != nil { tcc.waitUntilExit() }
+      let again = Process()  // 等这个进程退了再打开，不然系统只会把它叫到前面
+      again.executableURL = URL(fileURLWithPath: "/bin/sh")
+      again.arguments = ["-c", "while kill -0 $0 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$1\"",
+                         String(getpid()), Bundle.main.bundlePath]
+      try? again.run()
+      defaults.removePersistentDomain(forName: id)
+      defaults.synchronize()
+      tellPage()
+      exit(0)
+    }
   }
 
   // ---------- 通知 ----------

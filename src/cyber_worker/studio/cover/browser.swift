@@ -11,6 +11,19 @@ import Cocoa
 import Network
 import WebKit
 
+// 有的网站点「上传」时临时造一个没放进页面的文件框（detached input）：选文件慢几秒它就被垃圾回收，选好的文件没人接。
+// 弹窗前先留住它，到下一次选文件为止
+let KEEP_FILE_INPUT = """
+(() => {
+  const P = HTMLInputElement.prototype;
+  let kept = null;
+  for (const name of ["click", "showPicker"]) {
+    const was = P[name];
+    if (was) P[name] = function () { if (this.type === "file") kept = this; return was.call(this); };
+  }
+})()
+"""
+
 let SAFARI_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 let CHROME_HEIGHT: CGFloat = 78  // 标签条 38 + 工具栏 40（chrome.html 里的高度）
 
@@ -84,9 +97,63 @@ final class Tab {
   init(id: String, web: WKWebView) { self.id = id; self.web = web }
 }
 
+// 网页要一个文件（automation/io/mac/page_upload.py 交过来）：在 user_data/uploads/<进程号>/ 写一份 request.json，
+// 等 answer.json 里的路径。不收 cwbrowser:// 里给的路径：网页自己也能发那种地址，会骗走本机文件
+final class FileRequest {
+  static let root = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("uploads", isDirectory: true)
+  static let folder = root.appendingPathComponent("\(getpid())", isDirectory: true)
+  let id = UUID().uuidString
+  let params: WKOpenPanelParameters
+  private(set) weak var web: WKWebView?
+  private var done: (([URL]?) -> Void)?
+  private var timer: Timer?
+  private let request = folder.appendingPathComponent("request.json")
+  private let answer = folder.appendingPathComponent("answer.json")
+
+  init?(web: WKWebView, params: WKOpenPanelParameters, done: @escaping ([URL]?) -> Void) {
+    (self.web, self.params) = (web, params)
+    try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+    try? FileManager.default.removeItem(at: answer)
+    guard let data = try? JSONSerialization.data(withJSONObject: ["id": id]),
+          (try? data.write(to: request, options: .atomic)) != nil else { return nil }
+    self.done = done
+    timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.look() }
+  }
+
+  private func look() {
+    guard let data = try? Data(contentsOf: answer),
+          let got = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          got["id"] as? String == id, let paths = got["paths"] as? [String], !paths.isEmpty else { return }
+    try? FileManager.default.removeItem(at: answer)  // 先删它再删 request：程序看它还在不在，分清是收下了还是不要了
+    release()?(paths.map { URL(fileURLWithPath: $0) })
+  }
+
+  // 不再等；网页那边必须回一次、只能回一次，交给拿走的人回
+  func release() -> (([URL]?) -> Void)? {
+    guard let done else { return nil }
+    self.done = nil
+    timer?.invalidate()
+    try? FileManager.default.removeItem(at: request)
+    return done
+  }
+
+  func drop() { release()?(nil) }
+
+  // 已经退出的浏览器留下的文件（交给网页的那份）：启动时清掉
+  static func sweep() {
+    for f in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
+      if let pid = Int32(f.lastPathComponent), pid > 0, pid == getpid() || (kill(pid, 0) != 0 && errno == ESRCH) {
+        try? FileManager.default.removeItem(at: f)
+      }
+    }
+  }
+}
+
 // 下载放哪：本程序在 user_data/bin 里，暂存在 user_data/downloads/.inbox
 let INBOX = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
   .appendingPathComponent("downloads/.inbox", isDirectory: true)
+let DIALOG_CHARS = 1500  // 网页弹的框最多显示这么多字
 let PROGRESS_GAP = 0.5  // 进度最多每这么多秒报一次
 let SNIFF = (Bundle.main.url(forResource: "sniff", withExtension: "js")).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 let SHARED_SHIM = Bundle.main.url(forResource: "shared_worker_shim", withExtension: "js")
@@ -100,6 +167,11 @@ final class Fetch {
   var told = 0.0
   var refused = false  // 服务器回了错误（4xx / 5xx）：已经记成失败，取消时不再记一次
   init(id: String, download: WKDownload) { self.id = id; self.download = download }
+}
+
+/// 窗口没激活时的第一下点击也交给网页：助手在后台点，不用先在画面外垫一下。
+final class PageView: WKWebView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate,
@@ -122,6 +194,13 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                       backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
+    // 系统只把鼠标移动交给前台程序的窗口：在后台时自己转给网页，悬停才展开的菜单、提示才出得来
+    window.acceptsMouseMovedEvents = true
+    NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+      let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+      if !front, let web = self?.active?.web { self?.hover(web, event) }
+      return event
+    }
     window.title = "助手的浏览器"
     window.delegate = self
     let root = NSView(frame: window.contentRect(forFrameRect: window.frame))
@@ -149,6 +228,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
       guard let self else { return }
       applyCapture(self.store)
     }
+    FileRequest.sweep()
     window.center()
     window.orderFront(nil)
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.shortcut(e) ?? e }
@@ -171,6 +251,8 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     case "lent":
       back = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "back" }?.value.flatMap(URL.init)
       chrome?.evaluateJavaScript("CW.lent(true)", completionHandler: nil)
+      if let w = wanted, let done = w.release() { openPanel(w.params, done) }  // 网页正等着文件：换成窗口让你选
+      wanted = nil
     case "returned":
       back = nil
       chrome?.evaluateJavaScript("CW.lent(false)", completionHandler: nil)
@@ -219,7 +301,8 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     if capturePort > 0, let shim = SHARED_SHIM {  // 走抓包代理：子框架的共享后台脚本换成普通的，不然证书被拒
       cfg.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
-    let web = WKWebView(frame: area.bounds, configuration: cfg)
+    cfg.userContentController.addUserScript(WKUserScript(source: KEEP_FILE_INPUT, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    let web = PageView(frame: area.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]
     web.customUserAgent = SAFARI_UA  // 有的网站认不出 WebKit 外壳就给精简版网页
     web.navigationDelegate = self
@@ -228,13 +311,20 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     counter += 1
     let tab = Tab(id: "t\(counter)", web: web)
     tab.watches = [web.observe(\.title) { [weak self] _, _ in self?.push() },
-                   web.observe(\.url) { [weak self] _, _ in self?.push() },
+                   web.observe(\.url) { [weak self] w, _ in self?.forget(w); self?.push() },
                    web.observe(\.isLoading) { [weak self] _, _ in self?.push() },
                    web.observe(\.canGoBack) { [weak self] _, _ in self?.push() },
                    web.observe(\.canGoForward) { [weak self] _, _ in self?.push() }]
     tabs.append(tab)
     select(tab)
     if let url { load(url, in: tab) } else { web.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "about:blank")) }
+  }
+
+  /// 后台的鼠标移动交给网页自己的跟踪对象。网页只理活动窗口里的移动：窗口没被点过时，助手先在画面外按一下。
+  func hover(_ web: WKWebView, _ event: NSEvent) {
+    let move = #selector(NSResponder.mouseMoved(with:))
+    let owners = web.trackingAreas.filter { $0.options.contains(.mouseMoved) }.compactMap { $0.owner as? NSObject }
+    if let owner = owners.first(where: { $0.responds(to: move) }) { owner.perform(move, with: event) } else { web.mouseMoved(with: event) }
   }
 
   func select(_ tab: Tab) {
@@ -249,6 +339,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
   func close(_ tab: Tab) {
     guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
     tab.watches = []
+    forget(tab.web)
     tab.web.stopLoading()
     tab.web.removeFromSuperview()
     tabs.remove(at: i)
@@ -395,13 +486,51 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
   // 网页自己关自己（window.close）：关这个标签页
   func webViewDidClose(_ w: WKWebView) { if let t = tabs.first(where: { $0.web === w }) { close(t) } }
 
-  // 网页弹的提示框：直接确认，不卡住（系统弹窗里的字助手看不到）
-  func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo,
-               completionHandler: @escaping () -> Void) { completionHandler() }
+  // 网页自己弹的框（alert / confirm / prompt）：挂在窗口上的对话框，写什么、选哪个，助手和你都看得到、点得到
+  func ask(_ w: WKWebView, _ message: String, cancel: Bool, field: NSTextField? = nil, done: @escaping (Bool) -> Void) {
+    if let t = tabs.first(where: { $0.web === w }), t !== active { select(t) }
+    let box = NSAlert()
+    box.messageText = w.url?.host.map { "\($0) 上的网页说" } ?? "网页说"
+    box.informativeText = String(message.prefix(DIALOG_CHARS))
+    box.addButton(withTitle: "确定")
+    if cancel { box.addButton(withTitle: "取消") }
+    if let field { box.accessoryView = field; box.window.initialFirstResponder = field }
+    box.window.setAccessibilityIdentifier("web-dialog")  // 助手靠它认出是网页弹的框，只读它（网页这时停着）
+    box.beginSheetModal(for: window) { done($0 == .alertFirstButtonReturn) }
+  }
 
-  // 网页上点了「上传」：系统的选文件窗口（助手用 choose_file 选，你接手时自己选）
+  func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo,
+               completionHandler: @escaping () -> Void) { ask(w, m, cancel: false) { _ in completionHandler() } }
+
+  func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo,
+               completionHandler: @escaping (Bool) -> Void) { ask(w, m, cancel: true, done: completionHandler) }
+
+  func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt m: String, defaultText: String?,
+               initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    field.stringValue = defaultText ?? ""
+    ask(w, m, cancel: true, field: field) { completionHandler($0 ? field.stringValue : nil) }
+  }
+
+  // 网页上点了「上传」：助手在用时不弹窗口，等程序把文件交过来（FileRequest）；你接手时是系统的选文件窗口
   func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo,
                completionHandler: @escaping ([URL]?) -> Void) {
+    wanted?.drop()
+    wanted = nil
+    if back == nil { wanted = FileRequest(web: w, params: p, done: completionHandler) }
+    if wanted == nil { openPanel(p, completionHandler) }  // 你在操作，或者文件夹写不了
+  }
+
+  // 网页换了一页：上一页要的文件不用给了
+  func webView(_ w: WKWebView, didCommit n: WKNavigation!) { forget(w) }
+
+  func forget(_ w: WKWebView) {
+    guard let old = wanted, old.web === w else { return }
+    wanted = nil
+    old.drop()
+  }
+
+  func openPanel(_ p: WKOpenPanelParameters, _ completionHandler: @escaping ([URL]?) -> Void) {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = p.allowsMultipleSelection
     panel.canChooseDirectories = p.allowsDirectories
@@ -411,6 +540,7 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
   // ---------- 快捷键（和 Chrome 一样） ----------
   var lastShortcut: TimeInterval = 0
+  var wanted: FileRequest?  // 网页正在等的那个文件
 
   func edit(_ action: Selector, _ e: NSEvent) -> NSEvent? {
     window.firstResponder?.tryToPerform(action, with: nil) == true ? nil : e
@@ -437,6 +567,13 @@ final class Browser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     default: return e
     }
   }
+}
+
+// 智能标点、自动更正（smart punctuation）一律关掉，和 Chrome 一样：网页自己插进输入框的字也会被改（-- 变成 —），
+// 网站就认不出自己写的那一行，比如上传占位换不成图。要在第一个网页建好之前设
+for key in ["WebAutomaticDashSubstitutionEnabled", "WebAutomaticQuoteSubstitutionEnabled",
+            "WebAutomaticTextReplacementEnabled", "WebAutomaticSpellingCorrectionEnabled"] {
+  UserDefaults.standard.set(false, forKey: key)
 }
 
 let app = NSApplication.shared

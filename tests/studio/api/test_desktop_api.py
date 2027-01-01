@@ -22,10 +22,13 @@ def test_one_request_has_everything_the_shell_shows(client):
     assert {"theme", "open_browser", "desktop_login", "desktop_notify", "desktop_menubar", "version"} <= set(got["settings"])
 
 
-def test_switches_are_kept(client):
-    assert client.patch("/api/settings", json={"desktop_notify": True, "desktop_menubar": False}).status_code == 200
+def test_switches_start_on_and_are_kept(client):
+    keys = ("desktop_login", "open_browser", "desktop_notify", "desktop_menubar")
     s = client.get("/api/desktop").json()["settings"]
-    assert s["desktop_notify"] is True and s["desktop_menubar"] is False
+    assert all(s[k] is True for k in keys)
+    assert client.patch("/api/settings", json={"desktop_notify": False, "desktop_menubar": False}).status_code == 200
+    s = client.get("/api/desktop").json()["settings"]
+    assert s["desktop_notify"] is False and s["desktop_menubar"] is False and s["desktop_login"] is True
 
 
 def test_notices_come_once_by_number(client):

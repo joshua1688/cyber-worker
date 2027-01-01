@@ -65,7 +65,8 @@ BLACKOUT = Helper(HERE / "blackout.swift", "赛博打工人黑屏.app", "blackou
                   icon=HERE / "icons" / "blackout.icns")
 BROWSER = Helper(HERE / "browser.swift", "浏览器.app", "browser", "com.cyberworker.browser", "浏览器",
                  (HERE / "browser" / "chrome.html", HERE.parent.parent / "automation" / "media" / "sniff.js", SHARED_SHIM),
-                 icon=HERE / "icons" / "browser.icns")
+                 icon=HERE / "icons" / "browser.icns",
+                 extra=(("CFBundleDevelopmentRegion", "zh-Hans"), ("CFBundleLocalizations", ["zh-Hans"])))  # 系统控件的字也是中文
 
 UI = HERE / "desktop"
 DESKTOP = Helper(HERE / "desktop.swift", "赛博打工人.app", "desktop", "com.cyberworker.desktop", "赛博打工人",

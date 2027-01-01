@@ -7,6 +7,7 @@ import tempfile
 
 import Quartz
 
+from cyber_worker.automation import permissions
 from cyber_worker.automation.io.mac import glance
 from cyber_worker.automation.io.mac.display import VENDOR
 from cyber_worker.automation.live import LiveError
@@ -44,11 +45,11 @@ def screen(number: int = 0) -> tuple[bytes, str, str]:
         with open(path, "rb") as f:
             data = f.read()
     except (OSError, subprocess.SubprocessError) as e:
-        raise LiveError(NO_PERMISSION + to_model("告诉用户到系统设置里打开屏幕录制权限")) from e
+        raise LiveError(NO_PERMISSION + to_model("告诉用户" + permissions.how_to_open(permissions.SCREEN))) from e
     finally:
         os.unlink(path)
     if not data:
-        raise LiveError(NO_PERMISSION + to_model("告诉用户到系统设置里打开屏幕录制权限"))
+        raise LiveError(NO_PERMISSION + to_model("告诉用户" + permissions.how_to_open(permissions.SCREEN)))
     more = f"。接了 {len(rects)} 块屏，截的是{f'从左数第 {number} 块' if number else '鼠标在的那块'}" if len(rects) > 1 else ""
     return data, "全屏", more
 

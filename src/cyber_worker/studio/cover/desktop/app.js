@@ -4,6 +4,7 @@ const CARD = new URLSearchParams(location.search).get("view") === "card";
 document.body.className = CARD ? "card" : "window";
 
 const P = {
+  folder: "M3.500 7a1.500 1.500 0 0 1 1.500-1.500h4l2 2h8A1.500 1.500 0 0 1 20.500 9v8.500A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z",
   hand: "M6 4l12 8-5 1.5L10.5 19z",
   eye: "M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   kbd: "M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8",
@@ -29,8 +30,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const clock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 
 const TABS = [["home", "主页"], ["perms", "权限"], ["general", "通用"], ["about", "关于"]];
-const NEEDED = [["ax", "hand", "辅助功能", "替你点击、打字"], ["screen", "eye", "屏幕录制", "看见窗口里的画面"]];
-const INPUT = ["input", "kbd", "输入监控", "你一动鼠标，它就停手"];
+const NEEDED = [["ax", "hand", "键鼠控制", "替你点击、打字"], ["screen", "eye", "屏幕录制", "看见窗口里的画面"]];
+const INPUT = ["input", "kbd", "键鼠检测", "你一动鼠标，它就停手"];
 // 开了辅助功能，系统一般就让它知道你动没动鼠标键盘；没跟着开的才要单独开这一项
 const needed = () => (S.perms.ax && !S.perms.input ? [...NEEDED, INPUT] : NEEDED);
 const S = { perms: {}, phase: "off", data: null, tab: "home", at: 0 };
@@ -67,18 +68,28 @@ function statusLine() {
   return `<p class="${cls}">${inner}</p>`;
 }
 
+// 没开的那几项，小字写怎么开。系统会弹窗的，前面几步并成「选项」，后面写弹窗里要点的那个按钮，和系统上的字一样；不弹窗的只要拨滑块。
+// 通知点过不允许的，系统不再弹，也是拨滑块
+const SLIDE = "系统设置 → 滑块 → 打开";
+const REOPEN = "系统设置 → 选项 → 退出并重新打开";
+const steps = (id) => ({ screen: REOPEN, input: REOPEN, files: REOPEN, notify: S.perms.notify_denied ? SLIDE : "系统设置 → 选项 → 允许" })[id] || SLIDE;
 const pill = (ok, which) => (ok ? '<span class="pill yes">已开启</span>' : btn("pill", { op: "grant", which }, "去开启"));
 const permRows = (rows) => `<ul class="list">${rows.map(([id, icon, title, why]) =>
-  `<li><s class="${S.perms[id] ? "g" : ""}">${ic(icon, 18)}</s><div><b>${title}</b><small>${why}</small></div>${pill(S.perms[id], id)}</li>`).join("")}</ul>`;
+  `<li><s class="${S.perms[id] ? "g" : ""}">${ic(icon, 18)}</s><div><b>${title}</b>${S.perms[id] ? `<small>${why}</small>` : `<small class="todo">${steps(id)}</small>`}</div>${pill(S.perms[id], id)}</li>`).join("")}</ul>`;
 
 function setup() {
   const left = needed().filter(([id]) => !S.perms[id]).length;
   return `<div class="bar" data-drag></div><div class="mid top">${logo("sm")}<h1>${left ? "开好权限，就能上班" : "都开好了"}</h1>
-    <p class="st"><span>${left ? `还差 ${left} 项` : S.data?.portrait ? "可以开工了" : "接下来去网页里捏一个你的角色"}</span></p>${permRows(needed())}
+    <p class="st"><span>${left ? `还差 ${left} 项` : S.data?.portrait ? "可以开工了" : "接下来去网页里认识你的助手"}</span></p>${permRows(needed())}
     ${left ? "" : btn("cta", { op: "begin" }, `开始${ic("go")}`)}</div>`;
 }
 
+// 后台还在启动，小任务没读出来：先占住三行的位置，读出来了原地换上，按钮不会跳
+const WAIT_ROWS = `<div class="th"><b>今日小任务</b><span></span></div><ul class="list sk" aria-hidden="true">${
+  "<li><s></s><div><i></i><i></i></div><span class=\"pill\"></span></li>".repeat(3)}</ul>`;
+
 function dayRows() {
+  if (!S.data && ["off", "starting", "up"].includes(S.phase)) return WAIT_ROWS;
   const day = S.data?.daily || [];
   if (!day.length) return "";
   const can = S.phase === "up" ? "" : "disabled";
@@ -101,12 +112,12 @@ const openCta = () => (S.phase === "failed" || S.phase === "gone"
 const PAGES = {
   home: () => `<div class="mid day">${face(`sm ${run() && !run().waiting ? "busy" : ""}`)}<h1>${esc(name())}</h1>${statusLine()}
     ${S.phase === "failed" ? `<div class="why">${esc(S.error || "")}</div>` : dayRows()}${openCta()}</div>`,
-  perms: () => `<div class="mid page"><h2>权限</h2>${permRows(needed())}<h2>用到时再开</h2>${permRows([["notify", "bell", "通知", "有事找你时提醒"]])}</div>`,
+  perms: () => `<div class="mid page"><h2>权限</h2>${permRows(needed())}<h2>用到时再开</h2>${permRows([["files", "folder", "文件访问", "找到聊天软件收到的文件"], ["notify", "bell", "通知", "有事找你时提醒"]])}</div>`,
   general: () => `<div class="mid page"><h2>启动</h2><ul class="list">${sw("desktop_login", "开机自动启动")}${sw("open_browser", "启动后直接打开工作台")}</ul>
-    <h2>提醒</h2><ul class="list">${sw("desktop_notify", "做完、要你拿主意时通知我")}${sw("desktop_menubar", "在菜单栏显示图标")}</ul></div>`,
+    <h2>提醒</h2><ul class="list">${sw("desktop_notify", "做完、要你拿主意时通知我")}${sw("desktop_menubar", "显示常驻图标")}</ul></div>`,
   about: () => {
     const { version = "", update = null } = S.data?.settings || {};
-    return `<div class="mid about">${logo()}<h1>赛博打工人</h1><p class="st"><span>将另一个自己派去数字世界上班</span></p>
+    return `<div class="mid about">${logo()}<h1>赛博打工人</h1><p class="st"><span>只属于你的「贾维斯」</span></p>
       <p class="ver"><span>${version ? `版本 <b>${esc(version)}</b>` : ""}</span>${S.phase !== "up" ? "" : checking ? "<span>正在检查…</span>" : update
         ? btn("", { op: "run", id: "update.install" }, `更新到 ${esc(update.version)}`) : btn("", { op: "run", id: "update.check", tell: true }, "检查更新")}</p></div>`;
   },

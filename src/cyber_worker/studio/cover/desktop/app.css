@@ -4,7 +4,7 @@
   --tip: #16171a; --tip-ln: #26292e; --tip-sh: 0 10px 30px #00000080, 0 2px 8px #00000059;
   --sw-off: #353940; --knob: #16171a; --knob-sh: 0 1px 2px #00000066; color-scheme: dark; }
 @media (prefers-color-scheme: light) { :root { --bg: #f8f6f1; --s: #fffdf9; --ln: #211d1617; --t: #211d16; --t2: #5f584b; --t3: #7a7263;
-  --ac: #0f9f77; --af: #fff; --glow: #0f9f7726; --halo: #211d1608; --hover: #211d1626; --warn: #b86a00; --pop: #fffdf9; --edge: #211d1626; --danger: #e5484d;
+  --ac: #0b7a5b; --af: #fff; --glow: #0b7a5b26; --halo: #211d1608; --hover: #211d1626; --warn: #b86a00; --pop: #fffdf9; --edge: #211d1626; --danger: #e5484d;
   --tip: #fffdf9; --tip-ln: #e6e1d7; --tip-sh: 0 8px 24px #1018281a, 0 2px 6px #1018280f;
   --sw-off: #d4cdc0; --knob: #fffdf9; --knob-sh: 0 1px 2px #1018280f;
   color-scheme: light; } }
@@ -25,7 +25,7 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; strok
 .bar button:hover { color: var(--t); }
 .bar button.on { background: var(--ln); color: var(--t); font-weight: 500; }
 
-.mid { height: 508px; display: flex; flex-direction: column; align-items: center; padding: 46px 40px 26px; }
+.mid { height: 508px; display: flex; flex-direction: column; align-items: center; padding: 46px 28px 26px; }
 .mid.top { padding-top: 40px; }
 .mid.page { align-items: stretch; padding-top: 16px; }
 .mid.about { position: relative; padding-top: 101px; }
@@ -41,8 +41,8 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; strok
 .face.xs.busy::after { inset: -4px; border-width: 2px; }
 @keyframes turn { to { transform: rotate(1turn); } }
 h1 { margin: 26px 0 4px; font-size: 24px; line-height: 1.3; font-weight: 600; }
-.top h1 { margin-top: 20px; font-size: 21px; }
-.day h1 { margin: 14px 0 0; font-size: 20px; }
+.top h1 { margin: 20px 0 8px; font-size: 21px; }
+.day h1 { margin: 14px 0 6px; font-size: 20px; }
 h2 { margin: 18px 4px 8px; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--t3); }
 h2:first-child { margin-top: 0; }
 .st { max-width: 100%; color: var(--t2); display: flex; align-items: center; gap: 8px; }
@@ -68,9 +68,13 @@ button.st:hover { color: var(--t); }
 .list b, .list small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .list b { font-weight: 500; }
 .list small { color: var(--t3); font-size: 12.5px; }
+.list small.todo { color: var(--warn); }
 .list s { text-decoration: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--ln);
   color: var(--t2); flex: none; }
 .list s.g { background: var(--glow); color: var(--ac); }
+/* 还没读出来的小任务：占位条 */
+.sk i { display: block; width: 150px; height: 11px; border-radius: 99px; background: var(--ln); }
+.sk i + i { width: 104px; height: 9px; margin-top: 10px; }
 .pill { width: 74px; height: 30px; line-height: 30px; text-align: center; font-size: 13px; font-weight: 500; border-radius: 99px;
   background: var(--ln); flex: none; }
 button.pill:hover:not(:disabled) { background: var(--hover); }

@@ -7,6 +7,7 @@ import time
 
 from fastapi import APIRouter, Request
 
+from cyber_worker.studio import factory_reset
 from cyber_worker.studio.routes import settings
 from cyber_worker.studio.routes.edit import studio
 
@@ -40,8 +41,8 @@ def phone(st) -> dict:
 
 
 @router.get("")
-def now(request: Request, after: int = -1):
-    """after：上次取到的通知编号；第一次（-1）不补以前的，只告诉从哪开始。"""
+def now(request: Request, after: int = -1, can_reset: bool = False):
+    """after：上次取到的通知编号；第一次（-1）不补以前的，只告诉从哪开始。can_reset：来问的是能恢复出厂设置的外壳。"""
     st = studio(request)
     persona = (st.persona.get() if st.persona is not None else None) or {}
     full = settings.payload(st)
@@ -56,4 +57,18 @@ def now(request: Request, after: int = -1):
         "sending": bool(notifier and notifier.sending()),
         "last": channel.now() if channel else 0, "at": time.time(),
         "notices": channel.since(after) if channel and after >= 0 else [],
+        "reset": can_reset and st.factory_reset.poll(),
     }
+
+
+@router.get("/data")
+def data(request: Request):
+    """恢复出厂设置的确认窗要的：数据一共多大。"""
+    return {"bytes": factory_reset.size(studio(request).user_data)}
+
+
+@router.get("/reset")
+def reset_state(request: Request):
+    """「正在重置」那一页隔一会儿来问：asked 还没轮到 / none 后台又起来了，说明没重置成。
+    做完的那一声（done）由外壳回：那时后台已经停了（desktop.swift 的 tellPage）。"""
+    return {"state": "asked" if studio(request).factory_reset.asked else "none"}
