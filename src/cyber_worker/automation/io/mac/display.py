@@ -20,6 +20,7 @@ import Quartz
 import ScreenCaptureKit as SC
 from Foundation import NSObject
 
+from cyber_worker.automation import permissions
 from cyber_worker.automation.frame_board import FrameBoard
 from cyber_worker.automation.frame_share import FrameWriter
 from cyber_worker.automation.io import sc_streams
@@ -267,7 +268,7 @@ class MacVirtualDisplay:
         不占帮手的序号段）；不给就取最小的空闲序号。"""
         if not Quartz.CGPreflightScreenCaptureAccess():
             raise LiveError("没有屏幕录制权限，看不到虚拟屏的画面",
-                            "到 系统设置 › 隐私与安全性 › 屏幕录制 里打开终端的权限，然后重启工作室。")
+                            permissions.how_to_open(permissions.SCREEN) + "。")
         self._size = size or main_screen_size()  # 每个任务开始时按当时的屏幕定：换了显示器，下个任务就跟上
         before = display_origins()
         display, error = None, None
@@ -312,7 +313,7 @@ class MacVirtualDisplay:
             raise LiveError("系统的抓屏服务没有响应", "再试一次；还不行就重启电脑。")
         if found.get("content") is None:  # 权限被拒时这里才知道（CGPreflightScreenCaptureAccess 可能还说有权限）
             raise LiveError("系统拒绝了屏幕录制，看不到虚拟屏的画面",
-                            "到 系统设置 › 隐私与安全性 › 屏幕录制 里打开终端的权限，然后重启工作室。")
+                            permissions.how_to_open(permissions.SCREEN) + "。")
         screens = [d for d in found["content"].displays() if d.displayID() == self._id]
         if not screens:
             raise LiveError("抓屏服务找不到这块虚拟屏", "再试一次。")

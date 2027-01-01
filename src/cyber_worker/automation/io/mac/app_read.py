@@ -10,10 +10,10 @@ from contextlib import suppress
 import cv2
 import numpy as np
 
-from cyber_worker.automation.io.mac import ax, console, file_panel
+from cyber_worker.automation.agent.labels import DROPDOWN
+from cyber_worker.automation.io.mac import ax, console, file_panel, page_upload, toggle_labels, value_fields
 from cyber_worker.automation.io.mac.app_device_tree import matcher
 from cyber_worker.automation.io.mac.ax import (
-    ROLES,
     Budget,
     Spot,
     apart,
@@ -170,17 +170,27 @@ INPUT_CHARS = 1500  # 输入框、大块文字
 READ_CHARS = 40000  # 读长内容时一段字最多给多少：日志、命令输出常常整页就是一段；再长的写明没显示完
 
 
-def field_name(element, role: str, shown: str) -> str:
+PICK_ONLY = "不能打字，点开了选"
+
+
+def field_name(element, role: str, shown: str, caption: str = "") -> str:
     """网页输入框叫什么：填了字以后提示就看不见了，写上才分得清哪个是标题、哪个是正文。
-    没名字的只说是不是多行（正文框常常不写名字）、是不是空的。"""
+    没名字的用它旁边的字（caption），再说是不是多行（正文框常常不写名字）、是不是空的。"""
     name = next((v for k in ("AXTitle", "AXDescription", "AXPlaceholderValue")
-                 if isinstance(v := ax.attr(element, k), str) and v.strip()), "")
+                 if isinstance(v := ax.attr(element, k), str) and v.strip()), "") or caption
     name = " ".join(name.split()).replace("：", " ")[:FIELD_NAME]
     parts = [name] if name and name != shown else []
     if role == "AXTextArea":
         parts.append("多行")
+    if role in value_fields.ROLES:
+        parts.append(value_fields.format_note(element, role))
+    if role in INPUTS and not ax.grey_mark(element, role) and console.fixed(element):  # 日期框常这样：往里打字没用，要点开了选
+        parts.append(PICK_ONLY)
     if not shown:
         parts.append("空的")
+        hint = ax.attr(element, "AXPlaceholderValue")  # 框里的灰字常写着格式：先看到就不会填错了再改
+        if isinstance(hint, str) and (hint := " ".join(hint.split())[:FIELD_NAME]) and hint != name:
+            parts.append(f"提示写着「{hint}」")
     return f"（{'，'.join(parts)}）" if parts else ""
 
 
@@ -315,6 +325,7 @@ class ReadMixin:
             self._groups, self._hidden, self._away = {}, 0, {}
             return self._device_elements()
         self._new_page()
+        self._tall = (self._page_box() or (0, 0, 0, 0.0))[3]
         mark("认网页")
         found = self._read(visible=True)  # 只给看得见的（像浏览器助手只看视口）：长网页滚到哪，看到的就是哪
         listed = {item[0] for item in found}
@@ -330,8 +341,18 @@ class ReadMixin:
             return 1 if urgent else 3 if role in ("AXStaticText", "AXImage", "AXLink") else 2
 
         # 复述所在链接、按钮名字的字只在有名额上限时省掉；边滚边读要全部（认一条条内容时名字就是链接里的那段字）
+        # 浏览器顶上的标签页写明是标签页：它的名字常和网页里的字一样，不写明会被当成网页内容
+        tabs = self._tab_buttons() if self._web() and any(item[1] in TAB_ROLES for item in found) else []
+        rows = [(e, "" if e in tabs else role) for e, role, _ in found]
+        twice, named = (set(), {}) if self._reading else toggle_labels.pair(
+            rows, ax.TOGGLES, lambda e: text_of(e, LABEL_CHARS), ax.frame_of)
+        for at, name in named.items():
+            if toggle_labels.CELL in name:
+                self._toggle_names[found[at][0]] = name
+            named[at] = self._toggle_names.get(found[at][0], name)
+        nth = {} if self._reading else toggle_labels.numbered(rows, lambda e: text_of(e, LABEL_CHARS), ax.frame_of)
         ranked = sorted(((at, item) for at, item in enumerate(found)
-                         if self._reading or not ax.names_parent(item[0], item[1])), key=rank)
+                         if self._reading or not (at in twice or ax.names_parent(item[0], item[1]))), key=rank)
         chosen: list[tuple[int, object, str, str]] = []
         looked = 0
         for at, (element, role, _urgent) in ranked:
@@ -340,31 +361,47 @@ class ReadMixin:
             looked += 1
             # 大块文字（比如系统信息的详情）截短了就读不到内容
             text = text_of(element, INPUT_CHARS if role in INPUTS else (READ_CHARS if self._reading else TEXT_CHARS)
-                           if role == "AXStaticText" else LABEL_CHARS)
+                           if role == "AXStaticText" else LABEL_CHARS) or named.get(at, "")
             if role == "AXImage":  # 夹在句子里的图：有名字写名字，没名字写明要看图才知道
                 text = f"[图片：{text}]" if text else UNNAMED_IMAGE
             if role == "AXTextArea" and not self._web() and self.is_console(element):  # 命令行：最后一屏，换行照原样
                 text = console.screen_of(element)
-            if text or role in INPUTS:
+            if role in value_fields.ROLES:
+                text = value_fields.reading(element, role)
+                if role == "AXSlider" and self._sliders.setdefault(element, text) != text:
+                    continue  # 没人动它自己在走：视频、音乐的进度条，列出来画面就一直在变
+            if text or role in INPUTS or role in value_fields.ROLES:
                 chosen.append((at, element, role, text))
         self._hidden = len(found) - looked
         mark("取字")
         self._seen = {}
         out = []
-        # 浏览器顶上的标签页写明是标签页：它的名字常和网页里的字一样，不写明会被当成网页内容
-        tabs = self._tab_buttons() if self._web() and any(r in TAB_ROLES for _a, _e, r, _t in chosen) else []
-        for _at, element, role, text in sorted(chosen, key=lambda c: c[0]):
+        texts: dict[str, str] = {}  # 编号 → 控件自己的字（不带记号）
+        web = self._web()
+        named_by = {} if self._reading or not web else toggle_labels.captions(
+            rows, INPUTS | value_fields.ROLES, lambda e: text_of(e, LABEL_CHARS), ax.frame_of)
+        for at, element, role, text in sorted(chosen, key=lambda c: c[0]):
             ref = self._refs.setdefault(element, f"e{len(self._refs) + 1}")
             self._seen[ref] = element
+            if role not in INPUTS and role not in value_fields.ROLES:  # 输入框的字随时会变，不拿来核对
+                texts[ref] = text
             if role == "AXTextArea" and self._console_pid == self._pid and console.fixed(element):
                 text = f"{console.LABEL}：\n{text}\n"
-            elif role in INPUTS:  # 点中输入框界面不会变：写明白，不然模型以为没点上
-                named = field_name(element, role, text) if self._web() else ""
-                text = f"{ROLES[role]}{'（已选中）' if element == self._input else ''}{named}：{text}"
+            elif role in INPUTS or role in value_fields.ROLES:  # 点中输入框界面不会变：写明白，不然模型以为没点上
+                named = field_name(element, role, text, named_by.get(at, "")) if web else ""
+                text = f"输入框{'（已选中）' if element == self._input else ''}{named}：{text}"
+            elif role == "AXPopUpButton":  # 不写明是下拉框，模型会当输入框往里打字
+                text = f"{DROPDOWN}{field_name(element, role, text)}：{text}"
             elif role in TAB_ROLES and element in tabs:
                 text = f"标签页：{text}"
-            out.append((ref, f"{text}{toggle_mark(element, role)}"))
-        self._groups = (self._feed_groups() if self._reading and self._web() else None) or ax.group(self._seen)
+            fold = ax.fold_mark(element, role) if web else ""
+            out.append((ref, f"{text}{nth.get(at, '')}{toggle_mark(element, role)}{fold}{ax.grey_mark(element, role)}"))
+        found_tables: list = []
+        self._groups = (self._feed_groups() if self._reading and self._web() else None) or ax.group(self._seen, found_tables)
+        self._listed.remember(out, self._seen, texts, self._groups)
+        # 读信息流时按帖子分组，不往外找表格：还是上次那张
+        self._table_found = found_tables or (self._table_found if self._reading else [])
+        self._table_rows = self._tables.read(self._table_found) if self._table_found else []
         mark("分组")
         if self._detect is not None and sum(len(t.strip()) for _r, t in out) < BLIND_CHARS:
             # 读不到控件的程序（游戏、画布）：在截图上找能点的东西，同样编号，点它就是点那个位置
@@ -428,12 +465,18 @@ class ReadMixin:
         page = self._page()
         return page is not None and scroller_of(page) == area
 
+    def table_rows(self) -> list[list[str]]:
+        """画面上最大的那张表，一行行格子（连画面外的行）；没有是空的。"""
+        return self._table_rows
+
     def screen_note(self) -> str:
         """当前画面没列全时要告诉模型：不说的话，它会以为没有。"""
         notes = [note] if (note := self.focus_note()) else []
         with suppress(Exception):  # 读不到不影响别的
             if self.panel_open():
-                notes.append(file_panel.PANEL_NOTE)
+                notes.append(page_upload.NOTE if self.page_wants_file() else file_panel.PANEL_NOTE)
+        if self._now.get("popover"):
+            notes.append("这是从窗口里弹出来的小卡片，要回到原来的窗口按 esc 收起它")
         if device := self.device_note():
             notes.append(device)
         elif self.touch() and (page := self.page_note()):
@@ -695,6 +738,19 @@ class ReadMixin:
     def found(self) -> list[str]:
         """上一次 find 找到的每一段字（按页面顺序、去掉重复）。"""
         return [t for _, t in self._found]
+
+    def listed(self) -> dict[str, str]:
+        """这件事里列过的控件（编号 → 当时的字），翻过去的也在。"""
+        return self._listed.labels()
+
+    def recall(self, ref: str) -> str | None:
+        """翻过去、不在当前画面上的控件：核对还是原来那个，就能接着用这个编号（动手前会先滚过去）。认不回来是 None。"""
+        item = self._listed.recall(ref, self._win) if self._win is not None else None
+        if item is None:
+            return None
+        self._seen[ref] = item.element
+        self._hits = [(item.element, str(ax.attr(item.element, "AXRole") or ""), False)]  # 接下来再看画面也列着它
+        return item.label
 
     def _element(self, ref: str):
         element = self._seen.get(ref)

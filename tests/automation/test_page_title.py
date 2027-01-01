@@ -29,12 +29,12 @@ def _helper(tmp_path, rows, delay=0.0):
 
 def test_read_waits_past_a_site_name_for_the_real_title(tmp_path):
     rows = [{"title": "抖音-记录美好生活", "site": "抖音"}, {"title": "徒步攻略 - 抖音", "site": "抖音"}]
-    got = pt.read("https://www.douyin.com/video/1", _helper(tmp_path, rows, 0.2), wait=3, grace=0.5)
+    got = pt.read("https://www.douyin.com/video/1", _helper(tmp_path, rows, 0.2), wait=15, grace=2)  # 电脑忙时起一个脚本就要几秒
     assert got == "徒步攻略"
 
 
 def test_read_prefers_og_title_and_gives_up_quietly(tmp_path):
     rows = [{"title": "x_哔哩哔哩_bilibili", "og": "周末徒步_哔哩哔哩_bilibili"}]
-    assert pt.read(BILI, _helper(tmp_path, rows), wait=3, grace=0.2) == "周末徒步"
+    assert pt.read(BILI, _helper(tmp_path, rows), wait=15, grace=0.2) == "周末徒步"
     assert pt.read(BILI, str(tmp_path / "missing"), wait=1) == ""
     assert pt.read(BILI, _helper(tmp_path, []), wait=0.5) == ""

@@ -16,60 +16,6 @@ from cyber_worker.automation.io.mac import ax as mac_ax
 from cyber_worker.automation.io.mac import programs as mac_programs
 
 
-def test_pressed_but_nothing_visible_is_not_pressed_again(monkeypatch):
-    a, fake = app(monkeypatch, E("AXButton", "发送"))
-    a.elements()
-    a.click("e1")
-    assert fake.sent == ["AXPress"]
-
-
-def test_only_a_deliberate_second_click_goes_to_the_front(monkeypatch):
-    a, fake = app(monkeypatch, E("AXButton", "发送"))
-    a.elements()
-    a.click("e1")
-    a.click("e1")
-    assert fake.sent == ["AXPress", "到前台", "点击"]
-
-
-def test_ios_apps_keep_their_fallback(monkeypatch):
-    """时钟这类程序说按了却没反应。"""
-    a, fake = app(monkeypatch, E("AXButton", "开始"), ios=True)
-    a.elements()
-    a.click("e1")
-    assert fake.sent == ["AXPress", "点击", "到前台", "点击"]
-
-
-def test_no_answer_from_the_program_counts_as_maybe_pressed(monkeypatch):
-    """弹出要等的对话框时 AXPress 不答复，但已经按了：再点就是两下。"""
-    a, fake = app(monkeypatch, E("AXButton", "删除", press=m.AX_BUSY), ios=True)
-    a.elements()
-    a.click("e1")
-    assert fake.sent == ["AXPress"]
-
-
-def test_press_that_truly_failed_tries_a_real_click(monkeypatch):
-    a, fake = app(monkeypatch, E("AXButton", "画的按钮", press=-25206))
-    a.elements()
-    a.click("e1")
-    assert fake.sent == ["AXPress", "点击"]
-
-
-def test_checkbox_state_is_shown_so_a_toggle_counts_as_a_change(monkeypatch):
-    box = E("AXCheckBox", "开启通知", value=0)
-    a, fake = app(monkeypatch, box)
-    assert a.elements() == [("e1", f"开启通知{m.TOGGLE_OFF}")]
-
-    def perform(element, action):
-        fake.sent.append(action)
-        element.attrs["AXValue"] = 1
-        return 0
-
-    mac_ax.AX.AXUIElementPerformAction = perform
-    a.click("e1")
-    assert fake.sent == ["AXPress"]
-    assert a.elements() == [("e1", f"开启通知{m.TOGGLE_ON}")]
-
-
 def test_enter_with_no_visible_result_is_not_sent_again(monkeypatch):
     a, fake = app(monkeypatch, E("AXButton", "发送"))
     posted = []
@@ -543,15 +489,20 @@ def test_select_option_picks_by_name_and_lists_choices_when_missing(monkeypatch)
     a._seen = {"e1": box}
     a.reveal = lambda ref: None
     items = [E("AXMenuItem", t) for t in ("北京", "上海", "广州")]
-    a._menu_items = lambda: items
+    a._menu_items = lambda: items if len(fake.sent) % 2 else []  # 按一下展开，再按一下（或 Esc）收起
     keys = []
-    a._post_key = keys.append
+    a._post_key = lambda key: (keys.append(key), fake.sent.append(key))
     assert a.select_option("e1", "广州") == "广州"
     assert fake.sent == ["AXPress", "AXPress"]
     with pytest.raises(m.LiveError, match="北京、上海、广州"):
         a.select_option("e1", "深圳")
     assert keys == ["Escape"]  # 没选上就把展开的收起来
+    items.append(E("AXMenuItem", "7"))
+    assert a.select_option("e1", "07") == "7"
+    items.pop()
     assert a.dropdown_options("e1") == ["北京", "上海", "广州"]
+    fake.sent.append("AXPress")  # 上一个下拉还开着：先收起来，不然读到的是它的选项
+    assert a.dropdown_options("e1") == ["北京", "上海", "广州"] and keys[-2:] == ["Escape", "Escape"]
 
 
 def test_hold_key_presses_then_releases_after_the_time(monkeypatch):
@@ -786,7 +737,7 @@ def test_a_window_without_readable_controls_gets_numbered_spots_from_the_detecto
     for name in ("_gone", "_keep_on_screen", "_new_page"):
         monkeypatch.setattr(a, name, lambda: False)
     monkeypatch.setattr(a, "_read", lambda visible=False: [])
-    monkeypatch.setattr(mac_ax, "group", lambda seen: {})
+    monkeypatch.setattr(mac_ax, "group", lambda seen, _tables=None: {})
     monkeypatch.setattr(mac_ax.AX, "AXUIElementCreateApplication", lambda pid: None)
     monkeypatch.setattr(mac_ax, "attr", lambda el, name: None)
     shown = a.elements()

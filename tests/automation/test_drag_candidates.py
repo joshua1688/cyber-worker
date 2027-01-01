@@ -141,3 +141,32 @@ def test_a_line_with_only_a_symbol_is_not_a_sentence(monkeypatch):
     box = {"role": "AXGroup", "frame": (100, 300, 40, 40), "kids": [{"role": "AXStaticText", "value": "→"}]}
     m = _ax_tree(monkeypatch, box)
     assert m.in_sentence((105, 305, 30, 30)) is False
+
+
+def test_a_frame_is_not_fitted_to_a_smaller_picture_by_outline():
+    """裁剪框比照片里的东西大得多：轮廓碰巧像的地方不能当成要对准的位置。"""
+    import numpy as np
+
+    from cyber_worker.automation.agent.tools import look_image
+
+    rng = np.random.default_rng(3)
+    img = np.full((500, 700, 3), 220, np.uint8)
+    img[60:190, 300:303] = img[60:190, 427:430] = img[60:63, 300:430] = img[187:190, 300:430] = (230, 100, 40)
+    img[250:330, 60:130] = rng.integers(0, 255, (80, 70, 3), np.uint8)
+    img[230:340, 180:182] = img[230:232, 180:290] = (90, 90, 90)  # 旁边一道折线，像框的一角
+    mover, goal = (300, 60, 430, 190), (60, 250, 130, 330)
+    aim = look_image.fit_into(img, look_image.crop_box(img, mover), mover, goal)
+    assert aim is None or (goal[0] <= aim[0] <= goal[2] and goal[1] <= aim[1] <= goal[3])
+    assert look_image.alike(img[0:100, 0:100], (0, 0, 90, 110)) and not look_image.alike(img[0:130, 0:130], goal)
+
+
+def test_outline_matching_does_not_settle_on_the_piece_itself():
+    """目标紧挨着要挪的那块、大小也差不多：比中的是它自己就不算对准。"""
+    import numpy as np
+
+    from cyber_worker.automation.agent.tools import look_image
+
+    img = np.full((500, 500, 3), 230, np.uint8)
+    img[100:200, 100:103] = img[100:200, 197:200] = img[100:103, 100:200] = img[197:200, 100:200] = (200, 80, 30)
+    mover, goal = (100, 100, 200, 200), (110, 190, 210, 290)
+    assert look_image.fit_into(img, look_image.crop_box(img, mover), mover, goal) is None

@@ -1,8 +1,10 @@
 """给模型用的工具：只测算得对不对。"""
 
+import datetime
+
 import pytest
 
-from cyber_worker.automation import kit
+from cyber_worker.automation import date_math, kit
 
 SNAKE = ["第0行： 口 口 口 口", "第1行： 口 墙 墙 口", "第2行： 头 身 口 果"]
 
@@ -100,3 +102,33 @@ def test_calc_tells_all_solutions_and_when_there_is_none():
 def test_a_solved_number_can_be_used_by_the_next_line():
     got = kit.calc_all([{"name": "月利率", "expr": "3050*(1-(1+x)^(-36))/x = 100000"}, {"name": "年利率", "expr": "月利率*12"}])
     assert "解出 x = 0.00514346" in got and got.endswith("= 0.0617215")
+
+
+def test_calc_works_out_dates():
+    assert kit.calc("2026-12-01 + 30") == "2026-12-31"
+    assert kit.calc("2026年12月31日 - 2026-12-01") == "30"
+    assert kit.calc("2027-01-31 + 1个月") == "2027-02-28"
+    assert kit.calc("2026-03-01 - 1 年") == "2025-03-01"
+    assert kit.calc("(2027-01-10 - 2026-12-31) * 0.2") == "2"
+    assert kit.calc("2026/12/1") == "168.833", "没写成日期的样子，照旧是除法"
+    got = kit.calc_all([{"name": "到期", "expr": "2026-12-01 + 30"}, {"name": "超期", "expr": "2027-01-03 - 到期"}])
+    assert "2026-12-31（周四" in got and got.endswith("= 3")
+    for wrong in ("2026-12-01 * 2", "2026-12-01 + 2026-12-02", "2026-02-30 + 1"):
+        with pytest.raises(ValueError):
+            kit.calc(wrong)
+
+
+def test_a_date_says_how_far_it_is():
+    today = datetime.date(2026, 12, 31)
+    assert date_math.described("2026-12-31", today) == "2026-12-31（周四，就是今天）"
+    assert date_math.described("2027-01-03", today) == "2027-01-03（周日，还有 3 天）"
+    assert date_math.described("2026-12-21", today) == "2026-12-21（周一，过了 10 天）"
+    assert date_math.described("42", today) == "42"
+
+
+def test_only_days_nobody_wrote_are_called_unseen():
+    day = datetime.date(2026, 12, 31)
+    assert date_math.unseen(["2026-12-31 - 2026-12-21"], "小王子\t2026-11-21", day) == ["2026-12-21"]
+    for seen in ("12月21日到期", "2026/12/21", "12-21 借的"):
+        assert date_math.unseen(["今天 - 2026-12-21"], seen, day) == []
+    assert date_math.unseen(["2027-01-01 - 今天", "4030.18 / 2"], "", day) == []

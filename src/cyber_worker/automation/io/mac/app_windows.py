@@ -13,6 +13,7 @@ import numpy as np
 from AppKit import NSApplicationActivateIgnoringOtherApps, NSScreen
 from Foundation import NSPoint, NSSize
 
+from cyber_worker.automation import permissions
 from cyber_worker.automation.agent.base import ProgramInUse
 from cyber_worker.automation.io.android import adb, mirror, netproxy
 from cyber_worker.automation.io.base import WindowGeometry
@@ -115,7 +116,7 @@ class WindowsMixin:
             self._goto(target if "://" in target else f"https://{target}")
             return
         if not ax.AX.AXIsProcessTrusted():
-            raise LiveError("没有辅助功能权限", "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
+            raise LiveError("没有键鼠控制权限", permissions.how_to_open(permissions.CONTROL) + "。")
         raw = target.strip().removesuffix(".app")
         own, own_app = browser()
         bundle = own if own_app is not None and raw == OWN_BROWSER_NAME else bundle_of(APP_NAMES.get(raw.casefold(), raw))
@@ -221,7 +222,7 @@ class WindowsMixin:
         """借用用户已经开着的窗口（用户说了才借）：这个窗口搬到虚拟屏上用，程序不关，做完放回原来的位置和大小。
         window = 窗口标题里的几个字；程序只有一个窗口时可以不写。"""
         if not ax.AX.AXIsProcessTrusted():
-            raise LiveError("没有辅助功能权限", "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
+            raise LiveError("没有键鼠控制权限", permissions.how_to_open(permissions.CONTROL) + "。")
         raw = target.strip().removesuffix(".app")
         bundle = bundle_of(APP_NAMES.get(raw.casefold(), raw))
         named = [] if bundle else programs.running_named(raw)
@@ -322,6 +323,8 @@ class WindowsMixin:
     def _focus_borrowed(self) -> None:
         """同一个程序的几个窗口共用一个键盘焦点：按键发给程序，进的是它的当前窗口。借来的窗口设成当前窗口
         （只在这个程序里切，不把程序换到前台）；实测不设的话空格进了用户的另一个窗口。"""
+        if self._now.get("popover"):  # 弹出的卡片本来就有焦点，再设一次它就收起来了
+            return
         if self._win is not None and ax.attr(self._win, "AXMain") is not True:
             ax.AX.AXUIElementSetAttributeValue(self._win, "AXMain", True)
 
@@ -739,6 +742,8 @@ class WindowsMixin:
         """放回原处再关掉一个自己开的程序；借来的窗口只放回原处，程序不关。
         助手自己开的投屏不放回用户屏幕（用户本来没开着它）：直接关掉，设备屏幕和音量随之还原。"""
         self._unwatch(mine["pid"])
+        if mine.get("popover"):  # 弹出的卡片没搬过，跟着它的窗口走
+            return
         if mine.get("serial"):
             netproxy.turn_off(mine["serial"])
             self.restore_device(mine["serial"])

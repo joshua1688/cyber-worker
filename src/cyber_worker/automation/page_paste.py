@@ -23,6 +23,7 @@ GIVE_UP = 120.0  # 秒；从打开页面算起，这么久还没贴上才放弃�
 STEADY = 1.0  # 框出来这么久才动手：刚出来时脚本还没接上，贴了没反应
 TAKEN_WAIT = 8.0  # 按下粘贴以后，框里多久该有变化
 UPLOAD_WAIT = 45.0
+SETTLE = 2.0  # 传完后图要在框里留住这么久才算贴好：页面脚本接上时会把框恢复成网址里带的内容，图就没了
 TRIES = 3
 POLL = 0.25
 UPLOADING = "Uploading"  # 传的时候页面在框里写的占位字
@@ -113,9 +114,28 @@ def _paste(form: PageForm, executor: Executor, target: Target, picture: bytes, m
             for restore in give_back:
                 restore()
         if taken:
-            done = _wait(form, target, UPLOAD_WAIT, lambda t: UPLOADING not in t, clock, sleep)
-            return (DONE if done else FAILED), tries
+            kept = _kept(form, target, clock, sleep)
+            if kept is not None:
+                return (DONE if kept else FAILED), tries
+            log.info("贴反馈截图：页面把框恢复成原样，图没了，重贴")
     return FAILED, tries
+
+
+def _kept(form: PageForm, target: Target, clock, sleep) -> bool | None:
+    """等它传完，再看图留住了没有。None：占位那一行又回来了，要重贴；False：到时间还没传完。"""
+    end, since = clock() + UPLOAD_WAIT, None
+    while clock() < end:
+        now = form.text(target)
+        if now is None or not target.fits(now) or UPLOADING in now:  # 用户切走了：接着等他回来
+            since = None
+        elif target.holder in now:
+            return None
+        else:
+            since = clock() if since is None else since
+            if clock() - since >= SETTLE:
+                return True
+        sleep(POLL)
+    return False
 
 
 def _ready(form: PageForm, target: Target, end: float, clock, sleep) -> str:

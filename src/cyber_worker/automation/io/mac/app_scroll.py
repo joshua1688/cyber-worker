@@ -9,7 +9,7 @@ from typing import Any
 import Quartz
 
 from cyber_worker.automation.act.gestures import STROKE_MAX
-from cyber_worker.automation.io.mac import ax
+from cyber_worker.automation.io.mac import ax, inner_scroll
 from cyber_worker.automation.io.mac.app_touch import PAGE as TOUCH_PAGE
 from cyber_worker.automation.io.mac.ax import (
     Spot,
@@ -256,8 +256,18 @@ class ScrollMixin:
             if self._changed(before, self._view):
                 return
         wheel()
-        if not self._changed(before, self._view):  # 也可能已经到头了
+        if not self._changed(before, self._view) and not self._scroll_box(None, dy, dx):  # 也可能已经到头了
             self._unsure = f"滚动 {direction}"
+
+    def _scroll_box(self, ref: str | None, dy: int, dx: int = 0) -> bool:
+        """滚网页里自己带滚动的小框（条款、清单）：指了行就是那行所在的，没指就是唯一的那个。滚动了没有。"""
+        page = self._page() if self._web() else None
+        spot = inner_scroll.point(page, self._seen.get(ref) if ref else None) if page is not None else None
+        if spot is None:
+            return False
+        before = self._view()
+        self.scroll_at(*spot, dy, dx)
+        return self._changed(before, self._view)
 
     def view_rect(self, ref: str | None = None) -> Rect | None:
         """要滚的那块在屏上的范围（点）：有滚动区域按它，没有按窗口。滚到某一条时按它的顶对齐。"""
@@ -372,6 +382,9 @@ class ScrollMixin:
         direction 只用来分竖着还是横着。设不了滚动条返回 False。"""
         bar = self._bar(direction, ref)
         if bar is None:
+            if direction in ("up", "down") and (where <= 0 or where >= 1):  # 两头不用滚动条也到得了
+                self.scroll_edge("down" if where >= 1 else "up", ref)
+                return True
             return False
         scroller = ax.attr(bar, "AXParent")
         view = ax.frame_of(scroller) if scroller is not None else None
@@ -396,6 +409,9 @@ class ScrollMixin:
         # 截图认出来的画面（微信）、触屏：没有滚动条、不理 Home / End，
         if direction in ("up", "down") and (self.from_picture() or self.touch()):
             return self._swipe_to_edge(direction, ref, moved)     # 一下下快划，划到画面不再变才算到头
+        whole = {"up": inner_scroll.WHEEL_FAR, "down": -inner_scroll.WHEEL_FAR}.get(direction, 0)
+        if ref and whole and self._scroll_box(ref, whole):
+            return True
         far = 1.0 if direction in ("down", "right") else 0.0
         bar = self._bar(direction, ref)
         if bar is None:  # 没有能直接设的滚动条：按 End / Home
@@ -403,6 +419,8 @@ class ScrollMixin:
             if key is None:
                 self.scroll(direction, 50, ref)
                 return False
+            if whole and self._scroll_box(None, whole):  # 整页不用滚，能滚的只有里面那个小框
+                return True
             if ref:
                 self._focus_on(ref)
             self._post_key(key)

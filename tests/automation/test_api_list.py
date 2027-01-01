@@ -212,7 +212,7 @@ def test_a_total_the_api_stated_is_not_a_made_up_number():
     done = ["滚动读全部（一共读到 165 段）",
             "从网站接口直接拿到 80 条（接口说一共 118 条；拿够了 80 条就停了）"]
     task = SimpleNamespace(done=done, steers=[], viewed=[], building=False, ready=True, acted=True, rec=None,
-                           driver=None, ignored_pick=lambda n: None, first=lambda k: True, returned="")
+                           driver=None, worked=lambda _r: 0, ignored_pick=lambda n: None, first=lambda k: True, returned="")
     run = SimpleNamespace(steps=[], talk=[], task=True, asks=[], feed=[{}], cards=[{}], found=None, text="读评论",
                           sources=Sources())
     rt = SimpleNamespace(_history=[], _video_facts=lambda: [], keep_display=False)

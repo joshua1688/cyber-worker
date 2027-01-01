@@ -7,6 +7,7 @@
 - bank()：所有音效，启动后第一次用时准备好。
 - cues()：一个操作事件（和屏幕特效同一套：click / double / press / release / scroll / key / type / hover）
   该放哪几个声音、各晚多少秒。
+- KeyPace：打字太快时让按键声一声一声分得开。
 - Mixer：把同时在响的几个声音叠在一起（打字很快，一个声音还没完下一个就来了；不能像系统 PlaySound 那样互相切断）。
 - 真正出声的是平台的 Sound：Windows 见 win_sound，macOS 见 mac_sound。
 """
@@ -28,6 +29,9 @@ ASSETS = Path(__file__).with_name("sound_assets")  # 录音：key-blue-N.wav（�
 VOLUME = 0.55  # 总音量：执行时人可能就坐在旁边，不要太响
 MAX_SCROLL_TICKS = 6  # 一下滚很多格时最多响几声
 DOUBLE_GAP = 0.11  # 一个双击手势里两下点击声隔多久（双击两下之间常见 80–150 毫秒）
+KEY_INTERVAL = (0.078, 0.108)  # 两声按键最少隔多久（秒，随机取）：打字快的人每秒十来下，再密就叠成一片噪音
+KEY_LAG = 0.12  # 按键声排队最多晚这么久，再晚就不响：声音不会拖到字打完以后
+KEY_GAIN = (0.7, 1.0)  # 每一声按键轻重略有不同
 CLICK_GAP = 0.07  # 单击：按下后多久响松开（执行时是瞬间按下松开的，声音上留点间隔才像真的鼠标）
 
 
@@ -55,6 +59,7 @@ class TeeSound:
                  silent: Callable[[], bool] = lambda: False):
         self.inner, self.listener, self.silent = inner, listener, silent
         self._rng = random.Random()
+        self._pace = KeyPace()
 
     def play(self, kind: str, **kw) -> None:
         if not self.silent():
@@ -64,8 +69,8 @@ class TeeSound:
             return
         from cyber_worker.automation.broadcast.audio import resample
         now = time.monotonic()
-        for name, delay in cues(kind, kw):
-            listener(now + delay, resample(pick(name, self._rng) * VOLUME, RATE))
+        for name, delay, gain in self._pace.fit(cues(kind, kw), now):
+            listener(now + delay, resample(pick(name, self._rng) * VOLUME * gain, RATE))
 
     def close(self) -> None:
         self.inner.close()
@@ -241,6 +246,29 @@ def cues(kind: str, kw: dict) -> list[tuple[str, float]]:
     if kind == "type":
         return [("enter" if kw.get("text") in ("\n", "\r") else "key", 0.0)]
     return []  # hover：悬停本来就是安静地等
+
+
+class KeyPace:
+    """按键声的节奏：两声之间至少隔 KEY_INTERVAL。打得慢时一键一声；来得太密就往后排一点，
+    要晚过 KEY_LAG 的不响。回车、鼠标等其他声音原样放。每一路输出各用一个。"""
+
+    def __init__(self, rng: random.Random | None = None) -> None:
+        self._rng = rng or random.Random()
+        self._free = float("-inf")  # 下一声按键最早什么时候能响
+
+    def fit(self, todo: list[tuple[str, float]], at: float) -> list[tuple[str, float, float]]:
+        """cues() 给的声音、操作发生的时刻 → [(音效名, 晚几秒, 音量倍数)]。"""
+        out = []
+        for name, delay in todo:
+            if name not in ("key", "key_soft"):
+                out.append((name, delay, 1.0))
+                continue
+            due = max(at + delay, self._free)
+            if due - at - delay > KEY_LAG:
+                continue
+            self._free = due + self._rng.uniform(*KEY_INTERVAL)
+            out.append((name, due - at, self._rng.uniform(*KEY_GAIN)))
+        return out
 
 
 def pick(name: str, rng: random.Random | None = None) -> np.ndarray:

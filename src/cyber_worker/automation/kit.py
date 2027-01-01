@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import ast
+import datetime
 import operator
 import re
 from collections import deque
 from collections.abc import Callable
 
+from cyber_worker.automation import date_math
 from cyber_worker.engine import solve
 from cyber_worker.engine.bands import amount
 
@@ -134,7 +136,7 @@ _UNKNOWN = re.compile(r"(?<![A-Za-z])[xX](?![A-Za-z])")
 
 def shown(expr: str, got: str) -> str:
     """算完的一行怎么写：求 x 的写「式子，x = 多少」。"""
-    return f"{expr}，解出 x = {got}" if "=" in expr and _UNKNOWN.search(expr) else f"{expr} = {got}"
+    return f"{expr}，解出 x = {got}" if "=" in expr and _UNKNOWN.search(expr) else f"{expr} = {date_math.described(got)}"
 
 
 def calc_all(items: list[dict], given: dict[str, str] | None = None) -> str:
@@ -182,7 +184,8 @@ def calc(expr: str = "", numbers=None, op: str = "sum") -> str:
             raise ValueError("没有数字")
         got = {"sum": sum, "min": min, "max": max}[op](values)
     else:
-        plain = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", expr.replace("，", ","))  # 千分位的逗号
+        plain = date_math.literals(expr)
+        plain = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", plain.replace("，", ","))  # 千分位的逗号
         plain = re.sub(r"(\d+(?:\.\d+)?)\s*[%％]", r"(\1/100)", plain)
         for shown, code in (("×", "*"), ("÷", "/"), ("−", "-"), ("（", "("), ("）", ")"), ("^", "**")):
             plain = plain.replace(shown, code)
@@ -194,10 +197,16 @@ def calc(expr: str = "", numbers=None, op: str = "sum") -> str:
                 return x
             if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
                 return node.value
-            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
-                return _power(ev(node.left, x), ev(node.right, x))
-            if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
-                return _OPS[type(node.op)](ev(node.left, x), ev(node.right, x))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return date_math.value(node.value)
+            if isinstance(node, ast.BinOp):
+                left, right = ev(node.left, x), ev(node.right, x)
+                if isinstance(left, (datetime.date, str)) or isinstance(right, (datetime.date, str)):
+                    return date_math.combine(node.op, left, right)
+                if isinstance(node.op, ast.Pow):
+                    return _power(left, right)
+                if type(node.op) in _OPS:
+                    return _OPS[type(node.op)](left, right)
             if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
                 return _OPS[type(node.op)](ev(node.operand, x))
             raise ValueError("只能算数字和 + - * / ( ) ^")
@@ -205,4 +214,8 @@ def calc(expr: str = "", numbers=None, op: str = "sum") -> str:
         if _UNKNOWN.search(plain):
             return _solved(plain, ev)
         got = ev(ast.parse(plain.strip(), mode="eval"))
+        if isinstance(got, datetime.date):
+            return got.isoformat()
+        if isinstance(got, str):
+            raise ValueError("几个月、几年要加在日期上")
     return str(int(got)) if float(got).is_integer() else f"{got:.6g}" if abs(got) < 1e5 else f"{got:.2f}"

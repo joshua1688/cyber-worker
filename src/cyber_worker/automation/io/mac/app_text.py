@@ -62,11 +62,18 @@ class TextEntryMixin:
     touch: Callable[[], bool]
     _device_keeps_text: Callable[[], None]
     _post_text: Callable[[str], None]
+    find: Callable[..., int]
+    _found: list[tuple[str, str]]
+    _seen: dict[str, Any]
 
     def web_editor(self) -> bool:
         """正在写的是网页里的多行编辑框（含富文本）。"""
         return self._input is not None and self._web() and not secure(self._input) \
             and ax.attr(self._input, "AXRole") == "AXTextArea"
+
+    def still_writing(self) -> bool:
+        """正在写网页里的富文本框，光标还在里面（普通的多行框没有格式按钮，不算）。"""
+        return self.web_editor() and bool(ax.attr(self._input, "AXFocused")) and not self._fresh
 
     def takes_whole(self) -> bool:
         return self.pastes_only() or self.web_editor()
@@ -112,6 +119,9 @@ class TextEntryMixin:
         if self._fresh:
             self._empty(self._input)
             self._fresh = self._all = False
+        if ax.attr(self._input, "AXFocused") is False:  # 点过工具栏以后焦点不在框里了：放回去，接着最后写
+            ax.AX.AXUIElementSetAttributeValue(self._input, "AXFocused", True)
+            self._caret_to_end(self._input)
         if ch == "\n":
             self._raw_key(RETURN, Quartz.kCGEventFlagMaskShift)
         else:
@@ -163,6 +173,26 @@ class TextEntryMixin:
 
     def _caret_to_end(self, box) -> None:
         self._select(box, len(self._box_text(box).encode("utf-16-le")) // 2, 0)
+
+    def _body(self) -> Any:
+        """页面上字最多的多行框：表单的正文。"""
+        self.find(role="textbox")
+        boxes = [e for ref, _ in self._found if ax.attr(e := self._seen[ref], "AXRole") == "AXTextArea"]
+        return max(boxes, key=lambda e: len(self._box_text(e)), default=None)
+
+    def body_text(self) -> str:
+        """正文框里的全部字：给模型看的那份太长会截断，末尾有没有东西要看这份。"""
+        box = self._body()
+        return "" if box is None else self._box_text(box)
+
+    def body_end(self) -> bool:
+        """光标放到正文末尾：网页把附件插在光标那里，停在开头就会插进第一行中间。"""
+        box = self._body()
+        if box is None:
+            return False
+        ax.AX.AXUIElementSetAttributeValue(box, "AXFocused", True)
+        self._caret_to_end(box)
+        return True
 
     def _empty(self, box) -> bool:
         """清空：像人一样全选再删。直接把内容写成空的，富文本编辑器自己记的那份可能还在。"""

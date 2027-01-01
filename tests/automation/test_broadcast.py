@@ -542,7 +542,8 @@ def test_cursor_track_replays_glides_clicks_and_typing_like_the_page():
     steps.append(Step("输入 88*77", "", typed="88"))
     ops += [{"n": 3, "kind": "type", "text": "8"}, {"n": 4, "kind": "type", "text": "8"}]
     state, sounds = track.tick(11.6)
-    assert [round(t - 11.6, 2) for t, _ in sounds] == [0.0, 0.04]          # 一个字一声，隔开一点
+    first, second = (t - 11.6 for t, _ in sounds)
+    assert first == 0 and 0.07 < second < 0.11                            # 一个字一声，彼此分得开
     assert state["typed"]["text"] == "输入  88"                           # 打字时是光标旁的「输入 …」
     frame = np.zeros((360, 640, 3), np.uint8)
     out = draw(frame.copy(), state)

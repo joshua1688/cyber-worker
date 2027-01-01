@@ -32,7 +32,8 @@ steps:
 - id: s05
   action: end
   inside: s04
-  reason: 要先登录 GitHub：跟我说「帮我登录 GitHub」，登好了再叫我点一次。
+  reason: 要先登录 GitHub 才能点赞。
+  login: true
 # 这时画面上已经没有「Starred」：包含 Star 的只剩点赞按钮和右边的「N stars」，按钮离记下的位置最近
 - id: s06
   action: click

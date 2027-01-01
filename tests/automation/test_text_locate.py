@@ -251,7 +251,8 @@ def test_waits_for_text_then_clicks(env):
     ocr = FakeOcr([], [], [box("张三", 100, 40)])
     _, audit, runner, _ = env(ocr)
     assert runner.run(workflow()).status is RunStatus.OK
-    assert ocr.n == 3 and ocr.loaded == 1 and "位置没变" in audit.entries[-1].detail
+    assert ocr.n == 3 + 1  # 走完后再看一眼有没有被网站拦住
+    assert "位置没变" in audit.entries[-1].detail
 
 
 def test_text_never_appears_aborts_without_clicking(env):

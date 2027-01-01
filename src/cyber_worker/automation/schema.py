@@ -264,12 +264,14 @@ class Repeat(_StepBase):
 
 
 class End(_StepBase):
-    """结束：到这里就停下，写明原因。bad = 算出问题（审计里红色），否则算正常结束。"""
+    """结束：到这里就停下，写明原因。bad = 算出问题（审计里红色），否则算正常结束。
+    login = 停下是因为没登录：助手跑的时候接着问用户怎么登，登好了再跑一次。"""
 
     action: Literal["end"] = "end"
     delay_after: float = 0
     reason: str = ""
     bad: bool = True
+    login: bool = False
 
 
 class Ai(_StepBase):

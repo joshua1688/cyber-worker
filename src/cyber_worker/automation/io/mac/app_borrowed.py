@@ -16,6 +16,7 @@ from cyber_worker.automation.io.mac import ax, programs
 
 WINDOWS_WAIT = 5.0  # 窗口就在屏幕上、系统一时没给出来：最多等这么久（秒）
 FOLLOW_MIN = (200.0, 150.0)  # 比这小的窗口（提示条、悬浮小块）不算新窗口，不搬
+POPOVER_SHARE = 0.8  # 弹出的卡片最多占原来窗口这么大
 NEW_EDGE = 40.0  # 换出来的新窗口比虚拟屏还大时，离边留多少
 WINDOW_GONE = "借来的窗口不在了（可能被关掉了）。现在画面上没有能操作的窗口：用 ask_user 告诉用户，问要不要重新借"
 
@@ -33,6 +34,14 @@ def same_window(a, b) -> bool:
 def big_enough(win) -> bool:
     frame = ax.frame_of(win)
     return frame is not None and frame[2] >= FOLLOW_MIN[0] and frame[3] >= FOLLOW_MIN[1]
+
+
+def pops_over(frame, parent) -> bool:
+    """弹出的卡片、菜单（popover）：就开在原来那个窗口上面，比它小。这种一搬动、一失去焦点就自己关掉。"""
+    if frame is None or parent is None or frame[2] * frame[3] >= parent[2] * parent[3] * POPOVER_SHARE:
+        return False
+    x, y = frame[0] + frame[2] / 2, frame[1] + frame[3] / 2
+    return parent[0] <= x <= parent[0] + parent[2] and parent[1] <= y <= parent[1] + parent[3]
 
 
 def windows_of(apps) -> list:
@@ -104,6 +113,12 @@ class BorrowedMixin:
             time.sleep(0.2)  # 只报出了提示条这类小窗，借的那个还显示着：程序正忙，等它报出来
         at = self._screen_at
         if not listed and ax.attr(mine["win"], "AXRole") is None:  # 借的那个窗口没了：程序重建了一个，或者被关了
+            self._opened = [m for m in self._opened if not m.get("popover") or m is mine]
+            back = next((m for m in reversed(ours) if m is not mine and any(same_window(f[1], m["win"]) for f in found)), None)
+            if back is not None and not fresh:  # 弹出的卡片、另开的小窗口收起来了：回到还开着的那个窗口
+                self._opened = [m for m in self._opened if m is not mine]
+                self._use(back)
+                return
             same = [f for f in fresh if f[2] == mine.get("title")]
             if not (same or fresh):
                 self._opened = [m for m in self._opened if m is not mine]
@@ -115,12 +130,14 @@ class BorrowedMixin:
             self._use(mine)
             if at:
                 self.move_to(*at)
+        parent = ax.frame_of(mine["win"])
         for app, win, title in fresh:  # 刚点出来的新窗口：接着在它上面做
+            popover = pops_over(ax.frame_of(win), parent)
             new = {**mine, "app": app, "pid": int(app.processIdentifier()), "win": win, "title": title,
-                   "home": None, "size": None, "at": None}
+                   "home": None, "size": None, "at": None, "popover": popover}
             self._opened.append(new)
             self._use(new)
-            if at:
+            if at and not popover:
                 self.move_to(*at)  # 第一次搬时记下它出现的地方，还的时候放回去
 
 

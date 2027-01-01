@@ -22,6 +22,7 @@ import Quartz
 from Foundation import NSPoint
 
 # 旧的导入路径照用：这些名字已经搬走
+from cyber_worker.automation import permissions
 from cyber_worker.automation.agent.tools.screen import TOGGLE_OFF, TOGGLE_ON  # noqa: F401
 from cyber_worker.automation.io.android import touch as device_touch
 from cyber_worker.automation.io.base import WindowGeometry
@@ -165,6 +166,8 @@ from cyber_worker.automation.io.mac.display import (  # noqa: F401
     system_cursor,
 )
 from cyber_worker.automation.io.mac.file_panel import FilePanelMixin
+from cyber_worker.automation.io.mac.listed import Listed
+from cyber_worker.automation.io.mac.page_table import PageTables
 from cyber_worker.automation.io.mac.programs import (  # noqa: F401
     APP_DIRS,
     LEDGER,
@@ -296,11 +299,18 @@ class MacApp(BrowserMixin, ScrollMixin, ChangesMixin, ReadMixin, InputMixin,
         self._fresh = False  # 刚点进输入框，还没写字
         self._all = False  # 输入框里全选了（下一个字替换整框，删除键清空）
         self._text_doc = False
+        self._toggle_names: dict[object, str] = {}  # 打分表格里的框 → 「行 · 列」：表头滚出画面后还叫得出
+        self._sliders: dict[object, str] = {}  # 滑块 → 第一次看到时 / 自己设好后的数
+        self._draft = ""  # 正在往日期框、滑块里写的字：写全了一次设好
+        self._listed = Listed(lambda e: text_of(e, LABEL_CHARS))
         self._refs: dict[object, str] = {}  # 控件 → 编号：同一个控件一直是同一个编号，编号也不会给别的控件
         self._unsure = None  # 上一下发出去了但画面没变；模型看过画面还要再来，才换到前台做
         self._held = None  # 按下还没松开的手势（长按、拖动）
         self._hidden = 0
         self._groups: dict[str, int] = {}
+        self._tables = PageTables()
+        self._table_found: list = []
+        self._table_rows: list[list[str]] = []  # 画面上最大的那张表
         self._complete = True
         self._wanted = ""  # find 要找的字：找到的排在最前面
         self._hits: list = []  # find 找到的控件（画面外的也算）
@@ -315,6 +325,9 @@ class MacApp(BrowserMixin, ScrollMixin, ChangesMixin, ReadMixin, InputMixin,
     # 点、滚、拖之前叫一次（LiveRunner 接上）：(要去的那块, 是否游过去)。光标先游到那里再按；
     # False = 只记下光标到了这儿（拖完松手）
     before_op: Callable[[Rect, bool], None] | None = None
+
+
+    scanning = False  # 正在一处挨一处地停（看图表上弹出来的数）：光标直接跟着走，不每处游一段
 
 
     _secret = ""  # 正在写的密码框里写了什么（框里读回来是圆点）
@@ -337,7 +350,7 @@ def _reach(app, where: Callable, a: tuple, k: dict) -> None:
         got = where(app, a, k)
     if got is None:
         return
-    rect, glide = got if isinstance(got[1], bool) else (got, True)
+    rect, glide = got if isinstance(got[1], bool) else (got, not getattr(app, "scanning", False))
     try:
         app.before_op(rect, glide)
     except LiveCancelled:  # 等光标时叫停了：这一下不做
@@ -504,8 +517,8 @@ class MacCalculator:
 
     def open(self) -> None:
         if not ax.AX.AXIsProcessTrusted():
-            raise LiveError("没有辅助功能权限，操作不了计算器",
-                            "到 系统设置 › 隐私与安全性 › 辅助功能 里打开终端的权限，然后重启工作室。")
+            raise LiveError("没有键鼠控制权限，操作不了计算器",
+                            permissions.how_to_open(permissions.CONTROL) + "。")
         if self._running():
             raise LiveError("计算器已经开着了", "这可能是你自己在用的，我不碰它。先关掉计算器，再试一次。")
         subprocess.run(["open", "-g", "-a", "Calculator"], capture_output=True)

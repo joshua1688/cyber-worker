@@ -20,10 +20,11 @@ class Clock:
 
 
 class Form:
-    """假网页。away：这几段时间用户在别处；misses：前几次粘贴没反应；slips：前几次没选对。"""
+    """假网页。resets：前几次贴上后，页面又把框恢复成原样；away：这几段时间用户在别处；misses：前几次粘贴没反应；slips：前几次没选对。"""
 
-    def __init__(self, clock, *, away=(), misses=0, slips=0, uploads=True, body=BODY):
+    def __init__(self, clock, *, away=(), misses=0, slips=0, uploads=True, resets=0, body=BODY):
         self.clock, self.away, self.misses, self.slips, self.uploads, self.body = clock, away, misses, slips, uploads, body
+        self.resets = resets
         self.mark, self.board, self.pasted, self.at = 7, b"shot", [], None
 
     def clipboard(self):
@@ -39,6 +40,8 @@ class Form:
     def text(self, target):
         if any(a <= self.clock() < b for a, b in self.away):
             return None
+        if self.at is not None and self.resets and self.clock() - self.at > 0.6:
+            self.resets, self.at = self.resets - 1, None
         if self.at is not None and self.uploads and self.clock() - self.at > 2:
             return self.body.replace(HOLD, "图")
         return self.body if self.at is None else self.body.replace(HOLD, "Uploading")
@@ -81,6 +84,13 @@ def test_waits_for_the_user_to_come_back_to_the_page():
 def test_tries_again_when_the_page_did_not_take_it_or_the_line_was_not_selected():
     form = Form(Clock(), misses=1, slips=2)
     assert go(form) == pp.DONE and len(form.pasted) == 2
+
+
+def test_pastes_again_when_the_page_puts_the_old_text_back():
+    form = Form(Clock(), resets=1)
+    assert go(form) == pp.DONE and len(form.pasted) == 2
+    form = Form(Clock(), resets=pp.TRIES)
+    assert go(form) == pp.FAILED  # 图没留住，不说贴好了
 
 
 def test_borrows_the_clipboard_when_the_user_copied_something_else():

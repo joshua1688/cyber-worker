@@ -15,7 +15,7 @@ import threading
 import time
 from ctypes import wintypes
 
-from cyber_worker.automation.io.sounds import RATE, Mixer, cues, pick
+from cyber_worker.automation.io.sounds import RATE, KeyPace, Mixer, cues, pick
 
 winmm = ctypes.WinDLL("winmm")
 
@@ -58,17 +58,19 @@ class WinSound:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._rng = random.Random()
+        self._pace = KeyPace()
 
     def play(self, kind: str, **kw) -> None:
         todo = cues(kind, kw)
         if not todo:
             return
         with self._lock:
+            placed = self._pace.fit(todo, time.monotonic())
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._loop, name="sounds", daemon=True)
                 self._thread.start()
-        for name, delay in todo:
-            self._q.put((pick(name, self._rng), delay))
+        for name, delay, gain in placed:
+            self._q.put((pick(name, self._rng) * gain, delay))
 
     def close(self) -> None:
         self._q.put(None)

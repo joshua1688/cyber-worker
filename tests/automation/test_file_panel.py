@@ -110,3 +110,12 @@ def test_no_panel_or_no_file(panel, tmp_path):
     panel.open = False
     with pytest.raises(LiveError, match="没有开着的选文件窗口"):
         file_panel.choose(panel.app, str(tmp_path / "a.txt"))
+
+
+def test_system_folders_are_found_under_the_name_the_program_shows(tmp_path):
+    """窗口跟着那个程序的语言走：「下载」和「Downloads」是同一个文件夹；自己建的文件夹不翻译。"""
+    for name in ("Downloads", "Pictures"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "Downloads" / ".localized").touch()
+    assert {"Downloads", "下载"} <= file_panel.names_for(str(tmp_path / "Downloads"))
+    assert "图片" not in file_panel.names_for(str(tmp_path / "Pictures"))

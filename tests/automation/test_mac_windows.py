@@ -31,7 +31,7 @@ def test_no_permission_points_to_settings(osascript):
     from cyber_worker.automation.io.base import CalibrationError
 
     run = osascript("execution error: osascript is not allowed assistive access. (-25211)")
-    with pytest.raises(CalibrationError, match="辅助功能"):
+    with pytest.raises(CalibrationError, match="键鼠控制"):
         run("...", "QQ")
 
 

@@ -31,6 +31,7 @@ class AuditEntry:
     detail: str = ""
     platform: str | None = None  # 工作流所在的平台（界面上叫应用）：工作流名只在同一个应用里不重复，审计靠它分清是哪个应用
     label: str = ""  # 这一步做什么，给人看的一句话（automation/step_label.py）
+    task: str = ""  # 助手做哪件事时跑的（run.id）；你自己点的、定时跑的是空
     suspicious: bool = field(init=False)
 
     def __post_init__(self) -> None:

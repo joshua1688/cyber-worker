@@ -236,6 +236,20 @@ def test_a_window_the_borrowed_program_opens_is_moved_in_and_used(monkeypatch):
     assert tuple(windows[2].attrs["AXPosition"]) == (5.0, 6.0) and a._opened == []
 
 
+def test_a_card_that_pops_over_the_window_is_used_in_place_and_closing_it_goes_back(monkeypatch):
+    """QQ 点群名弹出的资料卡：一搬、一抢焦点就自己关掉。原地用；收起来了回到原来的窗口，不当成窗口没了。"""
+    a, windows, moved = following(monkeypatch, "QQ")
+    main, card = windows[0], Win("资料卡")
+    monkeypatch.setattr(mac_ax, "frame_of", lambda e: (400.0, 80.0, 320.0, 370.0) if e is card else (0.0, 0.0, 940.0, 600.0))
+    windows.append(card)
+    a._keep_on_screen()
+    assert a._win is card and moved == [] and "AXMain" not in card.attrs
+    card.attrs["AXRole"] = None
+    windows.remove(card)
+    a._keep_on_screen()
+    assert a._win is main and a._opened == [a._now] and a._screen_at == (2000.0, 40.0)
+
+
 def test_a_rebuilt_borrowed_window_is_found_again_by_its_title(monkeypatch):
     """程序关掉旧窗口、重建一个同标题的（大小位置都变了，回到了用户屏幕）：认回来，再搬进直播窗。"""
     a, windows, moved = following(monkeypatch, "单机斗地主")

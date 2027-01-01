@@ -102,6 +102,11 @@ def test_nothing_is_installed_until_the_user_says_so():
     with pytest.raises(Rejected, match="核对不出"):
         ok("装个商店", sure)
     assert ok("装个商店", sure, done=(f"{rules.UNVERIFIED}……",), steers=("照装",))
+    for clear in ("照装", "把这个包装进平板，核对不出是不是原版也照装", "不用核对，直接装进去", "验证不了也给我装上"):
+        assert ok(clear, sure)  # 说清楚了就不再问
+    for vague in ("把这个包装进平板", "直接装进去"):  # 不知道核对不出：还是要告诉他
+        with pytest.raises(Rejected, match="ask_user"):
+            ok(vague, sure)
     with pytest.raises(Rejected, match="包名"):
         rules._install_form("install_app", {**args, "package": "商店"}, Situation(task="装"))
     with pytest.raises(Rejected, match="写一个"):
@@ -136,7 +141,9 @@ def run_install(monkeypatch, tmp_path, phone, market=None, **args):
 
 def test_an_unknown_package_waits_for_the_user_then_goes_in(monkeypatch, tmp_path):
     phone = Phone()
-    assert run_install(monkeypatch, tmp_path, phone).startswith(rules.UNVERIFIED) and phone.got == []
+    told = run_install(monkeypatch, tmp_path, phone)
+    assert told.startswith(rules.UNVERIFIED) and "a.apk" in told and phone.got == []
+    assert "dl.example.com" in install.source_of("https://dl.example.com/x.apk", Path("x.apk"))
     assert "已经装到手机（A）上了" in run_install(monkeypatch, tmp_path, phone, unverified_ok=True) and phone.got == [1]
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cyber_worker.automation import permissions
 from cyber_worker.automation.io.base import CalibrationError, WindowGeometry, WindowInfo, pick_window
 from cyber_worker.automation.io.pynput_input import PynputInput
 from cyber_worker.automation.schema import Window
@@ -38,8 +39,7 @@ def _osascript(workflow: str, what: str | None = None) -> str:
         m = re.search(r"\((-?\d+)\)\s*$", err)
         code = m.group(1) if m else None
         if code in _NO_PERMISSION:
-            raise CalibrationError("没有控制窗口的权限：到 系统设置 › 隐私与安全性 › 辅助功能 里，"
-                                   "打开你启动本程序用的终端，再试一次")
+            raise CalibrationError(f"没有控制窗口的权限：{permissions.how_to_open(permissions.CONTROL)}")
         if code in _NOT_FOUND and what:
             raise CalibrationError(f"找不到 {what} 的窗口，请先打开它")
         raise CalibrationError(f"操作窗口时出错（{err or '没有输出'}）：把要操作的程序打开，再试一次")

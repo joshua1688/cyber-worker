@@ -18,12 +18,13 @@ def web_page(window):
     stack, seen = [window], 0
     while stack and seen < CONTENT_NODES:
         element, seen = stack.pop(), seen + 1
-        if ax.attr(element, "AXRole") == "AXWebArea":
+        role = ax.attr(element, "AXRole")
+        if role == "AXWebArea":
             url = str(ax.attr(element, "AXURL") or "")
             if url.startswith(("http://", "https://")):
                 return element
             continue
-        stack.extend(reversed(ax.attr(element, "AXChildren") or []))
+        stack.extend(reversed(ax.children(element, role)))
     return None
 
 

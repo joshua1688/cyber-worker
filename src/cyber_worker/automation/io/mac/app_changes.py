@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from cyber_worker.automation.io.mac import ax
+from cyber_worker.automation.io.mac import ax, page_upload
 from cyber_worker.automation.io.mac.ax import (
     Look,
     differs,
@@ -43,8 +43,29 @@ READ_SHARE = 0.15  # 变的那块占窗口这么大以内才认字比前后（�
 CHANGE_MIN = 24.0  # 小于这么多点见方的变化不单独说（光标、小图标闪一下）
 
 
+NEWS_MAX = 3  # 画面外变了的字最多说几条
+
+
+GROWN = 40.0  # 网页长出来这么高（点）才算有新内容
+
+
 class ChangesMixin:
     """MacApp 的一部分（mixin）：等画面变化：程序报的通知、像素变化，判断动手以后变没变"""
+
+    _tall = 0.0  # 上次给模型看画面时，整个网页有多高
+    page_wants_file: Callable[[], bool]
+    _news: tuple[str, ...] = ()  # 按下去以后，整个窗口（连画面外的）多出来的字
+
+    def _page_box(self) -> Rect | None:
+        """整个网页（连画面外的）占的那块；不是网页是 None。"""
+        page = self._page() if self._win is not None and self._web() else None
+        return ax.frame_of(page) if page is not None else None
+
+    def grew_below(self) -> bool:
+        """这一下以后网页变长了，底边在画面外：新内容看不见，要往下滚。"""
+        box, seen = self._page_box(), self.page_frame()
+        return bool(self._tall and box and seen and box[3] > self._tall + GROWN
+                    and box[1] + box[3] > seen[1] + seen[3] + GROWN)
 
     def attach_changes(self, feed: ChangeFeed, crop, frame, read=None) -> None:
         """接上虚拟屏的变化流（像素那一路）：crop(x, y, w, h, 画面) 裁一块、frame() 现在的画面、read 认字。
@@ -144,11 +165,17 @@ class ChangesMixin:
             out.append(f"{self._name_of(box, win)}{kind.detail}")
         return out
 
+    def _with_upload(self, look: Look) -> Look:
+        """点了网页的上传，画面上什么也不变：不写上的话会当成没点上、再点一次。放最前面，没读全时也比得出来。"""
+        if self.page_wants_file():
+            look.insert(0, page_upload.WAITING)
+        return look
+
     def _looks(self) -> Look:
         """窗口现在显示什么：按完比一比，就知道程序是不是真的有反应。"""
-        look = Look(f"{text_of(e)}{toggle_mark(e, role)}" for e, role, _ in self._read())
+        look = Look(f"{text_of(e)}{toggle_mark(e, role)}{ax.grey_mark(e, role)}" for e, role, _ in self._read())
         look.whole = self._complete
-        return look
+        return self._with_upload(look)
 
     def _changed(self, before: Look, look: Callable[[], Look] | None = None) -> bool:
         """按完程序有没有反应：一变就走，一直没变才等满。收得到通知时，来了一阵变化先等它安静下来再比
@@ -161,15 +188,29 @@ class ChangesMixin:
                 settled = True
                 self._feed.quiet(self._region)
             after = self._feed.seq
-            if differs(before, (look or self._looks)()):
+            now = (look or self._looks)()
+            if differs(before, now):
+                old = set(before)
+                self._news = tuple(t.strip() for t in now if t.strip() and t not in old)[:NEWS_MAX]
                 return True
         return False
+
+    def news(self) -> tuple[str, ...]:
+        """这一下以后整个窗口多出来的字：看得见的没变时，靠它知道其实起作用了。"""
+        return self._news
+
+    def spot_changed(self, rect: Rect) -> bool:
+        """动手前后，这一处的样子变了没有（变色、打勾、加了框）。没接画面流算没变。"""
+        if self._pixels is None or self._before is None:
+            return False
+        before, after = self._pixels(*rect, self._before), self._pixels(*rect, None)
+        return before is not None and after is not None and before.shape == after.shape and frame_changed(before, after)
 
     def _view(self) -> Look:
         """画面上看得见的是什么、在哪：滚动不改网页上的字，只改露出来的是哪一段、在什么位置。"""
         look = Look(f"{text_of(e)}@{(ax.frame_of(e) or (0, 0))[1]:.0f}" for e, _role, _ in self._read(visible=True))
         look.whole = self._complete
-        return look
+        return self._with_upload(look)
 
     def loading(self) -> bool | None:
         """网页是不是还在加载；不是网页就 None。点了链接、新网页还没换上来时，旧网页一直说「加载完了」，

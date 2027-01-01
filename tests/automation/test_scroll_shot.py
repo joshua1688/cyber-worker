@@ -11,7 +11,7 @@ from test_scroll_capture import BODY, FOOT, HEAD, VIEW, W, page, view
 from cyber_worker.automation.agent.tools import desktop_shot
 from cyber_worker.automation.agent.tools.screenshot import png
 from cyber_worker.automation.agent.tools.shot_fit import block_rows
-from cyber_worker.automation.agent.tools.show_blocks import _capture_pic
+from cyber_worker.automation.agent.tools.show_blocks import capture_pic
 from cyber_worker.automation.io.base import WindowGeometry
 from cyber_worker.automation.live import LiveError, LiveRunner
 from cyber_worker.automation.media import captures
@@ -68,7 +68,7 @@ def test_a_range_is_found_above_and_kept_with_header_and_input_bar(tmp_path):
     assert np.array_equal(img[HEAD:-FOOT], chat.content[500 - 16:1520 + 16])  # 悬浮按钮不在里面
     assert (img[:HEAD] == 200).all() and (img[-FOOT:] == 90).all()
     assert "没接上" not in said and abs(chat.at - 1700) <= 5  # 滚回原来的地方
-    pic = _capture_pic(tmp_path, said.split("截图编号 ")[1].split("（")[0])
+    pic = capture_pic(tmp_path, said.split("截图编号 ")[1].split("（")[0])
     assert pic["long"] is True and pic["about"].startswith("长截图 · ")  # 拼起来的，看图时角上写「长截图」
 
 
@@ -321,7 +321,7 @@ def test_rows_already_in_view_are_framed_and_captured_alone(tmp_path):
     said = r._screenshot(NS(screen=(0, 0, W, VIEW)), NS(args={"long": True, "start": "20", "end": "30"}, think=""), web)
     img = cv2.imread(str(tmp_path / said.split("截图编号 ")[1].split("（")[0]))
     assert 140 <= len(img) <= 180 and web.at == 0
-    pic = _capture_pic(tmp_path, said.split("截图编号 ")[1].split("（")[0])
+    pic = capture_pic(tmp_path, said.split("截图编号 ")[1].split("（")[0])
     assert "long" not in pic and pic["about"].startswith("截图 · ")  # 一屏就放得下，没有拼：还是「截图」
     assert [k for k, _ in ops] == ["frame", "shutter"] and ops[0][1] == ops[1][1]
     top, bottom = ops[0][1][1] * VIEW, ops[0][1][3] * VIEW

@@ -14,7 +14,7 @@ import Quartz
 from AppKit import NSApplicationActivateIgnoringOtherApps
 
 from cyber_worker.automation.act import human
-from cyber_worker.automation.io.mac import ax, click_ways, programs
+from cyber_worker.automation.io.mac import ax, click_ways, console, inner_scroll, programs, split_boxes, value_fields
 from cyber_worker.automation.io.mac.app_changes import (
     AX_POLL,
     AX_POLLS,
@@ -43,7 +43,7 @@ from cyber_worker.automation.io.mac.system import (
     key_event,
 )
 from cyber_worker.automation.io.mac.web import OWN_BROWSER
-from cyber_worker.automation.io.mac_post import HOLD_PRIMER_GAP, Gesture
+from cyber_worker.automation.io.mac_post import HOLD_PRIMER_GAP, PHASE_MOVE, Gesture
 from cyber_worker.automation.live import LiveError
 from cyber_worker.automation.locator.text import normalize
 from cyber_worker.automation.vision.panes import separators
@@ -78,6 +78,7 @@ BUTTONS = {"left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Qua
 FOCUS_UP = 8  # 给要滚的那一块焦点时，最多往外找几层
 
 
+FLIP_WAIT = 0.6  # 按完等多久，勾选、展开的状态还没变就当没按上
 READ_BACK_WAIT = 0.5  # 写完字最多等多久再对一遍
 CLIPS = ("AXScrollArea", "AXSplitGroup")  # 会把里面的东西裁掉一部分的容器
 CLIP_UP = 12  # 往外找这么多层容器
@@ -87,6 +88,7 @@ AFTER_KEY = (0.02, 0.05)
 SELECT_ALL = {"cmd+a", "command+a", "ctrl+a", "control+a", "⌘a", "⌘+a"}
 ERASE = {"backspace", "delete", "del", "退格", "删除"}  # 发完一个真按键等程序收下再发下一个（秒，随机：不留固定间隔）
 _RNG = random.Random()
+WAKE_GAP = 0.25  # 画面外按一下之后，等网页知道窗口活动了
 
 
 class InputMixin:
@@ -122,13 +124,21 @@ class InputMixin:
         """只有确实没按上才换办法。按下去了但画面没变是「不确定」：可能只是程序慢，再点一次可能发两遍、把勾选又关掉。
         part：这一行里真正能点的那几个字（「点击查看」）：真点时落在它上面。
         系统按钮按了没用、真点才有用的那类控件，这个程序里记住（click_ways），下次直接真点。"""
+        self._news = ()
         element = self._element(ref)
         if isinstance(element, Spot):  # 截图上认出来的：点那个位置（往窗口发真实的点击，不动你的鼠标）
             self._click_in_window(*self._aim(element.tap, element))
             return
+        if ax.attr(element, "AXRole") in value_fields.ROLES:  # 日期、滑块：打字时程序直接设好，不点开它的日历
+            self._input, self._fresh, self._unsure, self._draft = element, True, None, ""
+            return
         if ax.attr(element, "AXRole") in INPUTS:
+            # 日期、城市这类框要真点一下才弹出来选；光标已经在里面还点它，也是想让它弹
+            opens = self._web() and (element == self._input or console.fixed(element))
             ax.AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
             self._input, self._fresh, self._unsure = element, True, None
+            if opens and (rect := ax.frame_of(element)) is not None:
+                self._click_in_window(*self._aim(rect, element))
             return
         rect = ax.frame_of(element)
         again = self._unsure == element
@@ -142,8 +152,20 @@ class InputMixin:
         target = (click_ways.part_rect(element, part) if part else None) or rect
         program = self._bundle()
         dead = target is not None and click_ways.press_is_dead(program, element)
+        web = self._web()
+        writing = web and self.web_editor()  # 正在写富文本：系统的「按」会把焦点抢到按钮上，光标一丢，加粗、列表都落空
+        dead = dead or (web and target is not None and (writing or not ax.can_press(element)))
+        if web and dead and target is not None and inner_scroll.covered(element, target) and self.bring_into_view(element):
+            target = (click_ways.part_rect(element, part) if part else None) or ax.frame_of(element) or target
+            before = look()
+        state = ax.state_of(element) if web else None
         pressed = None if dead else ax_press(element)
         if not dead and self._changed(before, look):
+            return
+        if pressed == "pressed" and state is not None and target is not None and not self._flipped(element, state):
+            # 有的网页自己画的勾选框、折叠不理系统的「按」，照样回报按了：看得出状态没变，就真点一下
+            self._click_in_window(*self._aim(target, element))
+            self._changed(before, look)
             return
         # 用 iOS 技术做的程序（比如时钟）说按了却没反应，只有它们才接着试；说好要点哪几个字的也接着真点
         if not dead and (pressed == "busy" or (pressed and not part and not self._ios_app())):
@@ -164,6 +186,16 @@ class InputMixin:
             self._while_front(lambda: self._click_in_window(x, y))  # 有的按钮要程序在前台才响应：到前台点一下，马上还回去
         else:
             self._unsure = element
+
+    @staticmethod
+    def _flipped(element, before) -> bool:
+        """这个控件的状态（展开、勾选）变了没有：隔一会儿看一次，最多等 FLIP_WAIT。"""
+        deadline = time.monotonic() + FLIP_WAIT
+        while ax.state_of(element) == before:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.05)
+        return True  # 整个控件不在了也算：按下去页面就换了
 
     def click_part(self, ref: str, part: str) -> None:
         """点一行里真正能点的那几个字（「展开回复」那一行只有「点击查看」是链接）。"""
@@ -290,8 +322,12 @@ class InputMixin:
         flags = 0
         for mod in mods:
             flags |= MODS.get(mod.casefold(), 0)
-        g.focus()
-        g.prime((x, y))
+        if getattr(self, "_now", {}).get("popover"):  # 弹出的卡片本来就有焦点，再给一次它就收起来：只移过去再按
+            g.send(Quartz.kCGEventMouseMoved, (x, y), phase=PHASE_MOVE)
+        else:
+            g.focus()
+        if self._needs_primer():
+            g.prime((x, y))
         time.sleep(human.settle(_RNG))  # 到了先停一下再按
         for n in range(1, max(1, count) + 1):
             if n > 1:
@@ -301,6 +337,12 @@ class InputMixin:
             g.send(up, (x, y), state=n, button=code, flags=flags)
         time.sleep(0.03)
         return True
+
+    def _needs_primer(self) -> bool:
+        """画面外垫的那一下，网页常在真的点击之后才收到：刚点开的菜单会被它收起，正在写的框会丢了光标。
+        自己的浏览器本来就接受后台的第一下点击，不用垫。"""
+        now = getattr(self, "_now", {})
+        return now.get("bundle") != OWN_BROWSER and not now.get("popover")  # 弹出的卡片：点在外面它就收起来了
 
     def _gesture_at(self, x: float, y: float) -> Gesture | None:
         """发给 (x, y) 处这个程序的窗口（弹出的小窗口在主窗口前面）；都不在那里就发给主窗口。"""
@@ -391,6 +433,11 @@ class InputMixin:
             return self.device_read_back(text)
         if self._input is None:
             return None
+        if (role := ax.attr(self._input, "AXRole")) in value_fields.ROLES:
+            text, self._draft = self._draft or text, ""
+            wrong = value_fields.fill(self._input, role, text)
+            self._sliders.pop(self._input, None)
+            return wrong
         if secure(self._input):  # 密码框看不到字：只对个数（读不到就不对）
             value = ax.attr(self._input, "AXValue")
             return None if not isinstance(value, str) or not value or len(value) == len(text) else "•" * len(value)
@@ -398,6 +445,8 @@ class InputMixin:
         while True:
             value = ax.attr(self._input, "AXValue")
             if not isinstance(value, str) or normalize(text) in normalize(value):
+                return None
+            if len(value) == 1 and text.startswith(value) and split_boxes.spread(self._input, text):  # 一格只收一个字
                 return None
             if time.monotonic() > deadline:
                 return " ".join(value.split())[:LABEL_CHARS]
@@ -407,6 +456,9 @@ class InputMixin:
         self._unsure, self._all = None, False
         if (box := self.console()) is not None:
             self.console_type(box, ch)
+            return
+        if self._input is not None and ax.attr(self._input, "AXRole") in value_fields.ROLES:
+            self._draft += ch  # 写全了一次设好（read_back）
             return
         if self._input is not None and (ax.attr(self._input, "AXRole") is None or not self._usable(self._input)):
             self._input = None  # 记着的框已经不在了 / 看不见了（网页换了一题、弹窗关了）：当没点过
@@ -420,9 +472,11 @@ class InputMixin:
                     return
                 self._press_key_button(ch)
                 return
-            if len(inputs) != 1:
+            focused = ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement")
+            here = [e for e in inputs if e == focused]  # 双击表格弹出来的编辑格、自动对好的框：光标已经在里面
+            if len(inputs) != 1 and not here:
                 raise LiveError("有几个输入框，先点要输入的那个")
-            self._input, self._fresh = inputs[0], True
+            self._input, self._fresh = (here or inputs)[0], True
         if self.web_editor() and self._now.get("bundle") == OWN_BROWSER:  # 富文本框会自己改排版：写回整框会越写越乱
             self._type_key(ch)
             return
@@ -696,7 +750,8 @@ class InputMixin:
                 raise LiveError("找不到这个程序的窗口")
             if kind == "down":
                 g.focus()
-                g.prime((x, y), HOLD_PRIMER_GAP)  # 按住类（拖、长按）：等屏幕外那一下的事件先到，不插进拖动中间
+                if self._needs_primer():
+                    g.prime((x, y), HOLD_PRIMER_GAP)  # 按住类（拖、长按）：等屏幕外那一下的事件先到，不插进拖动中间
         self._held = None if kind == "up" else g
         g.send({"down": down, "up": up, "drag": moved}[kind], (x, y), button=code)
 
@@ -708,7 +763,14 @@ class InputMixin:
         if g is None:
             return
         g.focus()
+        if not self._needs_primer() and not self._window_awake():  # 打开后还没点过：网页不理移动，先在画面外按一下
+            g.prime((x, y))
+            time.sleep(WAKE_GAP)
         g.move((x, y))
+
+    def _window_awake(self) -> bool:
+        """这个程序自己的窗口是不是活动的：没点过的后台窗口，程序里没有键盘焦点。"""
+        return ax.attr(ax.AX.AXUIElementCreateApplication(self._pid), "AXFocusedUIElement") is not None
 
     def drag(self, ref: str, to: str, steps: int = 12) -> None:
         start, end = self.landing(ref), self.landing(to)

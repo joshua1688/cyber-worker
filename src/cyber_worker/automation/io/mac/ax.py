@@ -8,6 +8,7 @@ from contextlib import suppress
 
 import HIServices as AX
 
+from cyber_worker.automation.agent.labels import FOLDED, UNFOLDED
 from cyber_worker.automation.live import TOGGLE_OFF, TOGGLE_ON, Rect
 
 
@@ -112,6 +113,17 @@ def secure(element) -> bool:
     return "AXSecureTextField" in (attr(element, "AXRole"), attr(element, "AXSubrole"))
 
 
+WEB_DIALOG = "web-dialog"  # 助手的浏览器给网页弹的提示、确认、填写框起的标识（browser.swift 的 ask）
+
+
+def children(element, role=None) -> list:
+    """往下走的那几项。窗口上挂着网页弹的框时只看那个框：网页停住了，问它一项就要等满一次超时。"""
+    kids = attr(element, "AXChildren") or []
+    if (role or attr(element, "AXRole")) != "AXWindow":
+        return kids
+    return [k for k in kids if attr(k, "AXRole") == "AXSheet" and attr(k, "AXIdentifier") == WEB_DIALOG] or kids
+
+
 def walk(element, want, depth=0, out=None, budget=None):
     out = [] if out is None else out
     budget = budget or Budget()
@@ -120,7 +132,7 @@ def walk(element, want, depth=0, out=None, budget=None):
     AX.AXUIElementSetMessagingTimeout(element, AX_TIMEOUT)
     if want(element):
         out.append(element)
-    for child in attr(element, "AXChildren") or []:
+    for child in children(element):
         walk(child, want, depth + 1, out, budget)
     return out
 
@@ -165,17 +177,32 @@ def read_tree(element, budget, out, urgent=False, depth=0, away=None, clip=None)
             if clip is None:
                 return
     urgent = urgent or role in SHEETS or (role == "AXWindow" and attr(element, "AXSubrole") in DIALOGS)
-    if role in ROLES or (role == "AXImage" and (inline(element) or content_image(element))):
+    if role in ROLES or web_control(element, role) or (role == "AXImage" and (inline(element) or content_image(element))):
         out.append((element, role, urgent))
     if role == "AXMenuItem" and not attr(element, "AXSelected"):  # 没展开的子菜单：屏幕上没有
         return
     if role == "AXColumn":  # 表格按行列过一遍了，按列再列一遍是重复的，表一大就把别的内容挤出去
         return
-    for child in attr(element, "AXChildren") or []:
+    if role == "AXDateTimeArea":  # 里面是年月日一格格和中间的「/」：整个当一个框列
+        return
+    for child in children(element, role):
         read_tree(child, budget, out, urgent, depth + 1, away, clip)
 
 
-NAMED_BY_CHILD = {"AXLink", "AXButton"}  # 名字就是里面那段字的控件
+def web_control(element, role: str) -> bool:
+    """只有网页上才列的：日期 / 时间框、滑块、折叠标题（别的程序里没名字的滑块、三角太多）。"""
+    if role == "AXDisclosureTriangle":
+        return attr(element, "AXSubrole") == "AXSummary"
+    return role in ("AXDateTimeArea", "AXSlider") and attr(element, "AXDOMIdentifier") is not None
+
+
+def can_press(element) -> bool:
+    """它自己说能不能「按」：网页上不能按的（普通文字、折叠标题）叫它按，也照样回报按了，其实什么都没发生。"""
+    err, names = AX.AXUIElementCopyActionNames(element, None)
+    return bool(err) or "AXPress" in (names or ())
+
+
+NAMED_BY_CHILD = {"AXLink", "AXButton", "AXDisclosureTriangle"}  # 名字就是里面那段字的控件
 
 
 def names_parent(element, role: str) -> bool:
@@ -230,6 +257,30 @@ def toggle_mark(element, role) -> str:
         return ""
     value = attr(element, "AXValue")
     return TOGGLE_ON if value == 1 else TOGGLE_OFF if value == 0 else ""
+
+
+def grey_mark(element, role) -> str:
+    """按不了的控件（约满的时间、已售的座位、还没填完时的「提交」）：不写出来，模型会一遍遍点它。"""
+    return GREYED if role in PRESSABLE and attr(element, "AXEnabled") is False else ""
+
+
+def state_of(element) -> object | None:
+    """按一下就该变的状态：勾没勾、展没展开。没有这种状态的是 None（按了有没有用要看画面）。"""
+    role = attr(element, "AXRole")
+    if role == "AXCheckBox":  # 单选框本来就选着的，再按不变
+        return attr(element, "AXValue")
+    return bool(attr(element, "AXExpanded")) if fold_mark(element, role) else None
+
+
+def fold_mark(element, role) -> str:
+    """网页上能收起、展开的（折叠的一段、更多、菜单按钮）：收着的不写明，模型会以为里面的内容页面上没有。
+    AXExpanded 谁都读得出 False，名单里真有这一项的才是能展开的。"""
+    if role not in FOLDABLE:
+        return ""
+    err, names = AX.AXUIElementCopyAttributeNames(element, None)
+    if err or "AXExpanded" not in (names or ()):
+        return ""
+    return UNFOLDED if attr(element, "AXExpanded") else FOLDED
 
 
 def inside(bounds, x: float, y: float) -> bool:
@@ -301,6 +352,11 @@ ROLES = {"AXButton": "", "AXLink": "", "AXCheckBox": "", "AXRadioButton": "", "A
 TOGGLES = {"AXCheckBox", "AXRadioButton"}
 
 
+PRESSABLE = {"AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem", *TOGGLES}
+FOLDABLE = {"AXButton", "AXDisclosureTriangle", "AXLink"}
+GREYED = "（灰的，按不了）"
+
+
 SHEETS = {"AXSheet", "AXPopover", "AXMenu"}
 
 
@@ -356,15 +412,19 @@ GROUP_MAX = 8  # 一组最多几项：再多就是整个列表，不算一条
 GROUP_UP = 6  # 往外找几层
 
 
-def group(seen: dict) -> dict[str, int]:
-    """每一项往外找：第一个把两项以上（又不太多）包在一起的那层，就是它所在的那一条。"""
+def group(seen: dict, tables: list | None = None) -> dict[str, int]:
+    """每一项往外找：第一个把两项以上（又不太多）包在一起的那层，就是它所在的那一条。
+    给了 tables，路上碰到的表格放进去。"""
     chains = {}
     for ref, element in seen.items():
         chain, at = [], element
         for _ in range(GROUP_UP):
             at = attr(at, "AXParent")
-            if at is None or attr(at, "AXRole") in ("AXWindow", "AXWebArea", "AXApplication"):
+            role = attr(at, "AXRole") if at is not None else None
+            if at is None or role in ("AXWindow", "AXWebArea", "AXApplication"):
                 break
+            if tables is not None and role == "AXTable" and at not in tables:
+                tables.append(at)
             chain.append(at)
         chains[ref] = chain
     count: dict = {}

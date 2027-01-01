@@ -12,16 +12,17 @@ from __future__ import annotations
 
 import math
 import random
+import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 
 import numpy as np
 
-from cyber_worker.automation import control
+from cyber_worker.automation import ai_step, control
 from cyber_worker.automation.act import keyboard, mouse
 from cyber_worker.automation.act import scroll as scroll_act
 from cyber_worker.automation.anchors import learn_look
@@ -54,10 +55,16 @@ from cyber_worker.automation.vision.detect import frame_changed
 from cyber_worker.automation.vision.fingerprint import PageBook, match_page
 from cyber_worker.automation.vision.ocr import Ocr, OcrUnavailable
 from cyber_worker.automation.vision.read import IMAGE, Block, read_region
+from cyber_worker.engine import screen_step
+from cyber_worker.engine.ports.llm import LLM, cancel_on
 
+AI_SCROLL = 6  # AI 说滚动：一次滚这么多格，留一截重叠
+AI_WAIT = 2.0
 TICK = 0.1  # 长时间等待（延迟、悬停）切成这么长一段，每段之间检查急停
 WINDOW_WAIT = 6.0  # 换到别的窗口时，最多等它出现这么久（秒）
-CONTROL_NOT_YET = "这个工作流用了「重复」或「AI 操作」，还不能运行：这部分正在做（「判断」「结束」已经能用）"
+SEND_IN_LOOP = "「重复」里面有「发送」，会把一样的话一遍遍发出去：把发送的那几步挪到「重复」外面"
+NO_MODEL = "这一步要 AI 来做，还没有设置模型：到「设置」里填好模型，再运行一次"
+LAST_LOOK = 2.0  # 滚到底了吗：没动就再等这么久（秒）看一眼，内容可能还在加载
 PAGE_WAIT = 5.0  # 输入 / 发送前页面还没出现时，最多等这么久（秒）
 OPEN_WAIT = 2.5  # 按名字点开以后，最多等这么久（秒）看标题变没变成它；没变就双击再等一次
 OVERLAY_GONE = 6.0  # 设备上的系统浮层最多停这么久（秒）：toast 3.5 秒，粘贴提示 6 秒
@@ -107,7 +114,8 @@ class RunResult:
     steps_done: int
     reason: str = ""
     reads: list[ReadResult] = field(default_factory=list)  # 每个「读取」步骤读到的，按步骤顺序
-    ended: bool = False  # 停在工作流自己的「结束」步骤上（工作流判断该停，不是哪一步做不成）
+    ended: bool = False  # 停在工作流自己的「结束」步骤上，或者走完了却被网站拦着（不是哪一步做不成）
+    login: bool = False  # 停下是因为要先登录
 
 
 class Runner:
@@ -122,8 +130,12 @@ class Runner:
         now: Callable[[], datetime] = datetime.now,
         ocr: Ocr | None = None,
         typo_prob: float = 0.02,
+        llm: Callable[[], LLM | None] = lambda: None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.io = io
+        self.llm = llm  # 「AI 操作」用的模型；设置里能换，所以每次现取
+        self.clock = clock
         self.typo_prob = typo_prob  # 打字时模拟手误的概率；后台输入设 0（按的是控件，没有退格可按）
         self.ocr = ocr  # 按文字找用；没有就不能跑按文字找的步骤
         self.storage = storage
@@ -150,8 +162,10 @@ class Runner:
         gate: Gate | None = None,
         observer: Callable[[AuditEntry], None] | None = None,
         platform: str | None = None,
+        task: str = "",
     ) -> RunResult:
-        """observer 在每条审计写入后被调用（studio 用来实时推送进度）。app：工作流所在的应用，记进审计。"""
+        """observer 在每条审计写入后被调用（studio 用来实时推送进度）。platform：工作流所在的应用，
+        task：助手在做的哪件事，都记进审计。"""
         variables = variables or {}
         gate = gate or Gate()
         run_id = uuid.uuid4().hex[:12]
@@ -163,15 +177,16 @@ class Runner:
             entry = AuditEntry(
                 run_id=run_id, at=self.now(), workflow=workflow.name, step_id=step_id,
                 action=action, status=status, dry_run=dry_run, platform=platform,
-                label=labels.get(step_id, ""), **kw,
+                label=labels.get(step_id, ""),
+                task=task, **kw,
             )
             self.audit.write(entry)
             if observer:
                 observer(entry)
 
-        if any(isinstance(s, (Repeat, Ai)) for s in workflow.steps):
-            log("-", "start", StepStatus.FAILED, detail=CONTROL_NOT_YET)
-            return RunResult(run_id, RunStatus.FAILED, 0, CONTROL_NOT_YET)
+        if sends := control.sends_in_loop(workflow.steps):
+            log(sends, "start", StepStatus.FAILED, detail=SEND_IN_LOOP)
+            return RunResult(run_id, RunStatus.FAILED, 0, SEND_IN_LOOP)
 
         missing = workflow.missing_variables(variables)
         if missing:
@@ -192,10 +207,9 @@ class Runner:
         done = 0
         reads: list[ReadResult] = []
         targets: dict[str, object] = {}  # 目标图缓存
-        skip: set[str] = set()  # 判断走了一边：另一边的步骤
-        for step in workflow.steps:
-            if step.id in skip:
-                continue
+        finished: set[str] = set()  # 做过的步骤；放在「重复」里做多少遍都只算一步
+        walk = control.Walk(workflow.steps)
+        while (step := walk.next()) is not None:
             try:
                 gate.check()  # 开跑前执行器已经等你停过手；跑起来以后你一动就停下，不再暂停等你
                 key = step.win or MAIN
@@ -210,15 +224,40 @@ class Runner:
 
                 if isinstance(step, If):  # 判断：看这一屏（或框的那块）上有没有那段字，走一边、跳过另一边
                     took, shot_path, detail = self._judge(step, geo, gate)
-                    skip |= control.not_taken(workflow.steps, step.id, took)
+                    walk.branch(step, took)
                     log(step.id, step.action, StepStatus.OK, screenshot=shot_path, detail=detail)
-                    done += 1
+                    finished.add(step.id)
+                    done = len(finished)
+                    continue
+                if isinstance(step, Repeat):  # 重复：每一遍开头看该不该停
+                    stop, reason, shot_path, detail = self._again(step, walk, geo, gate)
+                    log(step.id, step.action, StepStatus.ABORTED if reason else StepStatus.OK, screenshot=shot_path,
+                        detail=reason or detail)
+                    if reason:
+                        return RunResult(run_id, RunStatus.ABORTED, done, reason, reads=reads)
+                    if stop:
+                        walk.leave()
+                        finished.add(step.id)
+                        done = len(finished)
+                    continue
+                if isinstance(step, Ai):
+                    window = workflow.window_for(step.win)
+                    out = self._let_ai(step, workflow.render_text(step.goal, variables),
+                                       workflow.render_text(step.done_text, variables), window.app, geo, gate, log)
+                    shot_path = None if out.shot is None else str(
+                        self.storage.save(out.shot, at=self.now(), step_id=step.id, action=step.action))
+                    log(step.id, step.action, StepStatus.OK if out.ok else StepStatus.ABORTED, screenshot=shot_path,
+                        detail=out.said)
+                    if not out.ok:
+                        return RunResult(run_id, RunStatus.ABORTED, done, out.said, reads=reads)
+                    finished.add(step.id)
+                    done = len(finished)
                     continue
                 if isinstance(step, End):  # 结束：到这里就停，写明原因
                     reason = step.reason or ("工作流在这里结束" if not step.bad else "工作流在这里停下")
                     log(step.id, step.action, StepStatus.FAILED if step.bad else StepStatus.OK, detail=reason)
                     return RunResult(run_id, RunStatus.FAILED if step.bad else RunStatus.OK, done, reason, reads=reads,
-                                     ended=True)
+                                     ended=True, login=step.bad and step.login)
 
                 if isinstance(step, TypeText) and step.typed_with_ime:
                     reason = (f"{step.id} 是开着中文输入法录的，录到的只是按键「{step.text}」，"
@@ -236,7 +275,8 @@ class Runner:
                         page_score=page_score, detail=detail)
                     if not ok:
                         return RunResult(run_id, RunStatus.ABORTED, done, reason)
-                    done += 1
+                    finished.add(step.id)
+                    done = len(finished)
                     continue
 
                 page_note = ""
@@ -269,7 +309,7 @@ class Runner:
                     else:
                         shot = self._settled(geo, gate, (step.x, step.y, step.w, step.h))  # 聊天还在加载就读，会读到半截
                         blocks = self._blocks(step, geo, shot)
-                    reads.append(ReadResult(step.id, blocks, shot, geo.scale))
+                    self._keep(reads, ReadResult(step.id, blocks, shot, geo.scale), bool(walk.loops))
                     said = sum(b.who is not None for b in blocks)
                     if said:  # 谁说了什么
                         detail = f"读到 {said} 条消息"
@@ -280,7 +320,8 @@ class Runner:
                     path = str(self.storage.save(shot, at=self.now(), step_id=step.id, action=step.action))
                     log(step.id, step.action, StepStatus.OK, screenshot=path, expected_page=step.expected_page,
                         page_score=page_score, detail="，".join(x for x in (detail, page_note) if x))
-                    done += 1
+                    finished.add(step.id)
+                    done = len(finished)
                     continue
 
                 # 按图找：先找到目标再说（空跑也找，提前发现「找不到」）
@@ -333,7 +374,8 @@ class Runner:
                         detail = "，".join(x for x in (detail, CLOSED_NOTE) if x)
                     log(step.id, step.action, StepStatus.OK, screenshot=shot,
                         expected_page=step.expected_page, page_score=page_score, detail=detail)
-                done += 1
+                finished.add(step.id)
+                done = len(finished)
             except Cancelled:
                 log(step.id, step.action, StepStatus.CANCELLED, detail="急停")
                 raise
@@ -348,7 +390,138 @@ class Runner:
                 log(step.id, step.action, StepStatus.FAILED, detail=f"{type(e).__name__}: {e}")
                 return RunResult(run_id, RunStatus.FAILED, done, str(e))
 
+        if finished and not dry_run and (held := self._held_up(workflow, geo)):
+            last = next(s for s in reversed(workflow.steps) if s.id in finished)
+            reason = f"步骤走完了，但画面上是「{held}」：{control.HELD_UP}，这次没做成"
+            log(last.id, last.action, StepStatus.ABORTED, detail=reason)
+            return RunResult(run_id, RunStatus.ABORTED, done, reason, reads=reads, ended=True)
         return RunResult(run_id, RunStatus.OK, done, reads=reads)
+
+    def _held_up(self, workflow: Workflow, geo: WindowGeometry) -> str:
+        """步骤都走完了再看一眼：停在「安全验证」「操作太频繁」上不能算做完。发过东西的不看：报没做成会让人再发一遍。"""
+        if self.ocr is None or workflow.read_only or any(getattr(s, "sends", False) for s in workflow.steps):
+            return ""
+        try:
+            self.ocr.load()
+            return control.blocked(self.ocr.read(self.io.capture(geo)), geo.scale)
+        except (OcrUnavailable, CalibrationError):  # 认不了字、窗口已经关了：没法看，照走完算
+            return ""
+
+    def _again(self, step: Repeat, walk: control.Walk, geo: WindowGeometry, gate: Gate) -> tuple[bool, str, str | None, str]:
+        """「重复」的开头：再做一遍还是停。返回（停不停, 出问题的原因, 截图, 审计里的一句话）。"""
+        loop = walk.loop(step, self.clock())
+        if loop.end == loop.start:
+            raise ValueError("「重复」里面还没有步骤：先把要重复做的步骤加进去")
+        if step.until == "see" and not step.cond.text.strip():
+            raise ValueError("「重复」还没写看到什么字就停")
+        if step.until == "see" and self.ocr is None:
+            raise OcrUnavailable("没有配置文字识别，不知道什么时候该停")
+        if self.ocr is not None:
+            self.ocr.load()
+        shot = self._settled(geo, gate)
+        boxes = self.ocr.read(shot) if self.ocr is not None else []
+        n = loop.rounds
+        why = ""
+        if held := control.blocked(boxes, geo.scale):
+            why = f"画面上出现「{held}」，先停下：你处理好以后再运行"
+        stop, said = False, ""
+        if step.until == "count":
+            stop, said = n >= step.times, "做够次数了"
+        elif step.until == "time":
+            stop, said = self.clock() - loop.began >= step.minutes * 60, f"满 {step.minutes:g} 分钟了"
+        elif step.until == "see":
+            stop = control.holds(step.cond, boxes, geo.scale)
+            said = f"{'看到' if step.cond.has else '画面上没有'}「{step.cond.text}」了"
+        elif loop.shot is not None:
+            read = self.ocr.read if self.ocr is not None else None
+            stop, said = control.still(loop.shot, shot, read), "滚不动了"
+            if stop:  # 新内容可能还在加载：等一下再看
+                self._pause(LAST_LOOK, gate.check)
+                shot = self._settled(geo, gate)
+                stop = control.still(loop.shot, shot, read)
+        if not stop and step.until in ("end", "see") and n >= step.max_times:
+            if step.until == "see":
+                want = f"{'出现' if step.cond.has else '消失'}「{step.cond.text}」"
+                why = why or f"重复了 {n} 遍还没等到{want}，停下了：看看要找的字对不对，或者把「最多」调大"
+            stop, said = True, f"做满最多 {step.max_times} 遍了"
+        loop.shot = shot
+        path = str(self.storage.save(shot, at=self.now(), step_id=step.id, action=step.action)) if stop or why else None
+        return stop, why, path, f"{said}，一共做了 {n} 遍" if stop else f"第 {n + 1} 遍"
+
+    def _let_ai(self, step: Ai, goal: str, done_text: str, app: str, geo: WindowGeometry, gate: Gate,
+                log: Callable[..., None]) -> ai_step.Outcome:
+        """「AI 操作」：模型看着窗口一步步做，点和打字走的还是这里的鼠标键盘。"""
+        if not goal.strip():
+            raise ValueError("这一步还没写要让 AI 做什么")
+        llm = self.llm()
+        if llm is None or not getattr(llm, "model", ""):
+            return ai_step.Outcome(False, NO_MODEL)
+        ocr = self.ocr
+        if ocr is None:
+            raise OcrUnavailable("没有配置文字识别，不能让 AI 操作")
+        ocr.load()
+
+        def act(move: screen_step.Move) -> None:
+            gate.check()
+            at = geo.to_screen(move.at[0] * geo.width, move.at[1] * geo.height) if move.at else None
+            if move.do == "click" and at is not None:
+                mouse.click(self.io, at, "left", self.rng, self.sleep, check=gate.check)
+            elif move.do == "type":
+                keyboard.type_text(self.io, move.text, self.rng, self.sleep, typo_prob=self.typo_prob, check=gate.check)
+            elif move.do == "key":
+                self.io.press_combo(move.key)
+            elif move.do == "scroll":
+                mouse.move(self.io, at or geo.to_screen(geo.width / 2, geo.height / 2), self.rng, self.sleep, check=gate.check)
+                scroll_act.scroll(self.io, screen_step.SCROLL[move.to] * AI_SCROLL, self.rng, self.sleep,
+                                  check=gate.check)
+            else:
+                self._pause(AI_WAIT, gate.check)
+
+        def note(said: str, shot: np.ndarray) -> None:
+            path = str(self.storage.save(shot, at=self.now(), step_id=step.id, action=step.action))
+            log(step.id, step.action, StepStatus.OK, screenshot=path, detail=said)
+
+        return ai_step.perform(
+            goal, done_text, step.max_steps, app=app, size=(geo.width, geo.height), scale=geo.scale,
+            look=lambda: self._settled(geo, gate), read=ocr.read, act=act, note=note,
+            ask=lambda png, past, dead: self._think(
+                lambda: screen_step.next_move(llm, png, goal, done_text, past, dead), gate))
+
+    def _think(self, ask: Callable[[], screen_step.Move | None], gate: Gate) -> screen_step.Move | None:
+        """等模型回答的时候也听着急停：按了、你动了鼠标，马上断开不等它。"""
+        stop, ready = threading.Event(), threading.Event()
+        got: list = []
+
+        def work() -> None:
+            try:
+                with cancel_on(stop):
+                    got.append((ask(), None))
+            except Exception as e:  # noqa: BLE001 —— 带回这条线程再抛
+                got.append((None, e))
+            finally:
+                ready.set()
+
+        threading.Thread(target=work, name="ai-step", daemon=True).start()
+        try:
+            while not ready.wait(TICK):
+                gate.check()
+        except BaseException:
+            stop.set()
+            raise
+        move, error = got[0]
+        if error is not None:
+            raise error
+        return move
+
+    @staticmethod
+    def _keep(reads: list[ReadResult], got: ReadResult, looping: bool) -> None:
+        """记下读到的。边滚边读时，和上一屏重叠的那截只记一次；往上翻读到的排在前面。"""
+        mine = [k for k, r in enumerate(reads) if r.step_id == got.step_id] if looping else []
+        if not mine:
+            return reads.append(got)
+        fresh, above = control.unseen([b for k in mine for b in reads[k].blocks], got.blocks)
+        if fresh:
+            reads.insert(mine[0] if above else mine[-1] + 1, replace(got, blocks=fresh))
 
     def _judge(self, step: If, geo: WindowGeometry, gate: Gate) -> tuple[bool, str, str]:
         """判断的条件成不成立：等窗口停稳再认字（网页还在加载就看，会看漏）。返回（成立没有, 截图, 审计里的一句话）。"""

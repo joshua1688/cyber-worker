@@ -1,10 +1,13 @@
 """操作音效：每个操作配哪些声音、几个声音叠着响、合成的声音不爆音；设置里能单独关掉。"""
 
+import random
+from itertools import pairwise
+
 import numpy as np
 from fakes import FakeIO
 
 from cyber_worker.automation.io.effects import EffectsIO, NullOverlay
-from cyber_worker.automation.io.sounds import RATE, Mixer, bank, cues
+from cyber_worker.automation.io.sounds import KEY_INTERVAL, KEY_LAG, RATE, KeyPace, Mixer, bank, cues
 
 
 def test_each_action_gets_its_sound():
@@ -85,3 +88,27 @@ def test_one_double_click_gesture_sounds_twice():
     assert cues("double", {"count": 2}) == [("click", 0.0), ("click", DOUBLE_GAP)]
     assert cues("double", {}) == [("click", 0.0)]
     assert cues("click", {}) == [("click", 0.0)]
+
+
+def _key_times(gap: float, n: int) -> list[float]:
+    pace = KeyPace(random.Random(3))  # 间隔带随机：固定住，免得偶尔少一声
+    return [i * gap + delay for i in range(n) for _, delay, _ in pace.fit(cues("type", {"text": "a"}), i * gap)]
+
+
+def test_fast_typing_never_piles_key_sounds_up():
+    """一百多个字的网址约 3 秒打完：每秒最多十来声，彼此分得开，也不拖到打完以后。"""
+    at = _key_times(0.025, 120)
+    assert min(b - a for a, b in pairwise(at)) >= KEY_INTERVAL[0] - 1e-9
+    assert 25 <= len(at) <= 40 and at[-1] <= 119 * 0.025 + KEY_LAG
+
+
+def test_slow_or_short_typing_keeps_one_sound_per_key():
+    assert len(_key_times(0.15, 40)) == 40
+    assert len(_key_times(0.075, 6)) == 6
+
+
+def test_only_key_sounds_are_spaced():
+    pace = KeyPace()
+    pace.fit(cues("type", {"text": "a"}), 0.0)
+    assert pace.fit(cues("key", {"label": "Enter"}), 0.01) == [("enter", 0.0, 1.0)]
+    assert pace.fit(cues("click", {}), 0.01) == [("click", 0.0, 1.0)]

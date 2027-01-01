@@ -17,7 +17,7 @@ import random
 import threading
 import time
 
-from cyber_worker.automation.io.sounds import RATE, Mixer, cues, pick
+from cyber_worker.automation.io.sounds import RATE, KeyPace, Mixer, cues, pick
 
 BLOCK = 512  # 每块采样数（约 12 毫秒），和 Windows 一样
 IDLE_CLOSE = 1.5  # 安静这么久就关掉声卡（秒）
@@ -32,18 +32,20 @@ class MacSound:
         self._lock = threading.Lock()
         self._closed = threading.Event()
         self._rng = random.Random()
+        self._pace = KeyPace()
 
     def play(self, kind: str, **kw) -> None:
         todo = cues(kind, kw)
         if not todo:
             return
         with self._lock:
+            placed = self._pace.fit(todo, time.monotonic())
             if self._thread is None or not self._thread.is_alive():  # 和 Windows 一样：close() 之后再 play() 照常出声
                 self._closed.clear()
                 self._thread = threading.Thread(target=self._loop, name="sounds", daemon=True)
                 self._thread.start()
-        for name, delay in todo:
-            self._q.put((pick(name, self._rng), delay))
+        for name, delay, gain in placed:
+            self._q.put((pick(name, self._rng) * gain, delay))
 
     def close(self) -> None:
         self._closed.set()
