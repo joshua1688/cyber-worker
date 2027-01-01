@@ -118,7 +118,7 @@ top.addEventListener("click", (e) => { if (e.target.closest("button")) { failed 
 function check() {
   if (more && !busy && !failed && !S.sub && body.clientHeight && body.scrollTop < body.clientHeight * AHEAD) load();
 }
-body.addEventListener("scroll", check, { passive: true });
+body.addEventListener("scroll", throttle(check), { passive: true });
 new ResizeObserver(check).observe(body);  // 窗口刚打开、变高了
 
 function load(quote = "", limit = 0) {

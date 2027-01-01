@@ -73,11 +73,7 @@ function applyDetail(d) {
 }
 
 // 自动保存：改完停一下就写回，没有「保存」按钮。撤销 / 重做照样在页面里
-let saveTimer = null;
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => ensureSaved(), 600);
-}
+const scheduleSave = debounce(() => ensureSaved(), 600);
 
 // 把页面上的修改写回。写的这段时间里又改了：页面上的留着，稍后再存一次
 async function writeBack() {
@@ -99,7 +95,7 @@ async function writeBack() {
 
 // 需要服务端读工作流的操作（录制、截图、锚点、执行、切换工作流）之前，先把还没写回的修改写回
 async function ensureSaved() {
-  clearTimeout(saveTimer);
+  scheduleSave.cancel();
   if (!S.dirty) return true;
   return !!(await writeBack());
 }

@@ -1,5 +1,6 @@
 // 设置 › 语音播报：开关、语速、挑声音。settings.js 打开设置时 import 进来，init 给它画页面要用的几样。
 const SPEEDS = [["slow", "慢", .85], ["normal", "正常", 1], ["fast", "快", 1.2]];
+const DEVICES = [["computer", "电脑", "computer"], ["phone", "手机", "phone"], ["all", "电脑和手机", "devices"]];  // 值、提示文字、图标
 let ctx = null;      // { dlg, update, showing, render, download, justGot }
 let cast = null;     // { featured, voices }（GET /api/voice）
 const opened = new Set();  // 点开了「更多」的那几组（女 / 男）
@@ -26,8 +27,9 @@ export function view(data, row, sw) {
   if (!data.voice_ready) return `<div class="vc-need">${icon("speech")}<b>还没下载语音播报</b><small>${about}</small>
     <button type="button" class="btn primary" data-ui="nav" data-voice-get>${icon("download")}去下载</button></div>`;  // 没下载：只有这一个提示，下好了才有开关、语速、声音
   const seg = `<span class="seg" role="group" aria-label="语速">${SPEEDS.map(([v, name]) => `<button type="button" class="${data.voice_speed === v ? "on" : ""}" data-command="setting.set" data-args='{"key":"voice_speed","value":"${v}"}' aria-pressed="${data.voice_speed === v}">${name}</button>`).join("")}</span>`;
+  const where = `<span class="seg seg-icons" role="group" aria-label="播报设备">${DEVICES.map(([v, name, ic]) => `<button type="button" class="${data.voice_device === v ? "on" : ""}" data-command="setting.set" data-args='{"key":"voice_device","value":"${v}"}' data-tip="${name}" aria-label="${name}" aria-pressed="${data.voice_device === v}">${icon(ic)}</button>`).join("")}</span>`;
   const main = row("语音播报", data.quiet_now && data.voice_broadcast ? `<span class="qh-on">免打扰中，${data.quiet_to} 恢复声音</span>` : about, sw("voice_broadcast"));
-  return `<div class="set-group">${main}${row("语速", "", seg)}</div>
+  return `<div class="set-group">${main}${row("播报设备", "", where)}${row("语速", "", seg)}</div>
     <div class="set-group"><div class="set-group-head"><b>声音</b></div>
       ${cast ? group("男声", "男", data) + group("女声", "女", data) : `<p class="muted">正在读取…</p>`}
     </div>`;

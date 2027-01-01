@@ -73,7 +73,7 @@ $("#pane-workflow").addEventListener("click", async (e) => {
 // 删除工作流（在「工作流设置」最下面，点两次确认）：编辑器里删的是开着的这个（草稿也能删）；助手说的在后台按名字删
 Commands.on("workflow.delete", async () => {  // 点一下就删（挪进回收站），提示里能撤销
   if (!S.id) throw new Error("编辑器里还没打开工作流");
-  clearTimeout(saveTimer);
+  scheduleSave.cancel();
   await ensureSaved();  // 没存的改动先存上：撤销回来的就是删之前的样子
   const id = S.id, { platform } = S.list.find((s) => s.id === id) || {};
   const got = id.startsWith("_draft/") ? (await api("DELETE", `/api/workflows/${id}/detail`), {}) : await Commands.call("workflow.delete", { id });

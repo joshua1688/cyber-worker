@@ -1,5 +1,5 @@
 // 控制步骤：判断、重复、结束、AI 操作。步骤还是一条平铺的列表，里面的步骤用 inside 记外面那一步的编号，紧跟在它后面。
-// 面板就是一句话，点带虚线的词改。运行逻辑还没做（runner 会拒绝运行并说明）。
+// 运行在 automation/runner.py 和 automation/control.py。
 const CTRL = {
   if: { icon: "diamond", name: "判断" },
   repeat: { icon: "loop", name: "重复" },
@@ -54,7 +54,7 @@ function ctrlProblems(s, steps, i) {
   if (s.action === "if" && !s.cond?.text) out.push(["还没写要找什么", "写上画面上要找的那段字，有它才做里面的步骤。", fill("cond.text")]);
   if (s.action === "repeat" && s.until === "see" && !s.cond?.text) out.push(["还没写看到什么就停", "写上画面上的那段字，看到它就不再重复。", fill("cond.text")]);
   if (s.action === "ai" && !s.goal) out.push(["还没写要 AI 做什么", "用一句话写清楚，比如：在结果里选中 {地点}。", fill("goal")]);
-  if (s.action === "ai" && !s.done_text) out.push(["还没写看到什么算做完", "写上做完以后画面上会出现的字，看到它就接着往下。", fill("done_text")]);
+  if (s.action === "repeat" && steps.slice(i + 1, blockEnd(steps, i) + 1).some((x) => x.sends)) out.push(["「重复」里面有「发送」", "会把一样的话一遍遍发出去，这样不能运行。把发送的那几步挪到「重复」外面。", []]);
   if (isBox(s) && blockEnd(steps, i) === i) out.push(["里面还没有步骤", "右键这一行，选「在后面添加」，步骤就会放进里面。", []]);
   return out;
 }
@@ -106,14 +106,15 @@ function ctrlFields(s) {
     if (until === "time") html += field("多久", `${num("minutes", s.minutes ?? 15, 1)}<span class="muted">分钟</span>`);
     if (until === "count") html += field("多少次", `${num("times", s.times ?? 20, 1)}<span class="muted">次</span>`);
     if (until === "see") html += condFields(s, "出现", "没有了", "看到这段字就停");
-    more.push(["最多", `<input type="number" class="input num" data-f="max_times" data-t="num" min="1" value="${s.max_times ?? 200}"><span class="muted">次，防止一直停不下来</span>`], note);
+    if (until === "end" || until === "see") more.push(["最多", `<input type="number" class="input num" data-f="max_times" data-t="num" min="1" value="${s.max_times ?? 200}"><span class="muted">次，防止一直停不下来</span>`]);
+    more.push(note);
   } else if (s.action === "end") {
     html = `<label>结束的原因</label>${ctlBox(s, "reason", "写一句为什么到这里就结束，运行记录里会显示", 3)}`
       + field("这样结束算", ctlSeg([["bad:0", "正常结束", s.bad === false], ["bad:1", "出问题", s.bad !== false]], s.bad === false ? "ok" : "bad"));
     more.push(note);
   } else {
     html = `<label>让 AI 做什么</label>${ctlBox(s, "goal", "比如 把弹出的广告关掉", 3)}`
-      + `<label>看到什么就接着往下</label><div class="row ctl-find">${ctlBox(s, "done_text", "可以不填")}${ctlPickBtn("done_text")}</div>`;
+      + `<label>看到什么就接着往下</label><div class="row ctl-find">${ctlBox(s, "done_text", "写做完后会出现的字，更准；可以不填")}${ctlPickBtn("done_text")}</div>`;
     more.push(["最多", `<input type="number" class="input num" data-f="max_steps" data-t="num" min="1" value="${s.max_steps ?? 8}"><span class="muted">步，做不到就停下告诉你</span>`], note);
   }
   return { html: `<div class="fields ctl-form">${html}</div>`, more };

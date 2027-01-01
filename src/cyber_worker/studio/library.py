@@ -17,6 +17,7 @@ from cyber_worker.automation.live import MISSES_OFF, MISSES_REST, VARIABLE, Live
 from cyber_worker.automation.runner import RunStatus
 from cyber_worker.automation.schema import Click, Drag, Hover, Key, Read, Scroll, TypeText, Wait, Window, Workflow
 from cyber_worker.automation.screenshot.storage import write_image
+from cyber_worker.automation.step_label import step_label
 from cyber_worker.automation.vision.fingerprint import PageBook
 from cyber_worker.engine.ports.platform import Operation
 from cyber_worker.studio.state import platform_slug, safe_stem
@@ -130,7 +131,7 @@ class StudioLibrary:
             workflow.missed_at = None if ok else datetime.now().isoformat(timespec="seconds")
             workflow.dump(self._st.workflow_path(workflow_id))
 
-    def run_workflow(self, name: str, inputs: dict[str, str], cancelled: threading.Event) -> tuple[str, str]:
+    def run_workflow(self, name: str, inputs: dict[str, str], cancelled: threading.Event, task: str = "") -> tuple[str, str]:
         """和点「执行」一样：排队、等你停手、用真实的鼠标键盘、进审计，你一动就停。"""
         st = self._st
         workflow_id = next((i["id"] for i in st.list_workflows() if i["name"] == name and not i["draft"]), None)
@@ -139,7 +140,8 @@ class StudioLibrary:
         workflow, path = st.load(workflow_id), st.workflow_path(workflow_id)
         pages = PageBook.load(workflow.pages_path) if workflow.pages_path else None
         fut = st.app.executor.submit(
-            lambda gate: st.app.runner.run(workflow, pages=pages, variables=inputs, gate=gate, platform=path.parent.parent.name),
+            lambda gate: st.app.runner.run(workflow, pages=pages, variables=inputs, gate=gate, platform=path.parent.parent.name,
+                                           task=task),
             resume_after_idle_sec=st.run_idle_sec)
         while True:
             try:
@@ -158,25 +160,28 @@ class StudioLibrary:
     def labels(self, workflow_id: str) -> list[str]:
         workflow = self._st.load(workflow_id)
         self._check_current(workflow)
-        return [s.note or s.id for s in workflow.steps if not isinstance(s, Wait)]
+        # 只列真动手的：等待、读取、判断、结束这些不动鼠标键盘，回放时不占思考链上的一步
+        return [step_label(s) for s in workflow.steps if isinstance(s, (Click, Hover, Drag, TypeText, Key))]
 
     @staticmethod
     def _check_current(workflow: Workflow) -> None:
         if not workflow.backstage and VARIABLE not in workflow.variables:
             raise LiveError(f"工作流「{workflow.name}」是旧版本，没有变量", "到应用页删掉这个工作流，再说一次，助手会重新建。")
 
-    def replay(self, workflow_id: str, variables: dict[str, str], io, gate) -> tuple[str, str]:
+    def replay(self, workflow_id: str, variables: dict[str, str], io, gate, task: str = "") -> tuple[str, str]:
         st = self._st
         path = st.workflow_path(workflow_id)
         workflow = st.load(workflow_id)
         self._check_current(workflow)
         pages = PageBook.load(workflow.pages_path) if workflow.pages_path else None
         app = st.app
-        runner = type(app.runner)(io, app.storage, app.audit, ocr=app.runner.ocr, typo_prob=0)
+        runner = type(app.runner)(io, app.storage, app.audit, ocr=app.runner.ocr, typo_prob=0, llm=app.runner.llm)
         sends = any(getattr(s, "sends", False) for s in workflow.steps)
         # 会发出去的工作流走到「发送」前就停：回放不看是发给谁的，发不发要模型看过画面再定
         result = runner.run(workflow, pages=pages, variables=variables, gate=gate, platform=path.parent.parent.name,
-                            dry_run=sends)
+                            dry_run=sends, task=task)
+        if result.login:
+            return "login", result.reason
         if result.ended:  # 工作流自己的「结束」：好的结束算做完，有问题的结束照实说，都不算回放对不上
             return ("ok" if result.status == RunStatus.OK else "ended"), result.reason
         if result.status == RunStatus.OK:

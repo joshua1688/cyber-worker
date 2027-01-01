@@ -45,7 +45,7 @@ const Settings = (() => {
   const prs = { list: null, checks: {}, adding: false };
   // 推送（通知渠道）：list 列表 / bot 管理一个 / add 添加
   const push = { data: null, view: "list", bot: null, plat: "feishu", busy: false };
-  let Sound = null, Models = null, Voice = null, Quota = null;  // 声音、功能组件、语音播报、订阅用量各在自己的文件里（打开设置时加载）
+  let Sound = null, Models = null, Voice = null, Quota = null, About = null;  // 声音、功能组件、语音播报、订阅用量、关于各在自己的文件里（打开设置时加载）
   const Extra = { mcp: null, agents: null };  // 设置 › MCP、智能体：各在 settings-<名字>.js，第一次打开那一栏时才加载
   const openExtra = async (sec) => {
     if (Extra[sec]) return Extra[sec].back();
@@ -123,6 +123,10 @@ const Settings = (() => {
     const body = dlg.querySelector("#set-body");
     body.addEventListener("click", onBodyClick);
     body.addEventListener("change", onBodyChange);
+    body.addEventListener("paste", (e) => {  // 模型的地址、密钥：贴进来就存、就连一下，不用再点外面
+      const box = e.target;
+      if (["base_url", "api_key"].includes(box.dataset?.llm)) setTimeout(() => box.blur(), 0);
+    });
     body.addEventListener("focusout", (e) => {  // 新加的一行什么都没填就点开了：不留
       if (e.target.dataset?.parseI === "new" && !e.target.value.trim()) setTimeout(() => { prs.adding = false; render(); });
     });
@@ -150,6 +154,7 @@ const Settings = (() => {
     await loadHotkeys();
     Sound ||= await import("/static/settings-sound.js").then((m) => m.init({ dlg, update, render }));
     Quota ||= await import("/static/settings-quota.js").then((m) => m.init({ dlg }));
+    About ||= await import("/static/settings-about.js");
     await loadModelsPage();
     Voice ||= await import("/static/settings-voice.js").then((m) => m.init({ dlg, update, showing: () => section === "voice" && dlg?.open, render, download: () => { Models.point("voice"); show("models"); }, justGot: () => Models.takeFresh("voice") }));
     section = SECTIONS.some((x) => x[0] === sec) ? sec : "general";  // 不认识的栏目（旧链接、说错名字）开「通用」
@@ -221,7 +226,7 @@ const Settings = (() => {
     dlg.querySelector("#set-title").innerHTML = sub
       ? `<button type="button" class="set-crumb" data-ui="nav" data-push-back>${escapeHtml(title)}</button><span class="set-crumb-sep" aria-hidden="true">›</span><span>${escapeHtml(sub)}</span>`
       : escapeHtml(title);
-    const view = { general, hotkeys, run, media, parse: parseView, model, models: () => Models.view(), voice: () => Voice.view(data, row, sw), push: pushView, about }[section] || (() => Extra[section] ? Extra[section].view() : `<p class="muted">正在读取…</p>`);
+    const view = { general, hotkeys, run, media, parse: parseView, model, models: () => Models.view(), voice: () => Voice.view(data, row, sw), push: pushView, about: () => About.view(data, row, sw) }[section] || (() => Extra[section] ? Extra[section].view() : `<p class="muted">正在读取…</p>`);
     let html;  // 画这一栏出错（多半是页面代码旧了）：说出来，不停在「正在读取…」
     try { html = view(); } catch (e) { console.error(e); html = `<p class="muted">这一栏没显示出来，刷新页面再试一次</p>`; }
     dlg.querySelector("#set-body").innerHTML = html;
@@ -622,7 +627,7 @@ const Settings = (() => {
     }).join("");
     const status = {
       checking: `<span class="llm-stat muted">正在连接…</span>`,
-      ok: `<span class="llm-stat ok">已连上 · 用时 ${(c.ms || 0) < 100 ? "不到 0.1" : ((c.ms || 0) / 1000).toFixed(1)} 秒</span>`,
+      ok: `<span class="llm-stat ok">${linkedText(c.ms || 0)}</span>`,
       need_key: `<span class="llm-stat muted">${escapeHtml(c.error || "")}</span>`,
       error: `<span class="llm-stat bad">${icon("alert")}${escapeHtml(c.error || "")}</span>`,
     }[c.state] || "";
@@ -639,7 +644,7 @@ const Settings = (() => {
     const account = c.state === "checking" && !c.account ? `<span class="llm-stat muted">正在查…</span>`
       : acct.state === "in" ? `<span class="llm-stat ok">已登录 · ${escapeHtml(brand)}${acct.plan ? ` ${escapeHtml(acct.plan)}` : ""}</span>
           <button type="button" class="llm-out" data-command="llm.logout" data-confirm="确认退出">退出登录</button>`
-      : acct.state === "missing" ? `<span class="llm-stat bad">${icon("alert")}${escapeHtml(acct.note || "")}</span>`
+      : acct.state === "missing" ? `<button type="button" class="btn primary" data-ui="input" data-llm-install ${llm.installing ? "disabled" : ""}>${llm.installing ? "正在安装…" : "安装"}</button><span class="llm-stat ${llm.fail ? "bad" : "muted"}">${escapeHtml(llm.fail || acct.note || "")}</span>`
       : `${signIn}${acct.state === "api" ? `<span class="llm-stat muted">${escapeHtml(acct.note || "")}</span>` : ""}`;
     const keyPh = d.has_key ? `已保存${d.key_tail ? `（尾号 ${escapeHtml(d.key_tail)}）` : ""}，要换就贴新的` : "sk-…";
     const field = (label, html) => `<div class="llm-f"><label>${label}</label>${html}</div>`;
@@ -662,8 +667,6 @@ const Settings = (() => {
         ${p.kind !== "subscription" ? field("用量", Quota.tokens(p.id, d.used?.[p.id]) + Quota.chart(d.used?.[p.id])) : acct.state === "in" ? field("用量", Quota.detail(p.id) + Quota.chart(d.used?.[p.id], true)) : ""}
       </div>`;
   }
-
-  // ---------------- 关于 ----------------
 
   // ---------------- 录像与直播 ----------------
 
@@ -800,34 +803,6 @@ const Settings = (() => {
     if (plat) { push.plat = plat.dataset.pushPlat; return render(); }
   }
 
-  function updateCard(u) {
-    const notes = (u.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("");
-    return `<div class="about-new">
-        <b>有新版本 ${escapeHtml(u.version)}</b>
-        ${notes ? `<ul>${notes}</ul>` : ""}
-        <div class="about-new-acts"><button type="button" class="btn sm primary" data-command="update.install" data-toast>更新</button></div>
-      </div>`;
-  }
-
-  function about() {
-    const path = (p) => p ? `<code class="path">${escapeHtml(p)}</code>` : `<span class="muted">没有（只改内存）</span>`;
-    return `
-      <div class="set-group about-brand">
-        <img class="about-logo" src="/static/logo.png" alt="">
-        <b class="about-name">赛博打工人 <span class="brand-tag">Studio</span></b>
-        <span class="about-version">版本 ${escapeHtml(data.version)}</span>
-        <p class="about-slogan">将另一个自己派去数字世界上班</p>
-        ${data.update ? updateCard(data.update) : `<p class="about-update"><span class="ok">${icon("check")}已是最新版本</span>·<button type="button" class="link" data-command="update.check" data-toast>检查更新</button></p>`}
-      </div>
-      <div class="set-group">
-        ${row("自动检查更新", "每天看一次，有新版本时助手会告诉你", sw("update_check"))}
-        ${row("配置文件", "这里的设置都保存在这个文件里", path(data.config_path))}
-        ${row("数据目录", "工作流、截图、审计记录都在这里", path(data.user_data))}
-        ${row("新手引导", "重新教一遍怎么用助手、怎么连手机；各页的说明也会再出现一次",
-          `<button type="button" class="btn sm" data-ui="tour" id="tour-again">${icon("help")}重新看引导</button>`)}
-      </div>`;
-  }
-
   // ---------------- 交互 ----------------
 
   function onBodyClick(e) {
@@ -847,6 +822,11 @@ const Settings = (() => {
       return render();
     }
     if (strm.open && clickedOutside(e, ".stream-dd")) { strm.open = false; render(); }
+    if (e.target.closest("[data-llm-install]")) {  // 会员登录要的官方程序
+      Object.assign(llm, { installing: true, fail: "" }); render();
+      import("/static/model-install.js").then((m) => m.installProgram(llm.data.provider)).then((fail) => { Object.assign(llm, { installing: false, fail }); checkLlm(); });
+      return;
+    }
     const dd = e.target.closest("[data-llm-dd]");
     if (dd) {
       llm.open = llm.open === dd.dataset.llmDd ? null : dd.dataset.llmDd;
@@ -859,9 +839,7 @@ const Settings = (() => {
       return saveHotkeys(Object.fromEntries(hk.items.map((it) => [it.name, it.default])));
     }
     if (e.target.closest("#tour-again")) {
-      try {
-        Object.keys(localStorage).filter((k) => k.startsWith("cw.tour.")).forEach((k) => localStorage.removeItem(k));
-      } catch {}
+      try { Object.keys(localStorage).filter((k) => k.startsWith("cw.tour.")).forEach((k) => localStorage.removeItem(k)); } catch {}
       dlg.close();
       Commands.run("assistant.teach");
     }
@@ -897,6 +875,7 @@ const Settings = (() => {
     if (ev.type === "mobile" && section === "models" && dlg?.open) Models.load();  // 手机 / 平板插上、拔掉
   }, load);  // 每次连上都重新读：断开时推的设置（免打扰到点、别的页面改的）收不到
 
+  Commands.on("app.reset_ask", () => import("/static/factory-reset.js").then((m) => m.askReset()));
   Commands.on("setting.set", async ({ key, value }) => {
     if (key === "theme") Theme.set(value);  // 先换上，不等服务端
     await update({ [key]: value });

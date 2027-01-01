@@ -40,7 +40,8 @@ $("#anchor-cancel").addEventListener("click", () => {
 $("#anchor-page").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("#anchor-ok").click();
 });
-$("#anchor-ok").addEventListener("click", async () => {
+$("#anchor-ok").addEventListener("click", () => singleFlight("editor.add_anchor", addAnchor));
+async function addAnchor() {
   const page = $("#anchor-page").value.trim();
   if (!page) return toast("给页面起个名字", true);
   if (!(await ensureSaved())) return;
@@ -59,7 +60,7 @@ $("#anchor-ok").addEventListener("click", async () => {
     }
     await autoAssignPage(page);
   }
-});
+}
 
 function nextPageName() {
   const used = new Set(Object.keys(S.detail?.pages || {}));

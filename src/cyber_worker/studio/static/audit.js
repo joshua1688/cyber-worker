@@ -109,9 +109,20 @@ async function selectRow(row, keep) {
 // ---------------- 渲染 ----------------
 
 function render() {
+  renderStats();
   renderTabs();
   renderList();
   renderTask();
+}
+
+// 最上面四张卡片：看的那一天的统计，不跟着搜索和标签变。成功率只算有结果的，按停的不算
+function renderStats() {
+  const n = (status) => Tasks.items.filter((t) => t.status === status).length;
+  const done = n("done"), failed = n("failed"), unmet = n("unmet"), ended = done + failed + unmet;
+  const rate = !ended ? "—" : `${Math.floor(done / ended * 100)}%`;  // 往下取：有一件没成就不写 100%
+  const tile = (value, label, tone = "") => `<div class="stat ${tone}"><div class="v">${value}</div><div class="k">${label}</div></div>`;
+  $("#day-stats").innerHTML = tile(Tasks.items.length, "全部任务") + tile(rate, "成功率", ended ? "ok" : "")
+    + tile(failed, "失败", failed ? "bad" : "") + tile(unmet, "没办成", unmet ? "warn" : "");
 }
 
 function counts() {
@@ -174,7 +185,7 @@ $("#list").addEventListener("click", (e) => {
 });
 $("#viewer").addEventListener("click", (e) => {
   const fb = e.target.closest("[data-feedback]"), d = Tasks.detail;  // 任务详情里别的点击在 audit/tasks.js
-  if (fb) Feedback.open(d.id, "", d.steps[Tasks.step]?.pic ? `/api/tasks/${d.id}/shot?step=${Tasks.step}&masked=true` : null);
+  if (fb) Feedback.open(d.id, "", d.steps[Tasks.step]?.pic ? `${shotUrl(d.steps[Tasks.step])}&masked=true` : null);
 });
 $("#f-show").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-v]");
@@ -229,7 +240,7 @@ Commands.on("task.report_open", async ({ id, note }) => {
   await openTask(id);
   renderList();
   const s = Tasks.detail.steps[Tasks.step];
-  Feedback.open(id, note || "", s?.pic ? `/api/tasks/${id}/shot?step=${Tasks.step}&masked=true` : null);
+  Feedback.open(id, note || "", s?.pic ? `${shotUrl(s)}&masked=true` : null);
   return "";
 });
 $("#btn-refresh").addEventListener("click", () => attempt(() => load(Tasks.current)));
@@ -254,6 +265,7 @@ connectEvents((ev) => {
 
 function startTour() {
   Tour.start([
+    { el: "#day-stats", title: "这一天做得怎么样", body: "一共做了几件、成功率多少、几件没做成。你自己按停的不算进成功率。" },
     { el: "#filters", title: "筛选", body: "按日期翻，按名字搜，或者只看失败的、没办成的。标签上的数字是这一天有几件。" },
     { el: "#list-scroll", title: "一件任务一行", body: "没做成的排最前，同样的错合成一行，标着 ×N。↑ ↓ 切换。" },
     { el: "#viewer", title: "看停在哪一步", body: "点一步看当时的画面。没做成的可以再试一次、让助手看看原因，或者反馈给开发者，隐私信息会自动抹掉。" },

@@ -3,14 +3,14 @@ import { S } from "./core.js";
 import { assist, canvas, head, input, live, snap } from "./dom.js";
 import { goFull, setFull } from "./fullscreen.js";
 import { drawLive, openStream } from "./live-view.js";
-import { keepOpen, saveView, sync, working } from "./window.js";
+import { keepOpen, markSize, saveView, sync, working } from "./window.js";
 export const GAP = 12;
 const SNAP = 80;  // 拖回原位附近多少像素就贴回去
 const ASSIST_W = 384;
 export const MIN_LIVE_W = 300;
 
 // ---------- 位置 ----------
-// 直播窗默认大，在页面居中；可以缩小成和助手窗并排、一样高
+// 直播窗默认和助手窗并排、一样高；可以放大，在页面居中
 const TOP = 52;  // 顶栏高度
 export const room = () => innerWidth - ASSIST_W - 16 - GAP - 16;
 // 窗口比例跟着虚拟屏的画面走（加上标题栏），上下左右都没有黑边；虚拟屏的比例跟着你的屏幕，第一帧到了才知道
@@ -35,13 +35,14 @@ function homeOf(w, h) {
   if (room() < MIN_LIVE_W) return { left: Math.max(8, innerWidth - 16 - w), top: 60 };  // 窄屏放不下并排，放到上面
   if (S.small) return { left: innerWidth - 16 - ASSIST_W - GAP - w, top: innerHeight - 16 - h };
   if (beside()) return { left: innerWidth - 16 - ASSIST_W - GAP - w, top: 64 };
-  return { left: (innerWidth - w) / 2, top: 64 };  // 默认：大，在页面居中
+  return { left: (innerWidth - w) / 2, top: 64 };  // 居中：大，在页面正中
 }
 export function placeLive() {
   if (S.full) { fitCanvas(); return; }  // 全屏时大小由样式定
   const { w, h } = liveSize();
   live.style.setProperty("--live-w", `${w}px`);
   live.style.setProperty("--live-h", `${h}px`);
+  live.style.setProperty("--shape", S.ratio);  // 新手引导那个大小也照画面的比例（css/onboard.css .ob-live）
   const p = S.moved || homeOf(w, h);
   live.style.left = `${Math.round(Math.max(0, Math.min(p.left, innerWidth - w)))}px`;
   live.style.top = `${Math.round(Math.max(TOP, Math.min(p.top, innerHeight - h)))}px`;
@@ -98,7 +99,7 @@ function setSize(size) {
   if (small !== !!S.small) {
     S.small = small;
     S.moved = null;  // 换大小后回到这个大小的默认位置
-    live.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x.dataset.size === size));
+    markSize();
     saveView();
   }
   S.liveOpen = true; S.liveClosedByUser = false;
@@ -119,4 +120,4 @@ Commands.on("live.view", ({ size }) => {
   }
   return "";
 });
-addEventListener("resize", () => { if (S.liveOpen) placeLive(); });
+addEventListener("resize", throttle(() => { if (S.liveOpen) placeLive(); }));

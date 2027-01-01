@@ -133,7 +133,7 @@ export function pickCard(c, done) {
 }
 // 在视频里找到的片段：每处一张分镜图（序号、时间角标同网格图）+ 时间段 + 画面里发生了什么 + 这段说的话；点图打开查看器
 export function momentsCard(c) {
-  const n = el(`<div class="assist-result va"></div>`);
+  const n = el(`<div class="assist-result va quotable"></div>`);
   const tile = (h, k) => `<button type="button" class="va-pic load" data-ui="view" data-hit="${k}" title="${clockOf(h.start || 0)}–${clockOf(h.end || h.start || 0)}"><img ${LOADED} src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>`;
   // 找到的多（数几次、都找出来）：像网格图那样一格一格全排出来，点一格看那个镜头；少的照旧一处一行
   const many = c.hits.length > HIT_ROWS;
@@ -155,7 +155,7 @@ export function momentsCard(c) {
 // 把找到的东西给你看（模型用 show 挑的方式）：拼图按出场分段 / 列表左图右字（没图就只有文字）/ 表格 / 一两张大图。
 // 图都是分析过的视频里的镜头：点一张打开大图查看器，前后翻得到
 export function showCard(c) {
-  const n = el(`<div class="assist-result va sh sh-${esc(c.view)}${c.view === "blocks" && hugs(c) ? " hug" : ""}"></div>`);
+  const n = el(`<div class="assist-result va quotable sh sh-${esc(c.view)}${c.view === "blocks" && hugs(c) ? " hug" : ""}"></div>`);
   // 缺画面（这一集没有、这一行没图）放空图，和真图一样大小
   const none = (label) => `<span class="va-pic no-pic">${emptyPic(label)}</span>`;
   const pic = (h, cls = "va-pic") => h?.image ? `<button type="button" class="${cls} load" data-ui="view" data-n="${esc(h.n)}" data-set="${esc(h.set ?? "")}"><img ${LOADED} src="${briefUrl(h.image)}" alt=""><span class="va-no">${esc(h.n)}</span><span class="va-tm">${clockOf(h.start || 0)}</span></button>` : "";

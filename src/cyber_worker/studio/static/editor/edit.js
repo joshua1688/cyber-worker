@@ -21,6 +21,12 @@ function undo() {
   afterHistory();
 }
 
+// 改完的提示，旁边带「撤销」。后来又改过别的就不从这里撤：撤的会是最新那一下，不是提示里说的
+function undoableToast(msg) {
+  const mark = S.undo.at(-1);
+  toast(msg, false, { label: "撤销", run: () => (S.undo.at(-1) === mark ? undo() : toast("后来又改过别的了：点步骤上面的 ↶ 一步步往回撤", "info")) });
+}
+
 function redo() {
   if (!S.redo.length) return;
   S.undo.push(JSON.stringify(S.workflow));
@@ -121,7 +127,7 @@ function changeStep(i, kind) {
   if (old.note) base.note = old.note;
   mutate((sc) => (sc.steps[i] = { id: old.id, ...base }));
   select(i);
-  toast(`${actionNo(S.workflow.steps, i) ? `第 ${actionNo(S.workflow.steps, i)} 步` : "这一行"}换成了「${TYPE[kind].name}」，可以撤销`);
+  undoableToast(`${actionNo(S.workflow.steps, i) ? `第 ${actionNo(S.workflow.steps, i)} 步` : "这一行"}换成了「${TYPE[kind].name}」`);
 }
 
 function deleteSteps() {
@@ -135,7 +141,7 @@ function deleteSteps() {
   S.checked.clear();
   S.selected = -1;
   render();
-  toast(steps ? `删除了 ${steps} 步，可以撤销` : `删除了 ${idx.length} 个延迟，可以撤销`);
+  undoableToast(steps ? `删除了 ${steps} 步` : `删除了 ${idx.length} 个延迟`);
 }
 
 function moveStep(from, to) {

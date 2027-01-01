@@ -42,7 +42,7 @@ from cyber_worker.automation.screenshot.storage import write_image
 from cyber_worker.automation.vision.fingerprint import PageBook
 from cyber_worker.bootstrap import App
 from cyber_worker.engine.read_aloud import Turns
-from cyber_worker.studio import app_icons
+from cyber_worker.studio import app_icons, shipped
 from cyber_worker.studio.ws import Hub
 
 _NAME = re.compile(r"^[\w\-]+$")
@@ -148,6 +148,7 @@ class Studio:
     notifier: Any = None  # 推送分发器（engine/notify.Notifier，create_app 接上）
     persona: Any = None  # 人格（actions.PersonaBook，create_app 接上）
     daily: Any = None  # 每日小任务（engine/daily.Daily，create_app 接上）
+    factory_reset: Any = None  # 恢复出厂设置（factory_reset.py）：网页上点了，等桌面外壳来做
     desktop_channel: Any = None  # 桌面应用的通知：和手机同一种渠道，外壳按编号来取
     actions: Any = None  # 命令注册表（studio/actions.Registry，create_app 接上）
     update: dict | None = None  # 查到的新版本（updates.Release 的内容），没有 None
@@ -440,20 +441,10 @@ class Studio:
         return Workflow.load(self.workflow_path(workflow_id))
 
     def install_defaults(self, builtin: Path | None = None) -> list[str]:
-        """项目自带的工作流（adapters/<应用>/workflows/*.yaml）：你这边没有就装一份（删了下次启动补回来，改过的不覆盖）。
-        返回这次装了哪些。studio 启动时调用。"""
+        """项目自带的工作流：没有就装一份（删了下次启动补回来），没改过的跟着软件换新版，改过的不动。
+        返回这次装了、换了哪些。studio 启动时调用。"""
         from cyber_worker.adapters.loader import BUILTIN
-        installed = []
-        for src in sorted((builtin or BUILTIN).glob("*/workflows/*.yaml")):
-            if src.name.endswith(".pages.yaml"):
-                continue
-            dest = self.root / src.parent.parent.name / "workflows" / src.name
-            if dest.exists():
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(src.read_bytes())
-            installed.append(self.workflow_id(dest))
-        return installed
+        return [self.workflow_id(p) for p in shipped.install(builtin or BUILTIN, self.root, self.user_data / "shipped")]
 
     def migrate_layout(self) -> int:
         """改名以前，每个应用的工作流放在 flows/（更早是 templates/）下：挪成 workflows/（工作流库、草稿、回收站里的都挪）。

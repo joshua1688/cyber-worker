@@ -59,7 +59,8 @@ class RunRequest(BaseModel):
     text: str
     persona: str = ""
     grit: int | None = None  # 人格的勤奋（1–10）；老页面不带
-    workflow: str = ""  # 点名要跑的工作流（起始窗口的例子）：不经过模型
+    workflow: str = ""  # 点名要跑的工作流（起始窗口、新手引导的例子）：不经过模型
+    inputs: dict[str, str] = {}  # 它的变量填什么
 
 
 class CoverRequest(BaseModel):
@@ -153,7 +154,7 @@ def run(body: RunRequest, request: Request):
     try:
         live = studio(request).live
         live.grit = body.grit if body.grit is not None else live.grit
-        run_id, kind = live.say(body.text, body.persona, body.workflow)
+        run_id, kind = live.say(body.text, body.persona, body.workflow, body.inputs)
         store = studio(request).app.persona_store
         if body.persona and store is not None:
             spoken_persona.save(studio(request).user_data, body.persona, live.grit, (store.load() or [{}])[0])
@@ -324,17 +325,23 @@ async def live_stream(socket: WebSocket):
 
 @router.websocket("/audio")
 async def live_audio(socket: WebSocket):
-    """直播的声音（手机上看直播）：二进制帧 = 48 kHz int16 立体声 PCM，安静时不发。"""
+    """直播的声音（手机上看直播）：二进制帧 = 48 kHz int16 立体声 PCM，安静时不发；
+    文字帧 {"speaking": 是不是正在念}，变了才发，说的是紧跟着的那段声音。"""
     st = socket.app.state.studio
     live = st.live
     await socket.accept()
     gone = asyncio.create_task(socket.receive())
     audio = LiveAudio(live.audio, live.worker_steps, live.sound_on, st.narration.phones)
     audio.start()
+    speaking = False
     live.hear_programs()  # 没在录像时没人收程序的声音：现在开始收
     try:
         while not gone.done():
-            if pcm := audio.take():
+            pcm = audio.take()
+            if audio.speaking != speaking:
+                speaking = not speaking
+                await socket.send_json({"speaking": speaking})
+            if pcm:
                 await socket.send_bytes(pcm)
             await asyncio.sleep(AUDIO_GAP)
     except (WebSocketDisconnect, RuntimeError):

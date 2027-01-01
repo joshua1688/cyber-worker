@@ -64,13 +64,32 @@ function quoteOf(part) {
 // before：只找这条前面的（它自己引着这句，不能找到自己）
 export function quoted(q, before = null) {
   const want = flat(q.replace(/…$/, ""));
-  const all = [...body.querySelectorAll(".assist-you, .assist-result.bub")];
+  const all = [...body.querySelectorAll(".assist-you, .assist-result.bub, .assist-result.quotable")];
   const list = before ? all.slice(0, all.indexOf(before))
     : S.oldFrom ? all.filter((n) => S.oldFrom.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) : all;
   return want ? list.reverse().find((n) => flat(saidIn(n)).includes(want)) : null;
 }
-// 这个气泡自己说的话，不算里面引用的那句
-export const saidIn = (n) => n.querySelector(".tx")?.textContent
+// 结果卡片（或其中一条）上的字：一块一行，表格一行里的格子用制表符隔开；序号、按钮上的字不算
+const NOT_SAID = ".ui-copy, .ui-more, .ui-av, .va-no";
+export function cardText(n) {
+  const boxOf = (t) => {
+    let p = t.parentElement;
+    while (p !== n && getComputedStyle(p).display === "inline") p = p.parentElement;
+    return p;
+  };
+  const walk = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+  let out = "", box = null;
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!t.data.trim() || t.parentElement.closest(NOT_SAID)) continue;
+    const now = boxOf(t), row = now.closest("tr");
+    if (box && now !== box) out += row && row === box.closest("tr") ? "\t" : "\n";
+    out += t.data.replace(/\s+/g, " ");
+    box = now;
+  }
+  return out;
+}
+// 这个气泡、这张卡片自己说的话，不算里面引用的那句
+export const saidIn = (n) => n.matches(".quotable") ? cardText(n) : n.querySelector(".tx")?.textContent
   ?? [...n.childNodes].filter((x) => !x.classList?.contains("assist-quote")).map((x) => x.textContent).join("");
 // far：刚从很早以前接上来的，直接到位，不一路滚过去
 export function jumpTo(src, far = false) {

@@ -131,7 +131,7 @@ export function viewImages(c, mode, at) {
     if (say) {
       const fade = () => say.classList.toggle("more", say.scrollTop + say.clientHeight < say.scrollHeight - 2);
       fade();
-      say.addEventListener("scroll", fade, { passive: true });
+      say.addEventListener("scroll", throttle(fade), { passive: true });
     }
   };
   const close = () => { zoom?.destroy(); removeEventListener("keydown", onKey, true); box.remove(); };
@@ -142,7 +142,7 @@ export function viewImages(c, mode, at) {
     draw();
     box.querySelector(".va-lb-main").scrollTop = top;
   };
-  const post = (path, body, done) => api("POST", path, body).then((x) => { if (done) toast(done); return x; }, (e) => toast(e.message, true));
+  const post = (path, body, done) => singleFlight(`${path} ${JSON.stringify(body)}`, () => api("POST", path, body)).then((x) => { if (done) toast(done); return x; }, (e) => toast(e.message, true));
   const run = (act) => {
     const r = shots[i];
     const name = generic ? `${c.title || "图"} ${i + 1}` : `${c.title} 分镜${r.n}`;

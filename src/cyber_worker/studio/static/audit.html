@@ -34,6 +34,7 @@
 
   <main class="audit-layout">
     <section class="card">
+      <div class="stats" id="day-stats" aria-label="这一天的统计"></div>
       <div class="filters" id="filters">
         <div class="filter-row">
           <div class="day-step dd" id="f-day">
@@ -69,6 +70,7 @@
     <section class="card" id="viewer"></section>
   </main>
 
+  <script src="/static/rate-limit.js"></script>
   <script src="/static/common.js"></script>
   <script src="/static/stepper.js"></script>
   <script src="/static/calendar.js"></script>

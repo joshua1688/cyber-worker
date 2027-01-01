@@ -25,6 +25,7 @@ FIELDS = {
     "record_chime": ("studio", "record_chime"),
     "assistant_sounds": ("studio", "assistant_sounds"),
     "voice_broadcast": ("studio", "voice_broadcast"),
+    "voice_device": ("studio", "voice_device"),
     "voice_name": ("studio", "voice_name"),
     "voice_speed": ("studio", "voice_speed"),
     "run_chime": ("studio", "run_chime"),
@@ -61,6 +62,7 @@ class SettingsPatch(BaseModel):
     record_chime: bool | None = None
     assistant_sounds: bool | None = None
     voice_broadcast: bool | None = None
+    voice_device: Literal["computer", "phone", "all"] | None = None
     voice_name: str | None = None
     voice_speed: Literal["slow", "normal", "fast"] | None = None
     run_chime: bool | None = None
@@ -131,6 +133,7 @@ def payload(st) -> dict:
     data["config_path"] = str(path.resolve()) if path else None
     data["user_data"] = str(st.user_data)
     data["version"] = version_now()
+    data["can_reset"] = st.factory_reset.possible()  # 恢复出厂设置要桌面外壳来做
     data["update"] = st.update  # 查到的新版本（updates.Release），没有 None
     return data
 
@@ -152,7 +155,7 @@ def apply(st, values: dict) -> dict:
         if name == "voice_name" and value == default_for(persona_sex(st)):
             value = ""  # 挑的就是默认的：以后改了性别接着跟
         sec, key = FIELDS[name]
-        if name == "voice_broadcast" and value:
+        if name in ("voice_broadcast", "voice_device") and value:
             st.voice_turns.reset()
         setattr(getattr(cfg, sec), key, value)
         if st.app.config_path is not None:

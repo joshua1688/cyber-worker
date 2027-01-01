@@ -25,6 +25,7 @@ from cyber_worker.automation.agent.chat_log import ChatLog
 from cyber_worker.automation.io.android import netproxy, ui_tree
 from cyber_worker.automation.io.android import touch as device_touch
 from cyber_worker.automation.io.android.adb import DeviceMedia, publishing_device, publishing_packages
+from cyber_worker.automation.io.android.files import DeviceFiles
 from cyber_worker.automation.io.android.watch import DeviceWatch
 from cyber_worker.automation.live import LiveRunner
 from cyber_worker.automation.media import browser_downloads, headless, library, page_list, page_read, parse_service
@@ -39,6 +40,7 @@ from cyber_worker.engine import (
     qr_judge,
     recording_topic,
     second_opinion,
+    source_conflicts,
     speaker_fix,
     touch_up,
     unseen_rest,
@@ -58,7 +60,7 @@ from cyber_worker.engine.short_name import short_name
 from cyber_worker.engine.things import ThingBook
 from cyber_worker.engine.tone.generator import Edit as ReplyEdit
 from cyber_worker.engine.tone.generator import Persona as ReplyPersona
-from cyber_worker.engine.voice import urgent
+from cyber_worker.engine.voice import grounded, opinions, urgent
 from cyber_worker.engine.wingman import WingmanBook, lively
 from cyber_worker.engine.workflow.reply import ReplyDrafter
 from cyber_worker.infra import models
@@ -75,10 +77,12 @@ from cyber_worker.infra.web import HttpWebLookup
 from cyber_worker.infra.web.app_market import AppMarket
 from cyber_worker.studio import recording_topics, spoken_persona
 from cyber_worker.studio.actions import PersonaBook, Registry
+from cyber_worker.studio.activity import Activity
 from cyber_worker.studio.card_snap import CardSnap
 from cyber_worker.studio.chat_shot import ChatShot
 from cyber_worker.studio.done_sound import DoneSound
 from cyber_worker.studio.draft_cards import DraftCards
+from cyber_worker.studio.factory_reset import FactoryReset
 from cyber_worker.studio.growth import TaskXp
 from cyber_worker.studio.guard import LocalOnly
 from cyber_worker.studio.library import StudioLibrary
@@ -239,6 +243,19 @@ def _bounded(name: str, step) -> None:
         log.warning("退出时收尾「%s」出错：%s", name, box["error"])
 
 
+KEPT_MIN = 0.5  # 不像聊天，字又丢了一半以上：整理错了，用原样的字
+SPEAKERS_MIN = 2  # 至少两条认出是谁说的才像聊天：单独一条常是「http：//…」冒号前面的字
+
+
+def _plain_rows(ocr, image) -> list[tuple]:
+    """原样的字，同一行的写在一起。很高的长图不再整张认一遍，返回空的。"""
+    from cyber_worker.automation.vision.records import text_rows
+    from cyber_worker.automation.vision.tall import CHUNK
+    if image.shape[0] > CHUNK:
+        return []
+    return [("  ".join(b.text for b in r), min(b.y for b in r), max(b.h for b in r)) for r in text_rows(ocr.read(image))]
+
+
 def _blocks(app, image) -> list[tuple]:
     """认画面上的字，一条一条：（字, y, 高，像素[, 这一条里的图]）。聊天、评论这类按头像整理成「谁：说了什么」，
     模型不用自己猜哪句是谁说的；整理不了就退回一行行的字。"""
@@ -257,6 +274,9 @@ def _blocks(app, image) -> list[tuple]:
         blocks = read_records(image, ocr.read) or read_tall(image, region)
     except Exception:  # noqa: BLE001 —— 整理不了就退回一行行的字，不能因此读不到
         blocks = []
+    rows = _plain_rows(ocr, image) if blocks and sum(bool(b.who) for b in blocks) < SPEAKERS_MIN else []
+    if sum(len(b.text) for b in blocks) < KEPT_MIN * sum(len(t) for t, _y, _h in rows):
+        return rows
     if blocks:
         return [((f"{b.who}：{b.text}" if b.who else b.text) + (f"（{b.when}）" if b.when else ""), b.y, b.h, b.pics,
                  {"who": b.who or "", "text": b.text, "time": b.when, "label": b.kind == "time"})
@@ -395,6 +415,7 @@ def _notifier(st, service):
                         source=phone_channel.SOURCE))
 
     st.desktop_channel = PhoneChannel()  # 桌面应用的通知：外壳按编号来取（routes/desktop），弹成系统通知
+    st.factory_reset = FactoryReset()
     st.notifier.put(Bot(DESKTOP_BOT, "桌面应用", st.desktop_channel, {ASK, DONE, FAILED}))
 
     def tell(kind: str, payload: dict) -> None:
@@ -643,11 +664,14 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     checker = Attribution(app, api.state.studio.live)
     api.state.studio.live.check_sources = checker.check
     api.state.studio.live.touch_up = lambda *a: touch_up.repair(app.llm, *a)
+    api.state.studio.live.opinions = lambda *a: opinions.checked(app.llm, *a)
+    api.state.studio.live.unsaid = lambda said, text: grounded.unsaid(app.llm, said, text)
     api.state.studio.live.final_review = lambda said, answer, looked, idle=False, on_screen="", read=(): final_check.review(
         app.llm, said, answer, looked,
         known="；".join(planner_state["memory_book"].lines()) if app.config.assistant.remember else "", likes=taste_of(app),
         idle=idle, on_screen=on_screen, read=read)
     api.state.studio.live.eligibility = lambda said, answer: eligibility.flaw(app.llm, said, answer)
+    api.state.studio.live.source_conflicts = lambda *asked: source_conflicts.review(app.llm, *asked)
     api.state.studio.live.unseen_rest = lambda *asked: unseen_rest.matters(app.llm, *asked)
     api.state.studio.live.rethink = (  # 卡住时开个新对话换个思路
         lambda goal, tried, screen: second_opinion.rethink(app.llm, goal, tried, screen))
@@ -709,6 +733,7 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     api.state.studio.live.app_market = AppMarket()  # 往设备上装应用：找安装包、下载、读签名
     names = api.state.studio.live.device_apps = DeviceCache(  # 助手每一步都看得到设备上装了什么
         lambda: getattr(api.state.studio.device_watch, "label", ""), read_names, ())
+    api.state.studio.live.phone_files = DeviceFiles(app.config.paths.user_data / "phone_files")
     api.state.studio.live.tablet = DeviceMedia()  # to_tablet：把视频放进 USB 接着的手机 / 平板相册
     api.state.studio.mobile = MobileKit(app.config.paths.user_data / "mobile")  # 移动设备组件：投屏工具 + adb
     api.state.studio.mobile.activate()
@@ -827,9 +852,13 @@ def create_app(app: App, *, run_idle_sec: float | None = None) -> FastAPI:
     library.group_numbered(app.config.paths.user_data / "videos")  # 以前一次挑了几个下的「标题 (1)」「(2)」：归成一部剧
     library.tidy_series(app.config.paths.user_data / "videos")  # 剧名里还带着分类标签、[完結] 这类的：改干净
     api.state.studio.collect_garbage()  # 工作流目录里没人用的旧图（重新录制、换画面留下的，过了几天撤销也用不上了）
+    Activity(api.state.studio).link_old_runs()  # 以前的工作流运行：对上是哪件事里跑的
     hotkeys.bind(api.state.studio)  # 全局快捷键：配置的键被占用时自动换一个，界面上会提示
     _warm_ocr(app)
-    planner_state["rewarm"]()  # 操作清单也在每件事都一样的那段里：建好了才预热
+    # 操作清单也在每件事都一样的那段里：建好了才预热。还没说过话的新用户先不读：读完要一分钟，第一句「你好」会排在后面干等
+    newcomer = not any((app.config.paths.user_data / "runs").glob("*.jsonl"))
+    reading = None if newcomer else planner_state["rewarm"]()
+    api.state.studio.live.unread = reading is None
     if app.live is not None:
         threading.Thread(target=planner_state["prefix_watch"].run_forever, args=(threading.Event(),), daemon=True,
                          name="prefix-watch").start()

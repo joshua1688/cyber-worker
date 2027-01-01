@@ -126,7 +126,10 @@ async function run(dryRun) {
       setTab("run");
       return toast(`先在右边「运行」里填变量：${missing.join("、")}`, true);
     }
-    await attempt(() => api("POST", `/api/workflows/${S.id}/run`, { dry_run: dryRun, variables }));
+    await attempt(async () => {
+      const got = await api("POST", `/api/workflows/${S.id}/run`, { dry_run: dryRun, variables });
+      if (got.assistant) await Commands.run("assistant.open");  // 从网址开始的：助手在它自己的浏览器里做，进度看助手窗口
+    });
   } finally {
     runStarting = false;
   }

@@ -16,7 +16,8 @@ let blocked = false;  // 页面还没点过，浏览器不让出声
 let told = false;  // 提示过要点一下了
 
 const settings = () => (typeof Settings === "undefined" ? null : Settings.data);
-const on = () => { const s = settings(); return !!s?.voice_broadcast && !!s.voice_ready && !s.quiet_now && !PHONE && !SCENE; };
+const picked = (s) => !!s?.voice_broadcast && s.voice_device !== "phone";  // 电脑这边要不要念：手机有自己的小喇叭（phone/speaker.js）
+const on = () => { const s = settings(); return picked(s) && !!s.voice_ready && !s.quiet_now && !PHONE && !SCENE; };
 // 浏览器不让出声、这件事没有直播：先静音着念，点一下页面、打开直播窗就能接着听到。录像里的声音由后台自己放
 const mute = () => blocked || !audible();
 
@@ -24,13 +25,13 @@ function draw() {
   const s = settings();
   btn.hidden = !s?.voice_supported || PHONE || SCENE;
   if (btn.hidden) return;
-  const open = s.voice_ready && s.voice_broadcast;
+  const open = s.voice_ready && picked(s);
   btn.innerHTML = icon(open ? "speech" : "speech-off");
   btn.classList.toggle("on", open);
   btn.setAttribute("aria-pressed", String(!!open));
   // 组件没下载：点了去下载那一行
-  btn.dataset.command = s.voice_ready ? "setting.set" : "page.open";
-  btn.dataset.args = JSON.stringify(s.voice_ready ? { key: "voice_broadcast", value: !open } : { page: "settings", section: "models", feature: "voice" });
+  btn.dataset.command = s.voice_ready ? "voice.device" : "page.open";
+  btn.dataset.args = JSON.stringify(s.voice_ready ? { device: "computer", mode: open ? "off" : "on" } : { page: "settings", section: "models", feature: "voice" });
   btn.title = !s.voice_ready ? "语音播报：要先下载" : !open ? "把想法念出来" : s.quiet_now ? `免打扰中，${s.quiet_to} 恢复声音` : "不念了";
   btn.setAttribute("aria-label", btn.title);
 }
@@ -87,7 +88,7 @@ function hear() {
   glow();
 }
 
-const lit = () => { const s = settings(); return !!s?.voice_broadcast && !!s.voice_ready && !s.quiet_now; };
+const lit = () => { const s = settings(); return picked(s) && !!s.voice_ready && !s.quiet_now; };
 
 function sayStep(run, d) {
   const n = d.steps.length;

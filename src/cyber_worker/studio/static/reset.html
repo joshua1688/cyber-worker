@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>正在重置 · 赛博打工人</title>
+  <script>
+    // 恢复出厂设置以后停在这一页：清掉浏览器里记的东西（看过引导、主题……），再打开就是第一次的样子
+    try {
+      if (localStorage.getItem("cw.theme") === "light") document.documentElement.dataset.theme = "light";
+      localStorage.clear();
+      sessionStorage.clear();
+    } catch (e) { /* 浏览器不让存的，本来就没有 */ }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="/static/logo-small.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="reset-page">
+  <main><img src="/static/logo.png" alt=""><h1>正在重置</h1><div class="reset-bar"><i></i></div><p>正在清空数据，几秒就好</p></main>
+  <script src="/static/reset.js"></script>
+</body>
+</html>

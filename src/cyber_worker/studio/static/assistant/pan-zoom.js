@@ -107,7 +107,7 @@ export function panZoom(frame) {
     place();
   };
   const onUp = () => { drag = null; frame.classList.remove("drag"); };
-  const onResize = () => { if (ready) reset(true); };
+  const onResize = throttle(() => { if (ready) reset(true); });
   // 窗口拖到另一块屏（像素密度变了）：原始大小跟着变，重新排一次
   let dpr = null;
   const watchDpr = () => {
@@ -134,6 +134,6 @@ export function panZoom(frame) {
       else return false;
       return true;
     },
-    destroy() { clearTimeout(hide); removeEventListener("resize", onResize); dpr?.removeEventListener("change", onDpr); },
+    destroy() { clearTimeout(hide); onResize.cancel(); removeEventListener("resize", onResize); dpr?.removeEventListener("change", onDpr); },
   };
 }

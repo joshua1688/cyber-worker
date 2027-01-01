@@ -13,7 +13,7 @@ import { follow } from "./follow.js";
 import { MIN_LIVE_W, room } from "./layout.js";
 import { openStream } from "./live-view.js";
 import { clearNext, showNext } from "./next-prompt.js";
-import { tell } from "./run.js";
+import { placeShows, tell } from "./run.js";
 import { saidHere } from "./scene.js";
 import * as older from "./older.js";
 import { forgetPage, noteOpen } from "./resume.js";
@@ -58,7 +58,10 @@ function pastRun(d) {
   body.querySelector(".assist-empty")?.remove();
   if (d.text) body.append(...youNodes(d.text, d.source));
   if (d.hunch) note(d.hunch, "", null, true);
-  for (const t of answersOf(d)) {
+  const early = { id: d.id };  // 问之前就给你看的卡片：摆在那个问题前面
+  for (const [i, t] of answersOf(d).entries()) {
+    early.tail = null;
+    placeShows(early, d, i);
     if (t.q) note(t.q);
     body.append(...youLines(t));
   }
@@ -67,6 +70,7 @@ function pastRun(d) {
   body.append(card);
   const run = cardOf(card, d);
   run.hunchShown = !!d.hunch;
+  run.showShown = early.showShown;
   return run;  // 结果由 restore 接着放（tell）
 }
 // 画一条记录，放在最后。latest：整个聊天里最新的那条（它问的还没答，按钮留着能点）
@@ -206,7 +210,8 @@ export function addRun(id, text, data = null, look = true) {
   if (resumed) {  // 换页、刷新前它问过、你答过的：照原来的先后画回来，步骤从那里断开
     S.restoring = true;
     try {
-      for (const t of answersOf(data)) {
+      for (const [i, t] of answersOf(data).entries()) {
+        placeShows(run, data, i);
         if (t.q) note(t.q, "", run);
         answerTurn(run, t.shown || t.you, Math.min(t.at ?? data.steps.length, data.steps.length), t.secrets);
       }

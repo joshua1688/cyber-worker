@@ -26,6 +26,7 @@ class Done:
     say: str
     undo: Callable[[], object] | None = None
     card: dict | None = None  # 直接给用户看的卡片（不是「设置改了」那种）
+    offer: Any = None  # 要用户点头才往外交的（automation/agent/offer.Offer）：助手接着问、点了头再交
     data: dict = field(default_factory=dict)  # 页面按钮要的结果（导出的文件在哪）：/api/commands/run 原样带回
 
 

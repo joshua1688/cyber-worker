@@ -31,7 +31,7 @@ export const active = (d) => d?.status === "running" || d?.status === "waiting";
 export const audible = () => S.liveOpen || (!PHONE && !!S.run?.data?.live && !S.run.data.quiet);
 export const doing = (d) => d?.status === "running" && (d.steps?.length > 0 || !!d.live || !!d.task);
 
-export const S = { full: false, chat: false, ratio: 16 / 9, open: false, liveOpen: false, run: null, moved: null, ripples: [], image: null, cursor: null, label: null, queue: [], runs: {}, workers: [], stay: new Map() };
+export const S = { small: true, full: false, chat: false, ratio: 16 / 9, open: false, liveOpen: false, run: null, moved: null, ripples: [], image: null, cursor: null, label: null, queue: [], runs: {}, workers: [], stay: new Map() };
 export const headParts = { before: [], after: [] };  // 标题栏两头另外放的（手机上的菜单按钮、连接状态）
 export const afterSync = [];  // sync 之后还要做的（场景页：报告现在的样子）
 // macOS 的全屏是一个盖满屏幕的窗口（?cover=1）：系统全屏是单独的桌面空间，那时后台开的程序读不到窗口

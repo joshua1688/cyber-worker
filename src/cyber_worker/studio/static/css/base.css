@@ -16,11 +16,12 @@
   --seg-on: #fffdf9;  /* 切换按钮选中的那一块：浅色主题是白块 */
   --text: #211d16;
   --text-2: #5f584b;
-  --text-3: #928a7b;
-  --accent: #0f9f77;
-  --accent-hover: #0c8a67;
-  --accent-soft: rgba(15, 159, 119, .1);
+  --text-3: #736b5d;
+  --accent: #0b7a5b;
+  --accent-hover: #096a4f;
+  --accent-soft: rgba(11, 122, 91, .1);
   --accent-fg: #ffffff;
+  --accent-lit: #2fc98e;  /* 一直是深色的地方用的绿：直播画面上的字幕、目标卡片，不跟主题变 */
   --danger: #e5484d;
   --danger-hover: #cf3b40;
   --danger-soft: rgba(229, 72, 77, .1);
@@ -247,6 +248,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 }
 .seg button:hover:not(:disabled) { color: var(--text); }
 .seg button.on { background: var(--seg-on); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }  /* 全站的切换：选中的是中性色亮块，和顶部导航协调 */
+/* 只有图标的切换：文字在悬停提示里 */
+.seg-icons button { display: inline-flex; align-items: center; padding: 0 14px; }
+.seg-icons .icon { width: 18px; height: 18px; }
 .seg button:disabled { opacity: .4; cursor: not-allowed; }
 #win-seg button { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

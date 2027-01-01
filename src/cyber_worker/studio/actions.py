@@ -38,12 +38,14 @@ class PersonaBook:
 
 # 改完以后聊天里那张卡片的标题：按改的是什么（动作名的前半）和是不是删除
 _CARD_WHAT = {"persona": "人格", "setting": "设置", "memory": "记忆", "schedule": "定时任务", "review": "审核",
-              "video": "视频", "monitor": "监控", "workflow": "工作流", "app": "应用", "audit": "运行记录"}
+              "video": "视频", "monitor": "监控", "workflow": "工作流", "app": "应用", "audit": "运行记录",
+              "doc": "文件"}
 
 
 # 卡片图标和导航栏、设置里的一致：人格是面具（个性），记忆是模型服务那个脑子；删除的一律垃圾桶
 _CARD_ICON = {"persona": "mask", "setting": "gear", "memory": "brain", "schedule": "clock", "review": "check",
-              "video": "video", "monitor": "eye", "workflow": "workflow", "app": "layers", "audit": "audit"}
+              "video": "video", "monitor": "eye", "workflow": "workflow", "app": "layers", "audit": "audit",
+              "doc": "folder"}
 
 
 def card_icon(name: str, risk: str) -> str:
@@ -131,7 +133,7 @@ class Registry:
                 self.remember(cid, "；".join(map(_undone, done.rows)), done.undo)
             card = {"kind": "settings", "id": cid, "rows": done.rows, "undo": done.undo is not None, "undone": False,
                     "title": card_title(name, action.risk), "icon": card_icon(name, action.risk)}
-        return {"say": done.say, "card": card, "data": done.data}
+        return {"say": done.say, "card": card, "data": done.data, "offer": done.offer}
 
     def remember(self, cid: str, what: str, undo: Callable[[], object]) -> None:
         """记一处能撤销的改动（cid 已经有的换成新的，排到最后）。"""

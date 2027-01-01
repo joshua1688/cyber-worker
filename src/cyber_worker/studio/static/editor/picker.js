@@ -147,7 +147,8 @@ $("#mp-new").addEventListener("click", () => {
 
 // ---------------- 平台包：一键导出 / 选文件或拖进页面导入，不弹确认 ----------------
 
-async function importPack(file) {
+const importPack = (file) => singleFlight("pack.import", () => importNow(file));
+async function importNow(file) {
   closePicker();
   if (S.dirty && !(await ensureSaved())) return;
   const r = await attempt(() => api("POST", "/api/packs", file));

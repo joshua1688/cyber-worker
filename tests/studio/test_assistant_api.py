@@ -17,6 +17,7 @@ from cyber_worker.bootstrap import App
 from cyber_worker.config import Config, PathsConfig
 from cyber_worker.infra.sqlite.audit_store import SqliteAuditStore
 from cyber_worker.infra.sqlite.db import connect
+from cyber_worker.studio.library import StudioLibrary
 from cyber_worker.studio.server import create_app
 
 
@@ -128,7 +129,7 @@ def test_the_chat_transcript_survives_page_reloads(env):
     assert client.post("/api/assistant/forget").status_code in (404, 405)  # 不再有「页面一开就清空」
 
 
-def test_the_project_ships_a_star_workflow_that_is_always_there(env):
+def test_the_project_ships_a_star_workflow_that_is_always_there(env, monkeypatch):
     """项目自带的「给本项目点个赞」：启动时装进应用页，删了再启动补回来，你改过的不覆盖。"""
     client, _, _ = env
     st = client.app.state.studio
@@ -139,6 +140,23 @@ def test_the_project_ships_a_star_workflow_that_is_always_there(env):
     assert workflow.backstage and workflow.start_url.startswith("https://github.com/") and star["platform"] == "github"
     pinned = {a["platform"]: a["pinned"] for a in client.get("/api/apps").json()}
     assert pinned["github"] == 1  # 自带的应用固定排最前
+    # 不显示 s01 这种编号；判断、结束不动鼠标，不占位置
+    assert StudioLibrary(st).labels(star["id"]) == ["把鼠标停在「Fork」上", "点「Star」"]
+    started = []
+    monkeypatch.setattr(st.live, "dispatch", lambda text, workflow="", inputs=None: started.append(workflow) or "r1")
+    got = client.post(f"/api/workflows/{star['id']}/run", json={"dry_run": False})  # 编辑器里点「执行」：交给助手，它自己打开网址
+    assert got.json()["assistant"] == "给本项目点个赞" and started == ["给本项目点个赞"]
+    assert client.post(f"/api/workflows/{star['id']}/run", json={"dry_run": True}).status_code == 409 and len(started) == 1
+    path = st.root / "浏览器" / "workflows" / "搜.yaml"  # 网址里带变量的也一样，变量跟着过去
+    path.parent.mkdir(parents=True)
+    path.write_text("name: 搜\nplatform: 浏览器\nbackstage: true\nstart_url: https://a.test/?q={词}\nvariables: [词]\n"
+                    "window: {app: 浏览器, width: 800, height: 600}\nsteps: [{id: d1, action: wait, seconds: 1}]\n")
+    sent = []
+    monkeypatch.setattr(st.live, "dispatch", lambda text, workflow="", inputs=None: sent.append((workflow, inputs)) or "r2")
+    at = f"/api/workflows/{st.workflow_id(path)}/run"
+    assert client.post(at, json={"dry_run": False}).status_code == 409 and not sent
+    client.post(at, json={"dry_run": False, "variables": {"词": "天气"}})
+    assert sent == [("搜", {"词": "天气"})]
     assert st.install_defaults() == []  # 已经有了：不重装
     path = st.workflow_path(star["id"])
     path.write_text(path.read_text().replace("点个 Star", "点个赞赞"))
@@ -186,6 +204,9 @@ def test_words_about_an_analysed_video_bring_the_video_helper_along(tmp_path):
     assert about_videos(app, "爬山那个博主几点看的日出")           # 词对得上那个视频的总结
     assert not about_videos(app, "帮我打开计算器算一下")
     assert not about_videos(app, "明天北京天气怎么样")
+    assert about_videos(app, "周末徒步记讲了啥") and about_videos(app, "把开头那段剪下来")
+    # 两个常见的词凑巧在总结里：不是在说这个视频
+    assert not about_videos(app, "周末想带家人去爬山，帮我排一下")
 
 
 def test_the_same_operation_sounds_once_even_when_two_pages_ask(env):

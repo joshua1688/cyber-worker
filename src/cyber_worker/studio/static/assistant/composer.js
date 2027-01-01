@@ -76,11 +76,11 @@ for (const box of boxes) {
   });
   box.addEventListener("input", () => { if (box.value && box.value !== S.suggest) clearSuggest(); });
 }
-export async function start(text, workflow = "") {
+export async function start(text, workflow = "", inputs = {}) {
   S.posting = (S.posting || 0) + 1;  // 这一页正在发：等画好了再对聊天记录，不然自己说的会画两遍
-  try { await send(text, workflow); } finally { S.posting--; }
+  try { await send(text, workflow, inputs); } finally { S.posting--; }
 }
-async function send(text, workflow) {
+async function send(text, workflow, inputs) {
   if (S.sub && !active(S.runs[S.sub]?.data)) closeSub();  // 看着的那件早做完了，你又说了新的：回主聊天，不然新说的这句看不见
   S.spokeAt = performance.now();  // 你又说话了：还没出来的表情包就不发了
   let r;
@@ -102,7 +102,7 @@ async function send(text, workflow) {
   if (!answering) { if (!early) stampNow(); body.append(spot); }
   const put = (...nodes) => { body.querySelector(".assist-empty")?.remove(); if (spot.isConnected) spot.replaceWith(...nodes); else body.append(...nodes); };
   try {
-    r = await fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, workflow, persona: personaLine(), grit: Growth.load()?.grit ?? null }) });
+    r = await fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, workflow, inputs, persona: personaLine(), grit: Growth.load()?.grit ?? null }) });
   } catch (e) { spot.remove(); if (answered) answered.answered--; note("连不上工作室。确认它还开着，再试一次。", "stopped"); return; }
   const j = await r.json().catch(() => ({}));
   if (answered && r.ok && !j.steered) answered.answered--;  // 没当成回答（另开了一件事、排队了）：不算

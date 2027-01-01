@@ -38,11 +38,29 @@ function taskRow(row, i, on) {
     </span></button></li>`;
 }
 
+// 这件事里跑过的工作流：它自己的每一步插在用它的那一步下面（sub），画面从那次运行里取（from）
+function withInner(d) {
+  const steps = [];
+  const put = (after) => (d.inner || []).filter((r) => r.after === after).forEach((r) => {
+    if (!r.listed) steps.push({ did: `用工作流「${r.title}」`, ok: r.status === "done", sec: r.sec });
+    steps.push(...r.steps.map((s, i) => ({ ...s, sub: true, workflow: r.workflow, from: { id: r.id, step: i } })));
+  });
+  let stop = d.stop;
+  put(-1);
+  d.steps.forEach((s, i) => {
+    if (i === d.stop) stop = steps.length;
+    steps.push({ ...s, from: { id: d.id, step: i } });
+    put(i);
+  });
+  return { ...d, steps, stop };
+}
+const shotUrl = (s) => `/api/tasks/${s.from.id}/shot?step=${s.from.step}`;
+
 async function openTask(id) {
   Tasks.current = id;
   Tasks.detail = null;
   const before = Tasks.shown;
-  const got = await api("GET", `/api/tasks/${encodeURIComponent(id)}`);
+  const got = withInner(await api("GET", `/api/tasks/${encodeURIComponent(id)}`));
   if (Tasks.current !== id) return;  // 等的时候点了别的
   Tasks.detail = got;
   Tasks.shown = id;
@@ -65,9 +83,9 @@ function renderTask() {
   // 最后一步不是「回答了你」（做完卡片就结束、中途停下）：补一行放回答
   const rows = Tasks.answerAt < d.steps.length ? d.steps : [...d.steps, { did: d.status === "stopped" ? "停下了" : ANSWERED, ok: true }];
   const toneOf = (s, i) => (i === Tasks.answerAt ? TASK_TONE[d.status] : s.ok ? (s.unsure ? "warn" : "ok")
-    : look && i === d.stop ? "bad" : d.workflow ? "stop" : "warn");
+    : look && i === d.stop ? "bad" : d.workflow || s.sub ? "stop" : "warn");
   const only = rows.length === 1 && Tasks.answerAt === 0;  // 只有回答这一步：不用列步骤
-  const did = rows.length - (Tasks.answerAt >= 0 ? 1 : 0);
+  const did = rows.filter((s) => !s.sub).length - (Tasks.answerAt >= 0 ? 1 : 0);
   v.innerHTML = `<div class="scroller task-body">
       <div class="task-head"><h2 class="task-title">${escapeHtml(d.title)}</h2>
         <span class="pill ${TASK_TONE[d.status]}">${TASK_WORD[d.status]}</span>
@@ -87,7 +105,7 @@ function renderTask() {
               <span class="chain-at"></span>
               <button type="button" data-ui="nav" class="icon-btn" data-go="1" aria-label="下一步" title="下一步">${icon("chevron")}</button></span></div>
         <ol class="task-steps" aria-label="每一步">${rows.map((s, i) => `
-          <li><button type="button" data-ui="nav" class="${i === Tasks.step ? "on" : ""}" data-step="${i}">
+          <li${s.sub ? ` class="sub"` : ""}><button type="button" data-ui="nav" class="${i === Tasks.step ? "on" : ""}" data-step="${i}">
             <span class="dot ${toneOf(s, i)}"></span><span>${escapeHtml(s.did)}</span>
             <small>${s.sec ? `${s.sec} 秒` : ""}</small></button></li>`).join("")}</ol></div>
         <div class="task-shot"></div>
@@ -144,13 +162,13 @@ function drawShot() {
     });
     return;
   }
-  const doubt = s?.unsure ? `<p class="task-doubt">${icon("info")}<span>${escapeHtml(WorkflowRun.doubt(s))}${d.workflow.id
-    ? ` <a class="link" href="${escapeHtml(WorkflowRun.editUrl(d, s.step))}">去修改</a>` : ""}</span></p>` : "";
+  const doubt = s?.unsure ? `<p class="task-doubt">${icon("info")}<span>${escapeHtml(WorkflowRun.doubt(s))}${(s.workflow || d.workflow).id
+    ? ` <a class="link" href="${escapeHtml(WorkflowRun.editUrl(s.sub ? s : d, s.step))}">去修改</a>` : ""}</span></p>` : "";
   if (!s?.pic) {
     box.innerHTML = `${doubt}<p class="no-shot">${icon("image")}这一步没有画面</p>`;
     return;
   }
-  box.innerHTML = `${doubt}<button type="button" data-ui="view" data-shot aria-label="看大图"><img alt="这一步的画面" src="/api/tasks/${d.id}/shot?step=${Tasks.step}"></button>`;
+  box.innerHTML = `${doubt}<button type="button" data-ui="view" data-shot aria-label="看大图"><img alt="这一步的画面" src="${shotUrl(s)}"></button>`;
   box.querySelector("img").addEventListener("error", () => {
     box.innerHTML = `<p class="no-shot">${icon("image")}画面打不开，录像可能已经删了</p>`;
   });
@@ -180,7 +198,7 @@ $("#viewer").addEventListener("click", (e) => {
     attempt(async () => {
       const { viewImages } = await import("/static/assistant/viewer.js");
       const d = Tasks.detail, shots = d.steps.map((s, i) => ({ s, i })).filter((x) => x.s.pic);
-      viewImages({ title: d.title, pics: shots.map((x) => ({ url: `/api/tasks/${d.id}/shot?step=${x.i}`, caption: x.s.did })) },
+      viewImages({ title: d.title, pics: shots.map((x) => ({ url: shotUrl(x.s), caption: x.s.did })) },
         "one", shots.findIndex((x) => x.i === Tasks.step));
     });
   }

@@ -7,7 +7,6 @@ export const assist = el(`<section class="dock-win assist-win" aria-label="助�
   <div class="assist-menu" role="menu" hidden>
     <button type="button" role="menuitem" data-command="live.view" data-args='{"size":"show"}' data-live-item>${icon("screen")}<span>打开直播窗</span></button>
     <button type="button" role="menuitem" data-command="phone.link" data-phone-item>${icon("phone")}<span>连手机</span></button>
-    <button type="button" role="menuitem" data-command="assistant.teach" data-phone-item>${icon("help")}<span>教我怎么用</span></button>
     <button type="button" role="menuitem" data-command="chat.select">${icon("image")}<span>导出聊天截图</span></button>
     <button type="button" role="menuitem" class="danger" data-command="chat.clear" data-clear>${icon("broom")}<span>清空聊天记录</span></button>
   </div>
@@ -18,7 +17,7 @@ export const live = el(`<section class="dock-win live-win idle" aria-label="直�
   <header class="live-head"><span class="live-dot"></span>直播<button class="icon-btn live-voice" type="button" data-command="setting.set" data-voice hidden></button><span class="live-state"></span><span class="tools">
     <button class="go-live live-take" type="button" data-take data-command="live.take" hidden title="助手停下来，它正在用的窗口挪到你的屏幕上，你自己操作">✋ <span>我来操作</span></button>
     <button class="go-live" type="button" data-command="stream.start" data-go hidden><i class="go-dot"></i><span>开播</span></button>
-    <span class="live-seg" role="group" aria-label="直播窗大小"><button type="button" data-size="side" data-command="live.view" data-args='{"size":"side"}' title="并排" aria-label="并排小窗">${icon("side")}</button><button type="button" data-size="center" data-command="live.view" data-args='{"size":"center"}' class="on" title="居中" aria-label="居中中窗">${icon("center")}</button><button type="button" data-full data-command="live.view" data-args='{"size":"full"}' title="全屏" aria-label="全屏看直播">${icon("fullscreen")}</button></span><span class="live-sep"></span>
+    <span class="live-seg" role="group" aria-label="直播窗大小"><button type="button" data-size="side" data-command="live.view" data-args='{"size":"side"}' class="on" title="并排" aria-label="并排小窗">${icon("side")}</button><button type="button" data-size="center" data-command="live.view" data-args='{"size":"center"}' title="居中" aria-label="居中中窗">${icon("center")}</button><button type="button" data-full data-command="live.view" data-args='{"size":"full"}' title="全屏" aria-label="全屏看直播">${icon("fullscreen")}</button></span><span class="live-sep"></span>
     <button class="icon-btn" type="button" data-min data-command="live.view" data-args='{"size":"hide"}' title="收起" aria-label="收起直播">${icon("minus")}</button></span></header>
   <canvas class="live-screen"></canvas>
   <div class="lv-none" hidden><div>${icon("screen")}<b>现在没在操作电脑</b>开始干活时画面会出现在这里<small>也可以把程序图标拖进来打开</small></div></div>

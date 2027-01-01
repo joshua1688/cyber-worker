@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from cyber_worker.automation.io.hotkeys import LABELS
 from cyber_worker.infra.speech.voice_service import supported
-from cyber_worker.studio.commands import Done, command, route, state
+from cyber_worker.studio.commands import Done, command, page_command, route, state
 
 # 设置里能改的 → 名字、怎么显示
 SETTINGS = {
     "theme": ("主题", {"dark": "深色", "light": "浅色", "system": "跟随系统"}),
     "play_sounds": ("操作音效", None), "assistant_sounds": ("助手音效", None), "show_effects": ("显示操作效果", None),
-    "voice_broadcast": ("语音播报", None), "voice_name": ("语音播报用哪个声音", None),
+    "voice_broadcast": ("语音播报", None),
+    "voice_device": ("播报设备", {"computer": "电脑", "phone": "手机", "all": "电脑和手机"}),
+    "voice_name": ("语音播报用哪个声音", None),
     "voice_speed": ("语音播报的语速", {"slow": "慢", "normal": "正常", "fast": "快"}),
     "record_chime": ("录制提示音", None), "run_chime": ("执行提示音", None),
     "quiet_hours": ("夜间免打扰", None), "quiet_from": ("夜间免打扰从几点开始", None), "quiet_to": ("夜间免打扰到几点结束", None),
@@ -22,7 +24,7 @@ SETTINGS = {
     "record_delays": ("录制延迟", None), "pack_screenshots": ("导出应用包带上截图", None),
     "run_idle_sec": ("开始执行前等你停手几秒", None), "resume_after_idle_sec": ("你停手几秒后接着做", None),
     "desktop_login": ("开机自动启动", None), "desktop_notify": ("做完、要你拿主意时弹系统通知", None),
-    "desktop_menubar": ("在菜单栏显示图标", None),
+    "desktop_menubar": ("显示常驻图标", None),
     "login_lan_https": ("手机上输密码用加密连接", None), "login_secrets_in_chat": ("出门时可以在聊天里回密码", None),
 }
 
@@ -31,6 +33,14 @@ def shown(value) -> str:
     if isinstance(value, bool):
         return "开" if value else "关"
     return str(value)
+
+
+def need_voice(st) -> None:
+    """语音播报的组件在不在：不在就说怎么办。"""
+    voice = getattr(st, "voice", None)
+    if voice is None or not voice.available():
+        raise ValueError("语音播报这个组件还没下载：先用 model.download 下载「语音播报」，下好再打开"
+                         if supported() else "这台电脑暂时用不了语音播报（要 Apple 芯片、macOS 15 以上）")
 
 
 @state("settings", "设置")
@@ -67,10 +77,7 @@ def set_value(ctx, a: dict) -> Done:
     if key not in checked:
         raise ValueError(f"{name}要写一个值")
     if key == "voice_broadcast" and checked[key]:
-        voice = getattr(ctx.st, "voice", None)
-        if voice is None or not voice.available():
-            raise ValueError("语音播报这个组件还没下载：先用 model.download 下载「语音播报」，下好再打开"
-                             if supported() else "这台电脑暂时用不了语音播报（要 Apple 芯片、macOS 15 以上）")
+        need_voice(ctx.st)
     sec, attr = FIELDS[key]
     old = getattr(getattr(ctx.st.app.config, sec), attr)
     new = checked[key]
@@ -93,3 +100,13 @@ def set_hotkey(ctx, a: dict) -> Done:
     new = hotkeys.configured(ctx.st.app.config)[name]
     return Done([{"label": f"快捷键 · {LABELS[name]}", "before": old, "after": new}], f"{LABELS[name]}的快捷键改成 {new} 了",
                 lambda: route(hotkeys.save, {name: old}, ctx.request))
+
+
+page_command("app.reset_ask", "打开「恢复出厂设置」的确认窗口（清空所有数据，从头开始）；窗口里的最后一下只能由用户自己点",
+             instant=True, done="确认窗口打开了：看清楚会清空什么，要重置就点「清空并重置」")
+
+
+@command("app.reset", "恢复出厂设置：清空所有数据", agent=False, risk="delete")
+def reset(ctx, a: dict) -> Done:
+    ctx.st.factory_reset.ask()
+    return Done([], "正在重置")

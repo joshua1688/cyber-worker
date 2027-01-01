@@ -1,5 +1,6 @@
 // 一件事的状态：后台的新状态来了，更新卡片、问题、回答、各种卡片，做完了收尾
 import { readAloud } from "./broadcast.js";
+import { formBlock } from "./form.js";
 import { aimAt } from "./touch-points.js";
 import { citeFold, note } from "./bubbles.js";
 import { CAP_CPS, renderCap } from "./caption.js";
@@ -97,11 +98,13 @@ export function onState(d) {
   if (keep) body.scrollTop = body.scrollHeight;
   placeAgents(run, d);
   placePosts(run, d);  // 写好的评论 / 帖子：先摆出来，下面再问发不发
+  if (d.status === "waiting") placeShows(run, d);  // 问你之前给你看的：也先摆出来，不能没看到内容就让你点
   if (d.status === "waiting" && run.asked !== d.note) {
     run.asked = d.note;
     const was = S.restoring;
     S.restoring ||= !!run.resumed;  // 换页回来：问过的那句早就打出来过了，直接摆上
     if (d.questions?.length) { run.askBlock = questionsBlock(d.note, d.questions); place(run.askBlock, run); body.scrollTop = body.scrollHeight; }
+    else if (d.fields?.length) { run.askBlock = formBlock(d.note, d.options, d.fields); place(run.askBlock, run); body.scrollTop = body.scrollHeight; }
     else if (d.options?.length || d.qr) { run.askBlock = choiceBlock(d.note, d.options || [], d.qr); place(run.askBlock, run); body.scrollTop = body.scrollHeight; }
     else note(d.note, "", run);
     S.restoring = was;
@@ -169,6 +172,15 @@ function setRest(d) {
   const goal = d.objective || "", word = REST_WORD[d.status] || "已完成";
   live.querySelector(".lr-s").innerHTML = goal ? `上一个：${esc(goal)} · <b class="${d.status === "done" ? "ok" : ""}">${word}</b>` : "";
 }
+// 给你看的卡片没有编号，只会往后加：记摆到第几张
+// before：只摆第几次回答之前就摆出来过的（回看时照原来的先后）
+export function placeShows(run, d, before = Infinity) {
+  (d.cards || []).forEach((c, i) => {
+    if (c.kind !== "show" || (before < Infinity && !(c.asked <= before)) || (run.showShown ||= new Set()).has(i)) return;
+    run.showShown.add(i);
+    place(showCard(c), run);
+  });
+}
 function placePosts(run, d) {
   for (const c of d.cards || []) {
     if (c.kind !== "post" || (run.postShown ||= new Set()).has(c.id)) continue;
@@ -197,10 +209,10 @@ export function tell(run, d) {
       const last = run.tail;  // 回答的最后一条气泡：「N 个来源」收在它里面
       if (d.cites?.length) Promise.resolve(typed).then(() => citeFold(d.cites, run, last));
     } else stickerAfter(d.sticker, run, null, true);
+    placeShows(run, d);
     (d.cards || []).forEach((c) => {
       if (c.kind === "pick" && !(run.pickShown ||= new Set()).has(c.id)) place(pickCard(c, true), run);  // 回看旧任务：只看
       if (c.kind === "moments" && c.hits?.length) place(momentsCard(c), run);
-      if (c.kind === "show") place(showCard(c), run);
       if (c.kind === "chat_shot") place(shotCard(c), run);
       if (c.kind === "files" && !run.filesCard && fileRows(c).length) place(run.filesCard = filesCard(c), run);  // 回看旧任务
       if (c.kind === "files") S.phoneVideos?.(c, run);  // 手机：下好的视频各一张卡片

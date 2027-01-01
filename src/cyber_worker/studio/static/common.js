@@ -7,13 +7,13 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 // ---------------- 滚动条：滚动时出现，停下一会儿淡出 ----------------
 
 const SCROLLBAR_STAY_MS = 1000;  // 停下以后再留多久
-const scrollTimers = new WeakMap();
+const scrollbarOff = new WeakMap();  // 滚动框 → 停下后淡出
 document.addEventListener("scroll", (e) => {
   const box = e.target === document ? document.documentElement : e.target;
   if (!(box instanceof Element)) return;
   box.classList.add("is-scrolling");
-  clearTimeout(scrollTimers.get(box));
-  scrollTimers.set(box, setTimeout(() => box.classList.remove("is-scrolling"), SCROLLBAR_STAY_MS));
+  if (!scrollbarOff.has(box)) scrollbarOff.set(box, debounce(() => box.classList.remove("is-scrolling"), SCROLLBAR_STAY_MS));
+  scrollbarOff.get(box)();
 }, { capture: true, passive: true });
 
 // ---------------- 图标（24×24 线性图标，stroke 由 CSS 控制） ----------------
@@ -33,6 +33,8 @@ const ICON_PATHS = {
   swap: '<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 12 4 4-4 4"/><path d="M21 16H7"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
+  computer: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M12 16.5V20M8.5 20h7"/>',
+  devices: '<path d="M21 7.5V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v8.500a2 2 0 0 0 2 2h7.500M7 20h4.500"/><rect x="15" y="10.500" width="7" height="10.500" rx="1.800"/>',
   phone: '<rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M11 17.5h2"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   cut: '<circle cx="6.5" cy="6.5" r="2.5"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.6 8L20 17M8.6 16L20 7"/>',
@@ -215,7 +217,7 @@ function toastBox() {
 
 // kind：true / "error" = 出错了（红色 ⚠）；"info" = 告诉你接下来怎么做（ⓘ）；其他 = 做完了（✓）。
 // 停留时间按字数算，长的也读得完（中文大约每秒 6 个字）；鼠标放上去不消失
-// action：{label, command, args}，提示后面带一个按钮（比如「撤销」），点了跑那条命令、提示收起；只在这个页面里做的事给 run 函数
+// action：{label, command, args}，提示后面带一个按钮（比如「撤销」），点了跑那条命令、提示收起；只在这个页面里做的事给 run 函数；ms = 停多久
 function toast(msg, kind = false, action = null) {
   const error = kind === true || kind === "error";
   const box = toastBox();
@@ -226,7 +228,7 @@ function toast(msg, kind = false, action = null) {
   el.querySelector(".toast-act")?.addEventListener("click", () => { action.run?.(); setTimeout(() => el.remove(), 0); });
   box.append(el);
   while (box.children.length > 4) box.firstChild.remove();
-  const ms = Math.min(15000, Math.max(error || action ? 6000 : 2600, String(msg).length * 170));
+  const ms = action?.ms || Math.min(15000, Math.max(error || action ? 6000 : 2600, String(msg).length * 170));
   let timer = setTimeout(() => el.remove(), ms);
   el.addEventListener("mouseenter", () => clearTimeout(timer));
   el.addEventListener("mouseleave", () => { timer = setTimeout(() => el.remove(), 2000); });
@@ -478,16 +480,20 @@ function commandArgs(el) {
   return args;
 }
 // 做完在按钮上发 cw:command（{id, say, data}，冒泡）：聊天卡片这类自己管小状态的跟着改（撤销过、重下的那一行）
+// 连点：同一个命令、同样的参数还没做完，再点不重复做（所有按钮都从这里走，不用各自防）
 function runFrom(el) {
   const id = el.dataset.command, args = commandArgs(el);
-  const go = () => Promise.resolve(Commands.handlers[id] ? Commands.run(id, args, el).then((say) => ({ say })) : Commands.call(id, args))
+  const go = () => singleFlight(`${id} ${JSON.stringify(args)}`, () => act(id, args, el));
+  if (el.dataset.confirm) confirmClick(el, el.dataset.confirm, go);
+  else go();
+}
+function act(id, args, el) {
+  return Promise.resolve(Commands.handlers[id] ? Commands.run(id, args, el).then((say) => ({ say })) : Commands.call(id, args))
     .then((got) => {
       if (got?.say && el.dataset.toast !== undefined) toast(got.say);
       el.dispatchEvent(new CustomEvent("cw:command", { bubbles: true, detail: { id, ...got } }));
     })
     .catch((err) => toast(err.message || String(err), true));
-  if (el.dataset.confirm) confirmClick(el, el.dataset.confirm, go);
-  else go();
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-command]");
@@ -760,7 +766,7 @@ function advise(e) {
     return { edit: false, text: "窗口大小和录制时不一样，又没能自动调整。把窗口从全屏 / 最大化还原成普通窗口再执行。" };
   }
   if (/没有控制窗口的权限/.test(t)) {
-    return { edit: false, text: "程序没有控制窗口的权限：到 系统设置 › 隐私与安全性 › 辅助功能 里，打开你启动本程序用的终端，再执行。" };
+    return { edit: false, text: "程序没有控制窗口的权限：到赛博打工人窗口的「权限」里打开「键鼠控制」，再执行。" };
   }
   if (/找不到 .*窗口|窗口已经关了或最小化了|窗口校准失败|切到最前面/.test(t)) {
     return { edit: false, text: "要操作的窗口没找到，或者没能切到最前面：先把这个程序打开，窗口别最小化，再执行。" };
@@ -898,6 +904,8 @@ const PickList = {
 };
 
 // 一段时间照实写：「N 小时 N 分 N 秒」，是 0 的那一截不写；没有秒时分写成「分钟」（6 分钟、1 小时 2 分钟、6 分 25 秒）
+// 接模型连上了那一行：引导和设置写得一样
+function linkedText(ms) { return `已连上 · 用时${ms < 100 ? "不到 0.1" : ` ${(ms / 1000).toFixed(1)}`} 秒`; }
 function spanText(sec) {
   sec = Math.max(0, Math.round(sec || 0));
   const parts = [[Math.floor(sec / 3600), "小时"], [Math.floor(sec / 60) % 60, "分"], [sec % 60, "秒"]].filter(([n]) => n);

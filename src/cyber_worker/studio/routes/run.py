@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from cyber_worker.automation.agent.base import LiveError
 from cyber_worker.automation.audit.logger import AuditEntry
 from cyber_worker.automation.runner import Cancelled
 from cyber_worker.automation.vision.fingerprint import PageBook
@@ -36,8 +37,28 @@ def run(workflow_id: str, body: RunRequest, request: Request):
     st = studio(request)
     if st.recording:
         raise HTTPException(409, "正在录制，先停止录制")
+    if name := assistant_run(st, workflow_id, dry_run=body.dry_run, variables=body.variables):
+        return {"queued": True, "assistant": name}
     start_run(st, workflow_id, dry_run=body.dry_run, variables=body.variables)
     return {"queued": True}
+
+
+def assistant_run(st, workflow_id: str, *, dry_run: bool, variables: dict[str, str] | None = None) -> str:
+    """从网址开始的工作流在助手的浏览器里做：交给助手跑（它会先打开那个网址），返回工作流名；别的工作流返回空。"""
+    workflow = st.load(workflow_id)
+    if not (workflow.start_url and workflow.backstage):
+        return ""
+    if dry_run:
+        raise HTTPException(409, "这个工作流在助手的浏览器里做，不用空跑：直接点「执行」，不占你的鼠标键盘")
+    values = {k: v for k, v in (variables or {}).items() if k in workflow.variables}
+    if missing := workflow.missing_variables(values):
+        raise HTTPException(409, f"先在右边「运行」里填变量：{'、'.join(missing)}")
+    filled = f"（{'，'.join(f'{k}：{v}' for k, v in values.items())}）" if values else ""
+    try:
+        st.live.dispatch(f"用工作流「{workflow.name}」做一遍{filled}", workflow.name, values)
+    except LiveError as e:
+        raise HTTPException(409, f"{e}。{e.hint}" if e.hint else str(e)) from e
+    return workflow.name
 
 
 def hotkey_dry_run(st) -> None:
@@ -56,6 +77,7 @@ def hotkey_dry_run(st) -> None:
             # 页面上有没保存的修改：让那个页面自己跑，它会先写回、检查变量，和点「空跑」按钮一样（响铃在它开跑时）
             return st.hub.publish({"type": "dry_run_request", "workflow_id": st.current_id,
                                    "page": st.current_page})
+        assistant_run(st, st.current_id, dry_run=True)
         workflow = st.load(st.current_id)
         missing = workflow.missing_variables(st.current_vars)
         if missing:

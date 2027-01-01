@@ -45,7 +45,8 @@ function fillAdvanced(w) {
   $("#nf-height").value = w.height;
 }
 
-async function createFromWindow(w, { record = false } = {}) {
+const createFromWindow = (w, opts) => singleFlight("editor.create", () => createNow(w, opts));
+async function createNow(w, { record = false } = {}) {
   const custom = $("#new-dialog").open && $("#nf-advanced").open;
   const body = {
     name: (custom && $("#nf-name").value.trim()) || w.suggested_name,

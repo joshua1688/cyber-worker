@@ -143,7 +143,8 @@ document.addEventListener("click", (e) => {
 });
 
 // 截一张窗口现在的样子。replace：用它换掉画布上那张录制画面（录错了的时候），否则只更新「当前画面」并切过去
-async function capture(replace) {
+const capture = (replace) => singleFlight(`editor.capture ${!!replace}`, () => captureNow(replace));
+async function captureNow(replace) {
   if (!(await ensureSaved())) return;
   const params = new URLSearchParams();
   if (S.win) params.set("win", S.win);

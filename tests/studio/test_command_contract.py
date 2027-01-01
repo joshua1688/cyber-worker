@@ -96,3 +96,26 @@ def test_every_command_says_what_it_does_and_how_to_call_it():
         for name, p in (spec.params.get("properties") or {}).items():
             assert p.get("description") or p.get("enum"), f"{cid} 的参数 {name} 没写说明"
         assert set(spec.params.get("required") or []) <= set(spec.params.get("properties") or {}), cid
+
+
+def test_every_page_loads_the_shared_rate_limits_and_buttons_ignore_repeat_clicks():
+    """防抖、节流、连点只有 rate-limit.js 一份：用到 common.js 的页面都先加载它；按钮的总入口用它挡连点。"""
+    pages = [p for p in STATIC.rglob("*.html") if "/static/common.js" in p.read_text(encoding="utf-8")]
+    assert pages
+    for p in pages:
+        html = p.read_text(encoding="utf-8")
+        assert 0 < html.find("/static/rate-limit.js") < html.find("/static/common.js"), p.name
+    common = (STATIC / "common.js").read_text(encoding="utf-8")
+    assert "singleFlight(" in common[common.index("function runFrom("):common.index("function act(")]
+    again = [p.name for p in _sources() if p.name != "rate-limit.js"
+             and re.search(r"function (debounce|throttle|singleFlight)\b|const (debounce|throttle) =", _code(p))]
+    assert not again, f"这些文件自己又写了一份：{again}"
+
+
+def test_undo_is_a_button_in_the_shared_toast():
+    """能撤销的提示都带「撤销」按钮（common.js 的 toast / undoToast），不只写一句「可以撤销」，也不另外拼一个提示。"""
+    for p in sorted(STATIC.rglob("*.js")):
+        code = _code(p)
+        assert "可以撤销`" not in code and '可以撤销"' not in code, f"{p.name}：提示里给「撤销」按钮，不要只写字"
+        if p.name != "common.js":
+            assert not re.search(r'className = "toast["\s]', code), f"{p.name}：用 toast()，不要自己拼提示"

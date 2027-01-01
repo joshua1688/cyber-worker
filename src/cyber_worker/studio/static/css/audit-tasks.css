@@ -3,6 +3,15 @@
 .audit-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .audit-search .icon { width: 14px; height: 14px; flex: none; }
 .audit-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; box-shadow: none; outline: 0; color: var(--text); font: inherit; font-size: 13px; }
+/* 当天的统计卡片：只看不点，筛选在下面的标签上 */
+.stats { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+.stat { min-width: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); }
+.stat .v { font-size: 22px; font-weight: 650; line-height: 1.25; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.stat .k { margin-top: 2px; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.stat.ok .v { color: var(--accent); }
+.stat.bad .v { color: var(--danger); }
+.stat.warn .v { color: var(--warn); }
+
 .run-line .task-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-line .times, .run-line .time { flex: none; }
 
@@ -45,6 +54,8 @@
 .task-steps li { position: relative; }
 .task-steps li:not(:last-child)::before { content: ""; position: absolute; left: 11.5px; top: 20px; bottom: -10px; width: 1px; background: var(--border-strong); }
 .task-steps button { position: relative; display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
+.task-steps li.sub { padding-left: 22px; }
+.task-steps li.sub:not(:last-child)::before { left: 33.5px; }
 .task-steps button:hover { background: var(--hover); }
 .task-steps button.on { color: var(--text); font-weight: 600; background: var(--surface-2); }
 .task-steps .dot { margin-top: 6px; }

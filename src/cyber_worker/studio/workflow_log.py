@@ -30,6 +30,11 @@ def is_workflow(tid: str) -> bool:
     return _ID.fullmatch(tid) is not None
 
 
+def workflow_run_id(tid: str) -> str:
+    m = _ID.fullmatch(tid)
+    return m[2] if m else ""
+
+
 def _did(e: dict) -> str:
     """以前的记录没记这一步做什么：按动作说个大概，按文字找的带上那段字。"""
     if e.get("label"):
@@ -60,6 +65,9 @@ class WorkflowLog:
         rows = sorted((r for r in rows if r["at"][:10] == day), key=lambda r: r["at"], reverse=True)
         same = Counter(r["cause"] for r in rows if r["cause"])
         return [{**r, "times": same.get(r["cause"], 1)} for r in rows]
+
+    def task_id(self, run_id: str) -> str:
+        return workflow_task_id(self._entries(run_id)[0]["at"], run_id)
 
     def _entries(self, run_id: str) -> list[dict]:
         return [dict(e) for e in self.st.app.audit.run(run_id)]

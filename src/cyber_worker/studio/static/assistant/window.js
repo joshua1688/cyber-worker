@@ -76,6 +76,11 @@ const OPEN_KEY = "cw.assist.open", VIEW_KEY = "cw.live.view";
 export function saveView() {
   try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ small: !!S.small, closed: !!S.liveClosedByUser })); } catch { /* 隐私模式：换页回到默认 */ }
 }
+// 亮哪一格；引导里这两种大小由样式定（css/onboard.css .ob-live）
+export function markSize() {
+  live.classList.toggle("mid", !S.small);
+  live.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x.dataset.size === (S.small ? "side" : "center")));
+}
 export const keepOpen = (on) => { try { sessionStorage.setItem(OPEN_KEY, on ? "1" : ""); } catch { /* 隐私模式：换页就收起 */ } };
 
 // 页面上的按钮叫助手（Assistant.open("提示语")），或者链接带 ?assistant=提示语：打开助手，提示语放进输入框
@@ -195,7 +200,7 @@ export function restoreWindow() {
     if (v) {
       S.small = !!v.small;
       S.liveClosedByUser = !!v.closed;
-      live.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x.dataset.size === (S.small ? "side" : "center")));
+      markSize();
     }
   } catch { /* 读不到就用默认 */ }
   try { if (sessionStorage.getItem(OPEN_KEY)) { S.open = true; S.openedAt = Date.now(); if (!PHONE && !SCENE) assist.classList.add("still"); } } catch { /* 同上 */ }

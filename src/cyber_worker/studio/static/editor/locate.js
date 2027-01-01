@@ -26,7 +26,8 @@ function locateMode(s) {
 }
 
 // 「重新框选目标」框好了：直接存成这一步的目标图
-async function saveTarget(r) {
+const saveTarget = (r) => singleFlight("editor.target", () => saveTargetNow(r));
+async function saveTargetNow(r) {
   const step = S.workflow.steps[S.selected];
   if (!step || (step.action !== "click" && step.action !== "hover")) return setAnchorMode(false);
   if (!(await ensureSaved())) return;

@@ -1,12 +1,16 @@
 """工作流跑一次就是一件任务：成没成、停在哪一步、同样的错几次、拿不准的步骤、画面、反馈。"""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 from studio_fakes import client, new_workflow  # noqa: F401
 
 from cyber_worker.automation.audit.logger import AuditEntry, StepStatus
+from cyber_worker.engine.ports.transcript import Entry
+from cyber_worker.infra.sqlite.transcript_store import SqliteTranscriptStore
 from cyber_worker.studio import feedback
+from cyber_worker.studio.activity import Activity
 
 START = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)
 DAY = START.date().isoformat()
@@ -62,3 +66,47 @@ def test_a_failed_run_can_be_reported(client):  # noqa: F811
     write(client, "bad", ("s01", "click", "ok", ""), ("s02", "click", "aborted", MISSED.format(5, 3)))
     f = feedback.failure_of(client.app.state.studio, day(client)[0]["id"], "1.0")
     assert "签到" in f.text and [ok for _, ok in f.steps] == [True, False]
+
+
+def task(tmp_path, *rows):
+    (tmp_path / "user_data" / "runs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "user_data" / "runs" / f"{DAY}.jsonl").write_text(
+        "\n".join(json.dumps({"text": "做事", "status": "done", "answer": "好了", "sec": 60, "asks": [], **r}, ensure_ascii=False)
+                  for r in rows), encoding="utf-8")
+
+
+def days(client):  # noqa: F811
+    return client.get("/api/tasks/days").json()
+
+
+def test_a_workflow_run_inside_a_task_is_a_step_of_it(client, tmp_path):  # noqa: F811
+    end = (START + timedelta(seconds=50)).isoformat(timespec="seconds")
+    task(tmp_path, {"id": "t1", "at": end, "asks": [{"steps": ["看验证码"], "at": 20.0}, {"steps": ["读结果"], "at": 40.0}]})
+    write(client, "in", ("s01", "click", "aborted", MISSED.format(1, 1), {"label": "点「签到」", "task": "t1"}))
+    write(client, "mine", ("s01", "click", "ok", ""), minutes=3)
+    write(client, "lost", ("s01", "click", "ok", "", {"task": "没留下记录的事"}), minutes=5)
+    rows = day(client)
+    assert [r["id"][-4:] for r in rows] == ["lost", "mine", rows[2]["id"][-4:]] and len(rows) == 3
+    assert days(client) == [{"day": DAY, "runs": 3, "bad": 0}]  # 里面的工作流没成，这件事办成了：不算失败
+    d = client.get(f"/api/tasks/{rows[2]['id']}").json()
+    [inner] = d["inner"]
+    assert inner["after"] == -1 and not inner["listed"] and [s["did"] for s in inner["steps"]] == ["点「签到」"]
+    task(tmp_path, {"id": "t1", "at": end, "asks": [{"steps": ["打开网页"], "at": 0.0},
+                                                      {"steps": ["用现有工作流「签到」"], "at": 30.0}]})
+    [inner] = client.get(f"/api/tasks/{DAY}-0").json()["inner"]
+    assert inner["after"] == 1 and inner["listed"]  # 模型挑的：排在写着它名字的那一步下面
+
+
+def test_older_runs_are_linked_only_when_time_and_chat_agree(client, tmp_path):  # noqa: F811
+    end = (START + timedelta(seconds=50)).isoformat(timespec="seconds")
+    task(tmp_path, {"id": "t1", "at": end})
+    write(client, "in", ("s01", "click", "ok", ""))
+    write(client, "later", ("s01", "click", "ok", ""), minutes=30)
+    st = client.app.state.studio
+    with client.audit._conn as conn:
+        conn.execute("UPDATE audit_log SET task = NULL")
+    st.app.transcript = SqliteTranscriptStore(client.audit._conn)
+    st.app.transcript.put([Entry("e1", 1.0, json.dumps({"kind": "run", "run": {
+        "id": "t1", "steps": [{"name": "用现有工作流「签到」"}]}}, ensure_ascii=False))])
+    assert Activity(st).link_old_runs() == 1 and Activity(st).link_old_runs() == 0
+    assert [r["run_id"] for r in client.audit.task_runs()] == ["in"] and len(day(client)) == 2

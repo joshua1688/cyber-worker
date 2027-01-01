@@ -69,7 +69,7 @@ function syncJump() {
   jump.classList.toggle("news", unread > 0);
   jump.querySelector("span").textContent = unread ? `${unread} 条新消息` : "";
 }
-body.addEventListener("scroll", syncJump, { passive: true });
+body.addEventListener("scroll", throttle(syncJump), { passive: true });
 new MutationObserver((list) => {
   if (fromBottom() >= 40) {  // 你在看上面：新来的（不算你自己说的）记一笔
     for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.isOlder && !n.matches(".assist-you, .assist-older, .assist-time")) unread++;

@@ -1,4 +1,5 @@
 /* 直播画面上的目标卡片、进度、清单、标注和游戏高光 */
+.ga, .hp, .hb, .hp-line, .hp-note, .mo-ring, .mo-say { --accent: var(--accent-lit); }
 
 .ga { position: absolute; width: 340px; box-sizing: border-box; padding: 12px 16px 14px; border-radius: 16px; color: #fff; border: 1px solid rgba(255, 255, 255, .1);
   background: rgba(22, 23, 28, .52); backdrop-filter: blur(20px) saturate(1.2); -webkit-backdrop-filter: blur(20px) saturate(1.2); box-shadow: 0 8px 30px rgba(0, 0, 0, .25);

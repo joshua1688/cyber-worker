@@ -46,7 +46,7 @@ const Tour = {
       e.preventDefault();
       e.stopPropagation();
     };
-    this._place = () => this.place();
+    this._place = throttle(() => this.place());
     document.addEventListener("keydown", this._key, true);
     window.addEventListener("resize", this._place);
     this.go(0);
@@ -132,6 +132,7 @@ const Tour = {
     this.els = null;
     document.removeEventListener("keydown", this._key, true);
     window.removeEventListener("resize", this._place);
+    this._place.cancel();
     if (done && this.key) {
       try { localStorage.setItem(this.key, "1"); } catch {}
     }

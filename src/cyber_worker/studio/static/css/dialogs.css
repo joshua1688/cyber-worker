@@ -54,3 +54,16 @@ dialog::backdrop { background: var(--mask); }
 .toast-act:hover { text-decoration: underline; }
 .toast.error .icon { color: var(--danger); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
+
+/* 恢复出厂设置：确认窗，和点了以后停着的那一页（reset.html） */
+.reset-dialog { width: min(440px, calc(100vw - 32px)); }
+.reset-dialog .dialog-body { font-size: 14px; line-height: 1.7; }
+.reset-dialog .dialog-body p { margin: 2px 0 14px; color: var(--text-2); }
+.reset-note { padding: 10px 13px; border-radius: 10px; background: var(--gold-soft); color: var(--text-2); font-size: 13px; }
+.reset-page { display: grid; place-items: center; min-height: 100vh; margin: 0; text-align: center; }
+.reset-page main { padding: 24px; }
+.reset-page img { width: 88px; }
+.reset-page h1 { margin: 16px 0 8px; font-size: 24px; }
+.reset-bar { width: 240px; height: 6px; margin: 20px auto 14px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.reset-bar i { display: block; width: 0; height: 100%; border-radius: 99px; background: var(--accent); transition: width 1s ease-out; }
+.reset-page p { margin: 0; color: var(--text-2); font-size: 14.5px; }

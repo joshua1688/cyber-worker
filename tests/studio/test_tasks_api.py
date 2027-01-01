@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
 import yaml
 from studio_fakes import client  # noqa: F401
 
-from cyber_worker.engine.issue_report import FIELDS, heading
+from cyber_worker.engine.issue_report import FIELDS, PICTURE, heading
 from cyber_worker.studio import feedback, updates
 from cyber_worker.studio.commands.task import recent
 from cyber_worker.studio.task_log import TaskLog
@@ -111,19 +114,18 @@ def test_api_report_and_clear(client, tmp_path, monkeypatch):  # noqa: F811
     assert client.get(f"/api/tasks/{DAY}-0/shot", params={"step": 0}).status_code == 404
     opened = []
     monkeypatch.setattr(updates, "open_page", opened.append)
-    monkeypatch.setattr(feedback, "template", lambda: "")
     r = client.post("/api/commands/run", json={"id": "task.report_send", "args": {"title": "t", "fields": {"goal": "g"}}})
-    assert r.status_code == 200 and opened[0].startswith(f"https://github.com/{updates.REPO}/issues/new?title=t&body=")
+    assert r.status_code == 200 and opened[0].startswith(f"https://github.com/{updates.REPO}/issues/new?template=problem.md&title=t&body=")
     r = client.post("/api/commands/run", json={"id": "task.report_send",
                                                "args": {"title": "t", "fields": {"goal": "g"}, "picture": True}})
     assert "自己粘贴" in r.json()["say"] and not r.json().get("data")  # 这个平台贴不了：请用户自己贴
-    assert opened[1].endswith("%E6%88%AA%E5%9B%BE%0A")  # 正文最后留出「截图」
+    assert opened[1].endswith("%E6%88%AA%E5%9B%BE%0A")  # 正文最后留出「截图」，没有占位的那一行
     client.post("/api/commands/run", json={"id": "audit.clear", "args": {"day": DAY}})
     assert client.get("/api/tasks", params={"day": DAY}).json()["tasks"] == []
 
 
 def test_failed_tasks_for_the_assistant_are_only_the_ones_that_did_not_work(log, tmp_path):
-    audit = SimpleNamespace(day_summary=lambda limit: [], entries=lambda **k: [])
+    audit = SimpleNamespace(day_summary=lambda limit: [], entries=lambda **k: [], task_runs=list)
     app = SimpleNamespace(audit=audit, config=SimpleNamespace(audit=SimpleNamespace(keep_days=30)))
     ctx = SimpleNamespace(st=SimpleNamespace(user_data=tmp_path, app=app))
     assert [r["status"] for r in recent(ctx)] == ["failed", "unmet", "failed"]
@@ -136,11 +138,11 @@ def test_unmasked_words_only_go_to_a_model_on_this_network(url, ok):
     assert feedback.on_this_network(url) is ok
 
 
-def test_github_form_has_the_same_fields_as_the_report():
-    from pathlib import Path
+def test_the_repo_template_has_the_same_headings_and_adds_the_label():
     folder = Path(__file__).resolve().parents[2] / ".github" / "ISSUE_TEMPLATE"
-    form = yaml.safe_load((folder / feedback.TEMPLATE).read_text(encoding="utf-8"))
-    assert [(x["id"], x["attributes"]["label"]) for x in form["body"] if "id" in x] == list(FIELDS)
+    _, head, body = (folder / feedback.TEMPLATE).read_text(encoding="utf-8").split("---\n", 2)
+    assert yaml.safe_load(head)["labels"] == "反馈"
+    assert re.findall(r"(?m)^### (.+)$", body) == [name for _, name in FIELDS] + [PICTURE.removeprefix("### ")]
 
 
 def _serve(text, status=200):
@@ -161,7 +163,6 @@ def test_group_comes_from_the_repo_or_the_built_in_one():
         raise OSError
     for missing in (down, _serve("")):
         assert feedback.group(missing)["number"] == feedback.GROUP_DEFAULT["number"]
-    assert feedback.template(down) == ""
 
 
 def test_different_crashes_are_not_counted_as_one(tmp_path):
@@ -179,7 +180,32 @@ def test_the_report_says_where_it_broke_and_on_what(tmp_path, monkeypatch):
     write(tmp_path, run("15:10", "在手机上打开铁路 12306，查车票", "failed", "程序出了点意外", asks=asks, title="查最快三趟",
                         crash="AttributeError: x\nautomation/agent/whole_list.py:26 read_instead",
                         device="手机（Pixel 6） 安卓 17", model="qwen"))
-    f = feedback.failure_of(SimpleNamespace(user_data=tmp_path, app=None), f"{DAY}-0", "1.0.0")
+    app = SimpleNamespace(audit=SimpleNamespace(task_runs=list))
+    f = feedback.failure_of(SimpleNamespace(user_data=tmp_path, app=app), f"{DAY}-0", "1.0.0")
     assert [s[0] for s in f.steps] == ["打开「铁路12306」", "正要滚动画面"]  # 「想了一下」不写
     assert "（abc123）" in f.version and "手机（Pixel 6） 安卓 17" in f.version and "模型 qwen" in f.version
     assert f.expected == "查最快三趟" and f.at == f"{DAY} 15:10"
+
+
+def test_the_report_for_the_chat_is_blocks_to_read_plus_fields_to_fill(client, tmp_path):  # noqa: F811
+    from cyber_worker.studio import issue_offer
+    write(tmp_path / "user_data", run("08:00", "给老王说我不回家", "failed", "没找到输入框", asks=ASKS))
+    st = client.app.state.studio
+    got = issue_offer.prepare(st, f"{DAY}-0", "网页版才这样")
+    assert "回家" not in str(got.card) and got.card["view"] == "blocks"  # 没有本机模型细查：原话整段抹掉
+    assert [(f["type"], f["label"], f["value"]) for f in got.fields] == [("text", "补充", "网页版才这样")]  # 没有画面就不问带不带
+    web = got.form({"补充": "只有网页版"})
+    assert web.url.startswith(f"https://github.com/{updates.REPO}/issues/new?") and not web.file
+    assert "回家" not in unquote(web.url) and "只有网页版" in unquote(web.url)
+    reg = st.actions
+    done = reg.run("task.report", {"note": "x"})
+    assert done["offer"].key == f"issue:{DAY}-0" and done["card"]["heading"] == "反馈预览"
+    steps = reg.query("failed_steps")
+    assert "没找到输入框" in steps and "停在这里" in steps
+
+
+def test_which_task_to_report_is_never_guessed(client, tmp_path):  # noqa: F811
+    write(tmp_path / "user_data", run("08:00", "查天气", "failed", "网址打不开"), run("09:00", "订票", "failed", "没有票"))
+    with pytest.raises(ValueError, match="查天气") as e:  # 退回时带上清单：不用再查一次
+        client.app.state.studio.actions.run("task.report", {"note": "x"})
+    assert "订票" in str(e.value)

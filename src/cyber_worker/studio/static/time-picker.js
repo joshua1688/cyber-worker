@@ -18,17 +18,13 @@ const TimePicker = {
       const centre = (b, smooth) => col.scrollTo({ top: b.offsetTop - (col.clientHeight - b.offsetHeight) / 2, behavior: smooth ? "smooth" : "instant" });
       const on = col.querySelector(".on");
       if (on) centre(on, false);
-      let timer = 0;
-      col.addEventListener("scroll", () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          const mid = col.scrollTop + col.clientHeight / 2;
-          const near = rows.reduce((a, b) => (Math.abs(b.offsetTop + b.offsetHeight / 2 - mid) < Math.abs(a.offsetTop + a.offsetHeight / 2 - mid) ? b : a));
-          if (near.classList.contains("on")) return;
-          rows.forEach((r) => r.classList.toggle("on", r === near));
-          onPick(col.dataset.part, near.dataset.v);
-        }, 120);
-      });
+      col.addEventListener("scroll", debounce(() => {
+        const mid = col.scrollTop + col.clientHeight / 2;
+        const near = rows.reduce((a, b) => (Math.abs(b.offsetTop + b.offsetHeight / 2 - mid) < Math.abs(a.offsetTop + a.offsetHeight / 2 - mid) ? b : a));
+        if (near.classList.contains("on")) return;
+        rows.forEach((r) => r.classList.toggle("on", r === near));
+        onPick(col.dataset.part, near.dataset.v);
+      }, 120));
       col.addEventListener("click", (e) => {
         const b = e.target.closest(".tp-c");
         if (b) centre(b, true);

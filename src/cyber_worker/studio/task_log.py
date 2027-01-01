@@ -8,11 +8,12 @@ import json
 import re
 from collections import Counter
 from contextlib import suppress
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from cyber_worker.automation import run_trace
 from cyber_worker.engine.issue_report import FAILED, STOPPED, UNMET, crash_point, first_sentence, heading
+from cyber_worker.engine.quote_marks import closed
 from cyber_worker.engine.review import headline_of
 from cyber_worker.engine.shown import for_user
 
@@ -20,6 +21,7 @@ DONE = "done"
 JUDGED = "outcome_of"  # 做完以后才判出来的结果另写一行，值是那件事的编号
 RECORDED = "recording_of"  # 录像存好以后另写一行它是哪个文件，值是那件事的编号
 FRAMES = "frames"  # 没做成时的最后一帧，存在 runs/ 下面这个文件夹
+SLACK = timedelta(seconds=1)  # 两边的记录只精确到秒
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _VARIES = re.compile(r"「[^」]*」|《[^》]*》|https?://\S+|\d+")  # 同一种错里每次不一样的部分
 
@@ -89,7 +91,7 @@ class TaskLog:
         text = headline_of(text) or text
         same = crash_cause(str(run["crash"])) if run.get("crash") else cause(answer)
         return {"id": f"{day}-{i}", "at": str(run.get("at") or ""), "text": text, "status": status,
-                "title": for_user(str(run.get("title") or "")) or heading(text),
+                "title": closed(for_user(str(run.get("title") or ""))) or heading(text),
                 "sec": run.get("sec"), "reason": answer if status != DONE else "", "hint": str(run.get("hint") or ""),
                 "cause": f"{status}:{same}" if status in (FAILED, UNMET) else ""}
 
@@ -118,6 +120,33 @@ class TaskLog:
                 "video": video.relative_to(self.recordings.resolve()).as_posix() if video else "",
                 "frame": frame.name if frame else "", "crash": str(run.get("crash") or ""),
                 "goal": str(run.get("title") or ""), "device": str(run.get("device") or ""), "model": str(run.get("model") or "")}
+
+    def ids(self, *days: str) -> set[str]:
+        """做过的事的编号（run.id）；不写哪几天就是全部。"""
+        files = [self._file(d) for d in days] if days else self.runs.glob("*.jsonl")
+        return {str(x["id"]) for f in files for x in _lines(f) if x.get("id") and x.get("text") and x.get("status")}
+
+    def span(self, tid: str) -> tuple[str, datetime, datetime, list[float | None]]:
+        """一件事的编号、开始和结束的时刻，每一步在第几秒。"""
+        day, _, n = tid.rpartition("-")
+        return self._span(_lines(self._file(day))[int(n)])
+
+    @staticmethod
+    def _span(run: dict) -> tuple[str, datetime, datetime, list[float | None]]:
+        end = datetime.fromisoformat(str(run["at"]))
+        return (str(run.get("id") or ""), end - timedelta(seconds=float(run.get("sec") or 0)), end,
+                [a.get("at") for a in run.get("asks") or []])
+
+    def running_at(self, at: datetime) -> list[str]:
+        """这个时刻正在做的事（编号）。跨过半夜做完的记在第二天。"""
+        out = []
+        for day in (at.date(), at.date() + timedelta(days=1)):
+            for x in _lines(self._file(day.isoformat())):
+                if x.get("id") and x.get("at") and x.get("text"):
+                    rid, start, end, _ = self._span(x)
+                    if start - SLACK <= at <= end + SLACK:
+                        out.append(rid)
+        return out
 
     def _video(self, run: dict, lines: list[dict]) -> Path | None:
         """这件事的录像；没录、已经清掉了是 None。"""

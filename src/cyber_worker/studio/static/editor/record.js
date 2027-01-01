@@ -31,7 +31,8 @@ document.addEventListener("click", (e) => {
   if (clickedOutside(e, "#record-group")) $("#record-menu").hidden = true;
 });
 
-async function startRecording() {
+const startRecording = () => singleFlight("editor.record", startNow);
+async function startNow() {
   if (!(await ensureSaved())) return;
   // 先清空再发请求：录制线程推送的步骤可能比这个请求的响应先到
   S.recSteps = [];

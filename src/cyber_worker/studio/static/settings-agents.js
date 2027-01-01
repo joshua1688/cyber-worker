@@ -42,7 +42,7 @@ export function view() {
 function list() {
   return `
     <div class="set-group push-list">
-      <p class="mcp-lead">安装后就能让助手派活给它们，比如「让 Codex 改一下网店的折扣」</p>
+      <p class="mcp-lead">安装后就能让助手派活给它们，比如「让 Codex 给我做个好看的个人网站」</p>
       ${st.data.agents.map((a) => a.state === "ok" ? `
       <div class="push-row" role="button" tabindex="0" data-ui="nav" data-agent="${esc(a.key)}">
         ${logo(a)}<span class="push-name"><b>${esc(a.title)}</b>${state(a)}</span>${icon("chevron")}

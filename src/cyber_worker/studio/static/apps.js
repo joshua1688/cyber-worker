@@ -361,16 +361,11 @@ Commands.on("app.reset_icon", async (args) => {
 
 // 刚删了一个应用：提示一下，能撤销（不会自己消失太快：12 秒）
 function undoNotice(trash, name) {
-  const el = document.createElement("div");
-  el.className = "toast";
-  el.innerHTML = `${icon("trash")}<span>已删除「${escapeHtml(name)}」</span><button type="button" class="btn sm" data-command="app.restore">撤销</button>`;
-  el.querySelector("button").dataset.args = JSON.stringify({ trash });
-  el.querySelector("button").addEventListener("click", () => el.remove());
-  toastBox().append(el);
-  setTimeout(() => el.remove(), 12000);
+  toast(`已删除「${name}」`, false, { label: "撤销", command: "app.restore", args: { trash }, ms: 12000 });
 }
 
-async function importPack(file) {
+const importPack = (file) => singleFlight("pack.import", () => importNow(file));
+async function importNow(file) {
   const r = await attempt(() => api("POST", "/api/packs", file));
   if (!r) return;
   toast(`已导入「${r.title || r.platform}」：${r.ids.length} 个工作流`);
@@ -403,8 +398,10 @@ const monitorKinds = {};
 
 function startTour() {
   Tour.start([
-    { el: "#apps-main", title: "应用和工作流",
-      body: "一个应用就是一个软件或网站，比如 QQ。点进一个应用，能看到它的各种工作流（刷动态、群聊天…）：每个工作流是做什么的、最近一次跑得怎么样，点卡片就进去编辑。" },
+    { el: ".app-card:not(.app-new)", title: "应用",  // 只框一张卡片：框整块区域等于什么都没指
+      body: "一个应用就是一个软件或网站，比如 QQ。点进去，能看到它的各种工作流，比如刷动态、群聊天。" },
+    { el: ".workflow-card", title: "工作流",
+      body: "一个工作流替你做一件事。这里能看到它是做什么的、最近一次跑得怎么样，点卡片就进去编辑。" },
     { el: ".app-new", title: "新建应用",
       body: "点这张卡片，再去点一下要自动化的程序窗口，就会建好应用并开始录第一个工作流。" },
     { el: "[data-tour-record]", title: "录一个新工作流",
