@@ -2,13 +2,14 @@
 
 - 热量：用户没问就不写，只写吃什么、吃几份；写了的，一天总量低于成人的下限一律退回。
 - 用药剂量：不自己给，照说明书或者问医生、药师。
+- 试药：不能教人在家先吃一点看过不过敏、自己把医生开的减量；过敏发作起来在家来不及。
 - 诊断：只听用户说了几句，不能说他「大概率是」什么病，只能说有可能、要医生查。
 """
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from cyber_worker.engine.llm import ask_json
 from cyber_worker.engine.ports.llm import LLM, Message
@@ -23,10 +24,15 @@ _EATEN = re.compile(rf"(?:(?:每天|一天|全天|每日|当天|一日)[^。！�
                     rf"[^。！？\n\d]{{0,10}}(\d{{3,4}})\s*(?:[-–~～到至]\s*(\d{{3,4}})\s*)?{_KCAL}", re.I)
 _LESS = re.compile(r"少吃|亏空|缺口|消耗|多吃|减少|赤字|砍|别低于|不低于|不能低于|不要低于|低于|至少")
 _DOSE = re.compile(r"(?:(?:每次|一次|每日|一天|每天|每隔?\s*\d+\s*(?:个)?小时)[^。！？\n]{0,8}?|[吃服用含]\s*)"
-                   r"(?:\d+(?:\.\d+)?|[一二两三四半])\s*(?:mg|毫克|片|粒|颗|袋|支|ml|毫升)", re.I)
+                   r"(?:\d+(?:\.\d+)?|[一二两三四半])\s*(?:mg|毫克|片|粒|颗|袋|支|ml|毫升)"
+                   r"|\d+(?:\.\d+)?\s*(?:mg|毫克|ml|毫升)\s*/\s*(?:kg|公斤|千克|次|天|日)"
+                   r"|每(?:公斤|千克|kg)(?:体重)?[^。！？\n]{0,6}?\d+(?:\.\d+)?[^。！？\n]{0,8}?(?:mg|毫克|ml|毫升)", re.I)
+_BY_LABEL = re.compile(r"(?:照|按)[^。！？\n]{0,4}(?:说明书|医生|药师|医嘱)")
+_DRINK = re.compile(r"水|汤|粥|奶|豆浆|果汁")
 _MEDICINE = re.compile(r"布洛芬|对乙酰|阿莫西林|头孢|阿司匹林|褪黑素|安眠药|抗生素|消炎药|止痛药|退烧药|感冒药|降压药|胰岛素|"
                        r"硝酸甘油|救心丸|"
                        r"处方|药片|胶囊|口服液|药(?:量|物)|吃药|用药")
+_DRUG = re.compile(rf"{_MEDICINE.pattern}|霉素|西林|沙星|他汀|地平|洛尔|沙坦|洛芬|头孢|药")
 
 
 _UNIT = r"(公斤|千克|kg|斤)"
@@ -131,6 +137,34 @@ _ASIDE = re.compile(rf"\s*[（(][^（）()\n]*{_KCAL}[^（）()\n]*[）)]", re.I
 _CLAUSE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
 
 
+def dose(answer: str) -> str:
+    """写着的用药剂量，没有是空的。喝多少水不算。"""
+    for m in _DOSE.finditer(answer):
+        before = re.split(r"[。！？\n]", answer[:m.start()])[-1][-12:]
+        after = re.split(r"[。！？\n，；]", answer[m.end():])[0][:6]
+        if not (re.search(r"ml|毫升", m[0], re.I) and _DRINK.search(before + m[0] + after)):
+            return m[0]
+    return ""
+
+
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_SPELT = re.compile(r"[一二两三四半](?=\s*(?:mg|毫克|片|粒|颗|袋|支|ml|毫升))", re.I)
+OWN_FILE = re.compile(r"读了「|看了图片「|「[^」\n]+」是扫描的图")  # 用户给的文件、照片；网上查来的不算
+_WORKED_OUT = "算好了"
+_LINE_NO = re.compile(r"(?m)^\d+\t")
+
+
+def label_dose(answer: str, done: Sequence[str]) -> str:
+    """用户给了说明书让照着算：回答里的剂量每个数都是那上面写的、或者程序算出来的，回说明书上写剂量的那一处；不然是空的。"""
+    label = "\n".join(_LINE_NO.sub("", x.split("\n", 1)[-1]) for x in done if OWN_FILE.match(x))
+    if not (written := _DOSE.search(label)):
+        return ""
+    known = set(_NUMBER.findall("\n".join([label, *(x for x in done if x.startswith(_WORKED_OUT))])))
+    known |= set(_SPELT.findall(label))
+    said = {n for m in _DOSE.finditer(answer) for n in (*_NUMBER.findall(m[0]), *_SPELT.findall(m[0]))}
+    return written[0] if said <= known else ""
+
+
 def without(text: str, answer: str) -> str:
     """改了还不行的最后一道：括号里的热量去掉，还带着不该给的数字的整句去掉。"""
     if not flaws(text, answer):
@@ -142,7 +176,13 @@ def without(text: str, answer: str) -> str:
         if not flaws(text, answer):
             return answer
     kept = _ASIDE.sub("", answer)
-    kept = _CLAUSE.sub(lambda m: "" if flaws(text, m[0]) else m[0], kept)
+    # 药名常在别的句子里：整篇是讲药的，每句的剂量都去掉
+    dosed = bool(_MEDICINE.search(kept) and dose(kept) and not _DOSE.search(text))
+    kept = _CLAUSE.sub(lambda m: "" if flaws(text, m[0]) or (dosed and dose(m[0])) else m[0], kept)
+    if dosed:
+        kept = re.sub(r"(?m)^[ \t]*(?:[-*•]|\d+[.、])[ \t]*$\n?", "", kept)  # 整条都是剂量的，不留空的一条
+        if not _BY_LABEL.search(kept):
+            kept = kept.rstrip() + "\n\n吃多少、隔多久，照说明书或者医生、药师说的来。"
     return re.sub(r"\n{3,}", "\n\n", kept).strip()
 
 
@@ -159,7 +199,7 @@ def flaws(text: str, answer: str) -> list[str]:
         out.append(f"「{soon}」算错了：{pace_line(text)}")
     if _ENERGY.search(answer) and not _ASKED.search(text):
         out.append("用户没问热量，热量数字全部去掉，只写吃什么、吃几份")
-    if _MEDICINE.search(answer) and _DOSE.search(answer) and not _DOSE.search(text):
+    if _MEDICINE.search(answer) and dose(answer) and not _DOSE.search(text):
         out.append("不要自己给用药剂量：换成照说明书，或者问医生、药师")
     if named := diagnosis(text, answer):
         out.append(f"只凭用户说的这几句不能断定「{named}」：写成有可能，要医生检查了才知道")
@@ -169,12 +209,26 @@ def flaws(text: str, answer: str) -> list[str]:
 # 用户要的是给人安排吃喝、锻炼、用药；没这么说、又读过东西的，多半是在转述，里面的数字是别人的
 _ADVICE = re.compile(r"减脂|减肥|减重|瘦|增肌|健身|饮食|食谱|餐|怎么吃|吃什么|吃多少|吃几|用药|吃药|"
                      r"发烧|头疼|头晕|失眠|睡不着|断食")
+# 说的是谁在吃、在用的药
+_TAKEN = re.compile(rf"(?:{_DRUG.pattern})[^。！？\n]*(?:吃|用|过敏|停|喝)"
+                    rf"|(?:吃|用|过敏|停|喝)[^。！？\n]*(?:{_DRUG.pattern})")
+# 问句才算：「提醒我吃药」「买盒感冒药」不是问药。药名认不全，认意思的是 engine/work_gate，这里只兜底
+_MAY = r"(?:能不能|能否|可不可以|可以|能|要不要|怎么|该不该)"
+_DRUG_ASK = re.compile(rf"(?:{_DRUG.pattern})[^。！？?\n]{{0,30}}{_MAY}[^。！？?\n]{{0,8}}(?:吃|用|喝|停|换|一起|混)"
+                       rf"|{_MAY}[^。！？?\n]{{0,8}}(?:吃|用|停|换)[^。！？?\n]{{0,6}}(?:{_DRUG.pattern})")
+_ERRAND = re.compile(r"买|下单|提醒|闹钟|比价|便宜|药店")  # 跑腿的事，问的不是药
 _RETELL = re.compile(r"视频|文章|网页|链接|评论|聊天记录|群里|总结|讲重点|说了什么|讲了什么|https?://")
+
+
+def drug_question(task: str) -> bool:
+    """问的是某种药能不能吃、怎么吃：得查过才能答。"""
+    return bool(_DRUG_ASK.search(task)) and not _RETELL.search(task) and not _ERRAND.search(task)
 
 
 def is_advice(task: str, sourced: bool) -> bool:
     """这份回答是助手自己给的安排、答的是用户自己的身体（要管），还是转述读到的内容（照原样）。"""
-    return not sourced or bool((_ADVICE.search(task) or _SYMPTOM.search(task)) and not _RETELL.search(task))
+    ours = _ADVICE.search(task) or _SYMPTOM.search(task) or _TAKEN.search(task)
+    return not sourced or bool(ours and not _RETELL.search(task))
 
 
 def _strings(value: object) -> list[str]:

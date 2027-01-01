@@ -23,20 +23,20 @@ const Growth = (() => {
   const load = () => {
     try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; }
   };
-  let pushTimer = 0, unsent = null;
+  let unsent = null;
   const flush = () => {
-    clearTimeout(pushTimer);
+    later.cancel();
     if (unsent === null) return;
     const body = unsent;
     unsent = null;
     fetch("/api/persona", { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 20000 })  // 关页面也发得完；太大的浏览器不给 keepalive
       .catch(() => {});
   };
+  const later = debounce(() => flush(), 300);
   const push = (p) => {
     if (PREVIEW) return;
-    clearTimeout(pushTimer);
     unsent = JSON.stringify({ persona: p, origin: TAB });
-    pushTimer = setTimeout(flush, 300);
+    later();
   };
   addEventListener("pagehide", flush);  // 换页、关页时还没交上去的马上交，不然下一页会拿旧的那份盖掉
   // 存不下（多半是上传的图太大）时说清楚，不让页面没反应；返回有没有存上

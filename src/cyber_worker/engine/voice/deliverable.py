@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pypinyin.constants import PHRASES_DICT
 
 from cyber_worker.engine.request_match import same_request
-from cyber_worker.engine.voice import arithmetic, budget, figures, health_figures, list_check
+from cyber_worker.engine.voice import arithmetic, budget, figures, health_figures, limits, list_check, thinking_aloud
 from cyber_worker.engine.voice.budget import over_budget
 from cyber_worker.engine.voice.consistency import daily_mismatch, near_duplicates
 
@@ -23,10 +23,11 @@ _CN_DIGIT = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"�
 _COUNT = r"(\d{2,4}|[一二两三四五六七八九]百(?:[一二三四五六七八九]十?)?|[一二两三四五六七八九]?十)"
 _ABOUT = re.compile(rf"(?:大概|大约|差不多|约)\s*{_COUNT}\s*个?字|{_COUNT}\s*个?字\s*(?:左右|上下|的|吧)")
 NEAR = 0.15       # 「300 字左右」差这么多以内算对
+ALOUD_FROM = 80  # 这么长的回答里才查边写边改主意的话：聊天时一句「等等，你说啥」是正常的
 ABOUT_MAX = 1000  # 比这长的不为了字数整篇重写
 _BLANK = re.compile(r"(?<![A-Za-z0-9])[XxＸ×]{2,}(?![A-Za-z0-9])|某某|[○〇]{2,}|_{3,}|"
-                    r"[（(\[【{]\s*(?:填|写上?|此处|这里|你的|对方的?|具体)[^）)\]】}]{0,12}[）)\]】}]|"
-                    r"[\[【]\s*(?:姓名|名字|日期|时间|原因|地点|金额|公司|称呼)\s*[\]】]")
+                    r"[（(\[【{]\s*(?:填|写上?|此处|这里|[你您]的|贵?公司名|对方的?|具体)[^）)\]】}]{0,12}[）)\]】}]|"
+                    r"[\[【]\s*(?:姓名|名字|部门|电话|日期|时间|原因|地点|金额|公司|称呼)\s*[\]】]")
 _WANTS_BLANK = re.compile(r"模板|模版|范本|填空|[XxＸ×]{2,}|某某")  # 用户自己要留空的、自己就这么写的
 _MARKS = re.compile(r"[\s\W_]+")
 AGAIN = 0.92      # 和之前那句像到这样算原样又要一遍
@@ -35,7 +36,8 @@ SAID_SHARE = 0.4    # 一条里这么多是用户的原话：写的是他说的�
 AGAIN_FROM = 12   # 短句（「在干嘛」）说几遍都正常
 
 
-OVER_BUDGET = "你自己写着「{}」：预算是硬条件，超了的每一处都换掉最贵的那样，没超的别动；实在办不到才照实说差多少"
+OVER_BUDGET = "你自己写着「{}」：上限是硬条件，超了的每一处都换掉最贵的那样，没超的别动；实在办不到才照实说差多少"
+OVER_UNSAID = "{}，却没说：换成没超的；没有就写明超了多少，不能说它合适，也别推荐它"
 
 
 def most_chars(text: str) -> int:
@@ -132,8 +134,8 @@ _LOOK_ONLINE = re.compile(r"(?<!不用)(?<!不要)(?<!不必)(?<!别)(?<!没)(?<
 
 
 def wants_proof(text: str) -> bool:
-    """用户自己说了要凭据、要上网查：得查过才能答。"""
-    return bool(_PROOF.search(text) or _LOOK_ONLINE.search(text))
+    """用户自己说了要凭据、要上网查，或者问药：得查过才能答。"""
+    return bool(_PROOF.search(text) or _LOOK_ONLINE.search(text)) or health_figures.drug_question(text)
 
 
 _CITED = re.compile(r"(?:研究|临床试验|综述|荟萃分析|论文|期刊|指南)"
@@ -311,6 +313,15 @@ def ask_instead(text: str, answer: str, before: Iterable[str] = ()) -> str:
     return answer
 
 
+_REWORK = re.compile(r"[^：:\n]{0,24}(?:改[得短长写]|润色|精简|缩短|压[到短缩]|扩写|翻译|译成|换个说法)"
+                     r"[^：:\n]{0,24}[：:]\s*\S.{5,}", re.S)
+
+
+def reworks(text: str) -> bool:
+    """原话给在冒号后面、叫它改写或翻译的：回来的就是成稿，不靠模型自己标。"""
+    return bool(_REWORK.match(text.strip()))
+
+
 _PARTICLE = re.compile(r"[的了和是在我你他她它这那就也都]")
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]{3,}")
 
@@ -390,10 +401,14 @@ def flaws(text: str, answer: str, sums: object = None, before: Iterable[str] = (
         out.append(listed[0])
     if over := over_budget(text, answer):
         out.append(OVER_BUDGET.format(over))
+    if silent := limits.silent_over(text, answer):
+        out.append(OVER_UNSAID.format("；".join(f"「{x}」" for x in silent)))
     if no_apology(text, answer):
         out.append("这事是用户有错在先：教他发给对方的第一句里就要有明白的道歉（写进引号里那句话，不是只在旁边解释），再说别的")
     if cited := unread_sources(answer, (text, *before)):
         out.append(f"「{cited}」你这次没查过：研究、机构、年份、法条不能凭记忆写成依据，去掉，说成你自己的看法")
+    if len(answer) >= ALOUD_FROM and (aloud := thinking_aloud.flaw(answer)):
+        out.append(aloud[0])
     if missing := days_missing(text, answer):
         out.append(missing)
     out += health_figures.flaws(text, answer)

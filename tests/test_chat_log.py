@@ -153,6 +153,21 @@ def test_jumping_to_a_quote_fetches_everything_from_it_up_to_the_page():
     assert r.transcript_until_quote(oldest, "……") is None
 
 
+def test_jumping_to_a_quote_finds_words_on_a_result_card():
+    r = _runner()
+    rows = [{"text": "两居，近地铁", "title": "第一套", "small": "3200 元"},
+            {"text": "一居，带阳台", "title": "第二套", "small": "2800 元"}]
+    r._keep({"kind": "run", "run": {"id": "a", "text": "找房子", "result": "找到两套", "cards": [
+        {"kind": "show", "view": "list", "heading": "租房", "rows": rows}]}}, at=time.monotonic() - 9_990)
+    _say(r, 240, 11)
+    oldest = r.transcript_page()[0][0]["id"]
+    # 一条、选中的几个字、整张（截断了）
+    for words in ("第二套 一居，带阳台 2800 元", "带阳台", "租房 第一套 两居，近地铁 3200 元 第二套 一居，…"):
+        items, _ = r.transcript_until_quote(oldest, words)
+        assert items[0]["run"]["id"] == "a", words
+    assert r.transcript_until_quote(oldest, "第二套 三居，带花园，能养狗 9900 元") is None
+
+
 def test_cut_off_small_talk_is_not_called_unfinished_work():
     store = _store()
     ChatLog(store).save([], [], [{"id": "r1", "text": "哈哈哈哈", "task": False}])

@@ -2,7 +2,7 @@
 搬一次以后每一轮的对话里又都有它，就越抄越多。
 
 回答按小句比：最近几次说过的（一字不差或只差一两个字）找出来，请模型就着眼前的内容重写；改坏了就把那一小句去掉。
-带数字、书名、引号、链接的小句是事实，重复也正常，不算。
+带数字、书名、引号、链接的小句是事实，重复也正常，不算；改一版通知、清单时照旧的那几行也不算。
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ BACK = 8        # 和最近几次回答比
 MIN_CHARS = 7   # 「好的」「已经发了」这种短的重复正常
 MANY = 3        # 重复的比这多、又占到 MOST 以上：是同样的内容又要了一遍，不是口头禅
 MOST = 0.25
+DRAFT_ROWS = 4  # 至少这么多行对得上才说得上是改稿
 SAME = 0.8      # 像到这个程度算同一句
 _CLAUSE = re.compile(r"[^，。！？!?；;…~\n]+")
 _WORDS = re.compile(r"[\W_]+")
@@ -42,14 +43,37 @@ def _clauses(text: str) -> list[str]:
     return [c.strip() for c in _CLAUSE.findall(text) if len(_bare(c)) >= MIN_CHARS]
 
 
+def _alike(a: str, b: str) -> bool:
+    a, b = _bare(a), _bare(b)
+    return bool(a and b) and (a == b or difflib.SequenceMatcher(None, a, b).ratio() >= SAME)
+
+
+def _revised(answer: str, before: list[str]) -> str:
+    """同一份东西的新版里照旧的那几行：一半以上的行都和以前某一次回答对得上，整份是改稿，对得上的都算；
+    不到一半的，这一行和它挨着的一行在那次回答里也挨着才算（中间空了行的是另一段）。"""
+    rows = answer.split("\n")
+    kept: set[int] = set()
+    for text in before[-BACK:]:
+        old = text.split("\n")
+        same = [[j for j, o in enumerate(old) if _alike(row, o)] for row in rows]
+        carried = {i for i, js in enumerate(same) if js}
+        if len(carried) >= DRAFT_ROWS and len(carried) * 2 > sum(bool(_bare(x)) for x in rows):
+            kept |= carried
+        for i in range(len(rows) - 1):
+            if any(j + 1 in same[i + 1] for j in same[i]):
+                kept |= {i, i + 1}
+    return "\n".join(rows[i] for i in sorted(kept))
+
+
 def stale(answer: str, before: list[str], said: str = "") -> list[str]:
     """answer 里最近已经说过的小句。said：用户这次的原话（照着他的话说不算重复）。"""
     old = {_bare(c) for text in before[-BACK:] for c in _clauses(text)}
     asked = _bare(said)
+    kept = _clauses(_revised(answer, before))
     out = []
     for c in _clauses(answer):
         words = _bare(c)
-        if _FACT.search(c) or find_links(c) or words in asked:
+        if _FACT.search(c) or find_links(c) or words in asked or c in kept:
             continue
         if any(words == o or difflib.SequenceMatcher(None, words, o).ratio() >= SAME for o in old):
             out.append(c)

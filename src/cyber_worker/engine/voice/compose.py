@@ -247,15 +247,19 @@ def clock(seconds: float) -> str:
 
 
 def _ungrounded(llm: LLM, raw: dict, brief: Brief, images: tuple[bytes, ...] = ()) -> list[str]:
-    """给自己的视频、聊天截图写的：有没有把资料里没有的事写成发生过的（配别的图片不查：可能是从图里看到的）。"""
-    if not brief.transcript and (brief.reposted or not brief.media or any(m.kind != "video" for m in brief.media)):
+    """只有字的帖子、朋友圈，和给自己的视频、聊天截图写的：有没有把资料里没有的事写成发生过的
+    （配别的图片不查：可能是从图里看到的）。"""
+    words = not brief.media and not brief.transcript
+    if words and brief.occasion == "comment":  # 评论说的是看法，不是发生过的事
+        return []
+    if not words and not brief.transcript and (brief.reposted or any(m.kind != "video" for m in brief.media)):
         return []
     chat = [f"聊天原文：{brief.transcript}"] if brief.transcript else []
     notes = [f"视频《{m.name}》：{m.note}" for m in brief.media if m.kind == "video"]
     given = "\n".join([f"想表达：{brief.gist}", *chat, *notes])
     tags = " ".join(f"#{t}" for t in tags_of(raw.get("tags")))
     return unsupported(llm, given, f"{raw.get('title') or ''}\n{raw.get('text') or ''}\n{tags}".strip(),
-                       images[:IMAGES_MAX], joking=bool(brief.transcript))
+                       images[:IMAGES_MAX], joking=words or bool(brief.transcript))
 
 
 def reused(text: str, past: tuple[str, ...]) -> str:

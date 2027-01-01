@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from cyber_worker.engine.voice import limits
+
 _BUDGET = re.compile(r"预算|\d+\s*[元块]?\s*(?:以内|之内|以下)")
 _OVER = re.compile(r"(?<![不没未别])(?<!没有)(?<!不会)(?<!避免)(?:超(?:出|过|了)?(?:一点|一些)?预算|预算超(?!过)|"
                    r"超(?:出|过|了)?\s*\d+(?:\.\d+)?\s*[元块]\s*的?预算|"
@@ -16,10 +18,10 @@ ROOM = 0.9  # 开头给模型的上限留一成：它估的价常常往上飘
 
 
 def hint(text: str) -> str:
-    """每天有预算的：按几成来排（程序算好）。没有是空的。"""
+    """每天有预算的：按几成来排（程序算好）。没说一天多少的，给别的上限（limits）；都没有是空的。"""
     day = _A_DAY.search(text)
     if not day or not _TO_PLAN.search(text):
-        return ""
+        return limits.hint(text) if not day else ""
     limit = float(day[1])
     return (f"预算是硬条件：一天 {day[1]} 元。每天先把几样的价钱加起来，控制在 {limit * ROOM:g} 元左右、"
             f"一天都不能超过 {day[1]} 元；超了就换便宜的，换好了再写")
@@ -46,6 +48,8 @@ def over_budget(text: str, answer: str) -> str:
         limit = float(day[1])
         return f"一天 {day[1]} 元的预算，这几天超了：" + "；".join(
             f"{name} {limit + more:g} 元，要减 {more:g} 元" for name, more in over[:10])
+    if total := limits.total_over(text, answer):
+        return total
     if not _BUDGET.search(text):
         return ""
     # 说的是整份方案的合计才算；比较表里写着哪一家超预算，是如实说

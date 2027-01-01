@@ -9,13 +9,16 @@ import re
 from collections.abc import Iterator
 
 from cyber_worker.engine.cite import MARK
+from cyber_worker.engine.voice import settlement
 
 EXACT, ROUGH = 0.01, 0.06   # 差这么多以内算对得上：写「=」的 / 写「约」「≈」、带万的
 SHOWN = 5                   # 一次最多说几处
 _N = r"\d+(?:,\d{3})*(?:\.\d+)?\s*[%％万]?"
 _UNIT = r"(?:\s*(?:元|块|个月|月|年|天|次|节|斤|克|人|张|份|盒|小时|分钟|g|kg)(?:/[\u4e00-\u9fffa-z]{1,2})?)?"
 _OP = r"\s*[×xX*+＋÷/\-−–]\s*"
-_EXPR = re.compile(rf"(?<![\d.\w])({_N}{_UNIT}(?:{_OP}{_N}{_UNIT})+)\s*(=|＝|≈|约等于|就是|，?约)\s*(?:约\s*)?({_N})(?![\d:：])")
+_EXPR = re.compile(rf"(?<![\d.\w])({_N}{_UNIT}(?:{_OP}{_N}{_UNIT})+)"
+                   rf"\s*(=|＝|≈|约等于|就是|，?约)\s*(?:约\s*)?((?>{_N}))(?![\d:：…])")
+_SIDE = re.compile(rf"{_N}{_UNIT}(?:{_OP}{_N}{_UNIT})*")  # 等号右边接着写的一段：「= 413 − 388.5 = 24.5」
 _BARE = re.compile(rf"\s*({_N}{_UNIT}(?:{_OP}{_N}{_UNIT})+)\s*")
 _AMOUNT = re.compile(rf"[\s*约≈]*({_N})\s*(?:元|块)?[\s*※]*")
 _TOKEN = re.compile(rf"({_N}){_UNIT}|([×xX*+＋÷/\-−–])")
@@ -92,6 +95,10 @@ def _checked(text: str) -> Iterator[tuple[re.Match[str], float, bool]]:
         expr, sign, said = m[1].strip(), m[2], m[3].strip()
         if _is_span(expr) or _mixed(expr) or (right := _value(expr)) is None:
             continue
+        side = _SIDE.match(text, m.start(3))
+        if side and len(side[0].rstrip()) > len(m[0]) + m.start() - m.start(3) and not _is_span(side[0]) \
+                and (worth := _value(side[0])) is not None and not _off(right, worth, EXACT):
+            continue  # 右边又是一个算式，两边相等：没写错
         rough = sign not in "=＝" or said[-1:] in "%％万"
         scale = 100 if said[-1:] in "%％" else 1
         yield m, right * scale, not _off(right * scale, _num(said) * scale, ROUGH if rough else EXACT)
@@ -150,6 +157,11 @@ def without_right_results(text: str) -> str:
     return text
 
 
+def right_results(text: str) -> set[str]:
+    """写着算式、又算对了的那些结果（照原样的数字）。算式里代进去的数不在内，那些要另有来历。"""
+    return {re.sub(r"[\s%％万]", "", m[3]) for m, _right, fits in _checked(text) if fits}
+
+
 def has_right_sum(text: str) -> bool:
     """这句里写着算式，而且程序验过都算对了。"""
     fits = [ok for _m, _right, ok in _checked(text)]
@@ -168,18 +180,31 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+_WORKING = re.compile(r"计算|算式|怎么算|公式|算法|过程")
+_RESULT = re.compile(r"结果|金额|小计|合计|总|费|钱|工资|应付|实付|花|得数|等于")
+
+
+def _worked_cells(rows: list[list[str]]) -> Iterator[str]:
+    """挨着的两列是「算式 | 结果」：哪几行算错了。表头没写明、又一行都对不上的，只是两列凑巧挨着
+    （内存「12+512」旁边是评分「4.5」），不是算式。"""
+    for k in range(max((len(r) for r in rows), default=0) - 1):
+        got = [(r[k], r[k + 1], pair) for r in rows if k + 1 < len(r) and (pair := _pair(r[k], r[k + 1]))]
+        off = [(a, b, right) for a, b, (right, said) in got if _off(right, said, ROUGH)]
+        head = rows[0] if k + 1 < len(rows[0]) else ["", ""] * (k + 1)
+        if off and (len(off) < len(got) or _WORKING.search(head[k]) or _RESULT.search(head[k + 1])):
+            for a, b, right in off:
+                yield f"{a.replace('**', '')} 应该是 {_show(right)}，不是 {b.strip('* 约≈※')}"
+
+
 def _in_tables(text: str) -> Iterator[str]:
     """一行里一格是算式、下一格是结果；每列的合计行和上面各行加起来对不对。"""
     lines = text.split("\n")
     rows: list[list[str]] = []
     for line in [*lines, ""]:
         if line.lstrip().startswith("|"):
-            cells = _cells(line)
-            for a, b in itertools.pairwise(cells):
-                if (got := _pair(a, b)) and _off(*got, ROUGH):
-                    yield f"{a.replace('**', '')} 应该是 {_show(got[0])}，不是 {b.strip('* 约≈※')}"
-            rows.append(cells)
+            rows.append(_cells(line))
             continue
+        yield from _worked_cells(rows)
         yield from _columns(rows)
         rows = []
 
@@ -296,13 +321,51 @@ def _totals_against_details(text: str) -> Iterator[str]:
                        "弄清哪个对，两处写成一样，总数重算")
 
 
+_LISTED = re.compile(r"^\s*(?:#+\s*)?(?:\d{1,2}\s*[.、．)）](?!\d)"
+                     r"|第\s*[一二三四五六七八九\d]\s*[样件款个]|[一二三四五六七八九]、)")
+_ITS_PRICE = re.compile(r"价格?\s*[:：]\s*(?:约|大约|≈)?\s*[¥￥]?\s*(\d+(?:\.\d+)?)"
+                        r"\s*(?:元|块)?(?!\s*(?:[-–—~～到至]|\d))")
+_ALL_OF = re.compile(r"(?:([两二三四五六七八九2-9])\s*[样件款个种])?[^，。；\n|\d]{0,8}"
+                     r"(?:加起来|合计|总共|一共|总价|总计)[^，。；\n|\d]{0,6}"
+                     r"(\d+(?:\.\d+)?)\s*(?:元|块)")
+_COUNT = {c: i for i, c in enumerate("一二三四五六七八九", 1)} | {"两": 2}
+
+
+def _listed_total(text: str) -> Iterator[str]:
+    """一条条列了几样、每样写着一个价，又写了「三样加起来 N 元」：把几样的价加一遍。"""
+    prices: list[list[float]] = []
+    rest = []
+    for line in text.split("\n"):
+        if _LISTED.match(line):
+            prices.append([])
+        if prices and (m := _ITS_PRICE.search(line)):
+            prices[-1].append(float(m[1]))
+        else:
+            rest.append(line)
+    if len(prices) < 2 or any(len(p) != 1 for p in prices):  # 有哪样没写价、写了几个价：不知道该加哪个
+        return
+    each = [p[0] for p in prices]
+    for m in _ALL_OF.finditer("\n".join(rest)):
+        many = (_COUNT.get(m[1]) or int(m[1])) if m[1] else len(each)
+        if many == len(each) and _off(sum(each), float(m[2]), ROUGH):
+            shown = " + ".join(f"{x:g}" for x in each)
+            yield f"{shown} = {sum(each):g} 元，不是「{m[0].strip()}」：价格、总价哪个错了改哪个，有预算的重新看超没超"
+            return
+
+
 def _shares(name: str, other: str) -> bool:
     return any(name[i:i + SAME_RUN] in other for i in range(len(name) - SAME_RUN + 1))
+
+
+def certain(answer: str) -> list[str]:
+    """不会看错的几种算错（明写的算式、一条条列着的价）：可以直接写给用户看的更正。"""
+    text = MARK.sub("", answer).replace("**", "")
+    return list(dict.fromkeys([*_equations(text), *(x.partition("：")[0] for x in _listed_total(text))]))[:SHOWN]
 
 
 def wrong(answer: str) -> list[str]:
     """算错的几处，每处一句（正确的数写在里面）；没有是空的。"""
     text = MARK.sub("", answer).replace("**", "")
     found = [*_equations(text), *_in_tables(text), *_by_the_count(text), *_by_the_year(text),
-             *_savings(text), *_totals_against_details(text)]
-    return list(dict.fromkeys(found))[:SHOWN]
+             *_savings(text), *_totals_against_details(text), *_listed_total(text), settlement.wrong(text)]
+    return list(dict.fromkeys(filter(None, found)))[:SHOWN]

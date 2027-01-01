@@ -35,6 +35,16 @@ def number(text: str) -> int:
     return total + digit
 
 
+_TITLED = re.compile(rf"《([^》\n]{{2,40}}{_LAW})》")
+_PLAIN = re.compile(r"中华人民共和国|\s|（[^）]*）|\([^)]*\)")
+
+
+def unsourced_laws(text: str, known: str) -> list[str]:
+    """稿子里用书名号点了名、用户没说过、查到的内容里也没有的法规：凭记忆写的，可能早就改名、废止了。"""
+    said = _PLAIN.sub("", known)
+    return [n for n in dict.fromkeys(_TITLED.findall(text)) if _PLAIN.sub("", n) not in said][:SHOWN]
+
+
 def cited(text: str) -> list[tuple[str, int]]:
     """（法规名, 第几条），按先后不重复；前面没写是哪部法规的不算。"""
     out: list[tuple[str, int]] = []
@@ -48,13 +58,19 @@ def cited(text: str) -> list[tuple[str, int]]:
 
 
 def _core(name: str) -> str:
-    return re.sub(r"^(?:依据|根据|按照|按|依照|参照|违反|依|看)|中华人民共和国|\W+", "", name)
+    return re.sub(r"^(?:但是|不过|而且|但|而|且|依据|根据|按照|按|依照|参照|违反|依|看)+|中华人民共和国|\W+", "", name)
 
 
 def unproved(answer: str, read: Iterable[str]) -> list[tuple[str, int]]:
     """查到的内容里没有的：没有哪一份既提到这部法规、又有这一条。"""
+    read = list(read)
     texts = [(re.sub(r"\W+", "", t), {number(m[1]) for m in _ARTICLE.finditer(t)}) for t in read]
-    return [(law, n) for law, n in cited(answer)
+    titles = {_core(x) for t in read for x in _TITLED.findall(t)}
+
+    def named(law: str) -> str:
+        """没加书名号的，前面几个字可能是句子里的话（「我查过民法典」）：以查到的内容里书名号里的全名为准。"""
+        return max((x for x in titles if _core(law).endswith(x)), key=len, default=law)
+    return [(law, n) for law, n in ((named(x), n) for x, n in cited(answer))
             if not any(n in have and (len(_core(law)) < FULL_NAME or _core(law) in plain) for plain, have in texts)]
 
 

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
 import time
 
 from cyber_worker.engine.ports.notify import Logged
+from cyber_worker.infra.sqlite.db import lock_of
 
 KEEP = 500             # 每个会话最多留几条
 KEEP_DAYS = 30         # 最多留几天
@@ -16,7 +16,7 @@ TEXT_MAX = 1000        # 一条记多少字
 class SqliteChatLog:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def add(self, item: Logged) -> None:
         at = item.at or time.time()

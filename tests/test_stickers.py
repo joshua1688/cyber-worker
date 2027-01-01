@@ -90,7 +90,7 @@ def test_the_reply_says_what_sticker_it_wants_and_the_program_finds_it():
     got = quick_chat(llm, "老板让我周末加班", stickers=lambda q: asked.append(q) or list(POOL))
     assert isinstance(got, Said) and got == "周末加班？" and got.sticker["text"] == "想得美"
     assert asked == ["斜眼 想得美"]  # 按它自己要的找，不按用户的话
-    assert "可以配一张表情包" in llm.asked[0][0].content and "打工人" not in llm.asked[0][0].content
+    assert "可以配一张表情包" in llm.asked[0][1].content and "打工人" not in "".join(m.content for m in llm.asked[0])
 
 
 def test_a_sticker_can_be_the_whole_reply_and_fixed_text_must_match():
@@ -222,7 +222,7 @@ def test_the_lowest_emoji_tier_never_shows_emoji_and_high_tiers_are_told_to_send
     assert got == "好的"  # 没带候选也去掉
     llm = FakeLLM({"route": "chat", "answer": "哈", "sticker": WANT})
     quick_chat(llm, "你真菜", persona="几乎每句都带表情符号", stickers=find())
-    assert "喜欢多发表情包" in llm.asked[0][0].content
+    assert "喜欢多发表情包" in llm.asked[0][1].content
 
 
 def test_a_gentle_persona_never_gets_rude_stickers():

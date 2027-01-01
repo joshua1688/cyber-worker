@@ -212,3 +212,20 @@ def test_asking_again_about_something_that_changes_goes_and_looks_again():
     assert "那两条" in quick_chat(Once("追问"), "第二条是谁发的", history)
     assert claims_work("翻了翻 这周就你说话") and claims_work("我手上这份是刚翻出来的")
     assert not claims_work("我看了挺喜欢的") and not claims_work("别看了，睡吧")
+
+
+def test_an_explanation_gets_no_typo(monkeypatch):
+    monkeypatch.setattr("cyber_worker.engine.voice.humanize.typo", lambda *_: ["打错了"])
+    assert humanize("我在想要不要应该去买菜") == "打错了"
+    assert "打错了" not in humanize("隔夜菜冷藏好、吃之前热透就行，真正该扔的是室温放了太久的" * 3)
+
+
+def test_the_space_between_chinese_and_latin_is_no_pause():
+    """「青山 X」「下载 PDF」里的空格只是排版：不从名字中间断成两条。"""
+    import random
+
+    from cyber_worker.engine.voice.humanize import DEFAULT_VOICE, split
+    for seed in range(60):
+        pieces = split("青山 X 有货，下载 PDF 看看", DEFAULT_VOICE, random.Random(seed))
+        assert not any(p.endswith(("青山", "下载")) for p in pieces)
+    assert any(len(split("我先去吃饭 你慢慢弄", DEFAULT_VOICE, random.Random(seed))) == 2 for seed in range(60))

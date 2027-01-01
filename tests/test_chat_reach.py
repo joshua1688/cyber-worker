@@ -98,6 +98,8 @@ def test_invented_weather_is_checked_only_when_the_topic_is_live():
     assert check_live_facts(llm, "好冷啊今天", "杭州这周五开始冷了\n\n冷就多穿点") == "冷就多穿点"
     quiet = FakeLLM('{"answer": "不该问"}')
     assert check_live_facts(quiet, "今天心情不错", "那挺好") == "那挺好" and not quiet.asked  # 不像实时的事：不多问
+    told = ["| 白鹭 S | 2699 |\n| 云雀 9 | 2499 |"]  # 刚读过的表里的价格、它们的差：不是编的，不多问
+    assert check_live_facts(quiet, "差多少钱", "价格差 200，白鹭 2699，云雀 2499", told) and not quiet.asked
 
 
 def test_claiming_work_in_progress_with_nothing_on_hand_is_asked_again():
@@ -184,3 +186,50 @@ def test_reach_out_knows_what_never_to_bring_up():
     reach_out(llm, "care", likes=Taste(likes=("音乐",), topics=("催婚",)))
     system = llm.asked[0][0].content
     assert "催婚" in system and "一个字都不提" in system
+
+
+def test_the_quick_path_gets_its_weekdays_from_the_calendar():
+    from cyber_worker.engine.chat import quick_chat
+    got = quick_chat(FakeLLM('{"route": "chat", "answer": "第四次是 2027年5月16日 星期四"}'), "第四次是哪天", deai=False)
+    assert "星期日" in got and "星期四" not in got
+
+
+def test_the_chat_prompt_is_the_same_with_and_without_stickers():
+    """这句配不配表情包是现抽的：系统提示词不能跟着变，变了一万多 Token 要从头读。"""
+    from cyber_worker.engine.chat import quick_chat
+    asked = []
+
+    class Llm(FakeLLM):
+        def chat(self, messages, **kw):
+            asked.append(messages)
+            return super().chat(messages, **kw)
+    persona = "说话随意，很少用表情符号，话不多"
+    for find in (None, lambda said: []):
+        quick_chat(Llm('{"route": "chat", "answer": "好呀"}'), "在吗", persona=persona, stickers=find, deai=False)
+    plain, with_stickers = asked[0], asked[1]
+    assert plain[0].content == with_stickers[0].content
+    assert "很少用表情符号" in plain[1].content and "很少用表情符号" not in with_stickers[1].content
+
+
+def test_a_question_that_takes_working_out_thinks_first():
+
+    from cyber_worker.engine.chat import quick_chat
+    asked = []
+
+    class Llm(FakeLLM):
+        def chat(self, messages, **kw):
+            asked.append(kw.get("think"))
+            return super().chat(messages, **kw)
+    for work_out in (False, True):
+        quick_chat(Llm('{"route": "chat", "answer": "好"}'), "各出多少", deai=False, work_out=work_out)
+    assert asked == [False, True]
+
+
+def test_a_text_written_for_someone_else_keeps_its_punctuation():
+    """替用户写给别人的成稿：称呼、标点、分段照原样，也不配表情包。"""
+    from cyber_worker.engine.chat import quick_chat
+    note = "您好，最近夜里常听到拖椅子的声音，影响休息。\\n\\n麻烦轻一点，谢谢。"
+    llm = FakeLLM('{"route": "chat", "copy": true, "answer": "' + note + '", "sticker": {"face": "笑", "text": "哈"}}')
+    got = quick_chat(llm, "写个纸条贴楼上邻居门上", stickers=lambda said: [])
+    assert got == note.replace("\\n", "\n") and got.as_is and not got.sticker
+

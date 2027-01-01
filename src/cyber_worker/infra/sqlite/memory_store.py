@@ -5,7 +5,8 @@ from __future__ import annotations
 import datetime
 import json
 import sqlite3
-import threading
+
+from cyber_worker.infra.sqlite.db import lock_of
 
 
 class SqliteRecordStore:
@@ -13,7 +14,7 @@ class SqliteRecordStore:
 
     def __init__(self, conn: sqlite3.Connection, kind: str) -> None:
         self.conn, self.kind = conn, kind
-        self._lock = threading.Lock()
+        self._lock = lock_of(conn)
 
     def load(self, key: str = "") -> list[dict]:
         r = self.conn.execute("SELECT data FROM records WHERE kind = ? AND key = ?", (self.kind, key)).fetchone()

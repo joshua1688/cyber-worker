@@ -2,6 +2,7 @@
 
 - spans：用户话里前后两个钟点、两个日期隔多久，问之前就算好写给模型。
 - wrong_sums：模型列在 sums 里的算式，程序重算一遍，对不上的告诉它正确的数。
+- unseen：接着上文问的，回答里却冒出给它看过的内容里都没有的数，多半是编的。
 - strays：另起的一件事里，出现了只在前面对话里有的数字，多半是把上一件事的东西带了进来。
 """
 from __future__ import annotations
@@ -18,11 +19,12 @@ _DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两
 _NUM = r"(?:\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零〇一二两三四五六七八九])"
 _HALF = r"(?P<half>凌晨|早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜里|半夜|今晚|昨晚|明晚|今早|明早)?"
 _CLOCK = re.compile(_HALF + r"\s*(?:(?P<h24>[01]?\d|2[0-3])[:：](?P<m24>[0-5]\d)(?!\d)|"
-                    rf"(?<![第这那几有零〇一二两三四五六七八九十\d.])(?P<h>{_NUM})点(?!\d*\s*[%％])"
-                    rf"(?:(?P<halfpast>半)|(?P<quarter>[一三])刻|(?P<m>\d{{2}}(?![\d个])|{_NUM}(?=分)|[二三四五]十[一二三四五六七八九]?(?!个))分?|(?P<sharp>钟|整|多))?"
+                    rf"(?<![第这那几有零〇一二两三四五六七八九十\d.])(?P<h>{_NUM})(?(half)\s?)点(?!\d*\s*[%％])"
+                    rf"(?(half)(?:\s(?=\d{{1,2}}\s?分))?)(?:(?P<halfpast>半)|(?P<quarter>[一三])刻|(?P<m>\d{{2}}(?![\d个])|{_NUM}(?=\s?分)|[二三四五]十[一二三四五六七八九]?(?!个))分?|(?P<sharp>钟|整|多))?"
                     r"(?!建议|意见|原因|理由|要求|注意|区别|好处|心得|东西|儿))")
 _DATE = re.compile(r"(?:(?P<y>20\d\d)\s*[年/.-]\s*)?(?P<m>1[0-2]|0?[1-9])\s*月\s*(?P<d>3[01]|[12]\d|0?[1-9])\s*[日号]")
 _LATE = ("中午", "下午", "傍晚", "晚上", "今晚", "昨晚", "明晚")
+_NIGHT = ("晚上", "今晚", "昨晚", "明晚", "夜里", "半夜")
 _HEADING = re.compile(r"^#{1,6}\s|^\*\*.*\*\*[:：]?$|[:：]$")  # 小标题：井号、整行加粗、冒号结尾
 _NOT_GUESSED = re.compile(r"[不没未别]\S{0,2}估|低估|高估|评估")
 SPANS_MAX = 3
@@ -31,6 +33,11 @@ _PLANNED = re.compile(r"说好|约好|约的|约了|原定|本来|原本|应该|
 _RANGE = re.compile(r"[点分半钟刻\d]\s*(?:到|至|[-–—~～])\s*(?:第二天|次日)?[早晚上下中凌明\d一二两三四五六七八九十]|"
                     r"上班|下班|放学|开门|关门|打烊|营业|睡|起床?")  # 说的是一段时间，隔得再远也是从前往后
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_FULL_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+_WORKED = re.compile(r"差|多|少|便宜|贵|省|超|快|慢|早|晚|共|合计|总|均|约|倍|剩|大|小|高|低|轻|重|每|合|折|[+＋\-−×÷/=＝≈]\s*$")
+WORKED_NEAR = 6
+KNOWN_MAX = 200  # 推算时最多拿多少个见过的数来凑
+UNSEEN_MIN = 2   # 冒出这么多没见过的数才当是编的：单独一个常是常识、约数
 _ANY_NUMBER = re.compile(r"\d+(?:\.\d+)?|[一二两三四五六七八九十百千万半]+(?=[点块元个天月年岁人周小分斤字条份次])")
 SUMS_ASK = ("answer 里你自己算出来的数（合计、差多少、几天、平均），先列在 answer 前面的 `sums` 里："
             "[{\"calc\": \"120+80*2\", \"is\": 280}]，只写数字和加减乘除。answer 里的数和它一致；本来不用算的别为这个去算。")
@@ -78,8 +85,15 @@ def _clocks(text: str) -> list[_Clock]:
                   else _number(m["m"]) if m["m"] else 0)
         if half in _LATE and hour < 12 and not (half == "中午" and hour >= 10):
             hour += 12
+        elif half in _NIGHT and hour == 12:  # 「晚上 12 点」是半夜，不是中午
+            hour = 24
         out.append(_Clock(m.group(0).strip(), hour * 60 + minute, bool(half) or hour > 12 or bool(m["m24"]), m.span()))
     return out
+
+
+def clear_clocks(text: str) -> list[int]:
+    """话里说清了上午下午的钟点，从零点起多少分钟（「晚上 12 点」是 1440）。"""
+    return list(dict.fromkeys(c.minute for c in _clocks(text) if c.sure))
 
 
 def _length(minutes: int) -> str:
@@ -163,6 +177,36 @@ def stands_alone(text: str) -> bool:
     return not _MAYBE.search(head) and (not _THIS.search(head) or bool(_GIVEN.search(text)))
 
 
+def _made_of(num: str, known: list[float]) -> bool:
+    """能由对话里两个数加减乘除出来；除不尽的按写了几位小数算。"""
+    x, near = float(num), 0.51 * 10.0 ** -len(num.partition(".")[2])
+    return any(abs(got - x) < off for a in known for b in known
+               for got, off in ((a + b, 0.006), (a - b, 0.006), (a * b, 0.006), (a / b if b else x + 1, near)))
+
+
+def unseen(text: str, answer: str, before: str, shown: str = "") -> list[str]:
+    """answer 里没依据的数（两位以上）：之前的对话（before）、给它看过的别的内容（shown）里都没写，拿对话里的数也算不出来。
+    自己说完整的一句是问常识、另起一件事，不查。"""
+    if stands_alone(text):
+        return []
+    talked = {n.replace(",", "") for n in _FULL_NUMBER.findall(f"{text}\n{before}")}
+    seen = talked | {n.replace(",", "") for n in _FULL_NUMBER.findall(shown)}
+    known = [float(n) for n in sorted(talked, key=len) if len(n) < 9][:KNOWN_MAX]
+    if len(text) >= ALONE_FROM:  # 长的话里「再说说」多半不是指前面：用到了前面的数才是接着问
+        said = set(_FULL_NUMBER.findall(text))
+        if len({n for n in _FULL_NUMBER.findall(answer) if len(n) >= 2 and n in talked and n not in said}) < 2:
+            return []
+    out: dict[str, None] = {}
+    for m in _FULL_NUMBER.finditer(answer):
+        n = m[0].replace(",", "")
+        if len(n.replace(".", "")) < 2 or n in seen:
+            continue
+        # 几个数里随便两个一减就能凑出来：前面写着差多少、一共多少的才当是算出来的
+        if not (_WORKED.search(answer[max(0, m.start() - WORKED_NEAR):m.start()]) and _made_of(n, known)):
+            out[n] = None
+    return list(out)
+
+
 def strays(text: str, answer: str, before: Iterable[str]) -> list[str]:
     """answer 里只在前面对话出现过的数字（两位以上）；这句在接着前面说的不查。"""
     if not stands_alone(text):
@@ -228,6 +272,77 @@ def estimated(answer: str) -> str:
         if said or under:
             out.append(text)
     return "\n".join(out)
+
+
+_PLAIN = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])")
+
+
+def _amounts(texts: Iterable[str]) -> dict[str, float]:
+    """能拿来算的数（原样 → 值）；日期、版本号（2028.1.9）不是。"""
+    return {t: float(plain) for t in texts if _PLAIN.fullmatch(plain := t.replace(",", ""))}
+
+
+def gaps(answer: str, unseen: Iterable[str]) -> set[str]:
+    """没读到过、但正好是回答里另外两个数相减得来的（「2718，比 3047 省 329」）：心算的差价不算编的。两个原数照样要读到过。"""
+    unseen = set(unseen)
+    said = {float(n) for n in _PLAIN.findall(answer.replace(",", "")) if n not in unseen}
+    return {t for t, n in _amounts(unseen).items() if any(abs(a - b - n) < 1e-6 for a in said for b in said if b)}
+
+
+_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*[%％]")
+
+
+def percents(answer: str, unseen: Iterable[str]) -> set[str]:
+    """没读到过的百分比，正好是同一行里另外两个数算出来的（「69 → 124，涨 79.7%」）：替用户算的涨跌、占比，不是编的。
+    算错的不认；那两个数照样要读到过。"""
+    unseen, out = set(unseen), set()
+    for line in answer.replace(",", "").split("\n"):
+        asked = [n for n in _PERCENT.findall(line) if n in unseen]
+        said = [float(n) for n in _PLAIN.findall(line) if n not in unseen] if asked else []
+        shares = [x for a in said for b in said if b for x in (a / b * 100, abs(a - b) / b * 100)]
+        out |= {n for n in asked if any(abs(x - float(n)) <= 0.5 * 10 ** -len(n.partition(".")[2]) + 1e-9 for x in shares)}
+    return out
+
+
+DERIVED_FROM = 60  # 读到的数不超过这么多个才认「两个数算得出来」：数一多，随便一个数都凑得出
+DERIVED_MAX = 10 ** 7
+
+
+def derived(unseen: Iterable[str], read: Iterable[str]) -> set[str]:
+    """没读到过、但拿读到的两个数加减乘除一下就是的（月租 3800、每天 0.05% → 一天 1.9 元）：替用户算的，不是编的。
+    只在读到的数不多时认（一份合同、一张账单）；单号、电话这类长数字不认。"""
+    known = {float(n) for n in _PLAIN.findall(" ".join(read).replace(",", ""))}
+    if len(known) > DERIVED_FROM:
+        return set()
+    values = {v for a in known for b in known for v in
+              (a + b, a - b, a * b, a * b / 100, *((a / b, a / b * 100) if b else ()))}
+
+    def fits(text: str, n: float) -> bool:
+        places = len(text.partition(".")[2])
+        return n < DERIVED_MAX and any(abs(v - n) < 0.5 * 10 ** -places + 1e-9 if places else abs(v - n) < 1e-6 for v in values)
+
+    return {t for t, n in _amounts(unseen).items() if fits(t, n)}
+
+
+def all_told(answer: str, before: Iterable[str]) -> bool:
+    """回答里有数字，而且个个都是前面说过的、或者由它们算出来的。一位数哪儿都有，不看。"""
+    told = list(before)
+    numbers = {n for n in _FULL_NUMBER.findall(answer) if len(n) > 1}
+    new = numbers - {n for t in told for n in _FULL_NUMBER.findall(t)}
+    return bool(numbers) and not new - derived(new, told)
+
+
+def column_total(answer: str, unseen: list[str]) -> set[str]:
+    """清单每行里同一个位置的数加起来正好是它（「耳机 4030.18 元（10 笔）」取金额那一位）：是合计，不是没读到的数。
+    只认分毫不差的，碰巧对上的可能很小。"""
+    rows = [[float(a) for a, _ in _SPREAD.findall(re.sub(r"^\s*\d+[.、)]\s", "", line))]
+            for line in _ROW.findall(answer) if not _SUM_ROW.search(line)]
+    rows = [r for r in rows if r]
+    if len(rows) < 2:
+        return set()
+    totals = [sum(r[i] for r in rows) for i in range(min(map(len, rows)))]
+    plain = {n: n.replace(",", "") for n in unseen if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", n)}
+    return {n for n, x in plain.items() if any(abs(float(x) - t) < 0.005 for t in totals)}
 
 
 def added_up(answer: str) -> set[str]:

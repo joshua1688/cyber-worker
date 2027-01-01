@@ -5,12 +5,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+import logging
 
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from cyber_worker.engine import own_words
+from cyber_worker.engine.ports.llm import LLMError, LLMTooLong, LLMUnavailable
 from cyber_worker.studio.routes.edit import studio
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 class PersonaBody(BaseModel):
@@ -32,6 +37,32 @@ def put_persona(body: PersonaBody, request: Request):
     else:
         book.put(body.persona, body.origin)
     return {"ok": True}
+
+
+class AskedQuestion(BaseModel):
+    id: str
+    q: str
+    options: list[str]
+
+
+class OwnWords(BaseModel):
+    text: str = Field(max_length=20_000)
+    questions: list[AskedQuestion] = Field(max_length=20)
+    likes: list[str] = Field(max_length=40)
+
+
+@router.post("/api/persona/own-words")
+def own_words_read(body: OwnWords, request: Request):
+    """人格测试「贴几句你说过的话」：接着的模型从话里看出来的选项。没接模型、太慢、出错是 seen: null，页面用自己的简单办法。"""
+    llm = getattr(studio(request).app, "llm", None)
+    got = None
+    if llm is not None and body.text.strip():
+        try:
+            got = own_words.read(llm, body.text, [own_words.Question(x.id, x.q, tuple(x.options)) for x in body.questions],
+                                 body.likes)
+        except (LLMTooLong, LLMUnavailable, LLMError) as e:
+            log.warning("own words not read: %s", e)
+    return {"seen": None if got is None else {"answers": got.answers, "likes": got.likes, "child": got.child}}
 
 
 @router.post("/api/growth/claim")
@@ -62,7 +93,7 @@ def undo(change_id: str, request: Request):
     st = studio(request)
     try:
         undone = st.actions.undo(change_id)
-    except (OSError, ValueError) as e:  # 比如删掉的视频在废纸篓里已经没有了
+    except (OSError, ValueError) as e:  # 比如删掉的视频在回收站里已经没有了
         raise HTTPException(409, str(e)) from e
     if not undone:
         raise HTTPException(404, "这一次已经撤销过了，或者工作室重启过、撤销不了了")

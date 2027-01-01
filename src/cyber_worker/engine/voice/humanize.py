@@ -48,6 +48,7 @@ MISLEADING_WORDS = {"联系": "练习", "出发": "处罚", "时间": "事件", 
                     "有事": "有时", "结束": "借书", "回去": "会去", "回来": "会来", "公式": "公事",
                     "发型": "发行", "事情": "实情", "收到": "受到", "订票": "定票"}
 TYPO_P = 0.2       # 一次回答里打错一处的概率（中间的勤奋档；越不勤奋越高，越勤奋越低）
+TYPO_MAX = 80       # 比这长的是在讲一件事（真假、做法、道理），不是随口聊：不打错字
 FIX_HARMLESS = 0.15     # 不影响理解的错：改过来的概率（中间档；越勤奋越爱改）
 FIX_MISLEADING = 0.85   # 会误会的错：改过来的概率（偶尔没注意 / 懒得改）
 # 补发的那条怎么写：只发对的、前后加星号、「是…」、说一句打错了
@@ -194,7 +195,8 @@ def _cuts(part: str, keep: list[bool], voice: Voice, rng: random.Random) -> list
             end, nxt, p = j, j, 0.6 + lean
         elif ch in COMMA:
             end, nxt, p = i, i + 1, 0.22 + lean
-        elif ch == SPACE and i and _CJK.match(part[i - 1] or ""):
+        elif ch == SPACE and i and _CJK.match(part[i - 1]) and _CJK.match(part[i:].lstrip(SPACE)[:1]):
+            # 两边都是汉字的空格才是停顿：「青山 X」「下载 PDF」里的只是中英文之间的排版
             end, nxt, p = i, i + 1, 0.3 + lean
         else:
             continue
@@ -316,6 +318,6 @@ def humanize(text: str, voice: Voice = DEFAULT_VOICE, rng: random.Random | None 
     text = "\n\n".join(_QUOTE.sub(hold, part) if part.startswith(">") else part for part in text.split("\n\n"))
     pieces = [casual(p, voice) for p in (split(text, voice, rng) if occasion.split else [text])]
     pieces = [p for p in pieces if p]
-    if typos and occasion.typos:
+    if typos and occasion.typos and len(text) <= TYPO_MAX:
         pieces = typo(pieces, voice, rng)
     return re.sub("\x00(\\d+)\x00", lambda m: quotes[int(m.group(1))], "\n\n".join(pieces))
